@@ -17,9 +17,14 @@
 // third parties, and so are a pull request's branch names, changed paths
 // and an issue's current labels. What stays outside a fence (logins, the
 // default branch) goes through oneLine, which turns control characters and
-// the Unicode line and paragraph separators into spaces. The enrichment prompt offers reproduction only when the
-// spec asks for the run tool and the runner reports it is available
-// (Workspace.RunTool); otherwise it says why the analysis is static.
+// the Unicode line and paragraph separators into spaces. The enrichment
+// prompt offers reproduction only when the spec asks for the run tool and
+// the runner reports it is available (Workspace.RunTool); otherwise it says
+// why the analysis is static. With reproduction it quotes the setup
+// command's fenced result (Workspace.Setup; the runner ran it with network
+// access) and says which network the model's commands have
+// (Workspace.RunNetwork: loopback only or none), so the model neither
+// reruns the setup nor tries to download.
 //
 // Adding a feature means a file here with its Kit (registered in kits)
 // and a package under internal/features implementing features.Feature.

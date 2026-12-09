@@ -1,8 +1,8 @@
 // Package runner is the job container's logic: fetch the spec with the
-// per-job start token (which the server swaps for a session token that
-// only the job API client holds), check the repository out at the pinned commit, run the
-// feature's agent loop against the server's LLM proxy and deliver the
-// result. It imports jobapi, featurekit, agent and llm only, never the
+// per-job start token (which the server swaps for a session token that only
+// the job API client holds), check the repository out at the pinned commit,
+// run the feature's agent loop against the server's LLM proxy and deliver
+// the result. It imports jobapi, featurekit, agent and llm only, never the
 // store, the forge clients or the Oakestra client.
 //
 // # Checkout
@@ -19,39 +19,150 @@
 //
 // # Privilege separation
 //
-// Harden (Linux) runs first in a container started as root: it creates
-// the work directory for the runner user (RunnerUID) and the sandbox
-// directory for the sandbox user (SandboxUID, mode 0700), shrinks the
-// capability bounding set, switches every thread to RunnerUID keeping only
-// CAP_SETUID, CAP_SETGID and CAP_KILL (needed to start run commands as
-// SandboxUID and to kill their process group), and sets no_new_privs and
-// PR_SET_DUMPABLE 0. Run commands get no capabilities at exec, run as
-// another uid, and therefore can neither read /proc/<runner>/environ or
-// /mem nor ptrace or signal the runner. Neither job token is ever put in a
-// child's environment, and the agent's run tool scrubs the environment it
-// passes on. The run tool works in a copy of the checkout owned by the
-// sandbox user, with HOME in the sandbox directory.
+// Harden (Linux) runs first in a container started as root: it creates the
+// work directory for the runner user (RunnerUID) and the sandbox directory
+// for the sandbox user (mode 0700), shrinks the capability bounding set,
+// switches every thread to RunnerUID keeping CAP_SETUID, CAP_SETGID and
+// CAP_KILL effective (to start run commands as the sandbox user and to kill
+// that user's processes) plus one capability to read the sandbox,
+// CAP_DAC_READ_SEARCH or, where the container lacks it as Docker and
+// containerd do by default, CAP_DAC_OVERRIDE, kept permitted only and made
+// effective on one locked thread for each walk of the disk guard
+// (withSandboxRead); a container with neither gets no Sandbox. It sets
+// no_new_privs and PR_SET_DUMPABLE 0. SandboxUIDFor gives each job its own
+// sandbox uid, because RLIMIT_NPROC is counted per uid across all
+// containers of a node; Harden rewrites the image's sandbox user to it, and
+// everything that needs the uid takes it from Sandbox.Credential. Harden
+// also closes the world-writable directories: /tmp and /var/tmp become
+// symlinks to <sandbox>/tmp, so whatever the sandbox user writes there
+// counts against the disk guard, and /run/lock is made non-writable. A
+// directory that cannot be replaced (a mount point) is made non-writable
+// instead; if that fails too, Harden drops privileges but returns no
+// Sandbox and a Reason, like the non-root path. The runner's own TMPDIR is
+// <work>/tmp.
+//
+// Run commands get no capabilities at exec, run as another uid, and
+// therefore can neither read /proc/<runner>/environ or /mem nor ptrace or
+// signal the runner, and none of the runner's capabilities reaches a child
+// it execs (git, rg). Neither job token is ever put in a child's
+// environment, and the agent's run tool scrubs the environment it passes
+// on. The run tool works in a copy of the checkout owned by the sandbox
+// user, with HOME in the sandbox directory.
 //
 // Started as non-root, or on another OS (macOS during development),
 // Harden only sets what it can and reports that separation is off; the
 // run tool is then not offered and a run-tool spec continues read-only.
-// SelfCheck probes the separation from the sandbox user's side (oas-runner
-// -selfcheck in the image), then drives the agent's real run tool the way
-// a job does (a checkout copied by prepareSandbox, limits from RunLimits):
-// it must run as SandboxUID in the copy, fail to read /proc/1/environ, to
-// write the work dir or the checkout, and a timeout must kill the command's
-// process group and children that left it with setsid. It then proves the
-// hard limits are the configured ones and that neither the shell nor a
-// python3 child can raise them, that a fork bomb fails at the process limit
-// and leaves no process of the sandbox user, and that a disk filler is
-// killed by the disk guard while a cleanup command may still run (the last
-// two with small caps so the check stays cheap). The run tool reaps the
-// orphans the runner inherits as PID 1; the check still counts a zombie as
-// dead.
 //
-// The disk guard measures the sandbox with du as the sandbox user every
-// second (SandboxMaxDiskBytes); a size-capped tmpfs would need
-// CAP_SYS_ADMIN, which job containers do not have.
+// # Confinement
+//
+// Every run command starts through the launcher, a re-exec of this binary
+// (SandboxExec, "oas-runner sandbox-exec -net host|none -isolation
+// namespace|seccomp -write DIR -- bash -c ..."), already as the sandbox
+// user, which confines itself and then execs the shell. Nothing in it is
+// privileged. It sets no_new_privs, applies Landlock (best effort by ABI
+// version: the write rights are handled and granted only beneath the
+// sandbox directory and on /dev/null, /dev/zero, /dev/full, /dev/tty,
+// /dev/ptmx, /dev/pts, the random devices and /dev/shm, with -cleanup only
+// the right to delete beneath the sandbox; from ABI 6 signals and abstract
+// Unix sockets are scoped to the command's domain, so it cannot signal the
+// first stage or any other process of its uid outside it, while its own
+// children and the runner's kills are unaffected; reads stay open; a
+// kernel without Landlock is reported, not fatal, and -report prints the
+// ABI and the scopes or the ABI they need) and installs a seccomp
+// filter for all threads (deny list with EPERM: ptrace and its relatives,
+// bpf, perf_event_open, userfaultfd, io_uring, keyrings, the mount family,
+// unshare, setns, clone with any CLONE_NEW* flag, kexec, modules, reboot,
+// swap, acct, clock and host name setting, file handles, quotactl, syslog,
+// ioctl TIOCSTI and TIOCLINUX, prlimit64 on another pid, iopl and ioperm
+// on amd64; clone3 answers
+// ENOSYS so libc falls back to clone; socket allows only AF_UNIX,
+// AF_NETLINK and, unless denied, AF_INET and AF_INET6; another
+// architecture's calling convention kills the process). Anything else that
+// fails stops the command with exit code 126. The launcher makes no
+// session or process group, so the run tool's group kill and reaping reach
+// everything, and exit codes and death by signal pass through.
+//
+// While a command can be alive, no process of the sandbox uid runs
+// outside the launcher: a helper of that uid would be exposed to the
+// commands (stopped, prlimited, or, without Landlock and with Yama's
+// ptrace_scope 0, written through /proc/<pid>/mem). The disk guard's walk
+// and the reaping run in the runner itself. prepareSandbox's cp and
+// ProbeConfinement run as the sandbox uid unconfined, but before any
+// command exists.
+//
+// The repository's setup command runs once before the agent starts, with
+// -net host, through the same run tool (limits, guard, reaping, run
+// budget); its result goes into the prompt (featurekit.Workspace.Setup).
+// The model's commands always get -net none. ProbeConfinement picks how
+// once per job and the event log says which: IsolationNamespace starts a
+// second stage in a new user namespace (mapping only the sandbox uid and
+// gid, setgroups denied) and network namespace, with an ambient
+// CAP_NET_ADMIN to bring loopback up that it drops before Landlock and
+// seccomp, so localhost works and nothing else is reachable; the first
+// stage, made non-dumpable, waits and passes the status on.
+// IsolationSeccomp, for hosts that block unprivileged user namespaces,
+// denies AF_INET and AF_INET6 instead, which takes loopback away too. If
+// neither works the run tool is not offered; commands never fall back to
+// an open network.
+//
+// # Self-check
+//
+// SelfCheck probes the separation from the sandbox user's side (oas-runner
+// -selfcheck in the image; without OAS_JOB_ID it takes the uid of
+// SelfCheckJobID, so the per-job uid and the passwd rewrite are exercised),
+// checks that the bounding set holds only the kept capabilities and that
+// the runner's children get none, then drives the agent's real run tool
+// the way a job does (a checkout copied by prepareSandbox, limits from
+// RunLimits, the launcher with -net none): it must run as the sandbox uid
+// in the copy, fail to read /proc/1/environ, to write the work dir or the
+// checkout, and a timeout must kill the command's process group and
+// children that left it with setsid. It then proves the hard limits are
+// the configured ones and that neither the shell nor a python3 child can
+// raise them, that a fork bomb fails at the process limit and leaves no
+// process of the sandbox user, that a disk filler is killed by the disk
+// guard while a cleanup command may still run, and that a bounded memory
+// hog is killed by the memory watchdog. The disk checks prove that no
+// process of the sandbox uid runs outside the command's launcher while a
+// command does, that a fast overshoot is caught when the command exits and
+// the next command can delete but not write (with Landlock not even a
+// directory), that empty files count against the file cap, and that a
+// writer to a deleted file is killed by the free-space floor (all with
+// small caps so the check stays cheap). Finally it proves the
+// confinement: the chosen network mode, no TCP connection to a public
+// address, loopback (or its absence in the seccomp fallback), refused
+// AF_ALG, AF_PACKET and AF_VSOCK sockets, denied ptrace, no new user
+// namespace by unshare or clone, a writable /dev/shm, /tmp writes landing
+// in the sandbox directory, (with Landlock) a refused write to a directory
+// outside the sandbox that the sandbox user could otherwise write, no
+// prlimit of a same-uid process outside the command, (with Landlock ABI 6)
+// no signal to it or to the launcher's first stage while the command can
+// still signal its own children, and that no runner thread holds the read
+// capability once the walks are done. A property the kernel lacks is
+// printed as "skip", not failed. The run tool reaps the orphans the runner
+// inherits as PID 1; the check still counts a zombie as dead.
+//
+// # Disk guard
+//
+// The disk guard walks the sandbox directory in the runner (sandboxUsage):
+// allocated blocks, not apparent sizes, and files plus directories, hard
+// links once, never following a symlink or leaving the filesystem, opening
+// each directory relative to its parent, and stopping as soon as the file
+// cap is passed, so a hostile tree costs little. The caps are
+// SandboxMaxDiskBytes and SandboxMaxDiskFiles. sandboxFree (statfs) gives
+// the low-water mark SandboxMinFreeBytes and SandboxMinFreeFiles of the
+// filesystem the sandbox is on, which catches files deleted while still
+// open. On filesystems that update their free count per commit (btrfs)
+// that mark reacts up to a commit interval late. A size-capped tmpfs would
+// need CAP_SYS_ADMIN, which job containers do not have.
+//
+// The memory watchdog sums RssAnon plus RssShmem (VmRSS where absent) of
+// every process whose real uid is the sandbox uid, from the world readable
+// /proc/<pid>/status, four times a second, and kills the command's tree
+// over Limits.RunMemoryMB (SandboxDefaultMemoryMB when an older server sent
+// none). It is a best-effort bound, because Oakestra gives job
+// containers no memory limit: an allocation burst between two polls is
+// not stopped, shared file pages are not counted, and a cgroup limit in the
+// node engine is the real fix.
 //
 // The transcript records whether the run tool was offered (RunTool); the
 // server trusts that and the count of run calls, not the model's claims.

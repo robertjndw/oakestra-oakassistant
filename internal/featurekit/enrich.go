@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
@@ -149,7 +150,7 @@ func (bugEnrichmentKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace
 		"suspicions, never accusations; say why you suspect each one.\n\n")
 	if reproduce {
 		sys.WriteString("You also have the run tool and may try to reproduce the bug. Commands run as an unprivileged " +
-			"user in a separate copy of the checkout with no credentials; do not try to reach other systems.\n\n")
+			"user in a separate copy of the checkout with no credentials and no network access to other systems.\n\n")
 	}
 	sys.WriteString(agent.UntrustedNotice)
 
@@ -164,9 +165,7 @@ func (bugEnrichmentKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace
 	switch {
 	case reproduce:
 		u.WriteString("\n## Reproduction\n\nTry to reproduce the bug with the run tool. ")
-		if r := spec.Reproduction; r != nil && strings.TrimSpace(r.SetupCommand) != "" {
-			fmt.Fprintf(&u, "First run the repository's setup command exactly as given:\n\n%s\n\n", shellBlock(r.SetupCommand))
-		}
+		writeRunEnvironment(&u, spec, ws)
 		if r := spec.Reproduction; r != nil && strings.TrimSpace(r.TestCommand) != "" {
 			fmt.Fprintf(&u, "The repository's test command is:\n\n%s\n\nPrefer a narrower test or a small script "+
 				"that targets the reported behaviour; you may write files in your working copy for that. ", shellBlock(r.TestCommand))
@@ -191,6 +190,45 @@ func (bugEnrichmentKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace
 		"steps, the smallest that should show the bug. Severity is your estimate of the impact on users; use unknown " +
 		"when the report does not say enough. Lists may be empty.\n")
 	return Prompt{System: sys.String(), User: u.String()}, nil
+}
+
+// MaxSetupOutput caps the setup command's output in the prompt; the end,
+// with the exit status, is what matters most.
+const MaxSetupOutput = 6000
+
+// writeRunEnvironment tells the model what the runner already installed
+// and what network its own commands have, so it neither repeats the setup
+// nor tries to download anything.
+func writeRunEnvironment(u *strings.Builder, spec jobapi.Spec, ws Workspace) {
+	net := "Your commands have no network access at all, not even loopback: connections to localhost or 127.0.0.1 " +
+		"fail, Unix sockets work."
+	if ws.RunNetwork == RunNetworkLoopback {
+		net = "Your commands have no network access except a loopback interface of their own: servers you start on " +
+			"localhost or 127.0.0.1 are reachable, nothing else is."
+	}
+	r := spec.Reproduction
+	if ws.Setup != nil && r != nil {
+		fmt.Fprintf(u, "Before you started, the runner ran the repository's setup command once, with network access, "+
+			"in your working copy (%d seconds of the run budget):\n\n%s\n\nIts output ends with the exit status:\n\n%s\n\n"+
+			"%s Everything your commands need must come from that setup step, the checkout or the runner image; do not try "+
+			"to download dependencies, and do not run the setup command again. ",
+			ws.Setup.Seconds, shellBlock(r.SetupCommand), agent.Fence("setup output", tailBytes(ws.Setup.Output, MaxSetupOutput), 0), net)
+		return
+	}
+	fmt.Fprintf(u, "No setup command is configured, so nothing was installed for you. %s Use what the checkout and the "+
+		"runner image provide; do not try to download dependencies. ", net)
+}
+
+// tailBytes keeps the last n bytes of s, cut at a rune boundary.
+func tailBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for s != "" && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return "[...]\n" + s
 }
 
 // shellBlock quotes an admin's command as a code block. It is trusted

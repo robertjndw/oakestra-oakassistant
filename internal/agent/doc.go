@@ -44,13 +44,43 @@
 // configured secrets), a private scratch HOME, hard limits set before the
 // command's text runs (core 0, file size, open files, CPU time, processes;
 // a process without capabilities cannot raise a hard limit), an optional
-// disk guard that kills the command once the working copy grows past a
-// cap, a process-group kill at the wall-clock timeout and after every
-// command (as another user also kill(-1) as that user, which catches setsid
-// escapes, repeated until nothing of that user runs, reaping the orphans
-// reparented to the runner so they do not count against the process
-// limit), an optional
-// time budget shared by all commands, and a capped, secret-masked output. The
+// disk guard, an optional memory watchdog, a process-group kill at the
+// wall-clock timeout and after every command, an optional time budget
+// shared by all commands, and a capped, secret-masked output.
+//
+// The disk guard caps the bytes and the number of files the sandbox holds
+// (RunLimits.DiskUsage) and keeps the filesystem under it above a free
+// space and free inode floor (RunLimits.DiskFree), which catches what a
+// walk cannot see, such as files deleted while still open. It measures
+// before every command, polls while it runs (the floor every 100 ms, the
+// walk every 250 ms or twice its own duration) and kills the command's
+// tree over a cap, and measures again once the command and its children
+// are gone, so a command faster than the polling is caught too. A command
+// that starts over a cap or under the floor runs in cleanup mode: a file
+// size limit of zero, RunLimits.CleanupLauncher (one that only allows
+// deletes) and a notice in its output, so it can delete but not write and
+// an oversized sandbox never grows. A failed measurement counts as over the
+// cap.
+//
+// The memory watchdog polls the resident memory of everything the sandbox
+// user runs (UserMemory, from /proc) a few times a second and kills the
+// command's tree over a cap (best effort: a burst between two polls is not
+// stopped, and a cgroup limit in the node engine is the real fix); a
+// measurement that keeps failing for a second kills the command too. The
+// first guard to fire gives the model its message.
+//
+// As another user, every process of that user is also killed after each
+// command, from this process (it needs CAP_KILL), never through a helper
+// running as that user, which the commands could stop or tamper with:
+// everything of that uid is stopped first, round after round, so a fork
+// bomb cannot replace what is killed, then killed until none is left, and
+// the orphans reparented to the runner are reaped so they do not count
+// against the process limit.
+//
+// RunLimits.Launcher puts a program in front of the shell (the runner's
+// confining launcher); it has to stay in the command's process group and
+// pass the exit status on, and this package knows nothing more about it,
+// so it stays free of Linux specifics. Address space is not limited. The
 // container it runs in must not hold forge write credentials. Toolchain
 // locations such as GOPATH or CARGO_HOME have to be set explicitly in the
 // runner image because HOME is not the user's.

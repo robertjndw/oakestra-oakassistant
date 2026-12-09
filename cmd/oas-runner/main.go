@@ -25,7 +25,15 @@ const (
 	envLogLevel   = "OAS_RUNNER_LOG_LEVEL"
 )
 
-func main() { os.Exit(run()) }
+func main() {
+	// The launcher runs as the sandbox user in front of every run command
+	// and must keep the command's environment, so it is dispatched before
+	// anything reads or changes it.
+	if len(os.Args) > 1 && os.Args[1] == runner.SandboxExecCommand {
+		os.Exit(runner.SandboxExec(os.Args[2:]))
+	}
+	os.Exit(run())
+}
 
 func run() int {
 	selfcheck := flag.Bool("selfcheck", false, "verify the privilege separation and exit")
@@ -58,8 +66,12 @@ func run() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	cfg.Logger = logger
 
+	uidFor := cfg.JobID
+	if *selfcheck && uidFor == "" {
+		uidFor = runner.SelfCheckJobID
+	}
 	sb, h, err := runner.Harden(runner.HardenConfig{WorkDir: cfg.WorkDir, SandboxDir: sandboxDir,
-		RunnerUID: runner.RunnerUID, SandboxUID: runner.SandboxUID})
+		RunnerUID: runner.RunnerUID, SandboxUID: runner.SandboxUIDFor(uidFor)})
 	if err != nil {
 		logger.Error("cannot drop privileges", "err", err)
 		return 2

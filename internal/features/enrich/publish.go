@@ -56,7 +56,7 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 		repro = nil
 	}
 	if mode == modeNoSandbox {
-		notes = append(notes, "Reproduction is on, but the runner's privilege separation was not active; fell back to a static analysis.")
+		notes = append(notes, "Reproduction is on, but the runner's privilege separation was not active or it could not confine commands without network; fell back to a static analysis.")
 	}
 
 	var labels []string
@@ -147,7 +147,7 @@ func render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 		b.WriteString("_Reproduction was possible, but the agent did not report an attempt; this is a static analysis._\n\n")
 	case modeNoSandbox:
 		b.WriteString("_Reproduction is enabled for this repository, but the job runner could not run commands in a " +
-			"separate sandbox (its privilege separation was not active), so this is a static analysis only._\n\n")
+			"separate sandbox (its privilege separation was not active or it could not confine commands without network), so this is a static analysis only._\n\n")
 	default:
 		b.WriteString("_Static analysis of the report and the code; nothing was run._\n\n")
 	}

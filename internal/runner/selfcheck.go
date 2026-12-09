@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,6 +37,9 @@ func SelfCheck(ctx context.Context, w io.Writer, h Hardening, sb *Sandbox, workD
 		}
 		_, _ = fmt.Fprintf(w, "%s %s: %s\n", state, name, detail)
 	}
+	// A property the kernel cannot provide is reported, not failed: the
+	// runner works without it and says so in the job's event log.
+	skip := func(name, reason string) { _, _ = fmt.Fprintf(w, "skip %s: %s\n", name, reason) }
 	check("privilege separation", h.Separated, firstNonEmpty(h.Reason, "run commands use a separate user"))
 	if d, err := dumpable(); err == nil {
 		check("runner not dumpable", d == 0, fmt.Sprintf("PR_GET_DUMPABLE = %d", d))
@@ -57,8 +61,20 @@ func SelfCheck(ctx context.Context, w io.Writer, h Hardening, sb *Sandbox, workD
 		out, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
+	uid := strconv.Itoa(int(sb.Credential.Uid))
 	out, err := probe("id -u")
-	check("sandbox uid", err == nil && out == strconv.Itoa(SandboxUID), "id -u = "+out)
+	check("sandbox uid", err == nil && out == uid, "id -u = "+out)
+	n := int(sb.Credential.Uid)
+	check("sandbox uid is per job", n != SandboxUID && n >= sandboxUIDMin && n < sandboxUIDMin+sandboxUIDSpan,
+		fmt.Sprintf("uid %d, the image's default is %d", n, SandboxUID))
+	out, err = probe(`echo "$(id -un) $(getent passwd sandbox | cut -d: -f3,4)"`)
+	check("the image's sandbox user is rewritten to that uid", err == nil && out == "sandbox "+uid+":"+uid, out)
+	runnerChild := exec.CommandContext(ctx, "grep", "-E", "^Cap(Inh|Prm|Eff|Amb)", "/proc/self/status")
+	runnerChild.Env = []string{"PATH=" + os.Getenv("PATH")}
+	raw, err := runnerChild.Output()
+	caps := strings.TrimSpace(string(raw))
+	check("children of the runner (git, rg) get no capabilities", err == nil && strings.Count(caps, "\t0000000000000000") == 4,
+		strings.ReplaceAll(caps, "\n", ", "))
 	out, err = probe("cat /proc/" + pid + "/environ")
 	check("sandbox cannot read the runner's environment", err != nil && (secret == "" || !strings.Contains(out, secret)),
 		"cat /proc/"+pid+"/environ: "+firstLine(out))
@@ -73,16 +89,45 @@ func SelfCheck(ctx context.Context, w io.Writer, h Hardening, sb *Sandbox, workD
 		func(r rune) bool { return r >= '1' && r <= '9' || r >= 'a' && r <= 'f' }), strings.ReplaceAll(out, "\n", ", "))
 	out, _ = probe("grep -E '^CapBnd' /proc/self/status")
 	bnd := strings.TrimSpace(strings.TrimPrefix(out, "CapBnd:"))
-	check("bounding set holds only setuid, setgid and kill", bnd == fmt.Sprintf("%016x", keptCapsMask), out)
+	wantBnd := uint64(keptCapsMask)
+	if sandboxReadCap >= 0 {
+		wantBnd |= 1 << sandboxReadCap
+	}
+	check("bounding set holds only setuid, setgid, kill and "+firstNonEmpty(h.ReadCap, "no read capability"),
+		bnd == fmt.Sprintf("%016x", wantBnd), out)
 	out, err = probe(`touch "$0/selfcheck" 2>&1`, workDir)
 	check("sandbox cannot write the runner's work dir", err != nil, firstLine(out))
 	if h.Separated {
-		runToolChecks(ctx, check, sb, workDir, secret)
+		runToolChecks(ctx, check, skip, sb, workDir, secret)
+		// After all the walks the run tool made: the read capability is
+		// effective on no thread.
+		eff := threadCaps("CapEff")
+		check("runner threads hold "+h.ReadCap+" only while walking the sandbox",
+			len(eff) > 0 && !slices.ContainsFunc(eff, func(c string) bool { return c != fmt.Sprintf("%016x", keptCapsMask) }),
+			fmt.Sprintf("CapEff of %d threads: %s", len(eff), strings.Join(slices.Compact(slices.Sorted(slices.Values(eff))), ", ")))
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d checks failed", failed)
 	}
 	return nil
+}
+
+// threadCaps reads one capability line of every thread of this process.
+func threadCaps(field string) []string {
+	var out []string
+	tasks, _ := os.ReadDir("/proc/self/task")
+	for _, t := range tasks {
+		b, err := os.ReadFile("/proc/self/task/" + t.Name() + "/status")
+		if err != nil {
+			continue
+		}
+		for line := range strings.Lines(string(b)) {
+			if v, ok := strings.CutPrefix(line, field+":"); ok {
+				out = append(out, strings.TrimSpace(v))
+			}
+		}
+	}
+	return out
 }
 
 func firstLine(s string) string {
@@ -108,7 +153,7 @@ const selfcheckMarker = "oas-selfcheck-checkout"
 // checkout in the work dir, copied into the sandbox by prepareSandbox, the
 // tool built by agent.WithRun with RunLimits. The probes above prove the
 // building blocks; these prove that the run tool puts them together.
-func runToolChecks(ctx context.Context, check func(string, bool, string), sb *Sandbox, workDir, secret string) {
+func runToolChecks(ctx context.Context, check func(string, bool, string), skip func(string, string), sb *Sandbox, workDir, secret string) {
 	fail := func(step string, err error) { check("run tool: "+step, false, err.Error()) }
 	checkout, err := os.MkdirTemp(workDir, "selfcheck-")
 	if err != nil {
@@ -132,7 +177,15 @@ func runToolChecks(ctx context.Context, check func(string, bool, string), sb *Sa
 		return
 	}
 	defer func() { _ = cleanSandbox(ctx, sb, work, home) }()
-	limits := RunLimits(jobapi.Limits{RunTimeoutSeconds: 3, RunBudgetSeconds: 120}, secret, work, home, sb)
+	conf, err := ProbeConfinement(ctx, sb)
+	if err != nil {
+		check("run tool: commands can be confined", false, err.Error())
+		return
+	}
+	check("run tool: commands can be confined", true, fmt.Sprintf("network none through %s, Landlock ABI %d", conf.Isolation, conf.Landlock))
+	limits := RunLimits(jobapi.Limits{RunTimeoutSeconds: 3, RunBudgetSeconds: 180}, secret, work, home, sb)
+	limits.Launcher = conf.Argv(NetworkNone)
+	limits.CleanupLauncher = conf.CleanupArgv()
 	runTool := func(l agent.RunLimits) func(string) string {
 		tools, err := agent.WithRun(checkout, l)
 		if err != nil {
@@ -160,7 +213,7 @@ func runToolChecks(ctx context.Context, check func(string, bool, string), sb *Sa
 	}
 
 	out := call("id -u")
-	check("run tool: runs as the sandbox uid", strings.HasPrefix(out, strconv.Itoa(SandboxUID)+"\n"), firstLine(out))
+	check("run tool: runs as the sandbox uid", strings.HasPrefix(out, strconv.Itoa(int(sb.Credential.Uid))+"\n"), firstLine(out))
 	out = call("pwd; cat MARKER")
 	check("run tool: sees its copy of the checkout", strings.HasPrefix(out, work+"\n"+selfcheckMarker), strings.ReplaceAll(firstLines(out, 2), "\n", " | "))
 	paths := []string{"/proc/1/environ"}
@@ -194,7 +247,9 @@ case "$s" in ""|Z) echo "dead $p ${s:-reaped}";; *) echo "alive $p state $s";; e
 	check("run tool: a timeout kills the process group and escaped children", strings.Count(out, "dead ") == 2 && !strings.Contains(out, "alive"),
 		strings.ReplaceAll(firstLines(out, 2), "\n", ", "))
 
-	limitChecks(check, limits, call, runTool)
+	limitChecks(check, limits, call, runTool, int(sb.Credential.Uid))
+	diskChecks(check, conf, sb, limits, runTool)
+	confinementChecks(ctx, check, skip, conf, sb, workDir, call, runTool, limits)
 }
 
 // limitChecks proves the run tool's resource limits from inside a command:
@@ -202,7 +257,7 @@ case "$s" in ""|Z) echo "dead $p ${s:-reaped}";; *) echo "alive $p state $s";; e
 // fork bomb stays under the process cap and leaves nothing behind, and a
 // disk filler is killed by the disk guard. The last two use small caps so
 // the check stays cheap; the first proves the real ones are in force.
-func limitChecks(check func(string, bool, string), limits agent.RunLimits, call func(string) string, runTool func(agent.RunLimits) func(string) string) {
+func limitChecks(check func(string, bool, string), limits agent.RunLimits, call func(string) string, runTool func(agent.RunLimits) func(string) string, uid int) {
 	out := call(`echo "u=$(ulimit -H -u) n=$(ulimit -H -n) t=$(ulimit -H -t) f=$(ulimit -H -f) c=$(ulimit -H -c)"
 for o in u n t f c; do ulimit -$o unlimited 2>/dev/null && echo "raised -$o"; ulimit -H -$o unlimited 2>/dev/null && echo "raised hard -$o"; done
 python3 -c 'import resource as r; r.setrlimit(r.RLIMIT_NPROC, (r.RLIM_INFINITY, r.RLIM_INFINITY))' 2>/dev/null && echo "raised by python"
@@ -220,7 +275,7 @@ echo done`)
 		took := time.Since(start)
 		check("run tool: a fork bomb hits the process limit", strings.Contains(out, "Resource temporarily unavailable") && took < 30*time.Second,
 			fmt.Sprintf("%s after %s", lastLine(out), took.Round(time.Second)))
-		left := sandboxProcesses()
+		left := sandboxProcesses(uid)
 		out = call("echo still works")
 		check("run tool: nothing of a fork bomb survives", left == 0 && strings.HasPrefix(out, "still works"),
 			fmt.Sprintf("%d sandbox processes left; next command: %s", left, firstLine(out)))
@@ -238,13 +293,36 @@ echo done`)
 		check("run tool: a disk filler is stopped by the disk guard", strings.Contains(out, "more than the limit") && took < 30*time.Second,
 			fmt.Sprintf("%s after %s", lastLine(out), took.Round(time.Second)))
 		out = fill(`rm -f "$HOME"/fill*; echo cleaned`)
-		check("run tool: a command can clean up over the disk cap", strings.HasPrefix(out, "cleaned"), firstLine(out))
+		check("run tool: a command can clean up over the disk cap", strings.HasPrefix(out, "cleaned") &&
+			strings.Contains(out, "cleanup mode") && strings.Contains(out, "within its disk limits again"), strings.ReplaceAll(out, "\n", " | "))
+	}
+
+	// The hog allocates 16 MiB every 0.1 s and stops by itself at 384 MiB,
+	// so a broken watchdog costs a few hundred MiB, not the host. With a
+	// 128 MiB cap the polling watchdog should stop it near 200 MiB.
+	small = limits
+	small.MaxMemoryBytes = 128 << 20
+	small.Timeout = 60 * time.Second
+	if hog := runTool(small); hog != nil {
+		start := time.Now()
+		out = hog(`python3 -c "
+import time
+l = []
+for i in range(24):
+    l.append(b'x' * (16 << 20))
+    time.sleep(0.1)
+time.sleep(30)"; echo "hog ended rc=$?"`)
+		took := time.Since(start)
+		check("run tool: a memory hog is stopped by the memory watchdog", strings.Contains(out, "more than the limit of 128 MiB") && took < 20*time.Second,
+			fmt.Sprintf("%s after %s", lastLine(out), took.Round(10*time.Millisecond)))
+		out = hog("echo still works")
+		check("run tool: a command still runs after the memory kill", strings.HasPrefix(out, "still works"), firstLine(out))
 	}
 }
 
 // sandboxProcesses counts the live (not zombie) processes of the sandbox
 // user, read from /proc as the runner user.
-func sandboxProcesses() int {
+func sandboxProcesses(uid int) int {
 	n := 0
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
@@ -252,7 +330,7 @@ func sandboxProcesses() int {
 		if err != nil {
 			continue
 		}
-		var state, uid string
+		var state, owner string
 		for line := range strings.Lines(string(b)) {
 			k, v, _ := strings.Cut(line, ":")
 			if f := strings.Fields(v); len(f) > 0 {
@@ -260,11 +338,11 @@ func sandboxProcesses() int {
 				case "State":
 					state = f[0]
 				case "Uid":
-					uid = f[0]
+					owner = f[0]
 				}
 			}
 		}
-		if uid == strconv.Itoa(SandboxUID) && state != "Z" {
+		if owner == strconv.Itoa(uid) && state != "Z" {
 			n++
 		}
 	}

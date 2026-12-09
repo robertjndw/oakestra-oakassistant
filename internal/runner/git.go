@@ -34,6 +34,9 @@ const (
 func gitEnv() []string {
 	return []string{
 		"PATH=" + os.Getenv("PATH"),
+		// Harden points TMPDIR at a runner-owned directory; /tmp itself is
+		// writable by the sandbox user, who must not be able to plant a
+		// .gitconfig in git's HOME.
 		"HOME=" + os.TempDir(),
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=/dev/null",

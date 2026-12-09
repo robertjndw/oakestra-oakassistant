@@ -178,14 +178,29 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   injects the key, forces the resolved model, enforces the job's budgets and scrubs the key
   from answers.
 - The runner never writes the clone token to disk or `.git/config` (git gets it through
-  `GIT_CONFIG_*` env per fetch) and drops it after the checkout. It drops root to uid 10001
-  keeping only CAP_SETUID, CAP_SETGID and CAP_KILL, sets PR_SET_DUMPABLE 0 and runs `run`
-  commands as uid 10002 in its own working copy, killing the process group and every
-  process of uid 10002 after each command, under hard rlimits set before the command's text
-  (processes, CPU, file size, open files, core) and a du-based disk guard (4 GiB); `-selfcheck`
-  proves they hold; without that separation (non-Linux, not root)
-  the `run` tool is not offered. Only issue jobs on repositories with reproduction enabled
-  get the run tool, checked out at the default branch head, never pull request (fork) code.
+  `GIT_CONFIG_*` env per fetch) and drops it after the checkout. It drops root to uid 10001,
+  keeping CAP_SETUID, CAP_SETGID and CAP_KILL plus one capability to read the sandbox for the
+  disk guard (CAP_DAC_READ_SEARCH, or CAP_DAC_OVERRIDE where the container lacks it; permitted
+  only, raised on one thread per walk), and sets PR_SET_DUMPABLE 0. None of these reaches a
+  child it execs.
+- `run` commands execute as a sandbox uid of their own per job (`SandboxUIDFor`: RLIMIT_NPROC
+  counts per uid across a node) in a copy of the checkout, and every one starts through the
+  launcher (`oas-runner sandbox-exec`), which applies Landlock (writes only beneath the sandbox
+  directory) and a seccomp deny list before the shell runs; `/tmp` and `/var/tmp` are symlinks
+  into the sandbox. The model's commands never get a network: a network namespace with
+  loopback only, or Internet sockets denied where user namespaces are blocked. Only the
+  repository's setup command, which the runner runs once before the agent, has the
+  container's network.
+- Around each command: hard rlimits set before its text, a disk guard (4 GiB, 500k files and
+  a free-space floor; over a limit a command can only delete), a polling memory watchdog (best
+  effort, job containers have no cgroup limit), and a stop-then-kill of every process of the
+  sandbox uid afterwards. Measuring and killing happen in the runner process: while a command
+  can be alive, nothing of the sandbox uid runs outside the launcher.
+- If the separation or the network confinement cannot be set up (non-Linux, not root, a
+  world-writable directory that cannot be closed, neither isolation works), the `run` tool is
+  not offered. `-selfcheck` proves all of the above; `internal/runner/doc.go` has the details.
+  Only issue jobs on repositories with reproduction enabled get the run tool, checked out at
+  the default branch head, never pull request (fork) code.
 - Results are validated against the feature's schema when posted and again before publishing;
   a job's stored `error` is plain language and never contains tokens, keys or raw upstream
   bodies.

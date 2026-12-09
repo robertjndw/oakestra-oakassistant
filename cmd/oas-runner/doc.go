@@ -10,8 +10,19 @@
 // could be delivered (the server was unreachable), 2 that privileges could
 // not be dropped.
 //
-// oas-runner -selfcheck verifies the privilege separation from the
-// sandbox user's side and prints one line per check, for example
+// oas-runner sandbox-exec [flags] -- PROGRAM ARGS... is the launcher the
+// run tool puts in front of every command (runner.SandboxExec): started as
+// the sandbox user, it applies Landlock, a seccomp filter and the network
+// mode to itself and then execs PROGRAM. It is dispatched before anything
+// else, so it neither reads the job environment nor drops privileges.
+//
+// The sandbox uid is per job (runner.SandboxUIDFor of OAS_JOB_ID); the
+// self-check without OAS_JOB_ID uses runner.SelfCheckJobID, so it runs
+// with a per-job uid too.
+//
+// oas-runner -selfcheck verifies the privilege separation and the
+// confinement from the sandbox user's side and prints one line per check
+// ("skip" for a property the kernel lacks), for example
 //
 //	docker run --rm -e OAS_JOB_TOKEN=probe-secret oas-runner -selfcheck
 package main

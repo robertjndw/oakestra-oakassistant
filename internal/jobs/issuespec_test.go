@@ -57,7 +57,7 @@ func TestEnrichmentSpec(t *testing.T) {
 				t.Fatalf("tool set = %q", spec.ToolSet)
 			}
 			if !tt.reproduce {
-				if spec.Reproduction != nil || spec.Limits.RunBudgetSeconds != 0 {
+				if spec.Reproduction != nil || spec.Limits.RunBudgetSeconds != 0 || spec.Limits.RunMemoryMB != 0 {
 					t.Errorf("static spec carries reproduction: %+v %+v", spec.Reproduction, spec.Limits)
 				}
 				return
@@ -68,6 +68,9 @@ func TestEnrichmentSpec(t *testing.T) {
 			// Half the 40 minute job for commands, at most 10 minutes each.
 			if spec.Limits.RunBudgetSeconds != 1200 || spec.Limits.RunTimeoutSeconds != 600 {
 				t.Errorf("limits = %+v", spec.Limits)
+			}
+			if want := runMemoryMB(store.DefaultJobMemoryMB); spec.Limits.RunMemoryMB != want || want != 1792 {
+				t.Errorf("run memory = %d MiB, want %d (the default setting minus headroom)", spec.Limits.RunMemoryMB, want)
 			}
 		})
 	}
@@ -102,4 +105,19 @@ func (r runPull) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposit
 	p, err := r.Feature.Prepare(ctx, fg, repo, job)
 	p.ToolSet = jobapi.ToolSetRun
 	return p, err
+}
+
+func TestRunMemoryMB(t *testing.T) {
+	tests := []struct{ jobMB, want int }{
+		{2048, 1792},
+		{1024, 768},
+		{512, 256},
+		{300, 150}, // a fixed headroom would leave almost nothing
+		{128, 64},
+	}
+	for _, tt := range tests {
+		if got := runMemoryMB(tt.jobMB); got != tt.want {
+			t.Errorf("runMemoryMB(%d) = %d, want %d", tt.jobMB, got, tt.want)
+		}
+	}
 }

@@ -12,3 +12,8 @@ func Harden(HardenConfig) (*Sandbox, Hardening, error) {
 }
 
 func dumpable() (int, error) { return 0, errors.New("not on Linux") }
+
+func syncFilesystems() {}
+
+// withSandboxRead runs fn; there is no capability to raise outside Linux.
+func withSandboxRead(fn func() error) error { return fn() }

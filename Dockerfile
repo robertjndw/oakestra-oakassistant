@@ -61,7 +61,8 @@ RUN apt-get update \
       python3 python3-pip python3-venv nodejs npm \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd -g 10001 oas && useradd -u 10001 -g 10001 -M -d /work -s /usr/sbin/nologin oas \
- && groupadd -g 10002 sandbox && useradd -u 10002 -g 10002 -M -d /sandbox/home -s /bin/bash sandbox
+ && groupadd -g 10002 sandbox && useradd -u 10002 -g 10002 -M -d /sandbox/home -s /bin/bash sandbox \
+ && find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod a-s {} +
 COPY --from=gotoolchain /usr/local/go /usr/local/go
 COPY --from=build-runner /out/oas-runner /usr/local/bin/oas-runner
 ENV PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

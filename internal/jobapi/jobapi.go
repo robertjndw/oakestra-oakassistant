@@ -140,9 +140,13 @@ type Limits struct {
 	MaxTotalTokens      int64 `json:"max_total_tokens,omitempty"`
 	WallClockSeconds    int   `json:"wall_clock_seconds,omitempty"`
 	// RunTimeoutSeconds bounds one run command, RunBudgetSeconds all run
-	// commands of the job together.
+	// commands of the job together. RunMemoryMB is the resident memory all
+	// processes of the run tool may use at once before the runner's
+	// watchdog kills the command; zero (an older server) takes the
+	// runner's default.
 	RunTimeoutSeconds int `json:"run_timeout_seconds,omitempty"`
 	RunBudgetSeconds  int `json:"run_budget_seconds,omitempty"`
+	RunMemoryMB       int `json:"run_memory_mb,omitempty"`
 }
 
 // Reproduction is set when the repository enabled reproduction.

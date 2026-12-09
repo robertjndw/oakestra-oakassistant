@@ -170,6 +170,19 @@ func (m *Manager) serveSpec(w http.ResponseWriter, r *http.Request, j Job, sessi
 	httpx.WriteJSON(w, http.StatusOK, spec)
 }
 
+// runMemoryMB is the memory the run tool's commands may use out of the
+// job's memory setting. Oakestra gives the container no cgroup limit, so
+// the setting is only a promise to the scheduler; the runner's watchdog
+// enforces this share of it. The rest is headroom for what is not the
+// command's: the runner process and its agent loop, the git checkout and
+// the kernel's page cache of the sandbox's files, so a command that stays
+// within the cap leaves the job within its setting. On tiny settings a
+// fixed headroom would leave nothing, so at least half is kept.
+func runMemoryMB(jobMB int) int {
+	const headroomMB = 256
+	return max(jobMB/2, jobMB-headroomMB)
+}
+
 // maxRunCommand caps one run command of a reproduction job.
 const maxRunCommand = 10 * time.Minute
 
@@ -234,6 +247,7 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 		budget := max(time.Minute, rt.jobTimeout/2)
 		spec.Limits.RunBudgetSeconds = int(budget / time.Second)
 		spec.Limits.RunTimeoutSeconds = int(min(budget, maxRunCommand) / time.Second)
+		spec.Limits.RunMemoryMB = runMemoryMB(rt.memoryMB)
 	} else {
 		spec.ToolSet = jobapi.ToolSetReadOnly
 	}

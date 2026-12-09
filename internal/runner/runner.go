@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -77,13 +78,15 @@ func Run(ctx context.Context, c Config) error {
 	}
 	event(fmt.Sprintf("Checked out %s at %s in %s.", spec.Repo.FullName, short(spec.Repo.HeadSHA), time.Since(start).Round(time.Second)))
 
-	tools, runTool, err := buildTools(ctx, spec, dir, c, api.Token(), event)
+	tools, run, err := buildTools(ctx, spec, dir, c, api.Token(), event)
 	if err != nil {
 		return incomplete(jobapi.ErrorWorkspace, "preparing the tools failed: "+err.Error())
 	}
 	defer agent.CloseAll(tools)
+	runTool := run.offered
 
-	prompt, err := kit.Prompt(ctx, spec, featurekit.Workspace{Dir: dir, Git: Git(dir), RunTool: runTool})
+	prompt, err := kit.Prompt(ctx, spec, featurekit.Workspace{Dir: dir, Git: Git(dir), RunTool: runTool,
+		RunNetwork: run.network, Setup: run.setup})
 	if err != nil {
 		return incomplete(jobapi.ErrorAgent, "building the prompt failed: "+err.Error())
 	}
@@ -153,48 +156,149 @@ func transcript(t agent.Transcript) jobapi.Transcript {
 	return out
 }
 
-// buildTools maps the spec's tool set onto agent tools and reports
-// whether the run tool is among them. The run tool is offered only when
-// commands can run as the sandbox user, in a working copy that user owns.
-func buildTools(ctx context.Context, spec jobapi.Spec, dir string, c Config, session string, event func(string)) ([]agent.Tool, bool, error) {
-	if spec.ToolSet != jobapi.ToolSetRun {
+// runInfo is what buildTools found out about the run tool.
+type runInfo struct {
+	// offered is true when the run tool is among the tools.
+	offered bool
+	// network is featurekit.RunNetworkLoopback or RunNetworkNone.
+	network string
+	// setup is the setup command's result, nil without one.
+	setup *featurekit.SetupRun
+}
+
+// buildTools maps the spec's tool set onto agent tools. The run tool is
+// offered only when commands can run as the sandbox user, in a working
+// copy that user owns, and confined by the launcher with no network; the
+// repository's setup command runs before, through the same launcher with
+// the container's network.
+func buildTools(ctx context.Context, spec jobapi.Spec, dir string, c Config, session string, event func(string)) ([]agent.Tool, runInfo, error) {
+	readOnly := func() ([]agent.Tool, runInfo, error) {
 		tools, err := agent.ReadOnlyTools(dir)
-		return tools, false, err
+		return tools, runInfo{}, err
+	}
+	if spec.ToolSet != jobapi.ToolSetRun {
+		return readOnly()
 	}
 	if c.Sandbox == nil {
 		event("The run tool is not available: this runner cannot run commands as a separate user. Continuing read-only.")
-		tools, err := agent.ReadOnlyTools(dir)
-		return tools, false, err
+		return readOnly()
 	}
+	conf, err := ProbeConfinement(ctx, c.Sandbox)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, runInfo{}, ctx.Err()
+		}
+		event("The run tool is not available: commands cannot be confined without network access on this host (" +
+			firstLine(err.Error()) + "). Continuing read-only.")
+		return readOnly()
+	}
+	event(conf.Describe())
 	work, home, err := prepareSandbox(ctx, c.Sandbox, dir)
 	if err != nil {
-		return nil, false, err
+		return nil, runInfo{}, err
 	}
 	lim := RunLimits(spec.Limits, c.Token, work, home, c.Sandbox)
+	// Cleanup mode never needs the network, not even for the setup step.
+	lim.CleanupLauncher = conf.CleanupArgv()
 	// Commands never see either token (their environment is built from
 	// scratch), but output that quotes one is scrubbed all the same.
 	lim.Secrets = append(lim.Secrets, session)
+	info := runInfo{offered: true, network: featurekit.RunNetworkNone}
+	if conf.Loopback() {
+		info.network = featurekit.RunNetworkLoopback
+	}
+	if r := spec.Reproduction; r != nil && strings.TrimSpace(r.SetupCommand) != "" {
+		setup, used, err := runSetup(ctx, dir, lim, conf, r.SetupCommand)
+		if err != nil {
+			return nil, runInfo{}, err
+		}
+		info.setup = setup
+		event("Setup command ran: " + lastLine(setup.Output))
+		if lim.Budget > 0 {
+			// The setup step counts against the run budget. A non-positive
+			// Budget would mean no budget at all, so a used-up one stays a
+			// tiny positive value, which the run tool refuses.
+			lim.Budget = max(lim.Budget-used, time.Nanosecond)
+		}
+	}
+	lim.Launcher = conf.Argv(NetworkNone)
 	tools, err := agent.WithRun(dir, lim)
-	return tools, err == nil, err
+	return tools, info, err
+}
+
+// runSetup runs the repository's setup command once through the run tool,
+// with the container's network, and returns its output and the time it
+// took. It only fails when the job itself is cancelled.
+func runSetup(ctx context.Context, dir string, lim agent.RunLimits, conf *Confinement, command string) (*featurekit.SetupRun, time.Duration, error) {
+	lim.Launcher = conf.Argv(NetworkHost)
+	tools, err := agent.WithRun(dir, lim)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer agent.CloseAll(tools)
+	run := findTool(tools, "run")
+	if run == nil {
+		return nil, 0, errors.New("agent.WithRun returned no run tool")
+	}
+	args, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		return nil, 0, err
+	}
+	start := time.Now()
+	out, err := run.Call(ctx, args)
+	used := time.Since(start)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, used, ctx.Err()
+		}
+		out = "[the setup command could not be run: " + err.Error() + "]"
+	}
+	return &featurekit.SetupRun{Output: out, Seconds: int(used.Round(time.Second) / time.Second)}, used, nil
+}
+
+func findTool(tools []agent.Tool, name string) agent.Tool {
+	for _, t := range tools {
+		if t.Name() == name {
+			return t
+		}
+	}
+	return nil
 }
 
 // RunLimits are the run tool's limits for a spec's limits, running as the
 // sandbox user in work with HOME home. The self-check uses the same
-// function, so it probes the run tool exactly as jobs configure it.
+// function, so it probes the run tool exactly as jobs configure it. The
+// caller sets Launcher and CleanupLauncher.
 func RunLimits(l jobapi.Limits, token, work, home string, sb *Sandbox) agent.RunLimits {
+	memoryMB := l.RunMemoryMB
+	if memoryMB <= 0 {
+		memoryMB = SandboxDefaultMemoryMB
+	}
 	return agent.RunLimits{
 		Timeout: time.Duration(l.RunTimeoutSeconds) * time.Second,
 		Budget:  time.Duration(l.RunBudgetSeconds) * time.Second,
 		Secrets: []string{token}, Dir: work, Home: home, Credential: sb.Credential,
 		MaxProcesses: SandboxMaxProcesses,
 		MaxDiskBytes: SandboxMaxDiskBytes,
-		DiskUsage:    func(ctx context.Context) (int64, error) { return sandboxUsage(ctx, sb) },
+		MaxDiskFiles: SandboxMaxDiskFiles,
+		DiskUsage: func(ctx context.Context, maxFiles int64) (int64, int64, error) {
+			return sandboxUsage(ctx, sb.Dir, maxFiles)
+		},
+		MinFreeBytes:   SandboxMinFreeBytes,
+		MinFreeFiles:   SandboxMinFreeFiles,
+		DiskFree:       func() (int64, int64, error) { return sandboxFree(sb.Dir) },
+		MaxMemoryBytes: int64(memoryMB) << 20,
+		MemoryUsage:    sandboxMemory(sb),
 	}
 }
 
 // prepareSandbox copies the checkout into the sandbox as the sandbox
 // user, so the copy is that user's and the runner's checkout stays
-// untouched by whatever the commands do.
+// untouched by whatever the commands do. The cp runs unconfined as that
+// user, which is safe only because no command has run yet: once one has,
+// every process of the sandbox uid outside the launcher could be stopped
+// or tampered with by it, which is why the disk guard and the reaping run
+// inside the runner.
 func prepareSandbox(ctx context.Context, sb *Sandbox, dir string) (work, home string, err error) {
 	work, home = filepath.Join(sb.Dir, "repo"), filepath.Join(sb.Dir, "home")
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `mkdir -p "$1" "$2" && cp -R "$3/." "$1"`, "sh", work, home, dir)

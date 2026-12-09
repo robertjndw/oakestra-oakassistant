@@ -121,20 +121,30 @@ func TestEnrichPrompt(t *testing.T) {
 		requested bool
 		toolSet   string
 		runTool   bool
+		network   string
+		setup     *SetupRun
 		want      []string
 		notWant   []string
 	}{
-		{"static", false, jobapi.ToolSetReadOnly, false, []string{"you cannot run code"}, []string{"run tool"}},
-		{"requested, no sandbox", true, jobapi.ToolSetRun, false, []string{"cannot run commands in a separate sandbox"},
+		{"static", false, jobapi.ToolSetReadOnly, false, "", nil, []string{"you cannot run code"}, []string{"run tool"}},
+		{"requested, no sandbox", true, jobapi.ToolSetRun, false, "", nil, []string{"cannot run commands in a separate sandbox"},
 			[]string{"make deps"}},
-		{"reproduction", true, jobapi.ToolSetRun, true, []string{"```sh\nmake deps\n```", "```sh\nmake test\n```",
-			"at most 600 seconds", "together for 1200 seconds"}, []string{"you cannot run code"}},
+		{"reproduction after setup", true, jobapi.ToolSetRun, true, RunNetworkLoopback,
+			&SetupRun{Output: "fetched 3 modules\n[exit code 0, 2s]", Seconds: 2},
+			[]string{"```sh\nmake deps\n```", "UNTRUSTED setup output>>>\nfetched 3 modules\n[exit code 0, 2s]",
+				"(2 seconds of the run budget)", "except a loopback", "```sh\nmake test\n```",
+				"at most 600 seconds", "together for 1200 seconds"},
+			[]string{"you cannot run code", "not even loopback", "No setup command"}},
+		{"reproduction without loopback", true, jobapi.ToolSetRun, true, RunNetworkNone,
+			&SetupRun{Output: "[exit code 2, 1s]"},
+			[]string{"not even loopback", "[exit code 2, 1s]"}, []string{"except a loopback"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			spec := issueSpec(BugEnrichmentID, EnrichInputs{ReproductionRequested: tt.requested})
 			spec.ToolSet, spec.Reproduction = tt.toolSet, repro
-			p, err := k.Prompt(t.Context(), spec, Workspace{Dir: t.TempDir(), RunTool: tt.runTool})
+			p, err := k.Prompt(t.Context(), spec, Workspace{Dir: t.TempDir(), RunTool: tt.runTool,
+				RunNetwork: tt.network, Setup: tt.setup})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,5 +162,29 @@ func TestEnrichPrompt(t *testing.T) {
 				t.Error("the issue body is not fenced")
 			}
 		})
+	}
+}
+
+func TestEnrichPromptWithoutSetup(t *testing.T) {
+	k, _ := Lookup(BugEnrichmentID)
+	spec := issueSpec(BugEnrichmentID, EnrichInputs{ReproductionRequested: true})
+	spec.ToolSet, spec.Reproduction = jobapi.ToolSetRun, &jobapi.Reproduction{TestCommand: "make test"}
+	p, err := k.Prompt(t.Context(), spec, Workspace{Dir: t.TempDir(), RunTool: true, RunNetwork: RunNetworkNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"No setup command is configured", "not even loopback"} {
+		if !strings.Contains(p.User, w) {
+			t.Errorf("prompt lacks %q", w)
+		}
+	}
+}
+
+func TestTailBytes(t *testing.T) {
+	if got := tailBytes("short", 10); got != "short" {
+		t.Errorf("tailBytes(short) = %q", got)
+	}
+	if got := tailBytes("aaaaéz", 2); got != "[...]\nz" {
+		t.Errorf("tailBytes cut inside a rune: %q", got)
 	}
 }

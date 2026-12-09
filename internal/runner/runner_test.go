@@ -151,10 +151,10 @@ func TestEnvelopeClassifiesStops(t *testing.T) {
 func TestRunToolNeedsSandbox(t *testing.T) {
 	dir := t.TempDir()
 	var events []string
-	tools, runTool, err := buildTools(t.Context(), jobapi.Spec{ToolSet: jobapi.ToolSetRun}, dir, Config{}, "",
+	tools, run, err := buildTools(t.Context(), jobapi.Spec{ToolSet: jobapi.ToolSetRun}, dir, Config{}, "",
 		func(s string) { events = append(events, s) })
-	if err != nil || runTool {
-		t.Fatalf("runTool = %v, err = %v", runTool, err)
+	if err != nil || run.offered {
+		t.Fatalf("run tool offered = %v, err = %v", run.offered, err)
 	}
 	defer agent.CloseAll(tools)
 	for _, tl := range tools {

@@ -17,8 +17,35 @@ type Workspace struct {
 	// runner supplies it with the same hardening as the agent's git tools.
 	Git func(ctx context.Context, args ...string) (string, error)
 	// RunTool is true when the agent has the run tool: the spec asked for
-	// it and the runner can run commands as its sandbox user.
+	// it and the runner can run commands as its sandbox user, confined
+	// without network access.
 	RunTool bool
+	// RunNetwork is the network the run tool's commands have,
+	// RunNetworkLoopback or RunNetworkNone; empty without the run tool.
+	RunNetwork string
+	// Setup is the result of the repository's setup command, which the
+	// runner ran once with network access before the agent started; nil
+	// when there is none or no run tool.
+	Setup *SetupRun
+}
+
+// Networks of the run tool's commands. Neither reaches another host.
+const (
+	// RunNetworkLoopback: a loopback interface of the commands' own, so
+	// servers on localhost work.
+	RunNetworkLoopback = "loopback"
+	// RunNetworkNone: Internet sockets are refused, loopback included;
+	// Unix sockets work.
+	RunNetworkNone = "none"
+)
+
+// SetupRun is what the setup command did.
+type SetupRun struct {
+	// Output is the run tool's answer: the capped output and a final
+	// status line with the exit code. It is written by repository code.
+	Output string
+	// Seconds is how long it took, out of the run budget.
+	Seconds int
 }
 
 // Prompt is what the agent loop starts from.
