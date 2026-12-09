@@ -23,6 +23,12 @@ removes labels, never creates labels or invents users, never acts on repositorie
 and never processes the backlog that existed before you added a repository. Only GitHub is
 supported today (github.com and GitHub Enterprise Server through a GitHub App).
 
+![The OakAssistant jobs page in the Oakestra dashboard, listing pull request reviews, issue triage and bug enrichment runs with their state, duration and model usage](docs/images/jobs.png)
+
+<sub>The screenshots in this README come from the demo stack (`make up`, see
+[Local development](#local-development)), so the repository is `demo-org/app` and the answers are
+scripted by the fake model.</sub>
+
 Contents:
 
 - [How it works](#how-it-works)
@@ -172,6 +178,8 @@ check anything: other users see the cached results, or the stored results of the
 the GitHub App, the language model and the repository's last poll, and "not checked since the
 addon started" for the rest.
 
+![The setup checklist with all seven steps done, each with a one-line result such as "2 worker node(s) are online"](docs/images/setup.png)
+
 1. **Connect to Oakestra.** The addon logs in with `OAS_OAKESTRA_USER` and
    `OAS_OAKESTRA_PASSWORD` and asks each cluster's resource abstractor for its nodes. The check
    passes when the login works and at least one worker node is online; a wrong password, an
@@ -224,6 +232,8 @@ Each feature has a mode per repository. New repositories start with every featur
 | `suggest` | posts the review as a comment | posts or updates one comment, changes nothing else | posts or updates one comment, changes nothing else |
 | `apply` | may also request changes (option `request_changes`) | also adds the labels and assigns the top candidate | also adds the `reproduced` or `cannot-reproduce` label |
 
+![A repository's settings sheet with an Off, Suggest and Apply switch and an options panel for each feature](docs/images/repo-sheet.png)
+
 **Triggers.**
 
 - Pull request review: a pull request is opened, reopened, marked ready for review or gets a new
@@ -254,6 +264,14 @@ instead of posting a new one. Text from the model has `@mentions` defused (code 
 included), so nobody is notified by it, and logins, labels and file paths are shown as code. A
 review suggestion is quoted verbatim so it can be applied, unless one of its lines could end a
 code block; then it is shown as plain code instead.
+
+Each job's page shows what was posted (or, for a dry run, what would have been), together with
+what happened during the run:
+
+<p>
+  <img src="docs/images/job-triage.png" width="49%" alt="An issue triage job: the posted comment with the suggested type, labels, suspected area and a code owner who could look at it">
+  <img src="docs/images/job-review.png" width="49%" alt="A pull request review job: the review body and an inline comment on a changed line of calc.go">
+</p>
 
 **Options** are a JSON object per feature and repository; an absent key means its default.
 
