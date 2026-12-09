@@ -1,16 +1,19 @@
 import {
   Alert,
   AlertDescription,
+  Badge,
   Button,
   Field,
   FieldDescription,
   FieldError,
-  FieldGroup,
   FieldLabel,
   Input,
   PageHeader,
   QueryErrorAlert,
+  SectionCard,
   Skeleton,
+  Textarea,
+  cn,
 } from '@oakestra/ui';
 import { LoaderCircleIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -20,89 +23,296 @@ import { BackendErrorAlert } from '../components/backend-error';
 import { SetupBanner } from '../components/setup-banner';
 import { fieldOf } from '../lib';
 
-const KNOWN: Record<string, { label: string; help: string }> = {
+type Meta = {
+  label: string;
+  help: string;
+  /** Shown inside the input, after the value. */
+  unit?: string;
+  /** How the input is drawn: a short number, a text as wide as the card, or a JSON block. */
+  kind?: 'number' | 'duration' | 'text' | 'json';
+  placeholder?: string;
+};
+
+type Group = { id: string; title: string; description: string; keys: string[] };
+
+const KNOWN: Record<string, Meta> = {
   max_concurrent_jobs: {
     label: 'Jobs at the same time',
     help: 'How many job containers may run on Oakestra at once. Raise it if work waits too long, lower it to spare your worker nodes.',
+    unit: 'jobs',
+    kind: 'number',
+  },
+  max_concurrent_jobs_per_repo: {
+    label: 'Jobs at the same time per repository',
+    help: 'How many of those may belong to one repository, so a busy repository cannot hold every slot.',
+    unit: 'jobs',
+    kind: 'number',
+  },
+  job_memory_mb: {
+    label: 'Memory per job',
+    help: 'The memory each job container asks Oakestra for. Oakestra only uses it to pick a node with enough free memory. At least 128 MB.',
+    unit: 'MB',
+    kind: 'number',
   },
   default_poll_interval: {
     label: 'Default time between checks',
     help: 'How often each repository is asked for news, such as 60s or 2m. A repository can set its own. At least 15s.',
-  },
-  runner_image: {
-    label: 'Job container image',
-    help: 'The container image every job runs in. Only change it to use your own build of the runner.',
-  },
-  job_timeout: {
-    label: 'Longest a job may run',
-    help: 'A job that takes longer is stopped and counted as failed. Use minutes or hours, such as 30m or 2h.',
-  },
-  job_token_budget: {
-    label: 'Language model budget per job',
-    help: 'The most tokens (pieces of text) one job may use. The job stops when it is used up, so a confused model cannot run up costs.',
+    kind: 'duration',
+    placeholder: '60s',
   },
   max_auto_jobs_per_repo: {
     label: 'Automatic jobs waiting per repository',
     help: 'How many automatic jobs one repository may have waiting or running. Further triggers are skipped and the repository shows a warning, so a flood of issues or pull requests cannot queue work forever. Comment commands and manual runs do not count.',
+    unit: 'jobs',
+    kind: 'number',
   },
   max_auto_jobs_per_author_hour: {
     label: 'Automatic jobs per person and hour',
     help: "How many automatic jobs one person's issues, pull requests and comments may start on a repository within an hour. Comment commands from people with write access and manual runs are not limited.",
+    unit: 'jobs',
+    kind: 'number',
+  },
+  job_launch_timeout: {
+    label: 'Longest a job may take to start',
+    help: 'If Oakestra has not started the job container by then, the job fails. This usually means no node has room for it. Such as 10m or 1h.',
+    kind: 'duration',
+    placeholder: '10m',
+  },
+  job_timeout: {
+    label: 'Longest a job may run',
+    help: 'A job that takes longer is stopped and counted as failed. Use minutes or hours, such as 30m or 2h.',
+    kind: 'duration',
+    placeholder: '30m',
+  },
+  job_token_budget: {
+    label: 'Tokens per job',
+    help: 'The most tokens (pieces of text) one job may use. The job stops when it is used up, so a confused model cannot run up costs.',
+    unit: 'tokens',
+    kind: 'number',
+  },
+  job_request_budget: {
+    label: 'Model requests per job',
+    help: 'The most calls one job may make to the language model, no matter how small.',
+    unit: 'requests',
+    kind: 'number',
+  },
+  runner_image: {
+    label: 'Job container image',
+    help: 'The container image every job runs in. Only change it to use your own build of the runner.',
+    kind: 'text',
+    placeholder: 'ghcr.io/org/runner:1.0',
+  },
+  runner_image_overrides: {
+    label: 'Images for single repositories',
+    help: 'A JSON object from "owner/name" to an image, for repositories whose jobs need extra tools. Every other repository uses the image above.',
+    kind: 'json',
+    placeholder: '{"acme/app": "ghcr.io/acme/runner:1"}',
   },
 };
+
+const GROUPS: Group[] = [
+  {
+    id: 'capacity',
+    title: 'Capacity',
+    description: 'How much of your Oakestra cluster the addon may use at once.',
+    keys: ['max_concurrent_jobs', 'max_concurrent_jobs_per_repo', 'job_memory_mb'],
+  },
+  {
+    id: 'triggers',
+    title: 'Polling and automatic jobs',
+    description: 'How often repositories are checked, and how many jobs other people can start by opening issues and pull requests.',
+    keys: ['default_poll_interval', 'max_auto_jobs_per_repo', 'max_auto_jobs_per_author_hour'],
+  },
+  {
+    id: 'limits',
+    title: 'Limits per job',
+    description: 'A job stops as soon as it hits one of these.',
+    keys: ['job_launch_timeout', 'job_timeout', 'job_token_budget', 'job_request_budget'],
+  },
+  {
+    id: 'image',
+    title: 'Job container',
+    description: 'Which container image jobs run in.',
+    keys: ['runner_image', 'runner_image_overrides'],
+  },
+];
 
 const humanize = (key: string) => {
   const text = key.replaceAll('_', ' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
+// The backend sends the overrides as compact JSON; indented, a list of repositories stays
+// readable. The backend accepts either form, so the indented text can go back as it is.
+const pretty = (key: string, value: string) => {
+  if (KNOWN[key]?.kind !== 'json') return value;
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    return value;
+  }
+};
+
+/**
+ * The groups to draw for the keys the backend sent. Keys this UI has never heard of land in a last
+ * group, so a new backend setting is editable without a UI release.
+ */
+function groupsOf(values: Settings): Group[] {
+  const groups = GROUPS.map((g) => ({ ...g, keys: g.keys.filter((k) => k in values) })).filter((g) => g.keys.length > 0);
+  const known = new Set(GROUPS.flatMap((g) => g.keys));
+  const rest = Object.keys(values)
+    .filter((k) => !known.has(k))
+    .sort();
+  if (rest.length > 0) {
+    groups.push({ id: 'other', title: 'Other', description: 'Settings without a description on this page yet.', keys: rest });
+  }
+  return groups;
+}
+
+function SettingRow({
+  id,
+  meta,
+  label,
+  value,
+  changed,
+  error,
+  onChange,
+}: {
+  id: string;
+  meta?: Meta;
+  label: string;
+  value: string;
+  changed: boolean;
+  error?: string;
+  onChange: (value: string) => void;
+}) {
+  const kind = meta?.kind ?? 'text';
+  const wide = kind === 'text' || kind === 'json';
+  const common = {
+    id,
+    value,
+    autoComplete: 'off',
+    spellCheck: false,
+    placeholder: meta?.placeholder,
+    'aria-invalid': !!error,
+    'aria-describedby': `${id}-help`,
+  } as const;
+  const control =
+    kind === 'json' ? (
+      <Textarea {...common} rows={Math.min(10, Math.max(3, value.split('\n').length))} className="oas:font-mono oas:text-xs" onChange={(e) => onChange(e.target.value)} />
+    ) : (
+      <div className="oas:relative">
+        <Input
+          {...common}
+          inputMode={kind === 'number' ? 'numeric' : undefined}
+          className={cn(kind !== 'text' && 'oas:tabular-nums', kind === 'text' && 'oas:font-mono oas:text-xs', meta?.unit && 'oas:pr-20')}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {meta?.unit ? (
+          <span aria-hidden className="oas:pointer-events-none oas:absolute oas:inset-y-0 oas:right-3 oas:flex oas:items-center oas:text-xs oas:text-muted-foreground">
+            {meta.unit}
+          </span>
+        ) : null}
+      </div>
+    );
+
+  return (
+    <Field data-invalid={!!error} className="oas:gap-2 oas:py-4 oas:first:pt-0 oas:last:pb-0">
+      <div className={cn('oas:grid oas:gap-x-6 oas:gap-y-2', !wide && 'oas:sm:grid-cols-[minmax(0,1fr)_11rem] oas:sm:items-start')}>
+        <div className="oas:space-y-1">
+          <div className="oas:flex oas:items-center oas:gap-2">
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
+            {changed ? (
+              <Badge variant="secondary" className="oas:text-[10px]">
+                Unsaved
+              </Badge>
+            ) : null}
+          </div>
+          <FieldDescription id={`${id}-help`}>{meta?.help ?? `The setting "${label}".`}</FieldDescription>
+        </div>
+        {control}
+      </div>
+      <FieldError>{error}</FieldError>
+    </Field>
+  );
+}
+
 function SettingsForm({ values }: { values: Settings }) {
   const save = useSaveSettings();
   const [draft, setDraft] = useState<Settings>({});
   const failed = fieldOf(save.error);
-  // Known keys first in their documented order; keys this UI has never heard of follow so a new
-  // backend setting is editable without a UI release.
-  const keys = [...Object.keys(KNOWN).filter((k) => k in values), ...Object.keys(values).filter((k) => !(k in KNOWN)).sort()];
-  const changed = Object.fromEntries(Object.entries(draft).filter(([k, v]) => v !== values[k]));
-  const dirty = Object.keys(changed).length > 0;
+  const groups = groupsOf(values);
+  const keys = groups.flatMap((g) => g.keys);
+  const base = (key: string) => pretty(key, values[key] ?? '');
+  const changed = Object.fromEntries(Object.entries(draft).filter(([k, v]) => v !== base(k)));
+  const count = Object.keys(changed).length;
 
   return (
     <form
       noValidate
-      className="oas:max-w-2xl oas:space-y-6"
+      className="oas:max-w-3xl oas:space-y-6"
       onSubmit={(e) => {
         e.preventDefault();
-        if (dirty) save.mutate(changed, { onSuccess: () => setDraft({}) });
+        if (count > 0) save.mutate(changed, { onSuccess: () => setDraft({}) });
       }}
     >
-      <FieldGroup className="oas:gap-5">
-        <BackendErrorAlert title="Could not save the settings" error={failed && keys.includes(failed.field) ? undefined : save.error} />
-        {keys.map((key) => {
-          const meta = KNOWN[key];
-          const error = failed?.field === key ? failed.message : undefined;
-          return (
-            <Field key={key} data-invalid={!!error}>
-              <FieldLabel htmlFor={`setting-${key}`}>{meta?.label ?? humanize(key)}</FieldLabel>
-              <Input
+      <BackendErrorAlert title="Could not save the settings" error={failed && keys.includes(failed.field) ? undefined : save.error} />
+      {groups.map((group) => (
+        <SectionCard key={group.id} title={group.title} description={group.description}>
+          <div className="oas:divide-y">
+            {group.keys.map((key) => (
+              <SettingRow
+                key={key}
                 id={`setting-${key}`}
-                value={draft[key] ?? values[key] ?? ''}
-                onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={!!error}
-                aria-describedby={`setting-${key}-help`}
+                meta={KNOWN[key]}
+                label={KNOWN[key]?.label ?? humanize(key)}
+                value={draft[key] ?? base(key)}
+                changed={key in changed}
+                error={failed?.field === key ? failed.message : undefined}
+                onChange={(v) => setDraft((d) => ({ ...d, [key]: v }))}
               />
-              <FieldDescription id={`setting-${key}-help`}>{meta?.help ?? `The setting "${key}".`}</FieldDescription>
-              <FieldError>{error}</FieldError>
-            </Field>
-          );
-        })}
-      </FieldGroup>
-      <Button type="submit" disabled={!dirty || save.isPending}>
-        {save.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-        {save.isPending ? 'Saving...' : 'Save settings'}
-      </Button>
+            ))}
+          </div>
+        </SectionCard>
+      ))}
+      <div className="oas:sticky oas:bottom-0 oas:z-10 oas:-mx-1 oas:flex oas:items-center oas:justify-end oas:gap-3 oas:border-t oas:bg-background/95 oas:px-1 oas:py-3 oas:backdrop-blur">
+        <p className="oas:mr-auto oas:text-sm oas:text-muted-foreground" aria-live="polite">
+          {count === 0 ? 'No unsaved changes' : count === 1 ? '1 unsaved change' : `${count} unsaved changes`}
+        </p>
+        <Button type="button" variant="ghost" disabled={count === 0 || save.isPending} onClick={() => setDraft({})}>
+          Discard
+        </Button>
+        <Button type="submit" disabled={count === 0 || save.isPending}>
+          {save.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
+          {save.isPending ? 'Saving...' : 'Save settings'}
+        </Button>
+      </div>
     </form>
+  );
+}
+
+function SettingsView({ values }: { values: Settings }) {
+  return (
+    <div className="oas:max-w-3xl oas:space-y-6">
+      {groupsOf(values).map((group) => (
+        <SectionCard key={group.id} title={group.title} description={group.description}>
+          <dl className="oas:divide-y oas:text-sm">
+            {group.keys.map((key) => {
+              const meta = KNOWN[key];
+              return (
+                <div key={key} className="oas:grid oas:gap-1 oas:py-3 oas:first:pt-0 oas:last:pb-0 oas:sm:grid-cols-[minmax(0,1fr)_auto] oas:sm:gap-6">
+                  <dt className="oas:font-medium">{meta?.label ?? humanize(key)}</dt>
+                  <dd className={cn('oas:min-w-0 oas:text-muted-foreground oas:sm:text-right', (meta?.kind === 'text' || meta?.kind === 'json') && 'oas:font-mono oas:text-xs oas:break-all')}>
+                    {values[key]}
+                    {meta?.unit ? ` ${meta.unit}` : ''}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </SectionCard>
+      ))}
+    </div>
   );
 }
 
@@ -121,18 +331,14 @@ export function SettingsPage() {
       {query.isError ? (
         <QueryErrorAlert title="Could not load the settings" error={query.error} onRetry={() => void query.refetch()} />
       ) : !query.data ? (
-        <Skeleton className="oas:h-48 oas:w-full" />
+        <div className="oas:max-w-3xl oas:space-y-6">
+          <Skeleton className="oas:h-48 oas:w-full" />
+          <Skeleton className="oas:h-48 oas:w-full" />
+        </div>
       ) : admin ? (
         <SettingsForm values={query.data} />
       ) : (
-        <dl className="oas:max-w-2xl oas:space-y-3 oas:text-sm">
-          {Object.entries(query.data).map(([key, value]) => (
-            <div key={key}>
-              <dt className="oas:font-medium">{KNOWN[key]?.label ?? humanize(key)}</dt>
-              <dd className="oas:text-muted-foreground">{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <SettingsView values={query.data} />
       )}
     </div>
   );

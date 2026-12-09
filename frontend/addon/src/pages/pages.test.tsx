@@ -471,6 +471,26 @@ describe('SettingsPage', () => {
     expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ max_concurrent_jobs: '4' });
   });
 
+  it('groups the settings and discards unsaved edits', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/settings': () => ({ max_concurrent_jobs: '2', job_timeout: '30m', new_backend_key: 'x' }),
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage />, addonFetch);
+    const field = (await screen.findByLabelText('Longest a job may run')) as HTMLInputElement;
+    expect(screen.getByRole('region', { name: 'Capacity' }).contains(screen.getByLabelText('Jobs at the same time'))).toBe(true);
+    expect(screen.getByRole('region', { name: 'Limits per job' }).contains(field)).toBe(true);
+    expect(screen.getByRole('region', { name: 'Other' }).contains(screen.getByLabelText('New backend key'))).toBe(true);
+    await user.clear(field);
+    await user.type(field, '2h');
+    expect(screen.getByText('1 unsaved change')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(field.value).toBe('30m');
+    expect(screen.getByRole('button', { name: 'Save settings' }).hasAttribute('disabled')).toBe(true);
+    expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(0);
+  });
+
   it('shows the backend validation error at the field', async () => {
     const { addonFetch } = createBackend({
       ...common(),
