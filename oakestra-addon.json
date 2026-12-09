@@ -1,0 +1,39 @@
+{
+  "name": "oakassistant",
+  "description": "AI-assisted repository maintenance for Oakestra: pull request review, issue triage and bug enrichment on GitHub. Polls GitHub (no webhook, no public URL), runs every job as a short-lived Oakestra service and uses any OpenAI-compatible endpoint. Job containers reach the server on port 8098.",
+  "services": [
+    {
+      "service_name": "oas",
+      "image": "ghcr.io/robertjndw/oakestra-oakassistant:latest",
+      "ports": {
+        "8080/tcp": "8098"
+      },
+      "volumes": ["oas_data:/data"],
+      "environment": {
+        "OAS_PUBLIC_URL": "http://CHANGE_ME:8098",
+        "OAS_OAKESTRA_USER": "CHANGE_ME",
+        "OAS_OAKESTRA_PASSWORD": "CHANGE_ME",
+        "OAS_SECRET_KEY": "CHANGE_ME",
+        "OAS_OAKESTRA_API": "http://system_manager:10000",
+        "OAS_AUTH_URL": "http://system_manager:10000/api",
+        "OAS_RUNNER_IMAGE": "ghcr.io/robertjndw/oakestra-oakassistant-runner:latest"
+      }
+    },
+    {
+      "service_name": "oas_ui",
+      "image": "ghcr.io/robertjndw/oakestra-oakassistant-addon-ui:latest",
+      "environment": {
+        "API_UPSTREAM": "http://root_oas:8081"
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "oas_data"
+    }
+  ],
+  "ui": {
+    "service": "oas_ui",
+    "sdk": "^0.1.0"
+  }
+}

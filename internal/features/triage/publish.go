@@ -1,0 +1,355 @@
+package triage
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/features"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+)
+
+// Candidate is an assignee candidate after the publisher's checks.
+type Candidate struct {
+	Login  string
+	Reason string
+	Detail string
+}
+
+// plan is what Publish renders and, in apply mode, writes.
+type plan struct {
+	res        featurekit.TriageResult
+	labels     []string
+	duplicates []featurekit.TriageDuplicate
+	areas      []string
+	candidates []Candidate
+	missing    []string
+	notes      []string
+
+	apply     bool
+	confident bool
+	setLabels []string
+	assign    string
+	threshold float64
+}
+
+// Publish implements features.Feature.
+func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job, raw json.RawMessage, dryRun bool) (features.Preview, error) {
+	res, err := decodeResult(raw)
+	if err != nil {
+		return features.Preview{}, features.Permanent(err)
+	}
+	if job.Subject.Pull {
+		return features.Preview{}, features.Permanent(fmt.Errorf("issue triage publishes on issues only"))
+	}
+	p, err := buildPlan(ctx, fg, repo.Repo, job, res)
+	if err != nil {
+		return features.Preview{}, err
+	}
+	body := render(p)
+	preview := features.Preview{Kind: "comment", Body: body, Notes: p.notes, Labels: p.setLabels}
+	if p.assign != "" {
+		preview.Assignees = []string{p.assign}
+	}
+	if res.Type == featurekit.TypeBug {
+		preview.FollowUps = []features.FollowUp{{Feature: features.BugEnrichment, Key: features.KeyBugReport,
+			Reason: "triage classified the issue as a bug"}}
+	}
+	if dryRun {
+		return preview, nil
+	}
+	s := forge.IssueSubject(job.Subject.Number)
+	c, err := fg.UpsertComment(ctx, repo.Repo, s, Marker, body)
+	if err != nil {
+		return features.Preview{}, err
+	}
+	preview.Posted, preview.URL = true, c.URL
+	if len(p.setLabels) > 0 {
+		if err := fg.AddLabels(ctx, repo.Repo, s, p.setLabels); err != nil {
+			return features.Preview{}, err
+		}
+	}
+	if p.assign != "" {
+		if err := fg.SetAssignees(ctx, repo.Repo, s, []string{p.assign}); err != nil {
+			return features.Preview{}, err
+		}
+	}
+	return preview, nil
+}
+
+// buildPlan checks every part of the result against what the forge says
+// now: labels must exist (and pass the allow or deny list), duplicates
+// must be open issues triage was shown, candidates must be assignable.
+// Whatever is dropped is noted, so the preview explains the comment.
+func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job features.Job, res featurekit.TriageResult) (plan, error) {
+	opts := parseOptions(job.Options)
+	p := plan{res: res, apply: job.Mode == features.ModeApply, threshold: opts.minConfidence()}
+	p.confident = res.Confidence >= p.threshold
+
+	is, err := fg.GetIssue(ctx, repo, job.Subject.Number)
+	if err != nil {
+		return p, err
+	}
+	labels, err := fg.ListLabels(ctx, repo)
+	if err != nil {
+		return p, err
+	}
+	all := features.LabelSet(labels)
+	eligible := opts.eligibleLabels(labels)
+	for _, l := range res.Labels {
+		k := strings.ToLower(strings.TrimSpace(l))
+		lb, ok := eligible[k]
+		switch {
+		case !ok && all[k] != "":
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the label %q: the repository's label allow or deny list excludes it.", l))
+		case !ok:
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the label %q: the repository has no such label.", clip(l, featurekit.MaxLabelLen)))
+		case slices.Contains(p.labels, lb.Name):
+		case len(p.labels) >= opts.maxLabels():
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the label %q: at most %d labels per issue.", lb.Name, opts.maxLabels()))
+		default:
+			p.labels = append(p.labels, lb.Name)
+		}
+	}
+
+	recent, err := fg.ListRecentIssues(ctx, repo, recentIssueHints)
+	if err != nil {
+		return p, err
+	}
+	open := map[int]bool{}
+	for _, r := range recent {
+		open[r.Number] = r.Number != job.Subject.Number
+	}
+	for _, d := range res.Duplicates {
+		switch {
+		case !open[d.Number]:
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the duplicate #%d: it is not one of the open issues triage was shown.", d.Number))
+		case slices.ContainsFunc(p.duplicates, func(x featurekit.TriageDuplicate) bool { return x.Number == d.Number }):
+		default:
+			p.duplicates = append(p.duplicates, d)
+		}
+	}
+
+	for _, a := range res.SuspectedArea {
+		c := forge.CleanPath(a)
+		if c == "" || c == ".." || strings.HasPrefix(c, "../") || strings.Contains(c, "/../") {
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the suspected path %q: not a repository path.", clip(a, 80)))
+			continue
+		}
+		if !slices.Contains(p.areas, c) {
+			p.areas = append(p.areas, c)
+		}
+	}
+
+	users, err := fg.ListAssignableUsers(ctx, repo)
+	if err != nil {
+		return p, err
+	}
+	self, err := fg.Self(ctx)
+	if err != nil {
+		return p, err
+	}
+	co, err := fg.Codeowners(ctx, repo)
+	if err != nil {
+		return p, err
+	}
+	var dropped []string
+	p.candidates, dropped = Rank(res.AssigneeCandidates, p.areas, forge.ParseCodeowners(co), users, self.Login)
+	for _, d := range dropped {
+		p.notes = append(p.notes, fmt.Sprintf("Dropped the assignee candidate %q: not assignable in this repository.", clip(d, featurekit.MaxLoginLen)))
+	}
+
+	for _, m := range res.MissingInformation {
+		if m = strings.TrimSpace(m); m != "" {
+			p.missing = append(p.missing, m)
+		}
+	}
+
+	if !p.apply {
+		return p, nil
+	}
+	if !p.confident {
+		p.notes = append(p.notes, fmt.Sprintf("Confidence %s is below the threshold of %s; nothing was set.",
+			features.Percent(res.Confidence), features.Percent(p.threshold)))
+		return p, nil
+	}
+	for _, l := range p.labels {
+		if !features.HasLabel(is.Labels, l) {
+			p.setLabels = append(p.setLabels, l)
+		}
+	}
+	switch {
+	case !opts.assign() || len(p.candidates) == 0:
+	case len(is.Assignees) > 0:
+		// People decided already; the bot never overrides that.
+		p.notes = append(p.notes, "The issue is assigned already, so nobody else was assigned.")
+	default:
+		p.assign = p.candidates[0].Login
+	}
+	return p, nil
+}
+
+// Rank orders assignee candidates deterministically: candidates the model
+// named who own a suspected path in CODEOWNERS first (in its order), then
+// owners of the suspected paths it did not name (in path order), then its
+// other candidates (in its order). Only assignable users other than the
+// bot remain; dropped lists the model's candidates that were not.
+func Rank(cands []featurekit.AssigneeCandidate, areas []string, co forge.Codeowners, assignable []forge.User, self string) (ranked []Candidate, dropped []string) {
+	canon := map[string]string{}
+	for _, u := range assignable {
+		if !strings.EqualFold(u.Login, self) {
+			canon[strings.ToLower(u.Login)] = u.Login
+		}
+	}
+	owners := map[string]string{} // lower login -> first owned area
+	var ownerOrder []string
+	for _, a := range areas {
+		for _, o := range co.UserOwners(a) {
+			k := strings.ToLower(o)
+			if _, seen := owners[k]; !seen {
+				owners[k] = a
+				ownerOrder = append(ownerOrder, k)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	add := func(c Candidate) {
+		k := strings.ToLower(c.Login)
+		if !seen[k] {
+			seen[k] = true
+			ranked = append(ranked, c)
+		}
+	}
+	var named []Candidate
+	for _, c := range cands {
+		login, ok := canon[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(c.Login), "@"))]
+		if !ok {
+			dropped = append(dropped, c.Login)
+			continue
+		}
+		named = append(named, Candidate{Login: login, Reason: c.Reason, Detail: c.Detail})
+	}
+	for _, c := range named {
+		if area, ok := owners[strings.ToLower(c.Login)]; ok {
+			add(Candidate{Login: c.Login, Reason: featurekit.ReasonCodeowner, Detail: "owns " + area})
+		}
+	}
+	for _, k := range ownerOrder {
+		if login, ok := canon[k]; ok {
+			add(Candidate{Login: login, Reason: featurekit.ReasonCodeowner, Detail: "owns " + owners[k]})
+		}
+	}
+	for _, c := range named {
+		add(c)
+	}
+	if len(ranked) > featurekit.MaxCandidates {
+		ranked = ranked[:featurekit.MaxCandidates]
+	}
+	return ranked, dropped
+}
+
+var reasonText = map[string]string{
+	featurekit.ReasonCodeowner:    "code owner",
+	featurekit.ReasonRecentAuthor: "recent author",
+	featurekit.ReasonAreaExpert:   "knows the area",
+	featurekit.ReasonOther:        "other",
+}
+
+var typeText = map[string]string{
+	featurekit.TypeBug:      "Bug",
+	featurekit.TypeFeature:  "Feature request",
+	featurekit.TypeQuestion: "Question",
+	featurekit.TypeDocs:     "Documentation",
+	featurekit.TypeChore:    "Chore",
+	featurekit.TypeOther:    "Other",
+}
+
+// render writes the comment. Model text goes through SafeText, and
+// logins and labels are code spans: a code span never notifies anyone,
+// and in apply mode the assignment notifies the assignee by itself.
+func render(p plan) string {
+	var b strings.Builder
+	b.WriteString("**OakAssistant triage**\n\n")
+	t := typeText[p.res.Type]
+	if t == "" {
+		t = "Other"
+	}
+	fmt.Fprintf(&b, "**Type:** %s (confidence %s)\n\n", t, features.Percent(p.res.Confidence))
+	summary, _ := features.Clip(strings.TrimSpace(p.res.Summary), featurekit.MaxTriageSummary)
+	b.WriteString(features.SafeText(summary))
+	b.WriteString("\n")
+
+	if len(p.labels) > 0 {
+		head := "Suggested labels"
+		if p.apply && p.confident {
+			head = "Labels"
+		}
+		fmt.Fprintf(&b, "\n**%s:** %s\n", head, codes(p.labels))
+	}
+	if len(p.duplicates) > 0 {
+		b.WriteString("\n**Possible duplicates:**\n")
+		for _, d := range p.duplicates {
+			fmt.Fprintf(&b, "- #%d: %s\n", d.Number, line(d.Reason))
+		}
+	}
+	if len(p.areas) > 0 {
+		fmt.Fprintf(&b, "\n**Suspected area:** %s\n", codes(p.areas))
+	}
+	if len(p.candidates) > 0 {
+		head := "Who could look at it"
+		if p.assign != "" {
+			head = "Assigned " + features.Code(p.assign) + ". Candidates"
+		}
+		fmt.Fprintf(&b, "\n**%s:**\n", head)
+		for _, c := range p.candidates {
+			why := reasonText[c.Reason]
+			if why == "" {
+				why = "other"
+			}
+			if d := line(c.Detail); d != "" {
+				why += ": " + d
+			}
+			fmt.Fprintf(&b, "- %s (%s)\n", features.Code(c.Login), why)
+		}
+	}
+	if len(p.missing) > 0 {
+		b.WriteString("\n**Missing information.** It would help if the reporter added:\n")
+		for _, m := range p.missing {
+			fmt.Fprintf(&b, "- [ ] %s\n", line(m))
+		}
+	}
+	switch {
+	case p.apply && !p.confident:
+		fmt.Fprintf(&b, "\n<sub>The confidence is below this repository's threshold of %s, so OakAssistant set no labels "+
+			"and assigned nobody.</sub>\n", features.Percent(p.threshold))
+	case !p.apply:
+		b.WriteString("\n<sub>Suggestions only: OakAssistant changed nothing on this issue.</sub>\n")
+	}
+	out, cut := features.Clip(features.NoMarkers(b.String()), features.MaxCommentRunes)
+	if cut {
+		out += "\n\n[comment shortened to fit the forge's size limit]"
+	}
+	return out
+}
+
+func codes(items []string) string {
+	out := make([]string, len(items))
+	for i, s := range items {
+		out[i] = features.Code(s)
+	}
+	return strings.Join(out, ", ")
+}
+
+// line is model text for a single list line.
+func line(s string) string {
+	s, _ = features.Clip(features.OneLine(s), featurekit.MaxReasonLen)
+	return features.SafeText(s)
+}
+
+func clip(s string, n int) string {
+	out, _ := features.Clip(s, n)
+	return out
+}

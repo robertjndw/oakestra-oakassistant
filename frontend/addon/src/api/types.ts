@@ -1,0 +1,310 @@
+// Shapes of the admin API (internal/api). Where this file and the backend differ, the backend wins.
+
+export interface Me {
+  username: string;
+  admin: boolean;
+}
+
+export type Mode = 'off' | 'suggest' | 'apply';
+
+export interface Feature {
+  /** Known ids are listed for convenience; the backend registry may add more. */
+  id: 'pr_review' | 'issue_triage' | 'bug_enrichment' | (string & {});
+  label: string;
+  description: string;
+  modes: Mode[];
+  /** Every option at its default; empty for a feature without options. */
+  default_options?: FeatureOptions;
+}
+
+/** A feature's options object. An absent key means the feature's default. */
+export type FeatureOptions = Record<string, unknown>;
+
+/** One line of a verification: what was looked at and, when it failed, how to fix it. */
+export interface Check {
+  id: string;
+  ok: boolean;
+  message: string;
+  hint?: string;
+}
+
+export interface Connection {
+  id: string;
+  kind: 'github';
+  name: string;
+  /** The forge's API address, such as https://api.github.com. */
+  base_url: string;
+  app_id: string;
+  has_private_key: boolean;
+  /** Installation id per account name. */
+  installations: Record<string, number>;
+  /** The App's URL name on GitHub; empty while unknown. */
+  app_slug: string;
+  /** Where the App is installed on GitHub; empty while unknown. */
+  install_url: string;
+  /** Unix milliseconds. */
+  created_at: number;
+  updated_at: number;
+  last_error?: string;
+}
+
+export interface ConnectionInput {
+  name: string;
+  base_url?: string;
+  app_id: string;
+  /** Left out on an update to keep the stored key. */
+  private_key?: string;
+}
+
+export interface SyncedRepository {
+  full_name: string;
+  private: boolean;
+  /** True when a repository with this name is already added. */
+  added: boolean;
+  repository_id?: string;
+}
+
+export interface SyncResult {
+  accounts: string[];
+  repositories: SyncedRepository[];
+  truncated?: boolean;
+}
+
+export interface Repository {
+  id: string;
+  connection_id: string;
+  /** `owner/name`. */
+  full_name: string;
+  owner: string;
+  name: string;
+  enabled: boolean;
+  /** Keyed by Feature.id. `options` is `{}` while nothing is stored: every key is at its default. */
+  features: Record<string, { mode: Mode; options: FeatureOptions }>;
+  poll_interval_seconds?: number;
+  reproduction_enabled: boolean;
+  setup_command: string;
+  test_command: string;
+  agent_notes: string;
+  placement_cluster: string;
+  placement_node: string;
+  /** Empty means the default endpoint. */
+  llm_endpoint_id?: string;
+  /** Empty means the endpoint's model for the feature. */
+  model: string;
+  /** Unix milliseconds. */
+  last_polled_at?: number;
+  last_error?: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface RepositoryCreate {
+  connection_id: string;
+  full_name: string;
+  features?: Record<string, { mode: Mode }>;
+  enabled?: boolean;
+}
+
+/** PATCH body; `null` for the two nullable fields clears them back to the default. */
+export interface RepositoryPatch {
+  enabled?: boolean;
+  /** Either field alone is fine; `options: null` resets the options to the defaults. */
+  features?: Record<string, { mode?: Mode; options?: FeatureOptions | null }>;
+  poll_interval_seconds?: number | null;
+  /** An empty string selects the default endpoint. */
+  llm_endpoint_id?: string | null;
+  model?: string;
+  reproduction_enabled?: boolean;
+  setup_command?: string;
+  test_command?: string;
+  agent_notes?: string;
+  placement_cluster?: string;
+  placement_node?: string;
+}
+
+export interface LLMEndpoint {
+  id: string;
+  name: string;
+  base_url: string;
+  default_model: string;
+  /** Model override per feature id. */
+  feature_models: Record<string, string>;
+  is_default: boolean;
+  /** The key itself is never returned. */
+  has_api_key: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface LLMEndpointInput {
+  name: string;
+  base_url: string;
+  /** Left out on an update to keep the stored key. */
+  api_key?: string;
+  default_model: string;
+  feature_models?: Record<string, string>;
+  is_default?: boolean;
+}
+
+export interface ProbeModelsInput {
+  base_url: string;
+  api_key?: string;
+  /** Lets the backend use the stored key of an endpoint whose key is not retyped. */
+  endpoint_id?: string;
+}
+
+export type JobState =
+  | 'queued'
+  | 'launching'
+  | 'running'
+  | 'publishing'
+  | 'done'
+  | 'failed'
+  | 'cancelled';
+
+export interface JobSubject {
+  kind: 'pull' | 'issue' | (string & {});
+  number: number;
+  title: string;
+  url: string;
+}
+
+export interface LLMUsage {
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+}
+
+export interface Job {
+  id: string;
+  repository_id: string;
+  /** Feature.id. */
+  feature: string;
+  subject: JobSubject;
+  state: JobState;
+  error?: string;
+  /** Unix milliseconds. */
+  created_at: number;
+  started_at?: number;
+  finished_at?: number;
+  dry_run: boolean;
+  mode?: Mode;
+  head_sha?: string;
+  attempt: number;
+  model?: string;
+  llm_usage: LLMUsage;
+}
+
+export interface JobEvent {
+  seq: number;
+  /** Unix milliseconds. */
+  at: number;
+  message: string;
+}
+
+export interface PreviewComment {
+  path: string;
+  line: number;
+  start_line?: number;
+  body: string;
+}
+
+/** What the publisher wrote, or would write on a dry run. */
+export interface Preview {
+  kind: 'review' | 'comment' | (string & {});
+  verdict?: string;
+  body: string;
+  comments?: PreviewComment[];
+  labels?: string[];
+  assignees?: string[];
+  posted: boolean;
+  already_posted?: boolean;
+  url?: string;
+  notes?: string[];
+}
+
+export interface TranscriptCall {
+  step: number;
+  tool: string;
+  args?: string;
+  error?: boolean;
+}
+
+export interface Transcript {
+  steps: number;
+  tool_calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  duration_ms: number;
+  calls?: TranscriptCall[];
+}
+
+export interface JobDetail extends Job {
+  outcome?: string;
+  /** The runner's raw result; the preview is what people should read. */
+  result?: unknown;
+  preview?: Preview;
+  transcript?: Transcript;
+  events: JobEvent[];
+}
+
+export interface JobFilter {
+  repositoryId?: string;
+  state?: JobState;
+}
+
+export interface RunJobInput {
+  repository_id: string;
+  feature: string;
+  number: number;
+  dry_run: boolean;
+}
+
+export type SetupStepId =
+  | 'oakestra'
+  | 'public_url'
+  | 'github_app'
+  | 'github_install'
+  | 'llm_endpoint'
+  | 'repository'
+  | 'test_run'
+  | (string & {});
+
+export type SetupStatus = 'done' | 'todo' | 'failing' | 'blocked';
+
+export interface SetupAction {
+  kind: string;
+  label?: string;
+  method?: string;
+  route?: string;
+  /** For `github_app_install`: the page on GitHub where the App is installed. */
+  url?: string;
+}
+
+export interface SetupStep {
+  id: SetupStepId;
+  title: string;
+  description: string;
+  status: SetupStatus;
+  message: string;
+  hint: string;
+  checks: Check[];
+  action?: SetupAction;
+  /**
+   * When the shown result was found (unix ms). For the language model step it is the last check an
+   * admin asked for, since loading the checklist never calls the model.
+   */
+  checked_at?: number;
+}
+
+export interface Setup {
+  complete: boolean;
+  steps: SetupStep[];
+}
+
+export type Settings = Record<string, string>;
+
+/** The backend's error envelope. */
+export interface ErrorBody {
+  error?: { code?: string; message?: string; details?: Record<string, unknown> };
+}

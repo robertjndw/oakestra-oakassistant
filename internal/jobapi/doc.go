@@ -1,0 +1,20 @@
+// Package jobapi is the wire contract between the server and a runner
+// container: the job spec, the result envelope, progress events, the
+// routes under /internal/v1/jobs/{id}/ and the environment a job service
+// gets. It also holds the small HTTP client the runner uses.
+//
+// It imports nothing from this module, so cmd/oas-runner can depend on it
+// without pulling in the store, the forge clients or the Oakestra client.
+//
+// A job service's environment carries only the server's public URL, the
+// job id and a random per-job start token (EnvPublicURL, EnvJobID,
+// EnvJobToken). The SLA environment is readable by other Oakestra users,
+// so the start token is good for one GET spec only: the answer carries a
+// session token (Spec.SessionToken) that Client keeps in memory and sends
+// on every later call, and a second GET spec with the start token stops
+// the job. The server stores only sha256 hashes and clears them when the
+// job ends or its result is accepted. Everything else (clone credentials,
+// prompts, the model) comes from GET spec; the LLM API key never reaches
+// the runner, which talks to the server's LLM proxy with the session token
+// as its bearer.
+package jobapi

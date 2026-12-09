@@ -1,0 +1,32 @@
+version: 2
+
+# One PR for the backend: Go modules and Dockerfile bumps land together.
+multi-ecosystem-groups:
+  backend:
+    schedule:
+      interval: monthly
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: backend
+
+  # Pinned tool versions (golangci-lint, govulncheck) live in their own module.
+  - package-ecosystem: gomod
+    directory: /tools
+    patterns: ["*"]
+    multi-ecosystem-group: backend
+
+  - package-ecosystem: docker
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: backend
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

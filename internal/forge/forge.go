@@ -1,0 +1,150 @@
+package forge
+
+import (
+	"context"
+	"strconv"
+	"time"
+)
+
+// Forge is one forge account the addon acts as (one connection). Every
+// method takes the repository it is about, so one Forge serves all
+// repositories of its connection. Implementations are safe for concurrent
+// use; they serialize their own requests where the forge asks for that.
+//
+// Errors wrap the sentinels in this package (ErrNotFound, ...) and
+// *RateLimitError, so callers never inspect forge-specific errors.
+type Forge interface {
+	// Kind is the implementation, for logs and the admin API only. Branch
+	// on Capabilities, never on Kind.
+	Kind() Kind
+	Capabilities() Capabilities
+
+	// Self is the account the connection acts as. Its comments, reviews
+	// and review requests are recognised by this login.
+	Self(ctx context.Context) (User, error)
+	// Discover lists the accounts and repositories the connection can see,
+	// refreshing any cached installation data.
+	Discover(ctx context.Context) (Discovery, error)
+	// VerifyConnection runs the connection self-checks (credentials,
+	// granted permissions, installations). A failed check is a Check with
+	// OK false, not an error; the error is only for a context that ended.
+	VerifyConnection(ctx context.Context) ([]Check, error)
+	// VerifyRepository runs the self-checks for one repository (installed
+	// there, readable with a narrowed token).
+	VerifyRepository(ctx context.Context, repo Repo) ([]Check, error)
+
+	// ListChangedIssues returns issues (never pull requests) updated at or
+	// after q.Since.
+	ListChangedIssues(ctx context.Context, repo Repo, q PollQuery) (Page[Issue], error)
+	// ListChangedPulls returns pull requests updated at or after q.Since.
+	ListChangedPulls(ctx context.Context, repo Repo, q PollQuery) (Page[PullRequest], error)
+	// ListComments returns conversation comments on issues and pull
+	// requests updated at or after q.Since.
+	ListComments(ctx context.Context, repo Repo, q PollQuery) (Page[Comment], error)
+	// ListOpenPulls returns the open pull requests, newest first, up to the
+	// page cap (truncated reports when it was hit). The poller uses it once
+	// per repository to learn the head of every open pull request.
+	ListOpenPulls(ctx context.Context, repo Repo) (pulls []PullRequest, truncated bool, err error)
+
+	GetIssue(ctx context.Context, repo Repo, number int) (Issue, error)
+	GetPull(ctx context.Context, repo Repo, number int) (PullRequest, error)
+	GetPullDiff(ctx context.Context, repo Repo, number int) (Diff, error)
+	ListLabels(ctx context.Context, repo Repo) ([]Label, error)
+	ListAssignableUsers(ctx context.Context, repo Repo) ([]User, error)
+	// UserPermission is login's access level on repo; PermissionNone for
+	// users without access.
+	UserPermission(ctx context.Context, repo Repo, login string) (Permission, error)
+	// Codeowners returns the CODEOWNERS file of the default branch, "" when
+	// there is none.
+	Codeowners(ctx context.Context, repo Repo) (string, error)
+	// ListSubjectComments returns the conversation comments on s, oldest
+	// first. A conversation longer than the implementation's page cap fails
+	// rather than come back partial.
+	ListSubjectComments(ctx context.Context, repo Repo, s Subject) ([]Comment, error)
+	// ListRecentIssues returns up to limit open issues (never pull
+	// requests), newest first, from a single request: it is a cheap hint
+	// list (triage's duplicate candidates), not a complete listing.
+	ListRecentIssues(ctx context.Context, repo Repo, limit int) ([]Issue, error)
+	// DefaultBranch returns the default branch and the commit at its head,
+	// so issue jobs can pin the code they look at.
+	DefaultBranch(ctx context.Context, repo Repo) (Branch, error)
+	// CloneCredentials returns an HTTPS clone URL and a short-lived token
+	// for repo. readOnly tokens cannot push.
+	CloneCredentials(ctx context.Context, repo Repo, readOnly bool) (CloneCredentials, error)
+
+	// PostReview posts r on pull request number unless the bot already
+	// reviewed r.HeadSHA. It never approves.
+	PostReview(ctx context.Context, repo Repo, number int, r Review) (PostedReview, error)
+	// UpsertComment edits the bot's comment carrying marker on s, or posts
+	// a new one. marker is a short key such as "oakassistant:pr_review";
+	// see MarkerText.
+	UpsertComment(ctx context.Context, repo Repo, s Subject, marker, body string) (Comment, error)
+	AddLabels(ctx context.Context, repo Repo, s Subject, labels []string) error
+	// RemoveLabel succeeds when the label is not set.
+	RemoveLabel(ctx context.Context, repo Repo, s Subject, label string) error
+	// SetAssignees replaces the assignees.
+	SetAssignees(ctx context.Context, repo Repo, s Subject, logins []string) error
+	AddReaction(ctx context.Context, repo Repo, t ReactionTarget, r Reaction) error
+}
+
+// EventKind says what happened. Values are stored in jobs.event, so they
+// never change once released.
+type EventKind string
+
+// Event kinds.
+const (
+	EventIssueOpened   EventKind = "issue_opened"
+	EventIssueReopened EventKind = "issue_reopened"
+	// EventIssueUpdated covers edits, labels and anything else that bumps
+	// the issue without fitting another kind. A reopened issue the poller
+	// had never seen before also comes as an update.
+	EventIssueUpdated EventKind = "issue_updated"
+	EventIssueClosed  EventKind = "issue_closed"
+
+	EventPullOpened   EventKind = "pull_opened"
+	EventPullReopened EventKind = "pull_reopened"
+	// EventPullHeadChanged: new commits (or a force push) since the head
+	// the poller saw last. PreviousHeadSHA is set.
+	EventPullHeadChanged EventKind = "pull_head_changed"
+	// EventPullReviewRequested: the bot was added as requested reviewer.
+	EventPullReviewRequested EventKind = "pull_review_requested"
+	// EventPullReadyForReview: a draft was marked ready.
+	EventPullReadyForReview EventKind = "pull_ready_for_review"
+	EventPullUpdated        EventKind = "pull_updated"
+	EventPullClosed         EventKind = "pull_closed"
+
+	// EventCommentCreated: a new conversation comment by someone other
+	// than the bot. Edits do not produce events.
+	EventCommentCreated EventKind = "comment_created"
+)
+
+// Event is one change the poller found. Exactly one of Issue, Pull and
+// Comment is set, matching the kind.
+type Event struct {
+	Kind EventKind `json:"kind"`
+	Repo Repo      `json:"repo"`
+	// Subject is the issue or pull request the event is about (for a
+	// comment, the one it was written on).
+	Subject         Subject      `json:"subject"`
+	Issue           *Issue       `json:"issue,omitempty"`
+	Pull            *PullRequest `json:"pull,omitempty"`
+	Comment         *Comment     `json:"comment,omitempty"`
+	PreviousHeadSHA string       `json:"previous_head_sha,omitempty"`
+	// At is when the forge recorded the change (the item's updated_at).
+	At time.Time `json:"at"`
+}
+
+// TriggerID identifies the change for deduplication: the same change
+// found twice (after a restart, or because cursors are inclusive) yields
+// the same id. It is the last element of a job's dedupe key.
+func (e Event) TriggerID() string {
+	switch {
+	case e.Comment != nil:
+		return string(e.Kind) + ":" + strconv.FormatInt(e.Comment.ID, 10)
+	case e.Pull != nil && (e.Kind == EventPullOpened || e.Kind == EventPullHeadChanged ||
+		e.Kind == EventPullReopened || e.Kind == EventPullReviewRequested || e.Kind == EventPullReadyForReview):
+		return string(e.Kind) + ":" + e.Pull.HeadSHA
+	default:
+		return string(e.Kind) + ":" + strconv.FormatInt(e.At.UnixMilli(), 10)
+	}
+}

@@ -1,0 +1,117 @@
+// Package api serves the admin REST API under /admin/v1 on the admin
+// listener, which the addon UI reaches through its nginx. Every route needs
+// an authenticated dashboard user (auth.Require); every mutation, and every
+// route that makes the server call the forge with the App's credentials,
+// needs an admin (auth.RequireAdmin).
+//
+//	GET    /me                              {username, admin}
+//	GET    /features                        the feature list with modes
+//	GET    /connections                     list (bare array)
+//	POST   /connections                     admin; {name, kind, base_url, app_id, private_key}
+//	GET    /connections/github-app-url      admin; ?org=&base_url= -> {url}
+//	GET    /connections/{id}
+//	PATCH  /connections/{id}                admin; any of name, base_url, app_id, private_key
+//	DELETE /connections/{id}                admin; 409 while it has repositories
+//	POST   /connections/{id}/sync           admin; rediscover installations and list
+//	                                        the repositories the App sees
+//	POST   /connections/{id}/verify         admin; {checks: [{id, ok, message, hint}]}
+//	GET    /repositories                    list (bare array)
+//	POST   /repositories                    admin
+//	GET    /repositories/{id}
+//	PATCH  /repositories/{id}               admin; null clears poll_interval_seconds
+//	                                        and llm_endpoint_id; features.<id> takes
+//	                                        {mode}, {options} or both (options null
+//	                                        resets to {}), validated by the feature
+//	DELETE /repositories/{id}               admin; also deletes its feature modes and jobs
+//	POST   /repositories/{id}/verify        admin; {checks: [...]}
+//	GET    /jobs                            list (bare array), newest first, at most 200;
+//	                                        ?repository_id= and ?state= filter
+//	GET    /jobs/{id}                       one job plus outcome, result, preview, transcript
+//	                                        and events
+//	POST   /jobs                            admin; {repository_id, feature, number, dry_run}:
+//	                                        201 with a new job, 200 with the job that exists
+//	                                        for the same trigger; 422 for a feature that cannot
+//	                                        run jobs, 409 while the feature is off (a dry run
+//	                                        runs anyway), 404 for an unknown issue or pull
+//	                                        request, forge failures as plain sentences
+//	POST   /jobs/{id}/retry                 admin; requeues a failed or cancelled job
+//	POST   /jobs/{id}/cancel                admin; ends a job that has not ended
+//	GET    /llm-endpoints                   list (bare array); never the key, only has_api_key
+//	POST   /llm-endpoints                   admin; {name, base_url, api_key, default_model,
+//	                                        feature_models, is_default}
+//	GET    /llm-endpoints/{id}
+//	PATCH  /llm-endpoints/{id}              admin; api_key "" removes the key
+//	DELETE /llm-endpoints/{id}              admin; 409 while a repository uses it
+//	POST   /llm-endpoints/{id}/verify       admin; {checks: [...]} (reachable, model, chat, tools)
+//	GET    /llm-endpoints/{id}/models       admin; {models: [...]}
+//	POST   /llm-endpoints/probe-models      admin; {base_url, api_key?, endpoint_id?} -> {models: [...]};
+//	                                        without api_key the stored key of endpoint_id is used,
+//	                                        only for the same scheme, host and port (else 422 api_key);
+//	                                        failures are 502 sentences from llm.ExplainListError
+//	GET    /settings                        string map of the keys below, defaults filled in
+//	PATCH  /settings                        admin; any of max_concurrent_jobs,
+//	                                        max_concurrent_jobs_per_repo, default_poll_interval,
+//	                                        runner_image, runner_image_overrides, job_timeout,
+//	                                        job_launch_timeout, job_token_budget,
+//	                                        job_request_budget, job_memory_mb,
+//	                                        max_auto_jobs_per_repo,
+//	                                        max_auto_jobs_per_author_hour; all-or-nothing,
+//	                                        422 names the key
+//	GET    /setup                           {complete, steps: [{id, title, description,
+//	                                        status, message, hint, checks, action, checked_at?}]}
+//	POST   /setup/{step}/verify             admin; re-runs one step now, returns that step
+//
+// The setup checklist runs the steps oakestra, public_url, github_app,
+// github_install, llm_endpoint, repository and test_run in that order; a step
+// is blocked until the one before it is done, and the status is done, todo
+// (something to do), failing (set up but a check fails; message and hint say
+// what and where to fix) or blocked. Results are cached for 20 seconds and any
+// admin write drops the cache; the verify route bypasses it, and for the
+// repository step also polls the repository. Each step's check runs at most
+// once at a time, detached from the request, and is cached even when the
+// request that started it was cancelled. Only an admin's GET runs checks
+// that leave the addon; anyone else gets the cache or stored results: the
+// connection's last checks (forge.Store.LastVerification, written by the
+// connection verify route and the checklist), the repository's last poll,
+// and otherwise a todo saying nobody checked the step since the start. The
+// llm_endpoint step never calls the model on a GET: it shows the default
+// endpoint's stored last Verify (llm.EndpointStore.LastVerification) with
+// checked_at, and todo with a Check hint when there is none or the endpoint
+// changed since; only the verify routes run the model. The test_run step reads the job
+// system through the TestRunSource option and reports blocked until it exists.
+//
+// The job routes read and drive package jobs through the JobService option;
+// without it they answer 503. A dry run started through POST /jobs that
+// ends done is what completes the test_run step.
+//
+// The JSON shapes follow frontend/addon/src/api/types.ts. Timestamps are
+// unix milliseconds. A repository's features map always lists every known
+// feature as {mode, options}, with suggest and {} for those without a
+// stored row; GET /features carries each feature's default_options, so
+// the UI can show what {} means. A rejected options object is a 422 naming
+// features.<id>.options, and nothing of the request is applied.
+// runner_image_overrides travels as a JSON object string (every setting is
+// a string on the wire); PATCH also accepts a plain object.
+//
+// A connection also carries app_slug and install_url, both always present
+// and "" until the forge reported the App's slug (verify, sync and polling
+// learn it). The github_install setup step puts the install URL into its
+// action ({kind: github_app_install, label, url}) once it is known.
+//
+// Secrets never leave: a connection shows has_private_key, never the key or
+// its sealed form. A stored secret (a connection's private key, an endpoint's
+// API key) is only reused for the scheme, host and port it was entered for:
+// a PATCH that moves base_url elsewhere without the secret is a 422 naming
+// private_key or api_key. Errors use the httpx envelope. Validation failures are
+// 422 naming the field, duplicates 409. Answers from the forge are never
+// passed through: sync and verify translate them into messages for people
+// new to GitHub Apps (what is wrong and where in GitHub to fix it), and the
+// cause is only logged. A connection whose Forge cannot even be built (bad
+// key, OAS_SECRET_KEY changed) gets a failing credentials check from
+// verify instead of an error. The last sync or verify failure of a
+// connection is kept in memory by forge.Factory and shown as last_error;
+// polling and publishing record connection-level failures there too (see
+// forge.Factory.Observe), and a repository's last_error is written by the
+// poller as a sentence (forge.PlainError). Driver validation messages
+// start with their field (private_key: ..., app_id: ..., base_url: ...).
+package api

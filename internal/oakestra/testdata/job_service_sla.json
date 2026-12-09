@@ -1,0 +1,37 @@
+{
+  "sla_version": "v2.0",
+  "customerID": "oas",
+  "applications": [
+    {
+      "applicationID": "665000000000000000000001",
+      "application_name": "oakassistant",
+      "application_namespace": "oas",
+      "microservices": [
+        {
+          "microservice_name": "jobb10690e0ea1b",
+          "microservice_namespace": "oas",
+          "virtualization": "container",
+          "code": "docker.io/robertjndw/oakestra-oakassistant-runner:v0.1.0",
+          "memory": 2048,
+          "vcpus": 2,
+          "one_shot": true,
+          "cmd": [
+            "oas-runner"
+          ],
+          "environment": [
+            "OAS_JOB_ID=j_01kbx7m2c3q4r5s6t7v8w9x0yz",
+            "OAS_JOB_TOKEN=jt-3f9a1c",
+            "OAS_SERVER_URL=http://203.0.113.10:8080"
+          ],
+          "constraints": [
+            {
+              "type": "direct",
+              "cluster": "cluster1",
+              "node": "worker-1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

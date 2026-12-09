@@ -1,0 +1,1009 @@
+package forgetest
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+)
+
+// Epoch is where a Fake's clock starts.
+var Epoch = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+// Fake is an in-memory forge.Forge. Every change made through its test
+// API or through the Forge methods advances its clock by one second, so
+// updated_at values are distinct and ordered without sleeping.
+type Fake struct {
+	mu    sync.Mutex
+	self  forge.User
+	caps  forge.Capabilities
+	now   time.Time
+	repos map[string]*repoState
+	next  int64 // comment and review ids
+
+	// AppSlug is what the fake reports as its App's slug through the
+	// Driver's SaveAppSlug, once Self, Discover or VerifyConnection ran.
+	// Set it before the Factory builds the Forge.
+	AppSlug string
+
+	// MaxItems caps polling pages; 0 means no cap. Set it before use.
+	MaxItems int
+
+	failures     map[string][]error
+	rateLimited  time.Time
+	calls        map[string]int
+	notModified  map[string]int
+	failedChecks map[string]forge.Check
+}
+
+type repoState struct {
+	issues     map[int]*forge.Issue
+	pulls      map[int]*forge.PullRequest
+	comments   []*forge.Comment
+	diffs      map[int]forge.Diff
+	labels     []forge.Label
+	assignable []forge.User
+	perms      map[string]forge.Permission
+	codeowners string
+	reviews    map[int][]PostedReview
+	reactions  []Reaction
+	number     int
+	branch     forge.Branch
+}
+
+// PostedReview is a review the Fake received.
+type PostedReview struct {
+	ID       int64
+	Author   string
+	HeadSHA  string
+	Verdict  forge.Verdict
+	Body     string
+	Comments []forge.ReviewComment
+}
+
+// Reaction is a reaction the Fake received.
+type Reaction struct {
+	Target   forge.ReactionTarget
+	Reaction forge.Reaction
+}
+
+var _ forge.Forge = (*Fake)(nil)
+
+// New returns a Fake whose bot account is self.
+func New(self string) *Fake {
+	return &Fake{
+		self: forge.User{Login: self, Bot: true},
+		caps: forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
+			RepoScopedTokens: true, ConditionalRequests: true, ReviewRequests: true, Reactions: true},
+		now:         Epoch,
+		repos:       map[string]*repoState{},
+		failures:    map[string][]error{},
+		calls:       map[string]int{},
+		notModified: map[string]int{},
+	}
+}
+
+// ---- test API ----
+
+// Now is the Fake's clock.
+func (f *Fake) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
+// Advance moves the clock forward.
+func (f *Fake) Advance(d time.Duration) {
+	f.mu.Lock()
+	f.now = f.now.Add(d)
+	f.mu.Unlock()
+}
+
+func (f *Fake) tick() time.Time {
+	f.now = f.now.Add(time.Second)
+	return f.now
+}
+
+// AddRepo creates an empty repository.
+func (f *Fake) AddRepo(r forge.Repo) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.repo(r)
+}
+
+func (f *Fake) repo(r forge.Repo) *repoState {
+	key := strings.ToLower(r.FullName())
+	rs, ok := f.repos[key]
+	if !ok {
+		rs = &repoState{issues: map[int]*forge.Issue{}, pulls: map[int]*forge.PullRequest{},
+			diffs: map[int]forge.Diff{}, perms: map[string]forge.Permission{}, reviews: map[int][]PostedReview{}}
+		f.repos[key] = rs
+	}
+	return rs
+}
+
+func (f *Fake) existing(r forge.Repo) (*repoState, error) {
+	rs, ok := f.repos[strings.ToLower(r.FullName())]
+	if !ok {
+		return nil, fmt.Errorf("repository %s: %w", r, forge.ErrNotFound)
+	}
+	return rs, nil
+}
+
+// AddIssue opens an issue and returns it.
+func (f *Fake) AddIssue(r forge.Repo, author, title, body string) forge.Issue {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rs := f.repo(r)
+	rs.number++
+	now := f.tick()
+	is := &forge.Issue{Number: rs.number, Title: title, Body: body, State: forge.StateOpen,
+		Author: forge.User{Login: author}, Labels: []string{}, Assignees: []string{},
+		URL: fmt.Sprintf("https://forge.test/%s/issues/%d", r, rs.number), CreatedAt: now, UpdatedAt: now}
+	rs.issues[is.Number] = is
+	return *is
+}
+
+// UpdateIssue changes an issue through fn and bumps its updated_at.
+func (f *Fake) UpdateIssue(r forge.Repo, n int, fn func(*forge.Issue)) forge.Issue {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is := f.repo(r).issues[n]
+	if is == nil {
+		panic(fmt.Sprintf("forgetest: no issue %d in %s", n, r))
+	}
+	fn(is)
+	is.UpdatedAt = f.tick()
+	return *is
+}
+
+// AddPull opens a pull request. Number, State, URL and the timestamps are
+// assigned; HeadSHA defaults to "sha1".
+func (f *Fake) AddPull(r forge.Repo, p forge.PullRequest) forge.PullRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rs := f.repo(r)
+	rs.number++
+	now := f.tick()
+	p.Number = rs.number
+	p.State = forge.StateOpen
+	p.HeadSHA = cmp.Or(p.HeadSHA, "sha1")
+	p.BaseSHA = cmp.Or(p.BaseSHA, "base1")
+	p.HeadRef = cmp.Or(p.HeadRef, "feature")
+	p.BaseRef = cmp.Or(p.BaseRef, "main")
+	if p.Labels == nil {
+		p.Labels = []string{}
+	}
+	p.URL = fmt.Sprintf("https://forge.test/%s/pull/%d", r, p.Number)
+	p.CreatedAt, p.UpdatedAt = now, now
+	rs.pulls[p.Number] = &p
+	return p
+}
+
+// PushPull moves a pull request's head to sha.
+func (f *Fake) PushPull(r forge.Repo, n int, sha string) forge.PullRequest {
+	return f.UpdatePull(r, n, func(p *forge.PullRequest) { p.HeadSHA = sha })
+}
+
+// UpdatePull changes a pull request through fn and bumps its updated_at.
+func (f *Fake) UpdatePull(r forge.Repo, n int, fn func(*forge.PullRequest)) forge.PullRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.repo(r).pulls[n]
+	if p == nil {
+		panic(fmt.Sprintf("forgetest: no pull request %d in %s", n, r))
+	}
+	fn(p)
+	p.UpdatedAt = f.tick()
+	return *p
+}
+
+// AddComment writes a conversation comment.
+func (f *Fake) AddComment(r forge.Repo, s forge.Subject, author, body string) forge.Comment {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return *f.addComment(f.repo(r), r, s, forge.User{Login: author}, body)
+}
+
+func (f *Fake) addComment(rs *repoState, r forge.Repo, s forge.Subject, author forge.User, body string) *forge.Comment {
+	f.next++
+	now := f.tick()
+	kind := "issues"
+	if s.Pull {
+		kind = "pull"
+	}
+	c := &forge.Comment{ID: f.next, Subject: s, Author: author, Body: body,
+		URL: fmt.Sprintf("https://forge.test/%s/%s/%d#comment-%d", r, kind, s.Number, f.next), CreatedAt: now, UpdatedAt: now}
+	rs.comments = append(rs.comments, c)
+	return c
+}
+
+// EditComment changes a comment's body and bumps its updated_at.
+func (f *Fake) EditComment(r forge.Repo, id int64, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.repo(r).comments {
+		if c.ID == id {
+			c.Body = body
+			c.UpdatedAt = f.tick()
+			return
+		}
+	}
+	panic(fmt.Sprintf("forgetest: no comment %d in %s", id, r))
+}
+
+// SetDiff sets what GetPullDiff returns for pull request n.
+func (f *Fake) SetDiff(r forge.Repo, n int, d forge.Diff) {
+	f.mu.Lock()
+	f.repo(r).diffs[n] = d
+	f.mu.Unlock()
+}
+
+// SetLabels sets the repository's labels.
+func (f *Fake) SetLabels(r forge.Repo, labels ...forge.Label) {
+	f.mu.Lock()
+	f.repo(r).labels = labels
+	f.mu.Unlock()
+}
+
+// SetAssignable sets the assignable users.
+func (f *Fake) SetAssignable(r forge.Repo, logins ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rs := f.repo(r)
+	rs.assignable = nil
+	for _, l := range logins {
+		rs.assignable = append(rs.assignable, forge.User{Login: l})
+	}
+}
+
+// SetPermission sets login's permission on r.
+func (f *Fake) SetPermission(r forge.Repo, login string, p forge.Permission) {
+	f.mu.Lock()
+	f.repo(r).perms[strings.ToLower(login)] = p
+	f.mu.Unlock()
+}
+
+// DefaultHeadSHA is the head of a Fake repository's default branch
+// ("main") until SetDefaultBranch changes it.
+const DefaultHeadSHA = "0123456789abcdef0123456789abcdef01234567"
+
+// SetDefaultBranch sets the default branch and its head commit.
+func (f *Fake) SetDefaultBranch(r forge.Repo, b forge.Branch) {
+	f.mu.Lock()
+	f.repo(r).branch = b
+	f.mu.Unlock()
+}
+
+// SetCodeowners sets the CODEOWNERS content.
+func (f *Fake) SetCodeowners(r forge.Repo, content string) {
+	f.mu.Lock()
+	f.repo(r).codeowners = content
+	f.mu.Unlock()
+}
+
+// Reviews returns the reviews posted on pull request n.
+func (f *Fake) Reviews(r forge.Repo, n int) []PostedReview {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.repo(r).reviews[n])
+}
+
+// Comments returns the comments on s, oldest first.
+func (f *Fake) Comments(r forge.Repo, s forge.Subject) []forge.Comment {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []forge.Comment
+	for _, c := range f.repo(r).comments {
+		if c.Subject == s {
+			out = append(out, *c)
+		}
+	}
+	return out
+}
+
+// Reactions returns the reactions added in r.
+func (f *Fake) Reactions(r forge.Repo) []Reaction {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.repo(r).reactions)
+}
+
+// FailNext makes the next call of method (a Forge method name such as
+// "ListChangedPulls") return err. Several calls queue up.
+func (f *Fake) FailNext(method string, err error) {
+	f.mu.Lock()
+	f.failures[method] = append(f.failures[method], err)
+	f.mu.Unlock()
+}
+
+// RateLimitUntil makes every call fail with a *forge.RateLimitError until
+// the Fake's clock reaches t.
+func (f *Fake) RateLimitUntil(t time.Time) {
+	f.mu.Lock()
+	f.rateLimited = t
+	f.mu.Unlock()
+}
+
+// Calls reports how often method was called.
+func (f *Fake) Calls(method string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[method]
+}
+
+// NotModified reports how often a polling method answered not-modified.
+func (f *Fake) NotModified(method string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.notModified[method]
+}
+
+// enter counts a call and returns its injected failure, if any. The caller
+// holds f.mu.
+func (f *Fake) enter(method string) error {
+	f.calls[method]++
+	if q := f.failures[method]; len(q) > 0 {
+		f.failures[method] = q[1:]
+		return q[0]
+	}
+	if f.now.Before(f.rateLimited) {
+		return &forge.RateLimitError{RetryAt: f.rateLimited}
+	}
+	return nil
+}
+
+// ---- forge.Forge ----
+
+// Kind implements forge.Forge; the fake poses as GitHub.
+func (f *Fake) Kind() forge.Kind { return forge.KindGitHub }
+
+// Capabilities implements forge.Forge.
+func (f *Fake) Capabilities() forge.Capabilities { return f.caps }
+
+// Self implements forge.Forge.
+func (f *Fake) Self(context.Context) (forge.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("Self"); err != nil {
+		return forge.User{}, err
+	}
+	return f.self, nil
+}
+
+// Discover implements forge.Forge.
+func (f *Fake) Discover(context.Context) (forge.Discovery, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("Discover"); err != nil {
+		return forge.Discovery{}, err
+	}
+	d := forge.Discovery{Accounts: []string{}, Repositories: []forge.DiscoveredRepo{}}
+	seen := map[string]bool{}
+	for key := range f.repos {
+		r, err := forge.ParseRepo(key)
+		if err != nil {
+			continue
+		}
+		if !seen[r.Owner] {
+			seen[r.Owner] = true
+			d.Accounts = append(d.Accounts, r.Owner)
+		}
+		d.Repositories = append(d.Repositories, forge.DiscoveredRepo{Repo: r})
+	}
+	slices.Sort(d.Accounts)
+	slices.SortFunc(d.Repositories, func(a, b forge.DiscoveredRepo) int { return strings.Compare(a.Repo.FullName(), b.Repo.FullName()) })
+	return d, nil
+}
+
+// page applies Since, ordering, the cap and the ETag to a listing.
+func page[T any](f *Fake, method string, q forge.PollQuery, items []T, updated func(T) time.Time) forge.Page[T] {
+	var out []T
+	for _, it := range items {
+		if !updated(it).Before(q.Since) {
+			out = append(out, it)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b T) int { return updated(a).Compare(updated(b)) })
+	truncated := false
+	if f.MaxItems > 0 && len(out) > f.MaxItems {
+		out, truncated = out[:f.MaxItems], true
+	}
+	raw, _ := json.Marshal(struct {
+		Since time.Time
+		Items []T
+	}{q.Since, out})
+	sum := sha256.Sum256(raw)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	if q.ETag != "" && q.ETag == etag {
+		f.notModified[method]++
+		return forge.Page[T]{ETag: etag, NotModified: true}
+	}
+	return forge.Page[T]{Items: out, ETag: etag, Truncated: truncated}
+}
+
+// ListChangedIssues implements forge.Forge.
+func (f *Fake) ListChangedIssues(_ context.Context, r forge.Repo, q forge.PollQuery) (forge.Page[forge.Issue], error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListChangedIssues"); err != nil {
+		return forge.Page[forge.Issue]{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Page[forge.Issue]{}, err
+	}
+	var all []forge.Issue
+	for _, is := range rs.issues {
+		all = append(all, cloneIssue(*is))
+	}
+	slices.SortFunc(all, func(a, b forge.Issue) int { return a.Number - b.Number })
+	return page(f, "ListChangedIssues", q, all, func(i forge.Issue) time.Time { return i.UpdatedAt }), nil
+}
+
+// ListChangedPulls implements forge.Forge.
+func (f *Fake) ListChangedPulls(_ context.Context, r forge.Repo, q forge.PollQuery) (forge.Page[forge.PullRequest], error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListChangedPulls"); err != nil {
+		return forge.Page[forge.PullRequest]{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Page[forge.PullRequest]{}, err
+	}
+	return page(f, "ListChangedPulls", q, f.sortedPulls(rs), func(p forge.PullRequest) time.Time { return p.UpdatedAt }), nil
+}
+
+func (f *Fake) sortedPulls(rs *repoState) []forge.PullRequest {
+	var all []forge.PullRequest
+	for _, p := range rs.pulls {
+		all = append(all, clonePull(*p))
+	}
+	slices.SortFunc(all, func(a, b forge.PullRequest) int { return a.Number - b.Number })
+	return all
+}
+
+// ListComments implements forge.Forge.
+func (f *Fake) ListComments(_ context.Context, r forge.Repo, q forge.PollQuery) (forge.Page[forge.Comment], error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListComments"); err != nil {
+		return forge.Page[forge.Comment]{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Page[forge.Comment]{}, err
+	}
+	all := make([]forge.Comment, 0, len(rs.comments))
+	for _, c := range rs.comments {
+		all = append(all, *c)
+	}
+	return page(f, "ListComments", q, all, func(c forge.Comment) time.Time { return c.UpdatedAt }), nil
+}
+
+// ListOpenPulls implements forge.Forge.
+func (f *Fake) ListOpenPulls(_ context.Context, r forge.Repo) ([]forge.PullRequest, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListOpenPulls"); err != nil {
+		return nil, false, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, false, err
+	}
+	var out []forge.PullRequest
+	for _, p := range f.sortedPulls(rs) {
+		if p.State == forge.StateOpen {
+			out = append(out, p)
+		}
+	}
+	slices.Reverse(out)
+	if f.MaxItems > 0 && len(out) > f.MaxItems {
+		return out[:f.MaxItems], true, nil
+	}
+	return out, false, nil
+}
+
+// GetIssue implements forge.Forge.
+func (f *Fake) GetIssue(_ context.Context, r forge.Repo, n int) (forge.Issue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("GetIssue"); err != nil {
+		return forge.Issue{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Issue{}, err
+	}
+	is, ok := rs.issues[n]
+	if !ok {
+		return forge.Issue{}, fmt.Errorf("issue %d: %w", n, forge.ErrNotFound)
+	}
+	return cloneIssue(*is), nil
+}
+
+// GetPull implements forge.Forge.
+func (f *Fake) GetPull(_ context.Context, r forge.Repo, n int) (forge.PullRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("GetPull"); err != nil {
+		return forge.PullRequest{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.PullRequest{}, err
+	}
+	p, ok := rs.pulls[n]
+	if !ok {
+		return forge.PullRequest{}, fmt.Errorf("pull request %d: %w", n, forge.ErrNotFound)
+	}
+	return clonePull(*p), nil
+}
+
+// GetPullDiff implements forge.Forge.
+func (f *Fake) GetPullDiff(_ context.Context, r forge.Repo, n int) (forge.Diff, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("GetPullDiff"); err != nil {
+		return forge.Diff{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Diff{}, err
+	}
+	if _, ok := rs.pulls[n]; !ok {
+		return forge.Diff{}, fmt.Errorf("pull request %d: %w", n, forge.ErrNotFound)
+	}
+	d := rs.diffs[n]
+	d.Files = slices.Clone(d.Files)
+	return d, nil
+}
+
+// ListLabels implements forge.Forge.
+func (f *Fake) ListLabels(_ context.Context, r forge.Repo) ([]forge.Label, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListLabels"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	return append([]forge.Label{}, rs.labels...), nil
+}
+
+// ListAssignableUsers implements forge.Forge.
+func (f *Fake) ListAssignableUsers(_ context.Context, r forge.Repo) ([]forge.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListAssignableUsers"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	return append([]forge.User{}, rs.assignable...), nil
+}
+
+// UserPermission implements forge.Forge.
+func (f *Fake) UserPermission(_ context.Context, r forge.Repo, login string) (forge.Permission, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("UserPermission"); err != nil {
+		return forge.PermissionNone, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.PermissionNone, err
+	}
+	return rs.perms[strings.ToLower(login)], nil
+}
+
+// Codeowners implements forge.Forge.
+func (f *Fake) Codeowners(_ context.Context, r forge.Repo) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("Codeowners"); err != nil {
+		return "", err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return "", err
+	}
+	return rs.codeowners, nil
+}
+
+// ListSubjectComments implements forge.Forge.
+func (f *Fake) ListSubjectComments(_ context.Context, r forge.Repo, s forge.Subject) ([]forge.Comment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListSubjectComments"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.subjectExists(rs, s); err != nil {
+		return nil, err
+	}
+	out := []forge.Comment{}
+	for _, c := range rs.comments {
+		if c.Subject == s {
+			out = append(out, *c)
+		}
+	}
+	return out, nil
+}
+
+// ListRecentIssues implements forge.Forge.
+func (f *Fake) ListRecentIssues(_ context.Context, r forge.Repo, limit int) ([]forge.Issue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListRecentIssues"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	var all []forge.Issue
+	for _, is := range rs.issues {
+		if is.State == forge.StateOpen {
+			all = append(all, cloneIssue(*is))
+		}
+	}
+	slices.SortFunc(all, func(a, b forge.Issue) int { return b.Number - a.Number })
+	if limit > 0 && len(all) > limit {
+		all = all[:limit]
+	}
+	return all, nil
+}
+
+// DefaultBranch implements forge.Forge.
+func (f *Fake) DefaultBranch(_ context.Context, r forge.Repo) (forge.Branch, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("DefaultBranch"); err != nil {
+		return forge.Branch{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Branch{}, err
+	}
+	if rs.branch.Name == "" {
+		return forge.Branch{Name: "main", SHA: DefaultHeadSHA}, nil
+	}
+	return rs.branch, nil
+}
+
+// CloneCredentials implements forge.Forge. The token names the access, so
+// tests can tell read from write credentials.
+func (f *Fake) CloneCredentials(_ context.Context, r forge.Repo, readOnly bool) (forge.CloneCredentials, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("CloneCredentials"); err != nil {
+		return forge.CloneCredentials{}, err
+	}
+	if _, err := f.existing(r); err != nil {
+		return forge.CloneCredentials{}, err
+	}
+	tok := "fake-write-token"
+	if readOnly {
+		tok = "fake-read-token"
+	}
+	return forge.CloneCredentials{URL: "https://forge.test/" + r.FullName() + ".git", Username: "x-access-token",
+		Token: tok, ExpiresAt: f.now.Add(time.Hour)}, nil
+}
+
+// PostReview implements forge.Forge with the same rules as the real
+// implementations: one review per head SHA, and comments off the diff
+// folded into the body.
+func (f *Fake) PostReview(_ context.Context, r forge.Repo, n int, rv forge.Review) (forge.PostedReview, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("PostReview"); err != nil {
+		return forge.PostedReview{}, err
+	}
+	if rv.Verdict != forge.VerdictComment && rv.Verdict != forge.VerdictRequestChanges {
+		return forge.PostedReview{}, fmt.Errorf("verdict %q: %w", rv.Verdict, forge.ErrInvalid)
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.PostedReview{}, err
+	}
+	if _, ok := rs.pulls[n]; !ok {
+		return forge.PostedReview{}, fmt.Errorf("pull request %d: %w", n, forge.ErrNotFound)
+	}
+	url := fmt.Sprintf("https://forge.test/%s/pull/%d#review", r, n)
+	for _, x := range rs.reviews[n] {
+		if strings.EqualFold(x.Author, f.self.Login) && x.HeadSHA == rv.HeadSHA {
+			return forge.PostedReview{URL: url, AlreadyPosted: true}, nil
+		}
+	}
+	inline, folded := forge.SplitReviewComments(rv.Comments, forge.ChangedLines(rs.diffs[n]))
+	f.next++
+	f.tick()
+	rs.reviews[n] = append(rs.reviews[n], PostedReview{ID: f.next, Author: f.self.Login, HeadSHA: rv.HeadSHA,
+		Verdict: rv.Verdict, Body: forge.ReviewBody(rv.Body, folded), Comments: inline})
+	return forge.PostedReview{URL: url, Inline: len(inline), Folded: len(folded)}, nil
+}
+
+// UpsertComment implements forge.Forge.
+func (f *Fake) UpsertComment(_ context.Context, r forge.Repo, s forge.Subject, marker, body string) (forge.Comment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("UpsertComment"); err != nil {
+		return forge.Comment{}, err
+	}
+	if err := forge.ValidMarker(marker); err != nil {
+		return forge.Comment{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Comment{}, err
+	}
+	if err := f.subjectExists(rs, s); err != nil {
+		return forge.Comment{}, err
+	}
+	text := forge.WithMarker(marker, body)
+	for _, c := range rs.comments {
+		if c.Subject == s && strings.EqualFold(c.Author.Login, f.self.Login) && forge.HasMarker(c.Body, marker) {
+			c.Body = text
+			c.UpdatedAt = f.tick()
+			return *c, nil
+		}
+	}
+	return *f.addComment(rs, r, s, f.self, text), nil
+}
+
+func (f *Fake) subjectExists(rs *repoState, s forge.Subject) error {
+	if s.Pull {
+		if _, ok := rs.pulls[s.Number]; !ok {
+			return fmt.Errorf("pull request %d: %w", s.Number, forge.ErrNotFound)
+		}
+		return nil
+	}
+	if _, ok := rs.issues[s.Number]; !ok {
+		return fmt.Errorf("issue %d: %w", s.Number, forge.ErrNotFound)
+	}
+	return nil
+}
+
+// labelsOf returns a pointer to the label and assignee lists of s and a
+// function that bumps its updated_at.
+func (f *Fake) fieldsOf(rs *repoState, s forge.Subject) (labels, assignees *[]string, bump func(), err error) {
+	if err := f.subjectExists(rs, s); err != nil {
+		return nil, nil, nil, err
+	}
+	if s.Pull {
+		p := rs.pulls[s.Number]
+		// Pull requests carry no assignees in forge.PullRequest; keep a
+		// throwaway list so SetAssignees still succeeds.
+		var none []string
+		return &p.Labels, &none, func() { p.UpdatedAt = f.tick() }, nil
+	}
+	is := rs.issues[s.Number]
+	return &is.Labels, &is.Assignees, func() { is.UpdatedAt = f.tick() }, nil
+}
+
+// AddLabels implements forge.Forge.
+func (f *Fake) AddLabels(_ context.Context, r forge.Repo, s forge.Subject, labels []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("AddLabels"); err != nil {
+		return err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return err
+	}
+	cur, _, bump, err := f.fieldsOf(rs, s)
+	if err != nil {
+		return err
+	}
+	for _, l := range labels {
+		if !slices.Contains(*cur, l) {
+			*cur = append(*cur, l)
+		}
+	}
+	bump()
+	return nil
+}
+
+// RemoveLabel implements forge.Forge.
+func (f *Fake) RemoveLabel(_ context.Context, r forge.Repo, s forge.Subject, label string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("RemoveLabel"); err != nil {
+		return err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return err
+	}
+	cur, _, bump, err := f.fieldsOf(rs, s)
+	if err != nil {
+		return err
+	}
+	if i := slices.Index(*cur, label); i >= 0 {
+		*cur = slices.Delete(*cur, i, i+1)
+		bump()
+	}
+	return nil
+}
+
+// SetAssignees implements forge.Forge.
+func (f *Fake) SetAssignees(_ context.Context, r forge.Repo, s forge.Subject, logins []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("SetAssignees"); err != nil {
+		return err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return err
+	}
+	_, cur, bump, err := f.fieldsOf(rs, s)
+	if err != nil {
+		return err
+	}
+	*cur = append([]string{}, logins...)
+	bump()
+	return nil
+}
+
+// AddReaction implements forge.Forge.
+func (f *Fake) AddReaction(_ context.Context, r forge.Repo, t forge.ReactionTarget, re forge.Reaction) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("AddReaction"); err != nil {
+		return err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return err
+	}
+	if err := f.subjectExists(rs, t.Subject); err != nil {
+		return err
+	}
+	rs.reactions = append(rs.reactions, Reaction{Target: t, Reaction: re})
+	return nil
+}
+
+func cloneIssue(is forge.Issue) forge.Issue {
+	is.Labels = append([]string{}, is.Labels...)
+	is.Assignees = append([]string{}, is.Assignees...)
+	return is
+}
+
+func clonePull(p forge.PullRequest) forge.PullRequest {
+	p.Labels = append([]string{}, p.Labels...)
+	p.RequestedReviewers = slices.Clone(p.RequestedReviewers)
+	return p
+}
+
+// Driver returns a forge.Driver that hands out f for every connection, so
+// code that goes through forge.Factory can run against the Fake.
+func Driver(f *Fake) forge.Driver { return fakeDriver{f} }
+
+type fakeDriver struct{ f *Fake }
+
+func (fakeDriver) Validate(forge.Connection, []byte) error { return nil }
+
+// InstallURL has the shape of the GitHub driver's, on a fixed host.
+func (fakeDriver) InstallURL(c forge.Connection) string {
+	if c.AppSlug == "" {
+		return ""
+	}
+	return "https://github.example/apps/" + c.AppSlug + "/installations/new"
+}
+
+func (d fakeDriver) New(_ forge.Connection, _ []byte, s forge.Settings) (forge.Forge, error) {
+	if d.f.AppSlug == "" || s.SaveAppSlug == nil {
+		return d.f, nil
+	}
+	return slugForge{Fake: d.f, save: s.SaveAppSlug}, nil
+}
+
+// slugForge reports the fake's App slug the way a driver does after it
+// fetched the App's identity.
+type slugForge struct {
+	*Fake
+	save func(context.Context, string) error
+}
+
+func (g slugForge) learn(ctx context.Context) { _ = g.save(ctx, g.AppSlug) }
+
+func (g slugForge) Self(ctx context.Context) (forge.User, error) {
+	g.learn(ctx)
+	return g.Fake.Self(ctx)
+}
+
+func (g slugForge) Discover(ctx context.Context) (forge.Discovery, error) {
+	g.learn(ctx)
+	return g.Fake.Discover(ctx)
+}
+
+func (g slugForge) VerifyConnection(ctx context.Context) ([]forge.Check, error) {
+	g.learn(ctx)
+	return g.Fake.VerifyConnection(ctx)
+}
+
+// FailCheck makes the self-check id fail with message and hint until
+// PassCheck. Unlisted checks pass.
+func (f *Fake) FailCheck(id, message, hint string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failedChecks == nil {
+		f.failedChecks = map[string]forge.Check{}
+	}
+	f.failedChecks[id] = forge.Check{ID: id, Message: message, Hint: hint}
+}
+
+// PassCheck undoes FailCheck.
+func (f *Fake) PassCheck(id string) {
+	f.mu.Lock()
+	delete(f.failedChecks, id)
+	f.mu.Unlock()
+}
+
+func (f *Fake) checks(ids []string, pass map[string]string) []forge.Check {
+	out := make([]forge.Check, 0, len(ids))
+	for _, id := range ids {
+		if c, ok := f.failedChecks[id]; ok {
+			out = append(out, c)
+			continue
+		}
+		out = append(out, forge.Check{ID: id, OK: true, Message: pass[id]})
+	}
+	return out
+}
+
+// VerifyConnection implements forge.Forge.
+func (f *Fake) VerifyConnection(ctx context.Context) ([]forge.Check, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls["VerifyConnection"]++
+	return f.checks([]string{forge.CheckCredentials, forge.CheckPermissions, forge.CheckInstallations}, map[string]string{
+		forge.CheckCredentials:   "The fake forge accepted the credentials.",
+		forge.CheckPermissions:   "The fake forge grants every permission.",
+		forge.CheckInstallations: "The fake forge is installed.",
+	}), nil
+}
+
+// VerifyRepository implements forge.Forge. A repository the Fake does not
+// know fails the installation check.
+func (f *Fake) VerifyRepository(ctx context.Context, r forge.Repo) ([]forge.Check, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls["VerifyRepository"]++
+	out := f.checks([]string{forge.CheckRepoInstalled, forge.CheckRepoReadable}, map[string]string{
+		forge.CheckRepoInstalled: "The fake forge can see " + r.FullName() + ".",
+		forge.CheckRepoReadable:  "The fake forge can read " + r.FullName() + ".",
+	})
+	if _, err := f.existing(r); err != nil {
+		out[0] = forge.Check{ID: forge.CheckRepoInstalled, Message: r.FullName() + " does not exist on the fake forge.",
+			Hint: "Add it with Fake.AddRepo."}
+		out[1].OK, out[1].Message = false, "Skipped because the repository is not reachable."
+	}
+	return out, nil
+}

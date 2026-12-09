@@ -1,0 +1,212 @@
+import { useAddonPath } from '@oakestra/dashboard-sdk';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  cn,
+  PageHeader,
+  Progress,
+  QueryErrorAlert,
+  Skeleton,
+} from '@oakestra/ui';
+import { CheckIcon, ChevronDownIcon, CircleCheckIcon, InfoIcon, LockIcon } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router';
+
+import { type SetupStep, useIsAdmin, useSetup } from '../api';
+import { GitHubAppStep, GitHubInstallStep } from './setup/github-steps';
+import { EnvironmentStep, type StepProps, StepStatus } from './setup/parts';
+import { LLMStep, RepositoryStep, TestRunStep } from './setup/work-steps';
+
+const BODIES: Record<string, React.ComponentType<StepProps>> = {
+  oakestra: EnvironmentStep,
+  public_url: EnvironmentStep,
+  github_app: GitHubAppStep,
+  github_install: GitHubInstallStep,
+  llm_endpoint: LLMStep,
+  repository: RepositoryStep,
+  test_run: TestRunStep,
+};
+
+function StepBody(props: StepProps) {
+  const Body = BODIES[props.step.id];
+  // A step the UI does not know still shows what the backend says about it.
+  return Body ? <Body {...props} /> : <StepStatus step={props.step} />;
+}
+
+const STATUS_LABEL: Record<SetupStep['status'], string> = {
+  done: 'Done',
+  todo: 'To do',
+  failing: 'Needs attention',
+  blocked: 'Locked',
+};
+
+const MARKER =
+  'oas:flex oas:size-7 oas:shrink-0 oas:items-center oas:justify-center oas:rounded-full oas:border oas:text-xs oas:font-semibold';
+
+function StepMarker({ step, index }: { step: SetupStep; index: number }) {
+  if (step.status === 'done') {
+    return (
+      <span className={cn(MARKER, 'oas:border-success oas:bg-success oas:text-white')} aria-hidden>
+        <CheckIcon className="oas:size-4" />
+      </span>
+    );
+  }
+  if (step.status === 'blocked') {
+    return (
+      <span className={cn(MARKER, 'oas:bg-muted oas:text-muted-foreground')} aria-hidden>
+        <LockIcon className="oas:size-3.5" />
+      </span>
+    );
+  }
+  const tone = step.status === 'failing' ? 'oas:border-destructive oas:text-destructive' : 'oas:border-primary oas:text-primary';
+  return (
+    <span className={cn(MARKER, tone)} aria-hidden>
+      {index + 1}
+    </span>
+  );
+}
+
+function StepCard({
+  step,
+  index,
+  open,
+  admin,
+  onToggle,
+  onDone,
+}: {
+  step: SetupStep;
+  index: number;
+  open: boolean;
+  admin: boolean;
+  onToggle: () => void;
+  onDone: () => void;
+}) {
+  const locked = step.status === 'blocked';
+  const panelId = `setup-step-${step.id}`;
+  const summary = locked || !open ? step.message : '';
+  const heading = (
+    <>
+      <StepMarker step={step} index={index} />
+      <span className="oas:flex oas:min-w-0 oas:flex-1 oas:flex-col oas:items-start oas:gap-0.5 oas:text-left">
+        <span className="oas:font-medium">
+          <span className="oas:sr-only">Step {index + 1}: </span>
+          {step.title}
+        </span>
+        {summary ? <span className="oas:text-sm oas:text-muted-foreground">{summary}</span> : null}
+      </span>
+      <Badge variant={step.status === 'done' ? 'success' : step.status === 'failing' ? 'destructive' : 'neutral'}>
+        {STATUS_LABEL[step.status]}
+      </Badge>
+    </>
+  );
+  return (
+    <li
+      className={cn('oas:rounded-lg oas:border oas:bg-card', locked && 'oas:bg-muted/40 oas:text-muted-foreground', open && 'oas:shadow-xs')}
+      data-step={step.id}
+      data-status={step.status}
+    >
+      <h3>
+        {locked ? (
+          <div className="oas:flex oas:items-center oas:gap-3 oas:p-4" aria-disabled="true">
+            {heading}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="oas:flex oas:w-full oas:items-center oas:gap-3 oas:rounded-lg oas:p-4 oas:focus-visible:ring-2 oas:focus-visible:ring-ring/40 oas:focus-visible:outline-none"
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={onToggle}
+          >
+            {heading}
+            <ChevronDownIcon className={cn('oas:size-4 oas:shrink-0 oas:transition-transform', open && 'oas:rotate-180')} aria-hidden />
+          </button>
+        )}
+      </h3>
+      {open && !locked ? (
+        <div id={panelId} className="oas:space-y-4 oas:border-t oas:px-4 oas:py-4 oas:sm:pl-14">
+          <p className="oas:max-w-prose oas:text-sm">{step.description}</p>
+          <StepBody step={step} admin={admin} onDone={onDone} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+export function SetupPage() {
+  const setup = useSetup();
+  const admin = useIsAdmin();
+  const path = useAddonPath();
+  // The step the person opened by hand ('' for none); until then the first step that is not done
+  // is open.
+  const [pinned, setPinned] = useState<string | null>(null);
+
+  const header = <PageHeader title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked." />;
+  if (setup.isError) {
+    return (
+      <div className="oas:space-y-6">
+        {header}
+        <QueryErrorAlert title="Could not load the setup checklist" error={setup.error} onRetry={() => void setup.refetch()} />
+      </div>
+    );
+  }
+  if (!setup.data) {
+    return (
+      <div className="oas:space-y-6">
+        {header}
+        <Skeleton className="oas:h-64 oas:w-full" />
+      </div>
+    );
+  }
+
+  const { steps, complete } = setup.data;
+  const doneCount = steps.filter((s) => s.status === 'done').length;
+  const openId = pinned ?? steps.find((s) => s.status !== 'done')?.id ?? null;
+
+  return (
+    <div className="oas:space-y-6">
+      {header}
+      {!admin ? (
+        <Alert variant="info">
+          <InfoIcon aria-hidden />
+          <AlertTitle>Only an administrator can change this</AlertTitle>
+          <AlertDescription>You can follow the progress here, but an administrator has to complete the steps.</AlertDescription>
+        </Alert>
+      ) : null}
+      {complete ? (
+        <Alert variant="success">
+          <CircleCheckIcon aria-hidden />
+          <AlertTitle>Setup is complete</AlertTitle>
+          <AlertDescription>
+            <p>Every step passed. OakAssistant now watches your repositories.</p>
+            <Button asChild size="sm" variant="outline" className="oas:mt-2">
+              <Link to={path('repositories')}>Go to the repositories</Link>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <div className="oas:space-y-1.5">
+        <p className="oas:text-sm oas:font-medium" aria-live="polite">
+          {doneCount} of {steps.length} steps done
+        </p>
+        <Progress value={(doneCount / steps.length) * 100} aria-label="Setup progress" />
+      </div>
+      <ol className="oas:space-y-3">
+        {steps.map((step, index) => (
+          <StepCard
+            key={step.id}
+            step={step}
+            index={index}
+            open={openId === step.id}
+            admin={admin}
+            onToggle={() => setPinned(openId === step.id ? '' : step.id)}
+            onDone={() => setPinned(null)}
+          />
+        ))}
+      </ol>
+    </div>
+  );
+}

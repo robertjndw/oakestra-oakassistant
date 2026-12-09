@@ -1,0 +1,101 @@
+# Standalone demo stack: a fake Oakestra, a fake GitHub with a fake model server, and the
+# OakAssistant server; no dashboard, no real Oakestra, GitHub or model. deploy/smoke.sh runs against
+# this one; for the dashboard UI use compose.yaml.
+#
+#   docker compose -f compose.standalone.yaml up -d --build --wait   # or: make up-standalone
+#   deploy/smoke.sh                                                  # or: make smoke
+#   docker compose -f compose.standalone.yaml down --volumes         # or: make down-standalone
+#
+# The admin API has no login here (OAS_ADMIN_AUTH=none: every request is an admin), so it is
+# published on loopback only. The secret key below is a public example so the demo starts with
+# one command; anything that holds real secrets needs its own (openssl rand -base64 32).
+#
+# Jobs run for real as far as the fakes allow: the fake Oakestra runs in exec mode and starts each
+# job's oas-runner as a subprocess in its own container, which reaches the server's public
+# listener at http://oas-server:8080, clones from oas-fakeforge over HTTP and talks to the fake
+# model through the server's LLM proxy. Nothing is configured at start: deploy/smoke.sh creates the
+# connection (base URL http://oas-fakeforge:10040/api/v3), the LLM endpoint
+# (http://oas-fakeforge:10040/v1) and the repository from GET /__fake/app on the fake forge; see
+# cmd/oas-fakeforge/doc.go.
+#
+# OAS_IMAGE_TAG (default dev) names the image tags, so a test run can build its own images and
+# remove them afterwards without touching the dev ones.
+name: oakestra-oakassistant-standalone
+
+services:
+  oas-fakeoak:
+    build:
+      context: .
+      target: fakeoak-exec
+    image: oas-fakeoak-exec:${OAS_IMAGE_TAG:-dev}
+    environment:
+      OAS_FAKEOAK_LISTEN: ":10000"
+      OAS_FAKEOAK_NODES: "2"
+      OAS_FAKEOAK_USER: oas
+      OAS_FAKEOAK_PASSWORD: oas-demo
+      OAS_FAKEOAK_PUBLIC_URL: http://oas-fakeoak:10000
+      # Set by the image; repeated so the mode is visible here.
+      OAS_FAKEOAK_EXEC: "true"
+    ports:
+      # Loopback only: the fake has an unauthenticated control API under /__fake.
+      - "127.0.0.1:${OAS_FAKEOAK_PORT:-10030}:10000"
+    restart: unless-stopped
+
+  oas-fakeforge:
+    build:
+      context: .
+      target: fakeforge
+    image: oas-fakeforge:${OAS_IMAGE_TAG:-dev}
+    environment:
+      OAS_FAKEFORGE_LISTEN: ":10040"
+      OAS_FAKEFORGE_OWNER: demo-org
+      OAS_FAKEFORGE_REPO: app
+      OAS_FAKEFORGE_MODEL: fake-model
+    ports:
+      # Loopback only: GET /__fake/app hands out the App's private key and the model key.
+      - "127.0.0.1:${OAS_FAKEFORGE_PORT:-10031}:10040"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:10040/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  oas-server:
+    build:
+      context: .
+      target: server
+      args:
+        VERSION: ${VERSION:-dev}
+    image: oas-server:${OAS_IMAGE_TAG:-dev}
+    depends_on:
+      oas-fakeoak:
+        condition: service_started
+    environment:
+      OAS_OAKESTRA_API: http://oas-fakeoak:10000
+      # The fake's cluster IP has nothing listening on it; its abstractor lives under /cluster/.
+      OAS_CLUSTER_ABSTRACTOR_OVERRIDES: cluster1=http://oas-fakeoak:10000/cluster/cluster1
+      OAS_OAKESTRA_USER: oas
+      OAS_OAKESTRA_PASSWORD: oas-demo
+      OAS_SECRET_KEY: ${OAS_SECRET_KEY:-b2FrYXNzaXN0YW50LWRlbW8ta2V5LW5vdC1zZWNyZXQ=}
+      # Job processes run inside the oas-fakeoak container and reach the server by its service
+      # name. It is not a localhost address, so the setup checklist's reachability step passes.
+      OAS_PUBLIC_URL: http://oas-server:8080
+      OAS_ADMIN_AUTH: none
+      # The listener binds every interface inside the container; the port below publishes it on
+      # 127.0.0.1 only, which is what keeps the login-free admin API private.
+      OAS_ADMIN_AUTH_NONE_ANY_ADDRESS: "true"
+    volumes:
+      - oas_data:/data
+    ports:
+      - "${OAS_PORT:-8098}:8080"
+      - "127.0.0.1:${OAS_ADMIN_PORT:-8099}:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  oas_data:
