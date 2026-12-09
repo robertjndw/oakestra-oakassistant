@@ -573,13 +573,9 @@ func (s *Store) DeleteRepository(ctx context.Context, id string) error {
 	return nil
 }
 
-// mapConstraint turns SQLite's UNIQUE failures into ErrDuplicate. The
-// driver reports them only as text.
+// mapConstraint turns SQLite's UNIQUE failures into ErrDuplicate.
 func mapConstraint(err error) error {
-	if err == nil {
-		return nil
-	}
-	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+	if store.IsUniqueViolation(err) {
 		return ErrDuplicate
 	}
 	return err

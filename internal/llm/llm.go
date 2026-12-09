@@ -224,7 +224,7 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (*Result, error) {
 	_, err = c.do(ctx, http.MethodPost, "/chat/completions", body, func(raw []byte) error {
 		resp = wireResponse{}
 		if err := json.Unmarshal(raw, &resp); err != nil {
-			return &Error{Kind: KindOther, Message: "response is not valid JSON: " + truncate(redact(string(raw), c.cfg.APIKey), 200), Err: err}
+			return &Error{Kind: KindOther, Message: "response is not valid JSON: " + truncate(Redact(string(raw), c.cfg.APIKey), 200), Err: err}
 		}
 		// An empty choice list is a known failure mode of overloaded
 		// gateways; the next attempt usually works.
@@ -364,7 +364,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte) ([]
 			return nil, ctx.Err()
 		}
 		// The transport error text can contain the URL but never headers.
-		return nil, &Error{Kind: KindTransient, Message: truncate(redact(err.Error(), c.cfg.APIKey), 300), Err: err}
+		return nil, &Error{Kind: KindTransient, Message: truncate(Redact(err.Error(), c.cfg.APIKey), 300), Err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))

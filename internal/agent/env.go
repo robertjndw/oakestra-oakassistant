@@ -51,13 +51,3 @@ next:
 	}
 	return append(out, "GIT_TERMINAL_PROMPT=0", "PAGER=cat", "TERM=dumb", "CI=1")
 }
-
-// redactSecrets masks secrets in command output.
-func redactSecrets(s string, secrets []string) string {
-	for _, sec := range secrets {
-		if len(sec) >= 4 {
-			s = strings.ReplaceAll(s, sec, "***")
-		}
-	}
-	return s
-}

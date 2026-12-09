@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
@@ -109,10 +108,6 @@ func encodeModels(m map[string]string) string {
 	return string(raw)
 }
 
-func isUniqueViolation(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
-}
-
 // Create stores an endpoint.
 func (s *EndpointStore) Create(ctx context.Context, in EndpointInput) (Endpoint, error) {
 	id := store.NewID(store.PrefixLLMEndpoint)
@@ -131,23 +126,16 @@ func (s *EndpointStore) Create(ctx context.Context, in EndpointInput) (Endpoint,
 		}
 		_, err := tx.ExecContext(ctx,
 			`INSERT INTO llm_endpoints (`+endpointColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, in.Name, in.BaseURL, sealed, in.DefaultModel, encodeModels(in.FeatureModels), boolInt(makeDefault), now, now)
+			id, in.Name, in.BaseURL, sealed, in.DefaultModel, encodeModels(in.FeatureModels), makeDefault, now, now)
 		return err
 	})
-	if isUniqueViolation(err) {
+	if store.IsUniqueViolation(err) {
 		return Endpoint{}, ErrEndpointExists
 	}
 	if err != nil {
 		return Endpoint{}, fmt.Errorf("llm: create endpoint: %w", err)
 	}
 	return s.Get(ctx, id)
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // Get returns one endpoint.
@@ -232,13 +220,13 @@ func (s *EndpointStore) Update(ctx context.Context, id string, p EndpointPatch) 
 		}
 		_, err = tx.ExecContext(ctx,
 			`UPDATE llm_endpoints SET name = ?, base_url = ?, api_key = ?, default_model = ?, feature_models = ?, is_default = ?, updated_at = ? WHERE id = ?`,
-			cur.Name, cur.BaseURL, sealed, cur.DefaultModel, encodeModels(cur.FeatureModels), boolInt(cur.IsDefault), store.Millis(time.Now()), id)
+			cur.Name, cur.BaseURL, sealed, cur.DefaultModel, encodeModels(cur.FeatureModels), cur.IsDefault, store.Millis(time.Now()), id)
 		return err
 	})
 	switch {
 	case errors.Is(err, ErrEndpointNotFound):
 		return Endpoint{}, err
-	case isUniqueViolation(err):
+	case store.IsUniqueViolation(err):
 		return Endpoint{}, ErrEndpointExists
 	case err != nil:
 		return Endpoint{}, fmt.Errorf("llm: update endpoint: %w", err)

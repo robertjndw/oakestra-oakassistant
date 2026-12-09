@@ -15,7 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from '@oakestra/ui';
-import { BrainCircuitIcon, LoaderCircleIcon, PlusIcon } from 'lucide-react';
+import { BrainCircuitIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -29,7 +29,7 @@ import {
   useVerifyLLMEndpoint,
 } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
-import { CheckList } from '../components/checks';
+import { CheckDialog, CheckList, PendingStatus } from '../components/checks';
 import { LLMEndpointForm } from '../components/llm-endpoint-form';
 import { ListPage } from '../components/list-page';
 
@@ -49,11 +49,7 @@ function EndpointDialog({ endpoint, onClose }: { endpoint?: LLMEndpoint; onClose
         </DialogHeader>
         {checking || checks ? (
           <div className="oas:space-y-4">
-            {checking ? (
-              <p className="oas:flex oas:items-center oas:gap-2 oas:text-sm" role="status">
-                <LoaderCircleIcon className="oas:size-4 oas:animate-spin" aria-hidden /> Checking. This can take a minute while the model answers.
-              </p>
-            ) : null}
+            {checking ? <PendingStatus>Checking. This can take a minute while the model answers.</PendingStatus> : null}
             <BackendErrorAlert title="The check could not be run" error={verify.error} />
             {checks ? <CheckList checks={checks} /> : null}
             <DialogFooter>
@@ -135,26 +131,15 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
       </TableCell>
       {dialog === 'edit' ? <EndpointDialog endpoint={endpoint} onClose={close} /> : null}
       {dialog === 'check' ? (
-        <Dialog open onOpenChange={(open) => !open && close()}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Check {endpoint.name}</DialogTitle>
-              <DialogDescription>
-                Tries the server with your key, looks for the model and lets it answer once, including a call of a tool.
-              </DialogDescription>
-            </DialogHeader>
-            {verify.isPending ? (
-              <p className="oas:flex oas:items-center oas:gap-2 oas:text-sm" role="status">
-                <LoaderCircleIcon className="oas:size-4 oas:animate-spin" aria-hidden /> Checking. This can take a minute while the model answers.
-              </p>
-            ) : null}
-            <BackendErrorAlert title="The check could not be run" error={verify.error} />
-            {verify.data ? <CheckList checks={verify.data.checks} /> : null}
-            <DialogFooter>
-              <Button onClick={close}>Close</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <CheckDialog
+          name={endpoint.name}
+          description="Tries the server with your key, looks for the model and lets it answer once, including a call of a tool."
+          pendingText="Checking. This can take a minute while the model answers."
+          pending={verify.isPending}
+          error={verify.error}
+          checks={verify.data?.checks}
+          onClose={close}
+        />
       ) : null}
       <ConfirmDialog
         open={dialog === 'delete'}

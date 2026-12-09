@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -64,6 +65,12 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 		kind = "pull"
 	}
 	now := m.now()
+	// The caps are read before the transaction; only the counts they are
+	// compared with must come from inside it.
+	var rt runtime
+	if e.Automatic {
+		rt = m.runtime(ctx)
+	}
 	var id string
 	err = m.o.DB.Tx(ctx, func(tx *sql.Tx) error {
 		var state string
@@ -71,7 +78,7 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if e.Automatic {
-				if err := m.floodCheck(ctx, tx, e, now); err != nil {
+				if err := floodCheck(ctx, tx, e, now, rt); err != nil {
 					return err
 				}
 			}
@@ -111,8 +118,7 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 // automatic jobs of the repository waiting or running, or too many in the
 // last hour from the same author. Inside Enqueue's transaction, so two
 // triggers cannot both take the last slot.
-func (m *Manager) floodCheck(ctx context.Context, tx *sql.Tx, e Enqueue, now time.Time) error {
-	rt := m.runtime(ctx)
+func floodCheck(ctx context.Context, tx *sql.Tx, e Enqueue, now time.Time, rt runtime) error {
 	var live int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE repository_id = ? AND automatic = 1
 		AND state IN ('queued', 'launching', 'running')`, e.Repo.ID).Scan(&live); err != nil {
@@ -162,7 +168,7 @@ func (m *Manager) Retry(ctx context.Context, id string) (Job, error) {
 			return err
 		}
 		if j.State != StateFailed && j.State != StateCancelled {
-			return fmt.Errorf("%w: only failed or cancelled jobs can be retried, this one is %s", ErrState, j.State)
+			return &StateError{Msg: fmt.Sprintf("only failed or cancelled jobs can be retried, this one is %s", j.State)}
 		}
 		return requeue(ctx, tx, id, store.Millis(m.now()))
 	})
@@ -188,7 +194,7 @@ func (m *Manager) Cancel(ctx context.Context, id, reason string) (Job, error) {
 		if err != nil {
 			return Job{}, err
 		}
-		return j, fmt.Errorf("%w: the job has ended already (%s)", ErrState, j.State)
+		return j, &StateError{Msg: fmt.Sprintf("the job has ended already (%s)", j.State)}
 	}
 	m.wake()
 	return getJob(ctx, m.o.DB, id)
@@ -249,10 +255,8 @@ func truncate(s string, n int) string {
 		return s
 	}
 	cut := n
-	for cut > 0 && !utf8Start(s[cut]) {
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
 	return s[:cut]
 }
-
-func utf8Start(b byte) bool { return b&0xC0 != 0x80 }

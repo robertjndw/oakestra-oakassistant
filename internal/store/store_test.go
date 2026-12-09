@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -351,5 +352,40 @@ func TestMillisRoundTrip(t *testing.T) {
 	now := time.Now().Truncate(time.Millisecond).UTC()
 	if got := FromMillis(Millis(now)); !got.Equal(now) {
 		t.Errorf("round trip = %v, want %v", got, now)
+	}
+}
+
+func TestIsUniqueViolation(t *testing.T) {
+	db := openTest(t)
+	ctx := t.Context()
+	if _, err := db.ExecContext(ctx, `CREATE TABLE u (a TEXT NOT NULL UNIQUE, b INTEGER CHECK (b > 0))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO u (a, b) VALUES ('x', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		stmt string
+		want bool
+	}{
+		{"duplicate", `INSERT INTO u (a, b) VALUES ('x', 2)`, true},
+		{"not null", `INSERT INTO u (a, b) VALUES (NULL, 2)`, false},
+		{"check", `INSERT INTO u (a, b) VALUES ('y', 0)`, false},
+		{"syntax", `INSERT INTO`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := db.ExecContext(ctx, tc.stmt)
+			if err == nil {
+				t.Fatal("statement succeeded")
+			}
+			if got := IsUniqueViolation(fmt.Errorf("wrapped: %w", err)); got != tc.want {
+				t.Fatalf("IsUniqueViolation(%v) = %v, want %v", err, got, tc.want)
+			}
+		})
+	}
+	if IsUniqueViolation(nil) {
+		t.Fatal("nil is a violation")
 	}
 }

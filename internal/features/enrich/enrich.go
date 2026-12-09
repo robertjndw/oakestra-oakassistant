@@ -1,7 +1,6 @@
 package enrich
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,15 +37,6 @@ type Options struct {
 
 // DefaultOptions is Options with every key at its default.
 const DefaultOptions = `{"bug_label":"bug","reproduced_label":"reproduced","cannot_reproduce_label":"cannot-reproduce"}`
-
-func parseOptions(raw json.RawMessage) Options {
-	var o Options
-	if len(raw) > 0 {
-		// Validated when written; an older shape falls back to defaults.
-		_ = json.Unmarshal(raw, &o)
-	}
-	return o
-}
 
 func orDefault(p *string, def string) string {
 	if p == nil {
@@ -105,8 +95,7 @@ func (*Feature) ValidateOptions(raw json.RawMessage) error {
 		if v == nil || *v == "" {
 			continue
 		}
-		if strings.TrimSpace(*v) == "" || len(*v) > featurekit.MaxLabelLen ||
-			strings.ContainsFunc(*v, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		if !features.ValidLabelName(*v) {
 			return fmt.Errorf("%s must be a label name of 1 to %d characters without control characters, or \"\" to turn it off",
 				field, featurekit.MaxLabelLen)
 		}
@@ -125,7 +114,7 @@ func (f *Feature) now() time.Time {
 func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, _ features.Mode, options json.RawMessage) ([]features.Trigger, error) {
 	switch ev.Kind {
 	case forge.EventIssueOpened, forge.EventIssueReopened, forge.EventIssueUpdated:
-		label := parseOptions(options).bugLabel()
+		label := features.ParseOptions[Options](options).bugLabel()
 		if label == "" || ev.Issue == nil || !features.HasLabel(ev.Issue.Labels, label) {
 			return nil, nil
 		}
@@ -179,17 +168,4 @@ func (*Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposito
 	}
 	return features.Prepared{Subject: ic.Subject(), Comments: ic.Comments, Refs: ic.Refs(), Inputs: inputs,
 		ToolSet: toolSet}, nil
-}
-
-func decodeResult(raw json.RawMessage) (featurekit.EnrichResult, error) {
-	var r featurekit.EnrichResult
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return r, fmt.Errorf("the enrichment result cannot be read: %w", err)
-	}
-	if dec.More() {
-		return r, fmt.Errorf("the enrichment result has data after the JSON object")
-	}
-	return r, nil
 }

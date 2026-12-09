@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 // stateVersion is the poll_state format. A row with another version (or
@@ -26,6 +27,10 @@ type pollState struct {
 	Issues   issueStream   `json:"issues"`
 	Pulls    pullStream    `json:"pulls"`
 	Comments commentStream `json:"comments"`
+
+	// raw is poll_state as loaded, so a poll that changed nothing does not
+	// rewrite the document.
+	raw string
 }
 
 type issueStream struct {
@@ -61,14 +66,12 @@ type commentStream struct {
 	LastID int64 `json:"last_id"`
 }
 
-func ms(t time.Time) int64 { return t.UnixMilli() }
-
 // issueEvents diffs one listed issue against what the state remembers and
 // returns the events it causes plus the state entry to keep. dup is true
 // for the boundary item an inclusive cursor returns again.
 func issueEvents(st *pollState, repo forge.Repo, is forge.Issue) (evs []forge.Event, seen issueSeen, dup bool) {
 	open := is.State == forge.StateOpen
-	seen = issueSeen{Updated: ms(is.UpdatedAt), Open: open}
+	seen = issueSeen{Updated: store.Millis(is.UpdatedAt), Open: open}
 	prev, ok := st.Issues.Seen[is.Number]
 	if ok && prev == seen {
 		return nil, seen, true
@@ -77,7 +80,7 @@ func issueEvents(st *pollState, repo forge.Repo, is forge.Issue) (evs []forge.Ev
 		return nil, seen, false
 	}
 	var kind forge.EventKind
-	isNew := ms(is.CreatedAt) >= st.Baseline
+	isNew := store.Millis(is.CreatedAt) >= st.Baseline
 	switch {
 	case !ok && open && isNew:
 		kind = forge.EventIssueOpened
@@ -107,7 +110,7 @@ func requests(p forge.PullRequest, self string) bool {
 // several events (a push that also requests the bot's review).
 func pullEvents(st *pollState, repo forge.Repo, p forge.PullRequest, self string) (evs []forge.Event, seen pullSeen, dup bool) {
 	open := p.State == forge.StateOpen
-	seen = pullSeen{Updated: ms(p.UpdatedAt), Open: open, Head: p.HeadSHA, Draft: p.Draft, Requested: requests(p, self)}
+	seen = pullSeen{Updated: store.Millis(p.UpdatedAt), Open: open, Head: p.HeadSHA, Draft: p.Draft, Requested: requests(p, self)}
 	prev, ok := st.Pulls.Seen[p.Number]
 	if ok && prev == seen {
 		return nil, seen, true
@@ -119,7 +122,7 @@ func pullEvents(st *pollState, repo forge.Repo, p forge.PullRequest, self string
 	ev := func(k forge.EventKind) forge.Event {
 		return forge.Event{Kind: k, Repo: repo, Subject: forge.PullSubject(p.Number), Pull: &cp, At: p.UpdatedAt}
 	}
-	isNew := ms(p.CreatedAt) >= st.Baseline
+	isNew := store.Millis(p.CreatedAt) >= st.Baseline
 	switch {
 	case !ok && open:
 		k := forge.EventPullUpdated
@@ -158,7 +161,7 @@ func pullEvents(st *pollState, repo forge.Repo, p forge.PullRequest, self string
 // commentEvent returns the event for a new comment, or false for edits,
 // history and the bot's own comments.
 func commentEvent(st *pollState, repo forge.Repo, c forge.Comment, self string) (forge.Event, bool) {
-	if c.ID <= st.Comments.LastID || ms(c.CreatedAt) < st.Baseline {
+	if c.ID <= st.Comments.LastID || store.Millis(c.CreatedAt) < st.Baseline {
 		return forge.Event{}, false
 	}
 	// The bot's own comments (progress notes, results) must never trigger
@@ -173,7 +176,7 @@ func commentEvent(st *pollState, repo forge.Repo, c forge.Comment, self string) 
 // prune drops closed items nobody touched for closedRetention, which
 // bounds the state by the open items plus recent history.
 func (st *pollState) prune(now time.Time) {
-	limit := ms(now.Add(-closedRetention))
+	limit := store.Millis(now.Add(-closedRetention))
 	for n, s := range st.Issues.Seen {
 		if !s.Open && s.Updated < limit {
 			delete(st.Issues.Seen, n)

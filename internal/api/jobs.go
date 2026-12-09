@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 // JobService is what the job routes need; *jobs.Manager implements it.
@@ -87,7 +87,7 @@ func jobView(j jobs.Job) jobJSON {
 	return jobJSON{
 		ID: j.ID, RepositoryID: j.RepositoryID, Feature: j.Feature,
 		Subject: jobSubjectJSON{Kind: j.SubjectKind, Number: j.Number, Title: j.SubjectTitle, URL: j.SubjectURL},
-		State:   j.State, Error: j.Error, CreatedAt: millis(j.CreatedAt),
+		State:   j.State, Error: j.Error, CreatedAt: store.Millis(j.CreatedAt),
 		StartedAt: optMillis(j.StartedAt), FinishedAt: optMillis(j.FinishedAt),
 		DryRun: j.DryRun, Mode: j.Mode, HeadSHA: j.HeadSHA, Attempt: j.Attempt, Model: j.Model,
 		LLMUsage: llmUsageJSON{Requests: j.LLMRequests, PromptTokens: j.LLMPromptTokens, CompletionTokens: j.LLMCompletionTokens},
@@ -142,7 +142,7 @@ func (a *API) getJob(w http.ResponseWriter, r *http.Request) {
 	d := jobDetailJSON{jobJSON: jobView(j), Outcome: j.Outcome, Result: j.Result, Preview: j.Preview,
 		Transcript: j.Transcript, Events: make([]jobEventJSON, 0, len(evs))}
 	for _, e := range evs {
-		d.Events = append(d.Events, jobEventJSON{Seq: e.Seq, At: millis(e.At), Message: e.Message})
+		d.Events = append(d.Events, jobEventJSON{Seq: e.Seq, At: store.Millis(e.At), Message: e.Message})
 	}
 	httpx.WriteJSON(w, http.StatusOK, d)
 }
@@ -226,7 +226,11 @@ func jobError(err error) error {
 	case errors.Is(err, jobs.ErrNotFound):
 		return httpx.NotFound("job not found")
 	case errors.Is(err, jobs.ErrState):
-		return httpx.InvalidState("%s", strings.TrimPrefix(err.Error(), jobs.ErrState.Error()+": "))
+		msg := err.Error()
+		if se, ok := errors.AsType[*jobs.StateError](err); ok {
+			msg = se.Msg
+		}
+		return httpx.InvalidState("%s", msg)
 	case errors.Is(err, jobs.ErrUnknownFeature), errors.Is(err, features.ErrNotImplemented):
 		return fieldError("feature", "names no feature that can run jobs yet")
 	case errors.Is(err, jobs.ErrFeatureOff):

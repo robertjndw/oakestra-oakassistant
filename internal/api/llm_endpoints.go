@@ -11,6 +11,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
+	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 const maxAPIKeyLen = 4096
@@ -47,7 +48,7 @@ func endpointView(e llm.Endpoint) llmEndpointJSON {
 	}
 	return llmEndpointJSON{
 		ID: e.ID, Name: e.Name, BaseURL: e.BaseURL, DefaultModel: e.DefaultModel, FeatureModels: fm,
-		IsDefault: e.IsDefault, HasAPIKey: e.HasAPIKey, CreatedAt: millis(e.CreatedAt), UpdatedAt: millis(e.UpdatedAt),
+		IsDefault: e.IsDefault, HasAPIKey: e.HasAPIKey, CreatedAt: store.Millis(e.CreatedAt), UpdatedAt: store.Millis(e.UpdatedAt),
 	}
 }
 
@@ -61,6 +62,8 @@ func llmError(err error) error {
 		return httpx.Conflict("an LLM endpoint with this name exists already")
 	case errors.Is(err, llm.ErrEndpointInUse):
 		return httpx.Conflict("repositories still use this LLM endpoint; point them to another endpoint or the default first")
+	case errors.Is(err, store.ErrUnseal):
+		return httpx.Unprocessable("the stored API key cannot be decrypted (was OAS_SECRET_KEY changed?); enter the API key again")
 	}
 	return err
 }
@@ -256,7 +259,7 @@ func (a *API) verifyLLMEndpoint(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, llmError(err))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, verifyChecksJSON{Checks: fromLLMChecks(checks)})
+	httpx.WriteJSON(w, http.StatusOK, verifyChecksJSON{Checks: toChecks(checks)})
 }
 
 // llmVerifyTimeout covers four requests, the last two of which wait for a
@@ -274,13 +277,18 @@ func (a *API) listLLMModels(w http.ResponseWriter, r *http.Request) {
 	cfg, err := a.opts.LLM.Config(ctx, e.ID, "")
 	if err != nil {
 		a.log.WarnContext(ctx, "cannot open LLM endpoint key", "endpoint", e.ID, "err", err)
-		httpx.WriteError(w, r, httpx.Unprocessable("the stored API key cannot be decrypted (was OAS_SECRET_KEY changed?); enter the API key again"))
+		httpx.WriteError(w, r, llmError(err))
 		return
 	}
-	cfg.MaxRetries = -1
-	models, err := llm.New(cfg).ListModels(ctx)
+	writeModels(ctx, w, r, cfg.BaseURL, cfg.APIKey)
+}
+
+// writeModels lists the models of the server at base and answers with them,
+// or with a 502 sentence saying why the listing failed.
+func writeModels(ctx context.Context, w http.ResponseWriter, r *http.Request, base, key string) {
+	models, err := llm.New(llm.Config{BaseURL: base, APIKey: key, MaxRetries: -1}).ListModels(ctx)
 	if err != nil {
-		c := llm.ExplainListError(e.BaseURL, err)
+		c := llm.ExplainListError(base, err)
 		httpx.WriteError(w, r, httpx.Errorf(http.StatusBadGateway, httpx.CodeUnavailable, "%s %s", c.Message, c.Hint).Wrap(err))
 		return
 	}
@@ -329,27 +337,10 @@ func (a *API) probeLLMModels(w http.ResponseWriter, r *http.Request) {
 			return
 		case err != nil:
 			a.log.WarnContext(ctx, "cannot open LLM endpoint key", "endpoint", id, "err", err)
-			httpx.WriteError(w, r, httpx.Unprocessable("the stored API key cannot be decrypted (was OAS_SECRET_KEY changed?); enter the API key again"))
+			httpx.WriteError(w, r, llmError(err))
 			return
 		}
 		key = cfg.APIKey
 	}
-	models, err := llm.New(llm.Config{BaseURL: base, APIKey: key, MaxRetries: -1}).ListModels(ctx)
-	if err != nil {
-		c := llm.ExplainListError(base, err)
-		httpx.WriteError(w, r, httpx.Errorf(http.StatusBadGateway, httpx.CodeUnavailable, "%s %s", c.Message, c.Hint).Wrap(err))
-		return
-	}
-	if models == nil {
-		models = []string{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string][]string{"models": models})
-}
-
-func fromLLMChecks(cs []llm.Check) []checkJSON {
-	out := make([]checkJSON, len(cs))
-	for i, c := range cs {
-		out[i] = checkJSON(c)
-	}
-	return out
+	writeModels(ctx, w, r, base, key)
 }

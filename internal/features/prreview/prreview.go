@@ -1,10 +1,8 @@
 package prreview
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
@@ -19,16 +17,6 @@ type Options struct {
 	ReviewDrafts bool `json:"review_drafts"`
 	// RequestChanges lets apply mode post REQUEST_CHANGES; nil means true.
 	RequestChanges *bool `json:"request_changes"`
-}
-
-func parseOptions(raw json.RawMessage) Options {
-	var o Options
-	if len(raw) > 0 {
-		// Unknown or malformed options fall back to the defaults: a typo in
-		// the options must not stop reviews.
-		_ = json.Unmarshal(raw, &o)
-	}
-	return o
 }
 
 func (o Options) requestChanges() bool { return o.RequestChanges == nil || *o.RequestChanges }
@@ -65,7 +53,7 @@ func (*Feature) ResultSchema() json.RawMessage { return featurekit.PRReviewSchem
 
 // Triggers implements features.Feature.
 func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, _ features.Mode, options json.RawMessage) ([]features.Trigger, error) {
-	opts := parseOptions(options)
+	opts := features.ParseOptions[Options](options)
 	switch ev.Kind {
 	case forge.EventPullOpened, forge.EventPullReopened, forge.EventPullHeadChanged,
 		forge.EventPullReadyForReview, forge.EventPullReviewRequested:
@@ -154,7 +142,7 @@ func (*Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposito
 	in := featurekit.ReviewInputs{
 		ChangedFiles:         make([]featurekit.ChangedFile, 0, len(diff.Files)),
 		FilesTruncated:       diff.Truncated,
-		RequestChangesPosted: verdictAllowed(job.Mode, parseOptions(job.Options), fg.Capabilities()),
+		RequestChangesPosted: verdictAllowed(job.Mode, features.ParseOptions[Options](job.Options), fg.Capabilities()),
 	}
 	for _, fp := range diff.Files {
 		in.ChangedFiles = append(in.ChangedFiles, featurekit.ChangedFile{Path: fp.Path, Status: string(fp.Status),
@@ -182,19 +170,4 @@ func (*Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposito
 
 func verdictAllowed(mode features.Mode, o Options, caps forge.Capabilities) bool {
 	return mode == features.ModeApply && o.requestChanges() && caps.RequestChanges
-}
-
-// decodeResult is strict: the schema forbids extra fields, so one here
-// means the result did not come through the validated path.
-func decodeResult(raw json.RawMessage) (featurekit.ReviewResult, error) {
-	var r featurekit.ReviewResult
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return r, fmt.Errorf("the review result cannot be read: %w", err)
-	}
-	if dec.More() {
-		return r, fmt.Errorf("the review result has data after the JSON object")
-	}
-	return r, nil
 }

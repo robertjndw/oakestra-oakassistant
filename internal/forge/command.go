@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // DefaultTrigger starts a comment command ("/oak review").
@@ -48,8 +49,19 @@ func ParseCommand(body, trigger string) (Command, bool) {
 	return Command{}, false
 }
 
+// commandRes caches the compiled pattern per trigger: ParseCommand runs
+// for every polled comment, and a deployment uses one trigger or a few.
+var commandRes sync.Map // trigger -> *regexp.Regexp
+
 func commandRe(trigger string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(trigger) + `(?:\s+(\S+)(.*))?$`)
+	if v, ok := commandRes.Load(trigger); ok {
+		if re, ok := v.(*regexp.Regexp); ok {
+			return re
+		}
+	}
+	re := regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(trigger) + `(?:\s+(\S+)(.*))?$`)
+	commandRes.Store(trigger, re)
+	return re
 }
 
 // CanCommand reports whether the author of c may run comment commands on

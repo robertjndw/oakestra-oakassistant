@@ -47,6 +47,15 @@ var ErrNotFound = errors.New("jobs: not found")
 // ErrState means the job is not in a state that allows the operation.
 var ErrState = errors.New("jobs: not allowed in this state")
 
+// StateError is an ErrState with the reason, which Msg holds on its own
+// for callers that show it to people.
+type StateError struct{ Msg string }
+
+func (e *StateError) Error() string { return ErrState.Error() + ": " + e.Msg }
+
+// Is makes errors.Is(err, ErrState) match.
+func (e *StateError) Is(target error) bool { return target == ErrState }
+
 // Job is one row of the jobs table.
 type Job struct {
 	ID           string
@@ -198,7 +207,7 @@ func listJobs(ctx context.Context, q store.Querier, f Filter) ([]Job, error) {
 		limit = 200
 	}
 	args = append(args, limit)
-	rows, err := q.QueryContext(ctx, `SELECT `+jobCols+` FROM jobs WHERE `+strings.Join(where, " AND ")+
+	rows, err := q.QueryContext(ctx, `SELECT `+listCols+` FROM jobs WHERE `+strings.Join(where, " AND ")+
 		` ORDER BY created_at DESC, id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("jobs: list: %w", err)
@@ -219,12 +228,32 @@ func collect(rows *sql.Rows) ([]Job, error) {
 	return out, rows.Err()
 }
 
+// listCols leave out the documents (event, result, preview, transcript):
+// the job list is polled every few seconds by the UI and each of them can
+// be up to a megabyte. Get reads a job in full.
+var listCols = strings.NewReplacer(
+	"event,", "'' AS event,",
+	"result,", "NULL AS result,",
+	"preview,", "NULL AS preview,",
+	"transcript,", "NULL AS transcript,",
+).Replace(jobCols)
+
+// workCols are jobCols without the preview, which no step of the loop
+// reads; scanJob still gets a column to scan, always NULL.
+var workCols = strings.Replace(jobCols, "preview,", "NULL AS preview,", 1)
+
 // workList is every job the loop has something to do for: the live ones
-// and the ended ones whose service still has to be deleted.
+// and the ended ones whose service still has to be deleted. It runs every
+// tick, so it is two indexed selects (jobs_state, jobs_service_pending)
+// instead of one OR that scans the whole table; the second excludes the
+// live states, so no row comes twice.
 func workList(ctx context.Context, q store.Querier) ([]Job, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+jobCols+` FROM jobs
+	rows, err := q.QueryContext(ctx, `SELECT `+workCols+` FROM jobs
 		WHERE state IN ('queued', 'launching', 'running', 'publishing')
-		   OR (service_name != '' AND service_deleted = 0)
+		UNION ALL
+		SELECT `+workCols+` FROM jobs
+		WHERE service_name != '' AND service_deleted = 0
+		  AND state NOT IN ('queued', 'launching', 'running', 'publishing')
 		ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("jobs: work list: %w", err)

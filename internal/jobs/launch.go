@@ -41,7 +41,7 @@ func hashToken(token string) string {
 // service if one is left, resolves the LLM endpoint and moves the job to
 // launching with the next attempt's service name. It reports whether the
 // job now counts against the concurrency caps.
-func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
+func (m *Manager) stepQueued(ctx context.Context, j Job) bool {
 	if !j.NextAttemptAt.IsZero() && m.now().Before(j.NextAttemptAt) {
 		return false
 	}

@@ -16,7 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from '@oakestra/ui';
-import { LoaderCircleIcon, PlugIcon, PlusIcon } from 'lucide-react';
+import { PlugIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -29,7 +29,7 @@ import {
   useVerifyConnection,
 } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
-import { CheckList } from '../components/checks';
+import { CheckDialog, CheckList, PendingStatus } from '../components/checks';
 import { ConnectionForm } from '../components/connection-form';
 import { InstallLink } from '../components/install-link';
 import { ListPage } from '../components/list-page';
@@ -132,24 +132,15 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
 
       {dialog === 'edit' ? <ConnectionDialog connection={connection} onClose={close} /> : null}
       {dialog === 'check' ? (
-        <Dialog open onOpenChange={(open) => !open && close()}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Check {connection.name}</DialogTitle>
-              <DialogDescription>Asks GitHub whether the App's ID and key work and what the App may do.</DialogDescription>
-            </DialogHeader>
-            {verify.isPending ? (
-              <p className="oas:flex oas:items-center oas:gap-2 oas:text-sm" role="status">
-                <LoaderCircleIcon className="oas:size-4 oas:animate-spin" aria-hidden /> Checking...
-              </p>
-            ) : null}
-            <BackendErrorAlert title="The check could not be run" error={verify.error} />
-            {verify.data ? <CheckList checks={verify.data.checks} /> : null}
-            <DialogFooter>
-              <Button onClick={close}>Close</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <CheckDialog
+          name={connection.name}
+          description="Asks GitHub whether the App's ID and key work and what the App may do."
+          pendingText="Checking..."
+          pending={verify.isPending}
+          error={verify.error}
+          checks={verify.data?.checks}
+          onClose={close}
+        />
       ) : null}
       {dialog === 'sync' ? (
         <Dialog open onOpenChange={(open) => !open && close()}>
@@ -158,11 +149,7 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
               <DialogTitle>What {connection.name} can see</DialogTitle>
               <DialogDescription>The accounts the App is installed on and their repositories.</DialogDescription>
             </DialogHeader>
-            {sync.isPending ? (
-              <p className="oas:flex oas:items-center oas:gap-2 oas:text-sm" role="status">
-                <LoaderCircleIcon className="oas:size-4 oas:animate-spin" aria-hidden /> Asking GitHub...
-              </p>
-            ) : null}
+            {sync.isPending ? <PendingStatus>Asking GitHub...</PendingStatus> : null}
             <BackendErrorAlert title="Could not ask GitHub" error={sync.error} />
             {sync.data ? (
               <div className="oas:space-y-3 oas:text-sm">

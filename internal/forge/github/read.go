@@ -19,7 +19,7 @@ import (
 // forges do not share.
 func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (forge.Issue, error) {
 	var is ghIssue
-	if _, err := c.repoDo(ctx, repo, permIssuesRead, http.MethodGet, repoPath(repo)+"/issues/"+strconv.Itoa(number), nil, &is); err != nil {
+	if err := c.repoDo(ctx, repo, permIssuesRead, http.MethodGet, repoPath(repo)+"/issues/"+strconv.Itoa(number), nil, &is); err != nil {
 		return forge.Issue{}, err
 	}
 	if is.isPull() {
@@ -31,7 +31,7 @@ func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (for
 // GetPull implements forge.Forge.
 func (c *Client) GetPull(ctx context.Context, repo forge.Repo, number int) (forge.PullRequest, error) {
 	var p ghPull
-	if _, err := c.repoDo(ctx, repo, permPullsRead, http.MethodGet, repoPath(repo)+"/pulls/"+strconv.Itoa(number), nil, &p); err != nil {
+	if err := c.repoDo(ctx, repo, permPullsRead, http.MethodGet, repoPath(repo)+"/pulls/"+strconv.Itoa(number), nil, &p); err != nil {
 		return forge.PullRequest{}, err
 	}
 	return p.pull(), nil
@@ -144,7 +144,7 @@ func (c *Client) UserPermission(ctx context.Context, repo forge.Repo, login stri
 		Permission string `json:"permission"`
 		RoleName   string `json:"role_name"`
 	}
-	_, err := c.repoDo(ctx, repo, permMetadataRead, http.MethodGet,
+	err := c.repoDo(ctx, repo, permMetadataRead, http.MethodGet,
 		repoPath(repo)+"/collaborators/"+url.PathEscape(login)+"/permission", nil, &out)
 	if errors.Is(err, forge.ErrNotFound) {
 		return forge.PermissionNone, nil
@@ -205,7 +205,7 @@ func (c *Client) ListRecentIssues(ctx context.Context, repo forge.Repo, limit in
 	limit = min(max(limit, 1), maxRecentIssues)
 	v := url.Values{"state": {"open"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {strconv.Itoa(limit)}}
 	var items []ghIssue
-	if _, err := c.repoDo(ctx, repo, permIssuesRead, http.MethodGet, repoPath(repo)+"/issues?"+v.Encode(), nil, &items); err != nil {
+	if err := c.repoDo(ctx, repo, permIssuesRead, http.MethodGet, repoPath(repo)+"/issues?"+v.Encode(), nil, &items); err != nil {
 		return nil, err
 	}
 	out := make([]forge.Issue, 0, len(items))
@@ -223,7 +223,7 @@ func (c *Client) DefaultBranch(ctx context.Context, repo forge.Repo) (forge.Bran
 	var meta struct {
 		DefaultBranch string `json:"default_branch"`
 	}
-	if _, err := c.repoDo(ctx, repo, permMetadataRead, http.MethodGet, repoPath(repo), nil, &meta); err != nil {
+	if err := c.repoDo(ctx, repo, permMetadataRead, http.MethodGet, repoPath(repo), nil, &meta); err != nil {
 		return forge.Branch{}, err
 	}
 	if meta.DefaultBranch == "" {
@@ -240,7 +240,7 @@ func (c *Client) DefaultBranch(ctx context.Context, repo forge.Repo) (forge.Bran
 			SHA string `json:"sha"`
 		} `json:"commit"`
 	}
-	if _, err := c.repoDo(ctx, repo, permContentsRead, http.MethodGet, repoPath(repo)+"/branches/"+strings.Join(segs, "/"), nil, &br); err != nil {
+	if err := c.repoDo(ctx, repo, permContentsRead, http.MethodGet, repoPath(repo)+"/branches/"+strings.Join(segs, "/"), nil, &br); err != nil {
 		return forge.Branch{}, err
 	}
 	if br.Commit.SHA == "" {

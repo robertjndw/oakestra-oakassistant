@@ -149,7 +149,7 @@ func VerifyConfig(ctx context.Context, cfg Config, models []string) []Check {
 
 	listed, err := c.ListModels(ctx)
 	if err != nil {
-		return []Check{explainEndpoint(cfg.BaseURL, err), skipped(CheckModel), skipped(CheckChat), skipped(CheckToolCalling)}
+		return []Check{ExplainListError(cfg.BaseURL, err), skipped(CheckModel), skipped(CheckChat), skipped(CheckToolCalling)}
 	}
 	out := []Check{{ID: CheckEndpoint, OK: true, Message: fmt.Sprintf("The server at %s answered and accepted the API key.", hostOf(cfg.BaseURL))}}
 
@@ -203,7 +203,10 @@ func skipped(id string) Check {
 	return Check{ID: id, Message: "Skipped until the checks above pass."}
 }
 
-func explainEndpoint(baseURL string, err error) Check {
+// ExplainListError turns a failed model listing into the plain-language
+// check Verify reports for its first step; the admin API's models routes
+// use it for their own listings.
+func ExplainListError(baseURL string, err error) Check {
 	host := hostOf(baseURL)
 	c := Check{ID: CheckEndpoint}
 	e, ok := errors.AsType[*Error](err)
@@ -344,17 +347,7 @@ func quoteModels(ms []string) string {
 }
 
 func dedupe(in []string) []string {
-	var out []string
-	for _, s := range in {
-		if !slices.Contains(out, s) {
-			out = append(out, s)
-		}
-	}
+	out := slices.Clone(in)
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
-
-// ExplainListError turns a failed model listing into the same plain-language
-// check Verify reports for its first step, for callers that list models on
-// their own (the admin API's models route).
-func ExplainListError(baseURL string, err error) Check { return explainEndpoint(baseURL, err) }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 // defaultGitHubAPI is the API base of github.com; GitHub Enterprise
@@ -51,7 +52,7 @@ func (a *API) connectionJSON(c forge.Connection) connectionJSON {
 	return connectionJSON{
 		ID: c.ID, Kind: c.Kind, Name: c.Name, BaseURL: c.BaseURL, AppID: c.AppID,
 		AppSlug: c.AppSlug, InstallURL: a.opts.Factory.InstallURL(c), HasPrivateKey: c.HasPrivateKey, Installations: inst,
-		CreatedAt: millis(c.CreatedAt), UpdatedAt: millis(c.UpdatedAt),
+		CreatedAt: store.Millis(c.CreatedAt), UpdatedAt: store.Millis(c.UpdatedAt),
 		LastError: a.opts.Factory.LastError(c.ID),
 	}
 }

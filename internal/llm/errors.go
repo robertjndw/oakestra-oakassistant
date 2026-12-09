@@ -145,7 +145,7 @@ func classify(status int, body []byte, retryAfter time.Duration, secret string) 
 	if e.Message == "" {
 		e.Message = strings.TrimSpace(string(body))
 	}
-	e.Message = truncate(redact(e.Message, secret), 500)
+	e.Message = truncate(Redact(e.Message, secret), 500)
 
 	lower := strings.ToLower(e.Message)
 	code := strings.ToLower(e.Code)
@@ -171,9 +171,14 @@ func classify(status int, body []byte, retryAfter time.Duration, secret string) 
 	return e
 }
 
-func redact(s, secret string) string {
-	if len(secret) >= 4 {
-		return strings.ReplaceAll(s, secret, "***")
+// Redact replaces every secret in s with "***". Secrets shorter than four
+// bytes are left alone, since masking them would garble the text without
+// hiding anything.
+func Redact(s string, secrets ...string) string {
+	for _, sec := range secrets {
+		if len(sec) >= 4 {
+			s = strings.ReplaceAll(s, sec, "***")
+		}
 	}
 	return s
 }

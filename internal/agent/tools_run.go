@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 )
 
 // RunLimits bounds the run tool.
@@ -304,7 +306,7 @@ func (t *runTool) exec(ctx context.Context, home, command string, timeout time.D
 	t.reap(cmd)
 	// After the reap, so files the command deleted but kept open are gone.
 	note := t.diskAfter(parent, base, diskMsg != "")
-	text := strings.TrimRight(redactSecrets(out.String(), t.limits.Secrets), "\n")
+	text := strings.TrimRight(llm.Redact(out.String(), t.limits.Secrets...), "\n")
 	if base.cleanup != "" {
 		text = strings.TrimLeft(text+"\n["+cleanupNotice(base.cleanup)+"]", "\n")
 	}

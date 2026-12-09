@@ -1,7 +1,18 @@
-import { cn } from '@oakestra/ui';
-import { CircleCheckIcon, CircleXIcon } from 'lucide-react';
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@oakestra/ui';
+import { CircleCheckIcon, CircleXIcon, LoaderCircleIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import type { Check } from '../api';
+import { BackendErrorAlert } from './backend-error';
 
 /**
  * The lines of a verification: one per check with a pass or fail icon, its message and, for a
@@ -33,5 +44,50 @@ export function CheckList({ checks, className }: { checks: Check[]; className?: 
         </li>
       ))}
     </ul>
+  );
+}
+
+/** A spinner line announced to screen readers while something runs. */
+export function PendingStatus({ children }: { children: ReactNode }) {
+  return (
+    <p className="oas:flex oas:items-center oas:gap-2 oas:text-sm" role="status">
+      <LoaderCircleIcon className="oas:size-4 oas:animate-spin" aria-hidden /> {children}
+    </p>
+  );
+}
+
+/** The dialog of a row's Check button: progress, then the checks or why they could not run. */
+export function CheckDialog({
+  name,
+  description,
+  pendingText,
+  pending,
+  error,
+  checks,
+  onClose,
+}: {
+  name: string;
+  description: ReactNode;
+  pendingText: string;
+  pending: boolean;
+  error: unknown;
+  checks?: Check[];
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Check {name}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {pending ? <PendingStatus>{pendingText}</PendingStatus> : null}
+        <BackendErrorAlert title="The check could not be run" error={error} />
+        {checks ? <CheckList checks={checks} /> : null}
+        <DialogFooter>
+          <Button onClick={onClose}>Close</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

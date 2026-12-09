@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -45,6 +44,12 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.t = c.t.Add(d)
 	c.mu.Unlock()
 }
+
+// discardSink accepts every event; the setup tests only look at the
+// repository's poll columns, not at what the poll found.
+type discardSink struct{}
+
+func (discardSink) Handle(context.Context, forge.Repository, forge.Event) error { return nil }
 
 type testRuns struct {
 	done bool
@@ -137,7 +142,7 @@ func newFullEnv(t *testing.T, c envConfig) *fullEnv {
 	}}
 
 	p := poller.New(poller.Options{DB: base.db, Repos: base.forges, Forges: base.factory,
-		Sink: poller.LogSink{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}})
+		Sink: discardSink{}})
 	e.opts = Options{
 		DB: base.db, Forges: base.forges, Factory: base.factory, LLM: e.llm, Oakestra: oak, Poller: p,
 		PublicURL: c.publicURL, HTTPClient: probe, SetupCacheTTL: time.Minute, Now: e.clock.Now,
@@ -337,11 +342,6 @@ func TestSetupSteps(t *testing.T) {
 			e.readyUntil("done")
 		}, StepRepository, stepDone, "without problems", ""},
 
-		{"test run not installed", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil("done")
-			e.runs.err = ErrTestRunsUnavailable
-		}, StepTestRun, stepBlocked,
-			"Test runs become available once the job system is installed", ""},
 		{"test run todo", "http://" + publicHost, func(e *fullEnv) { e.readyUntil("done") }, StepTestRun, stepTodo, "No test run", "Test run"},
 		{"test run done", "http://" + publicHost, func(e *fullEnv) {
 			e.readyUntil("done")
@@ -403,39 +403,21 @@ func TestSetupCompleteOnlyWhenAllDone(t *testing.T) {
 
 // The default source reads the jobs table: blocked while the table or its
 // dry_run column does not exist, todo until a dry run is done, then done.
-func TestSetupDefaultTestRunSource(t *testing.T) {
+func TestSetupWithoutTestRunSource(t *testing.T) {
 	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost, noRuns: true})
 	e.readyUntil("done")
-	step := func() stepJSON {
-		e.clock.Advance(time.Hour)
-		return e.verifyStep(StepTestRun)
+	if st := e.verifyStep(StepTestRun); st.Status != stepTodo {
+		t.Fatalf("without a source: %+v", st)
 	}
-	if st := step(); st.Status != stepTodo {
-		t.Fatalf("without jobs: %+v", st)
-	}
-	conns, _ := e.forges.ListConnections(t.Context())
-	repos, _ := e.forges.ListRepositories(t.Context(), forge.RepositoryFilter{ConnectionID: conns[0].ID})
-	insert := func(dry int, state string) {
-		_, err := e.db.ExecContext(t.Context(), `INSERT INTO jobs (id, repository_id, feature, dedupe_key, state, dry_run, state_since, created_at, updated_at)
-			VALUES (?, ?, 'pr_review', ?, ?, ?, 0, 0, 0)`, store.NewID(store.PrefixJob), repos[0].ID, store.NewID("k"), state, dry, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	insert(0, "done")
-	insert(1, "failed")
-	if st := step(); st.Status != stepTodo {
-		t.Fatalf("with only real or failed runs: %+v", st)
-	}
-	insert(1, "done")
-	if st := step(); st.Status != stepDone {
-		t.Fatalf("with a finished dry run: %+v", st)
-	}
-	if _, err := e.db.ExecContext(t.Context(), `ALTER TABLE jobs RENAME TO jobs_gone`); err != nil {
-		t.Fatal(err)
-	}
-	if st := step(); st.Status != stepBlocked || st.Message != "Test runs become available once the job system is installed" {
-		t.Fatalf("without the table: %+v", st)
+}
+
+func TestSetupTestRunSourceError(t *testing.T) {
+	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost})
+	e.readyUntil("done")
+	e.runs.err = errors.New("disk on fire")
+	st := e.verifyStep(StepTestRun)
+	if st.Status != stepFailing || strings.Contains(st.Message, "disk on fire") {
+		t.Fatalf("with a failing source: %+v", st)
 	}
 }
 

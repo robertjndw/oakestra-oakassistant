@@ -120,7 +120,7 @@ func (m *Manager) stepPublishing(ctx context.Context, j Job) {
 		m.setState(ctx, j, StateFailed, `error = ?`, fmt.Sprintf("The feature %q is not available on this server.", j.Feature))
 		return
 	}
-	if err := validateResult(f.ResultSchema(), j.Result); err != nil {
+	if err := m.validateResult(j.Feature, f.ResultSchema(), j.Result); err != nil {
 		m.setState(ctx, j, StateFailed, `error = ?`, "The result does not match the feature's schema: "+err.Error())
 		return
 	}
@@ -261,13 +261,21 @@ func runnerReport(raw json.RawMessage) features.RunnerReport {
 	return r
 }
 
-func validateResult(schema, result json.RawMessage) error {
+// validateResult checks a result against the feature's schema. A
+// feature's schema is fixed for the life of the registry, so it is
+// compiled once per feature id and kept on the Manager.
+func (m *Manager) validateResult(feature string, schema, result json.RawMessage) error {
 	if len(result) == 0 {
 		return errors.New("there is no result")
 	}
-	s, err := agent.CompileSchema(schema)
-	if err != nil {
-		return err
+	c, _ := m.schemas.Load(feature)
+	s, ok := c.(*agent.Schema)
+	if !ok {
+		var err error
+		if s, err = agent.CompileSchema(schema); err != nil {
+			return err
+		}
+		m.schemas.Store(feature, s)
 	}
 	if err := s.Validate(result); err != nil {
 		if ve, ok := errors.AsType[*agent.ValidationError](err); ok {

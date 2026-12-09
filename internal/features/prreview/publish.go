@@ -8,16 +8,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
-
-// maxBodyRunes keeps the review body under GitHub's 65536 character
-// limit with room for the marker.
-const maxBodyRunes = 60000
 
 // Marker is the hidden key in every review body this feature posts. It
 // carries the head SHA, so a human (or a later tool) can tell which commit
@@ -26,7 +21,7 @@ func Marker(headSHA string) string { return "oakassistant:" + featurekit.PRRevie
 
 // Publish implements features.Feature.
 func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job, raw json.RawMessage, dryRun bool) (features.Preview, error) {
-	res, err := decodeResult(raw)
+	res, err := features.DecodeResult[featurekit.ReviewResult](raw, "the review result")
 	if err != nil {
 		return features.Preview{}, features.Permanent(err)
 	}
@@ -37,7 +32,7 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 		return features.Preview{}, features.Permanent(fmt.Errorf("the job has no head commit"))
 	}
 	caps := fg.Capabilities()
-	opts := parseOptions(job.Options)
+	opts := features.ParseOptions[Options](job.Options)
 	var notes []string
 
 	lines := map[string]map[int]bool{}
@@ -59,10 +54,10 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 	for _, f := range findings {
 		c, cut, plain := renderFinding(f)
 		if cut {
-			notes = append(notes, fmt.Sprintf("Shortened the finding %q to the length limits.", clip(f.Title, 80)))
+			notes = append(notes, fmt.Sprintf("Shortened the finding %q to the length limits.", features.ClipText(f.Title, 80)))
 		}
 		if plain {
-			notes = append(notes, fmt.Sprintf("Showed the suggestion of the finding %q as text, because it contains a code fence line.", clip(f.Title, 80)))
+			notes = append(notes, fmt.Sprintf("Showed the suggestion of the finding %q as text, because it contains a code fence line.", features.ClipText(f.Title, 80)))
 		}
 		comments = append(comments, c)
 		if f.StartLine > 0 && f.StartLine < f.Line {
@@ -76,8 +71,8 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 
 	verdict := forge.VerdictComment
 	var b strings.Builder
-	fmt.Fprintf(&b, "**OakAssistant review** of %s\n\n", shortSHA(job.HeadSHA))
-	summary, cut := clipRunes(strings.TrimSpace(res.Summary), featurekit.MaxSummaryLen)
+	fmt.Fprintf(&b, "**OakAssistant review** of %s\n\n", featurekit.ShortSHA(job.HeadSHA))
+	summary, cut := features.Clip(strings.TrimSpace(res.Summary), featurekit.MaxSummaryLen)
 	if cut {
 		notes = append(notes, "Shortened the summary to the length limit.")
 	}
@@ -91,7 +86,7 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 		}
 	}
 	body := forge.ReviewBody(b.String(), folded)
-	if body, cut = clipRunes(body, maxBodyRunes); cut {
+	if body, cut = features.Clip(body, features.MaxCommentRunes); cut {
 		body += "\n\n[review shortened to fit the forge's size limit]"
 		notes = append(notes, "Shortened the review body to fit the forge's size limit.")
 	}
@@ -130,9 +125,9 @@ var severityLabel = map[string]string{
 // lines. Title and body go through SafeText; the suggestion is code that
 // may be applied, so it stays intact (see quotable).
 func renderFinding(f featurekit.ReviewFinding) (forge.ReviewComment, bool, bool) {
-	title, c1 := clipRunes(oneLine(f.Title), featurekit.MaxFindingTitle)
-	body, c2 := clipRunes(strings.TrimSpace(f.Body), featurekit.MaxFindingBody)
-	sugg, c3 := clipRunes(strings.TrimRight(f.Suggestion, "\n"), featurekit.MaxSuggestionLen)
+	title, c1 := features.Clip(features.OneLine(f.Title), featurekit.MaxFindingTitle)
+	body, c2 := features.Clip(strings.TrimSpace(f.Body), featurekit.MaxFindingBody)
+	sugg, c3 := features.Clip(strings.TrimRight(f.Suggestion, "\n"), featurekit.MaxSuggestionLen)
 	title, body = features.SafeText(title), features.SafeText(body)
 	label := severityLabel[f.Severity]
 	if label == "" {
@@ -161,7 +156,7 @@ func renderFinding(f featurekit.ReviewFinding) (forge.ReviewComment, bool, bool)
 			fmt.Fprintf(&b, "\n\n%ssuggestion\n%s\n%s", fence, sugg, fence)
 		}
 	}
-	return forge.ReviewComment{Path: clip(f.Path, featurekit.MaxPathLen), Line: f.Line, Body: b.String()}, c1 || c2 || c3, plain
+	return forge.ReviewComment{Path: features.ClipText(f.Path, featurekit.MaxPathLen), Line: f.Line, Body: b.String()}, c1 || c2 || c3, plain
 }
 
 // fenceLineRe matches a line that could close a code fence in some
@@ -193,28 +188,4 @@ func codeFence(s string) string {
 		}
 	}
 	return strings.Repeat("`", max(3, longest+1))
-}
-
-func oneLine(s string) string {
-	return strings.Join(strings.Fields(s), " ")
-}
-
-func clipRunes(s string, n int) (string, bool) {
-	if utf8.RuneCountInString(s) <= n {
-		return s, false
-	}
-	r := []rune(s)
-	return string(r[:n]), true
-}
-
-func clip(s string, n int) string {
-	out, _ := clipRunes(s, n)
-	return out
-}
-
-func shortSHA(sha string) string {
-	if len(sha) > 12 {
-		return sha[:12]
-	}
-	return sha
 }

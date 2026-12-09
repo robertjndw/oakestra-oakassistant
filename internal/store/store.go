@@ -13,7 +13,8 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
-	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+	"modernc.org/sqlite" // also registers the "sqlite" database/sql driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 //go:embed migrations/*.sql
@@ -136,3 +137,12 @@ var (
 	_ Querier = (*sql.Tx)(nil)
 	_ Querier = (*DB)(nil)
 )
+
+// IsUniqueViolation reports whether err is SQLite refusing a row that
+// collides with a UNIQUE index or constraint. The driver reports extended
+// result codes, so this does not match NOT NULL, CHECK or foreign key
+// failures, which share the primary SQLITE_CONSTRAINT code.
+func IsUniqueViolation(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}

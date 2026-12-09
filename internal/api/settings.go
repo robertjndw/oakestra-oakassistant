@@ -115,24 +115,23 @@ func (a *API) settingsValues(r *http.Request) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		switch {
-		case !ok:
+		if !ok {
 			out[s.key] = s.def
-		default:
-			// Numbers come back from JSON as float64; every one stored here
-			// is a whole number. Objects go back to the JSON they came in as.
-			switch t := v.(type) {
-			case float64:
-				out[s.key] = strconv.FormatInt(int64(t), 10)
-			case map[string]any:
-				raw, err := json.Marshal(t)
-				if err != nil {
-					return nil, err
-				}
-				out[s.key] = string(raw)
-			default:
-				out[s.key] = fmt.Sprint(v)
+			continue
+		}
+		// Numbers come back from JSON as float64; every one stored here
+		// is a whole number. Objects go back to the JSON they came in as.
+		switch t := v.(type) {
+		case float64:
+			out[s.key] = strconv.FormatInt(int64(t), 10)
+		case map[string]any:
+			raw, err := json.Marshal(t)
+			if err != nil {
+				return nil, err
 			}
+			out[s.key] = string(raw)
+		default:
+			out[s.key] = fmt.Sprint(v)
 		}
 	}
 	return out, nil

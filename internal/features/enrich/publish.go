@@ -28,14 +28,14 @@ const (
 
 // Publish implements features.Feature.
 func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job, raw json.RawMessage, dryRun bool) (features.Preview, error) {
-	res, err := decodeResult(raw)
+	res, err := features.DecodeResult[featurekit.EnrichResult](raw, "the enrichment result")
 	if err != nil {
 		return features.Preview{}, features.Permanent(err)
 	}
 	if job.Subject.Pull {
 		return features.Preview{}, features.Permanent(fmt.Errorf("bug enrichment publishes on issues only"))
 	}
-	opts := parseOptions(job.Options)
+	opts := features.ParseOptions[Options](job.Options)
 	var notes []string
 
 	// Whether commands ran is the runner's word, not the model's: a
@@ -162,13 +162,13 @@ func render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 	if len(res.MissingInformation) > 0 {
 		b.WriteString("\n**Missing information.** It would help if the reporter added:\n")
 		for _, m := range res.MissingInformation {
-			fmt.Fprintf(&b, "- [ ] %s\n", line(m, featurekit.MaxMissingInfoItem))
+			fmt.Fprintf(&b, "- [ ] %s\n", features.Line(m, featurekit.MaxMissingInfoItem))
 		}
 	}
 	if len(res.SuspectedFiles) > 0 {
 		fmt.Fprintf(&b, "\n<details><summary>Suspected files (%d)</summary>\n\n", len(res.SuspectedFiles))
 		for _, f := range res.SuspectedFiles {
-			fmt.Fprintf(&b, "- %s: %s\n", features.Code(forge.CleanPath(f.Path)), line(f.Reason, featurekit.MaxReasonLen))
+			fmt.Fprintf(&b, "- %s: %s\n", features.Code(forge.CleanPath(f.Path)), features.Line(f.Reason, featurekit.MaxReasonLen))
 		}
 		b.WriteString("\n</details>\n")
 	}
@@ -176,8 +176,8 @@ func render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 		fmt.Fprintf(&b, "\n<details><summary>Suspected commits (%d)</summary>\n\n", len(res.SuspectedCommits))
 		b.WriteString("Suspected from the history of the files above, not confirmed causes.\n\n")
 		for _, c := range res.SuspectedCommits {
-			fmt.Fprintf(&b, "- %s %s: %s\n", features.Code(c.SHA), line(c.Summary, featurekit.MaxCommitSummary),
-				line(c.Reason, featurekit.MaxReasonLen))
+			fmt.Fprintf(&b, "- %s %s: %s\n", features.Code(c.SHA), features.Line(c.Summary, featurekit.MaxCommitSummary),
+				features.Line(c.Reason, featurekit.MaxReasonLen))
 		}
 		b.WriteString("\n</details>\n")
 	}
@@ -203,11 +203,7 @@ func render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 		}
 		b.WriteString("\n</details>\n")
 	}
-	out, cut := features.Clip(features.NoMarkers(b.String()), features.MaxCommentRunes)
-	if cut {
-		out += "\n\n[comment shortened to fit the forge's size limit]"
-	}
-	return out
+	return features.CapComment(b.String())
 }
 
 // trimLog keeps the start and the end of a long log.
@@ -218,9 +214,4 @@ func trimLog(s string) string {
 	}
 	tail := maxLogRunes - logHeadRunes
 	return string(r[:logHeadRunes]) + "\n[... log trimmed ...]\n" + string(r[len(r)-tail:])
-}
-
-func line(s string, n int) string {
-	s, _ = features.Clip(features.OneLine(s), n)
-	return features.SafeText(s)
 }

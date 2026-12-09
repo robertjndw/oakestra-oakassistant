@@ -91,6 +91,8 @@ export function createClient(api: AddonApi) {
   const get = <T>(path: string, signal?: AbortSignal) => request<T>(api, path, { signal });
   const post = <T>(path: string, body?: unknown) =>
     request<T>(api, path, body === undefined ? { method: 'POST' } : withBody('POST', body));
+  const patch = <T>(path: string, body: unknown) => request<T>(api, path, withBody('PATCH', body));
+  const del = (path: string) => request<void>(api, path, { method: 'DELETE' });
   return {
     me: (signal?: AbortSignal) => get<Me>('/v1/me', signal),
     features: (signal?: AbortSignal) => get<Feature[]>('/v1/features', signal),
@@ -108,28 +110,25 @@ export function createClient(api: AddonApi) {
     },
     createConnection: (input: ConnectionInput) => post<Connection>('/v1/connections', input),
     updateConnection: (id: string, input: Partial<ConnectionInput>) =>
-      request<Connection>(api, `/v1/connections/${enc(id)}`, withBody('PATCH', input)),
-    deleteConnection: (id: string) =>
-      request<void>(api, `/v1/connections/${enc(id)}`, { method: 'DELETE' }),
+      patch<Connection>(`/v1/connections/${enc(id)}`, input),
+    deleteConnection: (id: string) => del(`/v1/connections/${enc(id)}`),
     syncConnection: (id: string) => post<SyncResult>(`/v1/connections/${enc(id)}/sync`),
     verifyConnection: (id: string) =>
       post<{ checks: Check[] }>(`/v1/connections/${enc(id)}/verify`),
 
     repositories: (signal?: AbortSignal) => get<Repository[]>('/v1/repositories', signal),
     createRepository: (input: RepositoryCreate) => post<Repository>('/v1/repositories', input),
-    updateRepository: (id: string, patch: RepositoryPatch) =>
-      request<Repository>(api, `/v1/repositories/${enc(id)}`, withBody('PATCH', patch)),
-    deleteRepository: (id: string) =>
-      request<void>(api, `/v1/repositories/${enc(id)}`, { method: 'DELETE' }),
+    updateRepository: (id: string, changes: RepositoryPatch) =>
+      patch<Repository>(`/v1/repositories/${enc(id)}`, changes),
+    deleteRepository: (id: string) => del(`/v1/repositories/${enc(id)}`),
     verifyRepository: (id: string) =>
       post<{ checks: Check[] }>(`/v1/repositories/${enc(id)}/verify`),
 
     llmEndpoints: (signal?: AbortSignal) => get<LLMEndpoint[]>('/v1/llm-endpoints', signal),
     createLLMEndpoint: (input: LLMEndpointInput) => post<LLMEndpoint>('/v1/llm-endpoints', input),
     updateLLMEndpoint: (id: string, input: Partial<LLMEndpointInput>) =>
-      request<LLMEndpoint>(api, `/v1/llm-endpoints/${enc(id)}`, withBody('PATCH', input)),
-    deleteLLMEndpoint: (id: string) =>
-      request<void>(api, `/v1/llm-endpoints/${enc(id)}`, { method: 'DELETE' }),
+      patch<LLMEndpoint>(`/v1/llm-endpoints/${enc(id)}`, input),
+    deleteLLMEndpoint: (id: string) => del(`/v1/llm-endpoints/${enc(id)}`),
     verifyLLMEndpoint: (id: string) =>
       post<{ checks: Check[] }>(`/v1/llm-endpoints/${enc(id)}/verify`),
     probeModels: (input: ProbeModelsInput) =>
@@ -148,7 +147,7 @@ export function createClient(api: AddonApi) {
     cancelJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/cancel`),
 
     settings: (signal?: AbortSignal) => get<Settings>('/v1/settings', signal),
-    saveSettings: (patch: Settings) => request<Settings>(api, '/v1/settings', withBody('PATCH', patch)),
+    saveSettings: (changes: Settings) => patch<Settings>('/v1/settings', changes),
   };
 }
 
@@ -259,6 +258,8 @@ export const useJob = (id: string | undefined) => {
     queryFn: ({ signal }) => client.job(id as string, signal),
     enabled: !!id,
     refetchInterval: (query) => {
+      // A failed fetch (gone, forbidden) would otherwise be retried every two seconds forever.
+      if (query.state.status === 'error') return false;
       const state = query.state.data?.state;
       return !state || isActiveJob(state) ? 2_000 : false;
     },

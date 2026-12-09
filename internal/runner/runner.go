@@ -76,7 +76,7 @@ func Run(ctx context.Context, c Config) error {
 	if err != nil {
 		return incomplete(jobapi.ErrorWorkspace, "checkout failed: "+err.Error())
 	}
-	event(fmt.Sprintf("Checked out %s at %s in %s.", spec.Repo.FullName, short(spec.Repo.HeadSHA), time.Since(start).Round(time.Second)))
+	event(fmt.Sprintf("Checked out %s at %s in %s.", spec.Repo.FullName, featurekit.ShortSHA(spec.Repo.HeadSHA), time.Since(start).Round(time.Second)))
 
 	tools, run, err := buildTools(ctx, spec, dir, c, api.Token(), event)
 	if err != nil {
@@ -308,11 +308,4 @@ func prepareSandbox(ctx context.Context, sb *Sandbox, dir string) (work, home st
 		return "", "", fmt.Errorf("copy the checkout into the sandbox: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return work, home, nil
-}
-
-func short(sha string) string {
-	if len(sha) > 12 {
-		return sha[:12]
-	}
-	return sha
 }

@@ -15,8 +15,8 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
-// Sink receives the events the poller finds. The jobs phase implements it;
-// it must dedupe by (repository, event.TriggerID()) because an event can
+// Sink receives the events the poller finds; the job manager's Sink
+// implements it. It must dedupe by (repository, event.TriggerID()) because an event can
 // be delivered again after a crash or a failed Handle. A nil error means
 // the event is accepted and the poller moves its cursor past it; so does a
 // *forge.SkippedEvent, whose reason becomes a warning on the repository.
@@ -231,15 +231,13 @@ func (p *Poller) poll(ctx context.Context, r forge.Repository) error {
 	err = run.do(ctx)
 	// A warning is not an error: the forge answered.
 	p.o.Forges.Observe(r.ConnectionID, err)
+	p.mu.Lock()
 	if run.truncated {
-		p.mu.Lock()
 		p.again[r.ID] = true
-		p.mu.Unlock()
 	} else {
-		p.mu.Lock()
 		delete(p.again, r.ID)
-		p.mu.Unlock()
 	}
+	p.mu.Unlock()
 	if err == nil && run.warning != "" {
 		return p.finish(ctx, r, st, warning(run.warning), log)
 	}
@@ -329,22 +327,30 @@ func (p *Poller) loadState(ctx context.Context, id string) (*pollState, error) {
 	if st.Version != stateVersion {
 		st = &pollState{}
 	}
+	st.raw = raw
 	return st, nil
 }
 
-// saveState writes the poller's columns. st nil keeps poll_state.
+// saveState writes the poller's columns. poll_state is kept when st is nil
+// or marshals to what was loaded.
 func (p *Poller) saveState(ctx context.Context, id string, st *pollState, now time.Time, lastError string) error {
-	if st == nil {
+	var raw []byte
+	if st != nil {
+		var err error
+		if raw, err = json.Marshal(st); err != nil {
+			return err
+		}
+	}
+	if st == nil || string(raw) == st.raw {
 		_, err := p.o.DB.ExecContext(ctx, `UPDATE repositories SET last_polled_at = ?, last_error = ? WHERE id = ?`,
 			store.Millis(now), lastError, id)
 		return err
 	}
-	raw, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	_, err = p.o.DB.ExecContext(ctx, `UPDATE repositories SET poll_state = ?, last_polled_at = ?, last_error = ? WHERE id = ?`,
+	_, err := p.o.DB.ExecContext(ctx, `UPDATE repositories SET poll_state = ?, last_polled_at = ?, last_error = ? WHERE id = ?`,
 		string(raw), store.Millis(now), lastError, id)
+	if err == nil {
+		st.raw = string(raw)
+	}
 	return err
 }
 
@@ -405,13 +411,13 @@ func (x *run) baseline(ctx context.Context) error {
 		return fmt.Errorf("open pull requests: %w", err)
 	}
 	// Anything stamped at or before now is history, hence the +1.
-	st := pollState{Version: stateVersion, Baseline: ms(now) + 1}
-	cursor := ms(now.Add(-skew))
+	st := pollState{Version: stateVersion, Baseline: store.Millis(now) + 1}
+	cursor := store.Millis(now.Add(-skew))
 	st.Issues = issueStream{Cursor: cursor, Seen: map[int]issueSeen{}}
 	st.Pulls = pullStream{Cursor: cursor, Seen: map[int]pullSeen{}}
 	st.Comments = commentStream{Cursor: cursor}
 	for _, pr := range pulls {
-		st.Pulls.Seen[pr.Number] = pullSeen{Updated: ms(pr.UpdatedAt), Open: true, Head: pr.HeadSHA,
+		st.Pulls.Seen[pr.Number] = pullSeen{Updated: store.Millis(pr.UpdatedAt), Open: true, Head: pr.HeadSHA,
 			Draft: pr.Draft, Requested: requests(pr, self.Login)}
 	}
 	*x.st = st
@@ -501,7 +507,7 @@ func (x *run) issues(ctx context.Context) error {
 			}
 			s.Seen[is.Number] = seen
 		}
-		s.Cursor = max(s.Cursor, ms(is.UpdatedAt))
+		s.Cursor = max(s.Cursor, store.Millis(is.UpdatedAt))
 	}
 	s.ETag = page.ETag
 	x.truncated = x.truncated || page.Truncated
@@ -527,7 +533,7 @@ func (x *run) pulls(ctx context.Context) error {
 			}
 			s.Seen[pr.Number] = seen
 		}
-		s.Cursor = max(s.Cursor, ms(pr.UpdatedAt))
+		s.Cursor = max(s.Cursor, store.Millis(pr.UpdatedAt))
 	}
 	s.ETag = page.ETag
 	if page.Truncated {
@@ -560,27 +566,11 @@ func (x *run) comments(ctx context.Context) error {
 			}
 		}
 		maxID = max(maxID, c.ID)
-		s.Cursor = max(s.Cursor, ms(c.UpdatedAt))
+		s.Cursor = max(s.Cursor, store.Millis(c.UpdatedAt))
 	}
 	s.LastID = maxID
 	s.ETag = page.ETag
 	x.truncated = x.truncated || page.Truncated
 	x.skippedItems(page.Skipped, "comments")
-	return nil
-}
-
-// LogSink only logs events. It stands in until the job queue exists.
-type LogSink struct {
-	Logger *slog.Logger
-}
-
-// Handle implements Sink.
-func (s LogSink) Handle(ctx context.Context, repo forge.Repository, ev forge.Event) error {
-	l := s.Logger
-	if l == nil {
-		l = slog.Default()
-	}
-	l.InfoContext(ctx, "forge event", "repository", repo.Repo.FullName(), "kind", ev.Kind,
-		"number", ev.Subject.Number, "trigger", ev.TriggerID())
 	return nil
 }

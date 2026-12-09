@@ -96,7 +96,7 @@ func run() error {
 	admin := api.New(api.Options{
 		DB: db, Forges: forges, Factory: factory,
 		LLM: endpoints, Oakestra: oak, Poller: p, PublicURL: cfg.PublicURL,
-		Features: registry, Jobs: jobMgr,
+		Features: registry, Jobs: jobMgr, TestRuns: jobMgr,
 		AppRegistrationURL: github.AppRegistrationURL,
 		AuthMode:           cfg.AdminAuth, Introspector: introspector, Logger: logger,
 	})

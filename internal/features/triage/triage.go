@@ -1,7 +1,6 @@
 package triage
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,16 +41,6 @@ type Options struct {
 
 // DefaultOptions is Options with every key at its default.
 const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"min_confidence":0.7}`
-
-func parseOptions(raw json.RawMessage) Options {
-	var o Options
-	if len(raw) > 0 {
-		// Stored options were validated when written; an older shape must
-		// not stop triage, so errors fall back to the defaults.
-		_ = json.Unmarshal(raw, &o)
-	}
-	return o
-}
 
 func (o Options) maxLabels() int {
 	if o.MaxLabels == nil {
@@ -145,8 +134,8 @@ func (*Feature) ValidateOptions(raw json.RawMessage) error {
 			return fmt.Errorf("%s may list at most %d labels", field, maxListedLabels)
 		}
 		for _, l := range list {
-			if err := validLabelName(l); err != nil {
-				return fmt.Errorf("%s: %w", field, err)
+			if !features.ValidLabelName(l) {
+				return fmt.Errorf("%s: label %q must be 1 to %d characters without control characters", field, l, featurekit.MaxLabelLen)
 			}
 		}
 	}
@@ -155,13 +144,6 @@ func (*Feature) ValidateOptions(raw json.RawMessage) error {
 	}
 	if o.MinConfidence != nil && (*o.MinConfidence < 0 || *o.MinConfidence > 1) {
 		return errors.New("min_confidence must be between 0 and 1")
-	}
-	return nil
-}
-
-func validLabelName(l string) error {
-	if strings.TrimSpace(l) == "" || len(l) > featurekit.MaxLabelLen || strings.ContainsFunc(l, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-		return fmt.Errorf("label %q must be 1 to %d characters without control characters", l, featurekit.MaxLabelLen)
 	}
 	return nil
 }
@@ -243,7 +225,7 @@ func (*Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposito
 	if err != nil {
 		return features.Prepared{}, err
 	}
-	opts := parseOptions(job.Options)
+	opts := features.ParseOptions[Options](job.Options)
 	in := featurekit.TriageInputs{Labels: []featurekit.LabelInfo{}, Assignable: []string{}, Codeowners: codeowners,
 		MaxLabels: opts.maxLabels()}
 	eligible := opts.eligibleLabels(labels)
@@ -268,19 +250,4 @@ func (*Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposito
 	}
 	return features.Prepared{Subject: ic.Subject(), Comments: ic.Comments, Refs: ic.Refs(), Inputs: inputs,
 		ToolSet: jobapi.ToolSetReadOnly}, nil
-}
-
-// decodeResult is strict: the schema forbids extra fields, so one here
-// means the result did not come through the validated path.
-func decodeResult(raw json.RawMessage) (featurekit.TriageResult, error) {
-	var r featurekit.TriageResult
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return r, fmt.Errorf("the triage result cannot be read: %w", err)
-	}
-	if dec.More() {
-		return r, fmt.Errorf("the triage result has data after the JSON object")
-	}
-	return r, nil
 }

@@ -88,7 +88,7 @@ func (c *Client) sendReview(ctx context.Context, repo forge.Repo, base string, r
 		body["comments"] = cs
 	}
 	var out ghReview
-	_, err := c.repoDo(ctx, repo, permPullsWrite, http.MethodPost, base+"/reviews", body, &out)
+	err := c.repoDo(ctx, repo, permPullsWrite, http.MethodPost, base+"/reviews", body, &out)
 	return out, err
 }
 
@@ -111,7 +111,7 @@ func (c *Client) UpsertComment(ctx context.Context, repo forge.Repo, s forge.Sub
 	var out ghComment
 	for _, x := range all {
 		if strings.EqualFold(x.User.Login, me.Login) && forge.HasMarker(x.Body, marker) {
-			_, err := c.repoDo(ctx, repo, p, http.MethodPatch,
+			err := c.repoDo(ctx, repo, p, http.MethodPatch,
 				repoPath(repo)+"/issues/comments/"+strconv.FormatInt(x.ID, 10), map[string]string{"body": text}, &out)
 			if err != nil {
 				return forge.Comment{}, err
@@ -119,7 +119,7 @@ func (c *Client) UpsertComment(ctx context.Context, repo forge.Repo, s forge.Sub
 			return out.comment(s), nil
 		}
 	}
-	if _, err := c.repoDo(ctx, repo, p, http.MethodPost, issue+"/comments", map[string]string{"body": text}, &out); err != nil {
+	if err := c.repoDo(ctx, repo, p, http.MethodPost, issue+"/comments", map[string]string{"body": text}, &out); err != nil {
 		return forge.Comment{}, err
 	}
 	return out.comment(s), nil
@@ -131,7 +131,7 @@ func (c *Client) AddLabels(ctx context.Context, repo forge.Repo, s forge.Subject
 	if len(labels) == 0 {
 		return nil
 	}
-	_, err := c.repoDo(ctx, repo, permSubjectWrite(s), http.MethodPost,
+	err := c.repoDo(ctx, repo, permSubjectWrite(s), http.MethodPost,
 		repoPath(repo)+"/issues/"+strconv.Itoa(s.Number)+"/labels", map[string][]string{"labels": labels}, nil)
 	return err
 }
@@ -139,7 +139,7 @@ func (c *Client) AddLabels(ctx context.Context, repo forge.Repo, s forge.Subject
 // RemoveLabel implements forge.Forge. GitHub answers 404 for a label that
 // is not set, which is success here.
 func (c *Client) RemoveLabel(ctx context.Context, repo forge.Repo, s forge.Subject, label string) error {
-	_, err := c.repoDo(ctx, repo, permSubjectWrite(s), http.MethodDelete,
+	err := c.repoDo(ctx, repo, permSubjectWrite(s), http.MethodDelete,
 		repoPath(repo)+"/issues/"+strconv.Itoa(s.Number)+"/labels/"+url.PathEscape(label), nil, nil)
 	if errors.Is(err, forge.ErrNotFound) {
 		return nil
@@ -153,7 +153,7 @@ func (c *Client) SetAssignees(ctx context.Context, repo forge.Repo, s forge.Subj
 	if logins == nil {
 		logins = []string{}
 	}
-	_, err := c.repoDo(ctx, repo, permSubjectWrite(s), http.MethodPatch,
+	err := c.repoDo(ctx, repo, permSubjectWrite(s), http.MethodPatch,
 		repoPath(repo)+"/issues/"+strconv.Itoa(s.Number), map[string][]string{"assignees": logins}, nil)
 	return err
 }
@@ -164,6 +164,6 @@ func (c *Client) AddReaction(ctx context.Context, repo forge.Repo, t forge.React
 	if t.CommentID != 0 {
 		path = repoPath(repo) + "/issues/comments/" + strconv.FormatInt(t.CommentID, 10) + "/reactions"
 	}
-	_, err := c.repoDo(ctx, repo, permSubjectWrite(t.Subject), http.MethodPost, path, map[string]string{"content": string(r)}, nil)
+	err := c.repoDo(ctx, repo, permSubjectWrite(t.Subject), http.MethodPost, path, map[string]string{"content": string(r)}, nil)
 	return err
 }

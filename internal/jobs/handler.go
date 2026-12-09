@@ -277,7 +277,7 @@ func (m *Manager) serveResult(w http.ResponseWriter, r *http.Request, j Job) {
 			httpx.WriteError(w, r, httpx.Unprocessable("unknown feature"))
 			return
 		}
-		if err := validateResult(f.ResultSchema(), env.Result); err != nil {
+		if err := m.validateResult(j.Feature, f.ResultSchema(), env.Result); err != nil {
 			msg := "The runner's result does not match the feature's schema: " + truncate(err.Error(), 600)
 			m.setState(ctx, j, StateFailed, `error = ?, outcome = ?, error_kind = ?, transcript = ?`,
 				msg, jobapi.StatusCompleted, jobapi.ErrorInvalidResult, string(transcript))

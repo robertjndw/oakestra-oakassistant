@@ -2,6 +2,9 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
@@ -26,31 +29,90 @@ type runtime struct {
 	maxAutoPerAuthor int
 }
 
+// runtimeKeys are the settings runtime reads, fetched in one query.
+var runtimeKeys = []string{
+	store.SettingMaxConcurrentJobs, store.SettingMaxConcurrentJobsPerRepo, store.SettingJobTimeout,
+	store.SettingJobLaunchTimeout, store.SettingJobTokenBudget, store.SettingJobRequestBudget,
+	store.SettingJobMemoryMB, store.SettingMaxAutoJobsPerRepo, store.SettingMaxAutoJobsPerAuthorHour,
+	store.SettingRunnerImage, store.SettingRunnerImageOverrides,
+}
+
+var runtimeQuery = `SELECT key, value FROM settings WHERE key IN (?` + strings.Repeat(", ?", len(runtimeKeys)-1) + `)`
+
 func (m *Manager) runtime(ctx context.Context) runtime {
+	s := m.loadSettings(ctx)
 	rt := runtime{
-		maxJobs:        intSetting(ctx, m, store.SettingMaxConcurrentJobs, store.DefaultMaxConcurrentJobs),
-		maxJobsPerRepo: intSetting(ctx, m, store.SettingMaxConcurrentJobsPerRepo, store.DefaultMaxConcurrentJobsPerRepo),
-		jobTimeout:     durationSetting(ctx, m, store.SettingJobTimeout, store.DefaultJobTimeout),
-		launchTimeout:  durationSetting(ctx, m, store.SettingJobLaunchTimeout, store.DefaultJobLaunchTimeout),
-		tokenBudget:    int64(intSetting(ctx, m, store.SettingJobTokenBudget, store.DefaultJobTokenBudget)),
-		requestBudget:  intSetting(ctx, m, store.SettingJobRequestBudget, store.DefaultJobRequestBudget),
-		memoryMB:       intSetting(ctx, m, store.SettingJobMemoryMB, store.DefaultJobMemoryMB),
-		maxAutoJobs:    intSetting(ctx, m, store.SettingMaxAutoJobsPerRepo, store.DefaultMaxAutoJobsPerRepo),
-		maxAutoPerAuthor: intSetting(ctx, m, store.SettingMaxAutoJobsPerAuthorHour,
-			store.DefaultMaxAutoJobsPerAuthorHour),
+		maxJobs:          intSetting(m, s, store.SettingMaxConcurrentJobs, store.DefaultMaxConcurrentJobs),
+		maxJobsPerRepo:   intSetting(m, s, store.SettingMaxConcurrentJobsPerRepo, store.DefaultMaxConcurrentJobsPerRepo),
+		jobTimeout:       durationSetting(m, s, store.SettingJobTimeout, store.DefaultJobTimeout),
+		launchTimeout:    durationSetting(m, s, store.SettingJobLaunchTimeout, store.DefaultJobLaunchTimeout),
+		tokenBudget:      int64(intSetting(m, s, store.SettingJobTokenBudget, store.DefaultJobTokenBudget)),
+		requestBudget:    intSetting(m, s, store.SettingJobRequestBudget, store.DefaultJobRequestBudget),
+		memoryMB:         intSetting(m, s, store.SettingJobMemoryMB, store.DefaultJobMemoryMB),
+		maxAutoJobs:      intSetting(m, s, store.SettingMaxAutoJobsPerRepo, store.DefaultMaxAutoJobsPerRepo),
+		maxAutoPerAuthor: intSetting(m, s, store.SettingMaxAutoJobsPerAuthorHour, store.DefaultMaxAutoJobsPerAuthorHour),
 	}
-	rt.runnerImage, _, _ = store.GetSettingAs[string](ctx, m.o.DB, store.SettingRunnerImage)
+	rt.runnerImage, _, _ = settingAs[string](s, store.SettingRunnerImage)
 	if rt.runnerImage == "" {
 		rt.runnerImage = m.o.DefaultRunnerImage
 	}
-	rt.imageOverrides, _, _ = store.GetSettingAs[map[string]string](ctx, m.o.DB, store.SettingRunnerImageOverrides)
+	rt.imageOverrides, _, _ = settingAs[map[string]string](s, store.SettingRunnerImageOverrides)
 	return rt
+}
+
+// settingValues are the raw JSON values of runtimeKeys. When the query
+// failed, err makes every key read as unreadable, as a failed read of
+// that key alone would.
+type settingValues struct {
+	raw map[string]string
+	err error
+}
+
+func (m *Manager) loadSettings(ctx context.Context) settingValues {
+	args := make([]any, len(runtimeKeys))
+	for i, k := range runtimeKeys {
+		args[i] = k
+	}
+	rows, err := m.o.DB.QueryContext(ctx, runtimeQuery, args...)
+	if err != nil {
+		return settingValues{err: fmt.Errorf("store: get settings: %w", err)}
+	}
+	defer func() { _ = rows.Close() }()
+	s := settingValues{raw: make(map[string]string, len(runtimeKeys))}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return settingValues{err: fmt.Errorf("store: get settings: %w", err)}
+		}
+		s.raw[k] = v
+	}
+	if err := rows.Err(); err != nil {
+		return settingValues{err: fmt.Errorf("store: get settings: %w", err)}
+	}
+	return s
+}
+
+// settingAs decodes one value the way store.GetSettingAs does: the zero T
+// and false when the key is missing or does not decode.
+func settingAs[T any](s settingValues, key string) (value T, ok bool, err error) {
+	if s.err != nil {
+		return value, false, s.err
+	}
+	raw, ok := s.raw[key]
+	if !ok {
+		return value, false, nil
+	}
+	var v T
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		return value, false, fmt.Errorf("store: decode setting %q: %w", key, err)
+	}
+	return v, true, nil
 }
 
 // intSetting falls back to def on a missing, unreadable or non-positive
 // value: a broken setting must not stop every job.
-func intSetting(ctx context.Context, m *Manager, key string, def int) int {
-	v, ok, err := store.GetSettingAs[int](ctx, m.o.DB, key)
+func intSetting(m *Manager, s settingValues, key string, def int) int {
+	v, ok, err := settingAs[int](s, key)
 	if err != nil || !ok || v <= 0 {
 		if err != nil {
 			m.log.Warn("jobs: setting unreadable, using the default", "key", key, "err", err)
@@ -60,15 +122,15 @@ func intSetting(ctx context.Context, m *Manager, key string, def int) int {
 	return v
 }
 
-func durationSetting(ctx context.Context, m *Manager, key, def string) time.Duration {
+func durationSetting(m *Manager, s settingValues, key, def string) time.Duration {
 	fallback, _ := time.ParseDuration(def)
-	s, ok, err := store.GetSettingAs[string](ctx, m.o.DB, key)
+	str, ok, err := settingAs[string](s, key)
 	if err != nil || !ok {
 		return fallback
 	}
-	d, err := time.ParseDuration(s)
+	d, err := time.ParseDuration(str)
 	if err != nil || d <= 0 {
-		m.log.Warn("jobs: setting is not a duration, using the default", "key", key, "value", s)
+		m.log.Warn("jobs: setting is not a duration, using the default", "key", key, "value", str)
 		return fallback
 	}
 	return d

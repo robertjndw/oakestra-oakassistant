@@ -38,7 +38,7 @@ type plan struct {
 
 // Publish implements features.Feature.
 func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job, raw json.RawMessage, dryRun bool) (features.Preview, error) {
-	res, err := decodeResult(raw)
+	res, err := features.DecodeResult[featurekit.TriageResult](raw, "the triage result")
 	if err != nil {
 		return features.Preview{}, features.Permanent(err)
 	}
@@ -85,7 +85,7 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 // must be open issues triage was shown, candidates must be assignable.
 // Whatever is dropped is noted, so the preview explains the comment.
 func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job features.Job, res featurekit.TriageResult) (plan, error) {
-	opts := parseOptions(job.Options)
+	opts := features.ParseOptions[Options](job.Options)
 	p := plan{res: res, apply: job.Mode == features.ModeApply, threshold: opts.minConfidence()}
 	p.confident = res.Confidence >= p.threshold
 
@@ -106,7 +106,7 @@ func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job feature
 		case !ok && all[k] != "":
 			p.notes = append(p.notes, fmt.Sprintf("Dropped the label %q: the repository's label allow or deny list excludes it.", l))
 		case !ok:
-			p.notes = append(p.notes, fmt.Sprintf("Dropped the label %q: the repository has no such label.", clip(l, featurekit.MaxLabelLen)))
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the label %q: the repository has no such label.", features.ClipText(l, featurekit.MaxLabelLen)))
 		case slices.Contains(p.labels, lb.Name):
 		case len(p.labels) >= opts.maxLabels():
 			p.notes = append(p.notes, fmt.Sprintf("Dropped the label %q: at most %d labels per issue.", lb.Name, opts.maxLabels()))
@@ -136,7 +136,7 @@ func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job feature
 	for _, a := range res.SuspectedArea {
 		c := forge.CleanPath(a)
 		if c == "" || c == ".." || strings.HasPrefix(c, "../") || strings.Contains(c, "/../") {
-			p.notes = append(p.notes, fmt.Sprintf("Dropped the suspected path %q: not a repository path.", clip(a, 80)))
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the suspected path %q: not a repository path.", features.ClipText(a, 80)))
 			continue
 		}
 		if !slices.Contains(p.areas, c) {
@@ -159,7 +159,7 @@ func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job feature
 	var dropped []string
 	p.candidates, dropped = Rank(res.AssigneeCandidates, p.areas, forge.ParseCodeowners(co), users, self.Login)
 	for _, d := range dropped {
-		p.notes = append(p.notes, fmt.Sprintf("Dropped the assignee candidate %q: not assignable in this repository.", clip(d, featurekit.MaxLoginLen)))
+		p.notes = append(p.notes, fmt.Sprintf("Dropped the assignee candidate %q: not assignable in this repository.", features.ClipText(d, featurekit.MaxLoginLen)))
 	}
 
 	for _, m := range res.MissingInformation {
@@ -292,7 +292,7 @@ func render(p plan) string {
 	if len(p.duplicates) > 0 {
 		b.WriteString("\n**Possible duplicates:**\n")
 		for _, d := range p.duplicates {
-			fmt.Fprintf(&b, "- #%d: %s\n", d.Number, line(d.Reason))
+			fmt.Fprintf(&b, "- #%d: %s\n", d.Number, features.Line(d.Reason, featurekit.MaxReasonLen))
 		}
 	}
 	if len(p.areas) > 0 {
@@ -309,7 +309,7 @@ func render(p plan) string {
 			if why == "" {
 				why = "other"
 			}
-			if d := line(c.Detail); d != "" {
+			if d := features.Line(c.Detail, featurekit.MaxReasonLen); d != "" {
 				why += ": " + d
 			}
 			fmt.Fprintf(&b, "- %s (%s)\n", features.Code(c.Login), why)
@@ -318,7 +318,7 @@ func render(p plan) string {
 	if len(p.missing) > 0 {
 		b.WriteString("\n**Missing information.** It would help if the reporter added:\n")
 		for _, m := range p.missing {
-			fmt.Fprintf(&b, "- [ ] %s\n", line(m))
+			fmt.Fprintf(&b, "- [ ] %s\n", features.Line(m, featurekit.MaxReasonLen))
 		}
 	}
 	switch {
@@ -328,11 +328,7 @@ func render(p plan) string {
 	case !p.apply:
 		b.WriteString("\n<sub>Suggestions only: OakAssistant changed nothing on this issue.</sub>\n")
 	}
-	out, cut := features.Clip(features.NoMarkers(b.String()), features.MaxCommentRunes)
-	if cut {
-		out += "\n\n[comment shortened to fit the forge's size limit]"
-	}
-	return out
+	return features.CapComment(b.String())
 }
 
 func codes(items []string) string {
@@ -341,15 +337,4 @@ func codes(items []string) string {
 		out[i] = features.Code(s)
 	}
 	return strings.Join(out, ", ")
-}
-
-// line is model text for a single list line.
-func line(s string) string {
-	s, _ = features.Clip(features.OneLine(s), featurekit.MaxReasonLen)
-	return features.SafeText(s)
-}
-
-func clip(s string, n int) string {
-	out, _ := features.Clip(s, n)
-	return out
 }

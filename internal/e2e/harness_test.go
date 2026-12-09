@@ -273,7 +273,10 @@ func (e *env) done(feature string) jobs.Job {
 	if len(found) != 1 {
 		e.t.Fatalf("%s jobs = %d", feature, len(found))
 	}
-	j := found[0]
+	j, err := e.m.Get(e.t.Context(), found[0].ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
 	if j.State != jobs.StateDone {
 		evs, _ := e.m.Events(e.t.Context(), j.ID)
 		e.t.Fatalf("%s: state %s, error %q, events %+v", feature, j.State, j.Error, evs)

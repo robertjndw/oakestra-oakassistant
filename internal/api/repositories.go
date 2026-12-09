@@ -86,7 +86,7 @@ func repositoryView(r forge.Repository, settings map[string]features.FeatureSett
 		SetupCommand: r.SetupCommand, TestCommand: r.TestCommand, AgentNotes: r.AgentNotes,
 		PlacementCluster: r.PlacementCluster, PlacementNode: r.PlacementNode, LLMEndpointID: r.LLMEndpointID,
 		Model: r.Model, LastPolledAt: optMillis(r.LastPolledAt), LastError: r.LastError,
-		CreatedAt: millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
+		CreatedAt: store.Millis(r.CreatedAt), UpdatedAt: store.Millis(r.UpdatedAt),
 	}
 }
 

@@ -99,12 +99,13 @@ func (c *Client) appJWT() (string, error) {
 }
 
 // appRequest is a request authenticated as the App itself.
-func (c *Client) appRequest(ctx context.Context, method, path string, body, out any) (*response, error) {
+func (c *Client) appRequest(ctx context.Context, method, path string, body, out any) error {
 	tok, err := c.appJWT()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return c.do(ctx, request{method: method, url: path, auth: "Bearer " + tok, body: body}, out)
+	_, err = c.do(ctx, request{method: method, url: path, auth: "Bearer " + tok, body: body}, out)
+	return err
 }
 
 type appInfo struct {
@@ -115,7 +116,7 @@ type appInfo struct {
 
 func (c *Client) getApp(ctx context.Context) (appInfo, error) {
 	var a appInfo
-	if _, err := c.appRequest(ctx, http.MethodGet, "/app", nil, &a); err != nil {
+	if err := c.appRequest(ctx, http.MethodGet, "/app", nil, &a); err != nil {
 		return appInfo{}, err
 	}
 	if a.Slug != "" {
@@ -260,7 +261,7 @@ func (c *Client) mintToken(ctx context.Context, instID int64, repoName string, p
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	if _, err := c.appRequest(ctx, http.MethodPost, "/app/installations/"+strconv.FormatInt(instID, 10)+"/access_tokens", body, &out); err != nil {
+	if err := c.appRequest(ctx, http.MethodPost, "/app/installations/"+strconv.FormatInt(instID, 10)+"/access_tokens", body, &out); err != nil {
 		return "", err
 	}
 	if out.Token == "" {
@@ -300,12 +301,13 @@ func (c *Client) repoRequest(ctx context.Context, repo forge.Repo, p perms, meth
 }
 
 // repoDo is repoRequest plus do.
-func (c *Client) repoDo(ctx context.Context, repo forge.Repo, p perms, method, path string, body, out any) (*response, error) {
+func (c *Client) repoDo(ctx context.Context, repo forge.Repo, p perms, method, path string, body, out any) error {
 	r, err := c.repoRequest(ctx, repo, p, method, path, body)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return c.do(ctx, r, out)
+	_, err = c.do(ctx, r, out)
+	return err
 }
 
 // Permission sets per kind of call. Metadata read comes with every

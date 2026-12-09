@@ -94,7 +94,7 @@ func (m *Manager) proxyChat(w http.ResponseWriter, r *http.Request, j Job) {
 		openAIError(w, http.StatusBadRequest, "invalid_request_error", "the request could not be re-encoded")
 		return
 	}
-	if !m.takeRequest(ctx, w, j) {
+	if !m.takeRequest(ctx, w, j, rt) {
 		return
 	}
 	status, resp, ok := m.forward(ctx, w, target, http.MethodPost, "/chat/completions", out)
@@ -166,8 +166,7 @@ func (m *Manager) resolveFor(ctx context.Context, w http.ResponseWriter, j Job) 
 // takeRequest counts one request against the job's budget in a single
 // guarded update, so concurrent requests cannot overshoot it. Over budget
 // answers as an exhausted quota, which the runner does not retry.
-func (m *Manager) takeRequest(ctx context.Context, w http.ResponseWriter, j Job) bool {
-	rt := m.runtime(ctx)
+func (m *Manager) takeRequest(ctx context.Context, w http.ResponseWriter, j Job, rt runtime) bool {
 	res, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET llm_requests = llm_requests + 1, updated_at = ?
 		WHERE id = ? AND llm_requests < ? AND llm_prompt_tokens + llm_completion_tokens < ?`,
 		store.Millis(m.now()), j.ID, rt.requestBudget, rt.tokenBudget)
@@ -221,14 +220,6 @@ func (m *Manager) forward(ctx context.Context, w http.ResponseWriter, cfg llm.Co
 		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint's answer could not be read")
 		return 0, nil, false
 	}
-	return resp.StatusCode, scrub(raw, cfg.APIKey), true
-}
-
-// scrub removes the key from an upstream answer; some gateways echo the
-// key they rejected.
-func scrub(raw []byte, key string) []byte {
-	if len(key) < 4 {
-		return raw
-	}
-	return bytes.ReplaceAll(raw, []byte(key), []byte("***"))
+	// Some gateways echo the key they rejected.
+	return resp.StatusCode, []byte(llm.Redact(string(raw), cfg.APIKey)), true
 }

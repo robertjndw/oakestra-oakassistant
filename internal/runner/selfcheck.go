@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -40,7 +41,7 @@ func SelfCheck(ctx context.Context, w io.Writer, h Hardening, sb *Sandbox, workD
 	// A property the kernel cannot provide is reported, not failed: the
 	// runner works without it and says so in the job's event log.
 	skip := func(name, reason string) { _, _ = fmt.Fprintf(w, "skip %s: %s\n", name, reason) }
-	check("privilege separation", h.Separated, firstNonEmpty(h.Reason, "run commands use a separate user"))
+	check("privilege separation", h.Separated, cmp.Or(h.Reason, "run commands use a separate user"))
 	if d, err := dumpable(); err == nil {
 		check("runner not dumpable", d == 0, fmt.Sprintf("PR_GET_DUMPABLE = %d", d))
 	} else {
@@ -93,7 +94,7 @@ func SelfCheck(ctx context.Context, w io.Writer, h Hardening, sb *Sandbox, workD
 	if sandboxReadCap >= 0 {
 		wantBnd |= 1 << sandboxReadCap
 	}
-	check("bounding set holds only setuid, setgid, kill and "+firstNonEmpty(h.ReadCap, "no read capability"),
+	check("bounding set holds only setuid, setgid, kill and "+cmp.Or(h.ReadCap, "no read capability"),
 		bnd == fmt.Sprintf("%016x", wantBnd), out)
 	out, err = probe(`touch "$0/selfcheck" 2>&1`, workDir)
 	check("sandbox cannot write the runner's work dir", err != nil, firstLine(out))
@@ -136,13 +137,6 @@ func firstLine(s string) string {
 		s = s[:120]
 	}
 	return s
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // selfcheckMarker is the content of the file the run tool must find in its

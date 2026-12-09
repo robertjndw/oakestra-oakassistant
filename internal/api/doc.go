@@ -77,8 +77,8 @@
 // llm_endpoint step never calls the model on a GET: it shows the default
 // endpoint's stored last Verify (llm.EndpointStore.LastVerification) with
 // checked_at, and todo with a Check hint when there is none or the endpoint
-// changed since; only the verify routes run the model. The test_run step reads the job
-// system through the TestRunSource option and reports blocked until it exists.
+// changed since; only the verify routes run the model. The test_run step asks the job
+// system (*jobs.Manager) through the TestRunSource option and stays todo without one.
 //
 // The job routes read and drive package jobs through the JobService option;
 // without it they answer 503. A dry run started through POST /jobs that

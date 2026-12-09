@@ -380,6 +380,33 @@ func requireObject(raw json.RawMessage) error {
 	return nil
 }
 
+// ParseOptions decodes stored options for use. They were validated when
+// written; an older shape or a typo must not stop a feature, so anything
+// that does not decode falls back to the defaults (the zero T).
+func ParseOptions[T any](raw json.RawMessage) T {
+	var o T
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &o)
+	}
+	return o
+}
+
+// DecodeResult decodes a job result strictly. The result schema forbids
+// extra fields, so one here means the result did not come through the
+// validated path. what names the result in errors ("the review result").
+func DecodeResult[T any](raw json.RawMessage, what string) (T, error) {
+	var r T
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return r, fmt.Errorf("%s cannot be read: %w", what, err)
+	}
+	if dec.More() {
+		return r, fmt.Errorf("%s has data after the JSON object", what)
+	}
+	return r, nil
+}
+
 // DecodeOptions decodes raw into v strictly (unknown keys are errors), for
 // ValidateOptions implementations. An empty raw leaves v alone; anything
 // else must be one JSON object.

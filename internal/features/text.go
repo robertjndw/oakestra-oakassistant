@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
 
@@ -89,9 +90,37 @@ func Clip(s string, n int) (string, bool) {
 	return string(r[:n]), true
 }
 
+// ClipText is Clip for callers that do not report the cut.
+func ClipText(s string, n int) string {
+	out, _ := Clip(s, n)
+	return out
+}
+
+// Line renders model text as a single list line of at most n runes.
+func Line(s string, n int) string {
+	return SafeText(ClipText(OneLine(s), n))
+}
+
 // MaxCommentRunes keeps comment bodies under GitHub's 65536 character
 // limit with room for the marker.
 const MaxCommentRunes = 60000
+
+// CapComment breaks markers in a rendered issue comment and cuts it to
+// MaxCommentRunes, saying so at the end when it did.
+func CapComment(s string) string {
+	out, cut := Clip(NoMarkers(s), MaxCommentRunes)
+	if cut {
+		out += "\n\n[comment shortened to fit the forge's size limit]"
+	}
+	return out
+}
+
+// ValidLabelName reports whether l can name a forge label: not blank, at
+// most featurekit.MaxLabelLen bytes and free of control characters.
+func ValidLabelName(l string) bool {
+	return strings.TrimSpace(l) != "" && len(l) <= featurekit.MaxLabelLen &&
+		!strings.ContainsFunc(l, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
 
 // KeyBugReport is the dedupe key's last part of the automatic
 // bug_enrichment job of an issue: issue_triage's follow-up and

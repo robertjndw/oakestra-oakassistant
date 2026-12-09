@@ -102,7 +102,9 @@ func (a *API) setupSteps() []setupStep {
 
 func okCheck(id, msg string) checkJSON { return checkJSON{ID: id, OK: true, Message: msg} }
 
-func fromForgeChecks(cs []forge.Check) []checkJSON {
+// toChecks converts the forge's or the LLM package's checks, which share
+// checkJSON's fields, to the wire form.
+func toChecks[C forge.Check | llm.Check](cs []C) []checkJSON {
 	out := make([]checkJSON, len(cs))
 	for i, c := range cs {
 		out[i] = checkJSON(c)
@@ -344,7 +346,7 @@ func (a *API) checkGitHubApp(ctx context.Context, _ bool) stepResult {
 			shown = append(shown, c)
 		}
 	}
-	res := failing(fromForgeChecks(shown))
+	res := failing(toChecks(shown))
 	if res.Status == stepDone {
 		res.Message = "GitHub accepted the App \"" + conn.Name + "\" and it has the permissions OakAssistant needs."
 	}
@@ -362,7 +364,7 @@ func (a *API) storedGitHubApp(ctx context.Context) (stepResult, bool) {
 			shown = append(shown, c)
 		}
 	}
-	res := failing(fromForgeChecks(shown))
+	res := failing(toChecks(shown))
 	if res.Status == stepDone {
 		res.Message = "GitHub accepted the App \"" + conn.Name + "\" and it has the permissions OakAssistant needs."
 	}
@@ -383,7 +385,7 @@ func (a *API) storedGitHubInstall(ctx context.Context) (stepResult, bool) {
 			inst = append(inst, c)
 		}
 	}
-	res := failing(fromForgeChecks(inst))
+	res := failing(toChecks(inst))
 	res.CheckedAt = v.At
 	return res, true
 }
@@ -421,7 +423,7 @@ func (a *API) installResult(ctx context.Context, conn forge.Connection, f forge.
 			inst = append(inst, c)
 		}
 	}
-	out := fromForgeChecks(inst)
+	out := toChecks(inst)
 	if !checkOK(checks, forge.CheckInstallations) {
 		res := failing(out)
 		if res.Status == stepDone || res.Hint == "" {
@@ -491,7 +493,7 @@ func (a *API) checkLLMEndpoint(ctx context.Context, force bool) stepResult {
 	case !v.Current:
 		return stepResult{Status: stepTodo, Message: "The language model settings changed since the last check.", Hint: pressCheck}
 	}
-	res := failing(fromLLMChecks(v.Checks))
+	res := failing(toChecks(v.Checks))
 	if res.Status == stepDone {
 		res.Message = "The model \"" + e.DefaultModel + "\" answers and can call tools."
 	}
@@ -566,7 +568,7 @@ func (a *API) checkOneRepository(ctx context.Context, r forge.Repository, force 
 		checks = []forge.Check{{ID: forge.CheckRepoInstalled, Message: "GitHub could not be asked about " + name + " just now.", Hint: "Try again in a minute."},
 			skipped(forge.CheckRepoReadable)}
 	}
-	out := fromForgeChecks(checks)
+	out := toChecks(checks)
 	if !checkOK(checks, forge.CheckRepoInstalled, forge.CheckRepoReadable) {
 		return failing(out)
 	}
@@ -610,14 +612,12 @@ func pollResult(r forge.Repository, out []checkJSON) stepResult {
 }
 
 func (a *API) checkTestRun(ctx context.Context, _ bool) stepResult {
-	src := a.opts.TestRuns
-	if src == nil {
-		src = sqlTestRuns{db: a.opts.DB}
+	var ok bool
+	var err error
+	if a.opts.TestRuns != nil {
+		ok, err = a.opts.TestRuns.SuccessfulDryRun(ctx)
 	}
-	ok, err := src.SuccessfulDryRun(ctx)
 	switch {
-	case errors.Is(err, ErrTestRunsUnavailable):
-		return stepResult{Status: stepBlocked, Message: "Test runs become available once the job system is installed"}
 	case err != nil:
 		return a.internalFailure(ctx, err)
 	case !ok:

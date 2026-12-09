@@ -89,10 +89,11 @@ func checkout(spec jobapi.Spec) string {
 	if spec.Repo.HeadSHA == "" {
 		return oneLine(ref)
 	}
-	return fmt.Sprintf("%s at %s", oneLine(ref), oneLine(short(spec.Repo.HeadSHA)))
+	return fmt.Sprintf("%s at %s", oneLine(ref), oneLine(ShortSHA(spec.Repo.HeadSHA)))
 }
 
-func short(sha string) string {
+// ShortSHA returns the first 12 characters of a commit SHA.
+func ShortSHA(sha string) string {
 	if len(sha) > 12 {
 		return sha[:12]
 	}

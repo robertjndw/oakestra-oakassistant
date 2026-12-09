@@ -212,17 +212,6 @@ func (n NodeResource) Name() string {
 	return n.Host
 }
 
-// TotalMemoryMB estimates total memory from available memory and the used
-// percentage, since the node engine reports no total. It reads slightly
-// low, because "used" excludes buffers and cache that "available" also
-// leaves out.
-func (n NodeResource) TotalMemoryMB() int {
-	if n.MemoryPercent <= 0 || n.MemoryPercent >= 100 {
-		return n.MemoryMB
-	}
-	return int(math.Round(float64(n.MemoryMB) / (1 - n.MemoryPercent/100)))
-}
-
 // NodeResourceFields is the ?resources= value that makes the abstractor
 // include every field NodeResource declares beyond its canonical set.
 // "active" must be listed too: the abstractor computes it with $addFields

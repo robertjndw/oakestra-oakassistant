@@ -48,7 +48,7 @@ type Options struct {
 	// HTTPClient makes the public URL probe; a client with a 10 second
 	// timeout when nil.
 	HTTPClient *http.Client
-	// TestRuns feeds the last setup step; the jobs table when nil.
+	// TestRuns feeds the last setup step, which stays todo when nil.
 	TestRuns TestRunSource
 	// SetupCacheTTL is how long setup verifications are reused;
 	// DefaultSetupCacheTTL when zero.
@@ -212,13 +212,11 @@ func (a *API) buildFailure(ctx context.Context, connID string, err error) forge.
 	return c
 }
 
-func millis(t time.Time) int64 { return store.Millis(t) }
-
 func optMillis(t time.Time) *int64 {
 	if t.IsZero() {
 		return nil
 	}
-	v := millis(t)
+	v := store.Millis(t)
 	return &v
 }
 

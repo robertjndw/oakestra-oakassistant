@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
-	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 // Step statuses.
@@ -31,38 +29,17 @@ const DefaultSetupCacheTTL = 20 * time.Second
 // the slow part.
 const stepTimeout = llmVerifyTimeout
 
-// ErrTestRunsUnavailable is what a TestRunSource returns while the job
-// system, which records dry runs, is not installed.
-var ErrTestRunsUnavailable = errors.New("api: test runs are not available yet")
-
-// TestRunSource tells the test_run step whether a dry run finished. It is an
-// interface so the step does not depend on the job system.
+// TestRunSource tells the test_run step whether a dry run finished;
+// *jobs.Manager implements it.
 type TestRunSource interface {
 	// SuccessfulDryRun reports whether any dry-run job finished
-	// successfully. ErrTestRunsUnavailable means the job system cannot say.
+	// successfully.
 	SuccessfulDryRun(ctx context.Context) (bool, error)
 }
 
 // RepositoryPoller polls one repository now; *poller.Poller implements it.
 type RepositoryPoller interface {
 	PollRepository(ctx context.Context, id string) error
-}
-
-// sqlTestRuns is the default TestRunSource: it reads the jobs table. The
-// dry_run column arrives with the job system's migration, so a missing
-// column or table is "not available yet", not an error.
-type sqlTestRuns struct{ db *store.DB }
-
-func (s sqlTestRuns) SuccessfulDryRun(ctx context.Context) (bool, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE dry_run = 1 AND state = 'done'`).Scan(&n)
-	if err != nil {
-		if strings.Contains(err.Error(), "no such column") || strings.Contains(err.Error(), "no such table") {
-			return false, ErrTestRunsUnavailable
-		}
-		return false, err
-	}
-	return n > 0, nil
 }
 
 type checkJSON struct {

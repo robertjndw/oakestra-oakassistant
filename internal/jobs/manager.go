@@ -35,12 +35,12 @@ type LLMResolver interface {
 	Resolve(ctx context.Context, endpointID, modelOverride, feature string) (llm.Resolved, error)
 }
 
-// NoLLM is the resolver for a server without LLM endpoint support: every
+// noLLM is the resolver for a server without LLM endpoint support: every
 // job fails at launch with "no LLM endpoint configured".
-type NoLLM struct{}
+type noLLM struct{}
 
 // Resolve implements LLMResolver.
-func (NoLLM) Resolve(context.Context, string, string, string) (llm.Resolved, error) {
+func (noLLM) Resolve(context.Context, string, string, string) (llm.Resolved, error) {
 	return llm.Resolved{}, llm.ErrNoEndpoint
 }
 
@@ -101,6 +101,9 @@ type Manager struct {
 	mu       sync.Mutex
 	lastScan time.Time
 	scanSoon bool
+
+	// schemas holds each feature's compiled result schema by feature id.
+	schemas sync.Map
 }
 
 // New returns a Manager.
@@ -124,7 +127,7 @@ func New(o Options) *Manager {
 		o.OrphanScan = DefaultOrphanScan
 	}
 	if o.LLM == nil {
-		o.LLM = NoLLM{}
+		o.LLM = noLLM{}
 	}
 	if o.Features == nil {
 		o.Features = features.Builtin()
@@ -183,6 +186,9 @@ func (m *Manager) Tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if len(jobs) == 0 {
+		return nil
+	}
 	rt := m.runtime(ctx)
 	active, perRepo := 0, map[string]int{}
 	for _, j := range jobs {
@@ -200,7 +206,7 @@ func (m *Manager) Tick(ctx context.Context) error {
 			if active >= rt.maxJobs || perRepo[j.RepositoryID] >= rt.maxJobsPerRepo {
 				continue
 			}
-			if m.stepQueued(ctx, j, rt) {
+			if m.stepQueued(ctx, j) {
 				active++
 				perRepo[j.RepositoryID]++
 			}
@@ -220,7 +226,8 @@ func (m *Manager) Tick(ctx context.Context) error {
 // Get returns one job.
 func (m *Manager) Get(ctx context.Context, id string) (Job, error) { return getJob(ctx, m.o.DB, id) }
 
-// List returns jobs, newest first.
+// List returns jobs, newest first, without their event, result, preview
+// and transcript; Get has them.
 func (m *Manager) List(ctx context.Context, f Filter) ([]Job, error) { return listJobs(ctx, m.o.DB, f) }
 
 // Events returns a job's progress lines.
