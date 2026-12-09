@@ -185,7 +185,7 @@ func forgeError(err error) error {
 	case errors.Is(err, forge.ErrUnauthorized):
 		return badGateway(err, "GitHub rejected the App credentials. Check the App ID and private key under Settings > Developer settings > GitHub Apps > your app.")
 	case errors.Is(err, forge.ErrForbidden):
-		return badGateway(err, "The App lacks a permission it needs. Check Settings > Developer settings > GitHub Apps > your app > Permissions.")
+		return badGateway(err, "The App lacks a permission it needs. Check Settings > Developer settings > GitHub Apps > your app > Permissions & events.")
 	case errors.Is(err, forge.ErrNotInstalled):
 		return httpx.Conflict("The App is not installed on any account yet. Install it from Settings > Developer settings > GitHub Apps > your app > Install App.")
 	case errors.Is(err, forge.ErrNotFound):
@@ -204,7 +204,7 @@ func (a *API) buildFailure(ctx context.Context, connID string, err error) forge.
 	a.log.WarnContext(ctx, "cannot build forge for connection", "connection", connID, "err", err)
 	c := forge.Check{ID: forge.CheckCredentials,
 		Message: "The connection's App ID or private key cannot be used.",
-		Hint:    "Open the connection and enter the App ID and private key again. Both are on GitHub under Settings > Developer settings > GitHub Apps > your app."}
+		Hint:    "Open the connection and enter the App ID and private key again. Both are on GitHub under Settings > Developer settings > GitHub Apps > your app: the App ID on the General page, a new key under Credentials > Key pairs."}
 	if errors.Is(err, store.ErrUnseal) {
 		c.Message = "The stored private key cannot be decrypted, most likely because OAS_SECRET_KEY changed."
 		c.Hint = "Open the connection and paste the private key again."

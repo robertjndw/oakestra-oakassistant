@@ -25,9 +25,11 @@ var required = []struct {
 }
 
 const (
+	// For an App an organization owns, the same path starts at the
+	// organization's Settings; hintCredentials says so once.
 	appSettingsPath = "Settings > Developer settings > GitHub Apps > your app"
-	hintCredentials = "Open " + appSettingsPath + ". The App ID is shown at the top of the General page. " +
-		"Under Private keys, generate a new key and paste the whole downloaded .pem file, including the BEGIN and END lines."
+	hintCredentials = "Open " + appSettingsPath + " (the organization's Settings for an App it owns). The App ID is shown at the top of the General page. " +
+		"Under Credentials > Key pairs, press New key and paste the whole downloaded .pem file, including the BEGIN and END lines."
 	hintInstall = "Open " + appSettingsPath + " > Install App and install it on the user or organization that owns your repositories."
 )
 

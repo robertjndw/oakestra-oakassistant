@@ -143,7 +143,7 @@ export function ConnectionForm({
           <FieldDescription id={id('private_key-hint')}>
             {connection
               ? 'A key is stored already. Choose a new file only to replace it.'
-              : 'On the same GitHub page, scroll to "Private keys" and press "Generate a private key". Choose the .pem file that downloads. The file is read in your browser and sent to OakAssistant, which stores it encrypted.'}
+              : 'On the same GitHub App, open "Credentials" in the sidebar, switch to "Key pairs" and press "New key". Choose the .pem file that downloads. The file is read in your browser and sent to OakAssistant, which stores it encrypted.'}
             {fileName ? ` Loaded ${fileName}.` : ''}
           </FieldDescription>
           <FieldLabel htmlFor={id('private_key')} className="oas:mt-2 oas:font-normal">

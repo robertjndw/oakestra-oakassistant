@@ -51,7 +51,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
                 className="oas:max-w-xs"
               />
               <FieldDescription>
-                The name of a GitHub organization that should own the App. Leave this empty to create the App under your personal account.
+                The name of a GitHub organization that should own the App. Leave this empty to create the App under your personal account. The App is private, so it can only be installed on the account that owns it: enter the organization here if your repositories live in one (this needs an owner of the organization or a GitHub App manager). An App already created under your account can be moved later under Advanced &gt; Transfer ownership on GitHub.
               </FieldDescription>
             </Field>
             <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-3">
@@ -122,7 +122,7 @@ export function GitHubInstallStep({ step, admin, onDone }: StepProps) {
               <span className="oas:text-muted-foreground">
                 {' '}
                 {installUrl
-                  ? 'Choose the account or organization that owns your repositories, then the repositories the assistant may read.'
+                  ? 'Choose the account that owns the App, then the repositories the assistant may read. The App is private, so GitHub only offers that account; installing it on an organization needs an owner of it.'
                   : 'Choose the App, then "Install App" in the left menu. For an App owned by an organization, open the organization\'s settings first.'}
               </span>
             </p>

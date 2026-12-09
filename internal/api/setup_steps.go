@@ -55,8 +55,8 @@ func (a *API) setupSteps() []setupStep {
 			title: "Create the GitHub App",
 			description: "OakAssistant works on GitHub as its own \"GitHub App\", so it never uses your personal account. " +
 				"Click the button below: GitHub opens with everything pre-filled, press \"Create GitHub App\". " +
-				"On the page that follows, copy the \"App ID\" shown at the top. Then scroll down to \"Private keys\" and click " +
-				"\"Generate a private key\"; a .pem file downloads. Come back here and paste the App ID and the content of that file.",
+				"On the page that follows, copy the \"App ID\" shown at the top. Then open \"Credentials\" in the App's sidebar, " +
+				"switch to the \"Key pairs\" tab and press \"New key\"; a .pem file downloads. Come back here and paste the App ID and the content of that file.",
 			action: &actionJSON{Kind: "github_app_registration", Label: "Create the GitHub App on GitHub",
 				Method: http.MethodGet, Route: Prefix + "/connections/github-app-url"},
 			run:    a.checkGitHubApp,
@@ -67,7 +67,8 @@ func (a *API) setupSteps() []setupStep {
 			title: "Install the App on your repositories",
 			description: "Creating the App does not give it access to anything yet. Install it on your account or organization and choose " +
 				"which repositories it may see. On the App's page on GitHub choose \"Install App\" in the left menu, " +
-				"pick the account, select the repositories and confirm.",
+				"pick the account, select the repositories and confirm. GitHub only offers the account that owns the App, and " +
+				"installing it on an organization needs an owner of that organization.",
 			run:    a.checkGitHubInstall,
 			stored: a.storedGitHubInstall,
 		},

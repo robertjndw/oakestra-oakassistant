@@ -204,7 +204,7 @@ func (a *API) validateConnection(name string, kind forge.Kind, baseURL, appID st
 		return nil
 	}
 	if len(key) == 0 || len(key) > maxPrivateKeyLen {
-		return fieldError("private_key", "is required (the PEM file GitHub generates under Private keys)")
+		return fieldError("private_key", "is required (the PEM file GitHub generates under Credentials > Key pairs)")
 	}
 	err := a.opts.Factory.Validate(forge.Connection{Name: name, Kind: kind, BaseURL: baseURL, AppID: appID, HasPrivateKey: true}, key)
 	if err != nil {

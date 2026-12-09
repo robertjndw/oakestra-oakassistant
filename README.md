@@ -195,14 +195,28 @@ addon started" for the rest.
    the name, the webhook switched off, and the permissions Issues: read and write, Pull requests:
    read and write, Contents: read, Metadata: read. Give it a free name if GitHub says
    "OakAssistant" is taken, press "Create GitHub App", copy the App ID from the top of the next
-   page, generate a private key under "Private keys" and paste the App ID and the whole `.pem`
-   file into the form. For an organization, enter its name first so the App belongs to it; for
-   GitHub Enterprise Server, set the connection's API address (`https://<host>/api/v3`). The check signs in
-   as the App and lists any of the four permissions that is missing by name.
+   page, create a key under "Credentials" > "Key pairs" > "New key" and paste the App ID and the whole `.pem`
+   file into the form. For GitHub Enterprise Server, set the connection's API address
+   (`https://<host>/api/v3`). The check signs in as the App and lists any of the four permissions
+   that is missing by name.
 
-4. **Install the App on your repositories.** On the App's page on GitHub choose "Install App",
-   pick the account and select the repositories (or all). The check passes when at least one
-   installation exists and names the repositories the App can see.
+   The App is created private, and GitHub only lets a private App be installed on the account
+   that owns it. If your repositories live in an organization, enter its name in "Organization"
+   before pressing the button, so the organization owns the App. Creating an App for an
+   organization needs an owner of it or a member with the "GitHub App manager" role; the App's
+   settings are then under the organization's Settings > Developer settings > GitHub Apps
+   instead of your own.
+
+   Already created the App under your personal account? Move it instead of starting over: on the
+   App's settings page open "Advanced" > "Transfer ownership" and enter the organization. The
+   transfer waits until an owner of the organization accepts it; the App ID, the key and the
+   connection in OakAssistant stay as they are.
+
+4. **Install the App on your repositories.** On the App's settings page choose "Install App",
+   pick the account and select the repositories (or all). Only the account that owns the App is
+   offered (see above), and installing it on an organization needs an owner of that
+   organization: a member can only send a request, which waits for an owner's approval. The
+   check passes when at least one installation exists and names the repositories the App can see.
 
 5. **Connect a language model.** Enter the base URL of an OpenAI-compatible server (usually
    ending in `/v1`), the model name and, if needed, an API key. The check asks for the model list
