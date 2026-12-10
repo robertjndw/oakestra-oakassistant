@@ -45,6 +45,8 @@ type plan struct {
 	assign    string
 	issueType string
 	threshold float64
+	// comment is the comment option in force.
+	comment string
 	// trigger starts comment commands, for the fast triage's footer.
 	trigger string
 }
@@ -80,7 +82,12 @@ func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposi
 		}
 	}
 	body := render(p)
-	preview := features.Preview{Kind: "comment", Body: body, Notes: p.notes, Labels: p.setLabels, IssueType: p.issueType}
+	skip := p.skipComment()
+	if skip != "" {
+		p.notes = append(p.notes, skip)
+	}
+	preview := features.Preview{Kind: "comment", Body: body, Notes: p.notes, Labels: p.setLabels, IssueType: p.issueType,
+		NoComment: skip != ""}
 	if p.assign != "" {
 		preview.Assignees = []string{p.assign}
 	}
@@ -91,11 +98,16 @@ func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	if dryRun {
 		return preview, nil
 	}
-	c, err := fg.UpsertComment(ctx, repo.Repo, s, Marker, body)
-	if err != nil {
-		return features.Preview{}, err
+	// A skipped comment leaves an earlier triage comment as it is: it is
+	// what people read until now, and editing or deleting it would be a
+	// write the option asked to avoid.
+	if skip == "" {
+		c, err := fg.UpsertComment(ctx, repo.Repo, s, Marker, body)
+		if err != nil {
+			return features.Preview{}, err
+		}
+		preview.Posted, preview.URL = true, c.URL
 	}
-	preview.Posted, preview.URL = true, c.URL
 	if len(p.setLabels) > 0 {
 		if err := fg.AddLabels(ctx, repo.Repo, s, p.setLabels); err != nil {
 			return features.Preview{}, err
@@ -106,7 +118,43 @@ func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposi
 			return features.Preview{}, err
 		}
 	}
+	// Posted makes the job a published one (outcome check, accuracy), so
+	// it holds whenever the forge was changed, with or without a comment.
+	if p.changes() {
+		preview.Posted = true
+	}
 	return preview, nil
+}
+
+// changes reports whether apply mode writes anything besides the comment.
+// The issue type counts only once the forge took it: Publish clears a
+// refused one before this is asked.
+func (p plan) changes() bool {
+	return len(p.setLabels) > 0 || p.assign != "" || p.issueType != ""
+}
+
+// skipComment returns the note that explains a comment the comment option
+// leaves out, "" when the comment is posted. Suggest mode always posts:
+// the comment is all it writes. when_needed posts whatever the changes
+// cannot say on their own (duplicates, missing information, labels held
+// back for low confidence), and also when nothing changes, so a triage
+// never vanishes without a trace.
+func (p plan) skipComment() string {
+	if !p.apply {
+		return ""
+	}
+	switch p.comment {
+	case CommentNever:
+		return "The repository's comment option is never; no comment was posted."
+	case CommentWhenNeeded:
+		if len(p.duplicates) > 0 || len(p.missing) > 0 || p.heldLabels > 0 || !p.changes() {
+			return ""
+		}
+		return "The repository's comment option is when_needed and the comment had nothing the changes do not show " +
+			"(no possible duplicates, no missing information, no labels held back); no comment was posted."
+	default:
+		return ""
+	}
 }
 
 // buildPlan checks every part of the result against what the forge says
@@ -116,7 +164,7 @@ func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposi
 // Whatever is dropped is noted, so the preview explains the comment.
 func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job features.Job, res featurekit.TriageResult) (plan, error) {
 	opts := features.ParseOptions[Options](job.Options)
-	p := plan{res: res, apply: job.Mode == features.ModeApply, threshold: opts.minConfidence()}
+	p := plan{res: res, apply: job.Mode == features.ModeApply, threshold: opts.minConfidence(), comment: opts.comment()}
 	p.confident = res.Confidence >= p.threshold
 
 	is, err := fg.GetIssue(ctx, repo, job.Subject.Number)

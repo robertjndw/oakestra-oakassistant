@@ -279,6 +279,8 @@ export interface Preview {
   posted: boolean;
   already_posted?: boolean;
   url?: string;
+  /** The body was rendered but left out on purpose by the repository's options; other changes were still made. */
+  no_comment?: boolean;
   notes?: string[];
 }
 

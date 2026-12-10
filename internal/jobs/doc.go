@@ -105,8 +105,11 @@
 // event on the parent job.
 //
 // published_mode records the mode a result was published in, empty when
-// nothing was posted for real (a dry run, or a result the forge already
-// had); with it a done job's finished_at is its publish time.
+// nothing was written for real (preview.Posted false: a dry run, a result
+// the forge already had, or a publish that changed nothing); a triage that
+// only set labels, an assignee or a type without its comment counts as
+// published. With it a done job's finished_at is its publish time.
+// Follow-ups do not depend on it: a real publish queues them either way.
 //
 // # Outcomes
 //

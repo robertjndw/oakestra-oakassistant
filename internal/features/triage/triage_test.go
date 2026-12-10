@@ -422,6 +422,12 @@ func TestValidateOptions(t *testing.T) {
 		{`{"needs_info_label":" "}`, false},
 		{`{"needs_info_label":"a\tb"}`, false},
 		{`{"needs_info_label":true}`, false},
+		{`{"comment":"always"}`, true},
+		{`{"comment":"when_needed"}`, true},
+		{`{"comment":"never"}`, true},
+		{`{"comment":""}`, true},
+		{`{"comment":"Never"}`, false},
+		{`{"comment":false}`, false},
 	}
 	for _, tt := range tests {
 		err := New().ValidateOptions(json.RawMessage(tt.opts))
@@ -453,12 +459,12 @@ func TestDefaultOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range []string{"label_allowlist", "label_denylist", "max_labels", "assign", "issue_type", "min_confidence", "depth",
-		"label_instructions", "needs_info_label"} {
+		"label_instructions", "needs_info_label", "comment"} {
 		if _, ok := got[k]; !ok {
 			t.Errorf("default options lack %q", k)
 		}
 	}
-	if len(got) != 9 {
+	if len(got) != 10 {
 		t.Errorf("default options = %v", got)
 	}
 }
@@ -905,6 +911,130 @@ func TestPublishNeedsInfo(t *testing.T) {
 			}
 			if f.Calls("RemoveLabel") != 0 {
 				t.Error("a label was removed")
+			}
+		})
+	}
+}
+
+func TestPublishCommentOption(t *testing.T) {
+	type variant int
+	const (
+		labelsOnly variant = iota
+		duplicates
+		missing
+		held
+		nothing
+	)
+	tests := []struct {
+		name    string
+		mode    features.Mode
+		comment string
+		variant variant
+		dryRun  bool
+		// existing is an earlier triage comment on the issue.
+		existing bool
+		// posted is the preview's Posted: anything written to the forge.
+		posted bool
+		labels []string
+		// note explains a skipped comment; "" when the comment is posted.
+		note string
+	}{
+		{"always, labels only", features.ModeApply, "always", labelsOnly, false, false, true, []string{"bug"}, ""},
+		{"default, labels only", features.ModeApply, "", labelsOnly, false, false, true, []string{"bug"}, ""},
+		{"when_needed, labels only", features.ModeApply, "when_needed", labelsOnly, false, false, true, []string{"bug"},
+			"comment option is when_needed"},
+		{"never, labels only", features.ModeApply, "never", labelsOnly, false, false, true, []string{"bug"},
+			"The repository's comment option is never; no comment was posted."},
+		{"when_needed, duplicates", features.ModeApply, "when_needed", duplicates, false, false, true, []string{"bug"}, ""},
+		{"never, duplicates", features.ModeApply, "never", duplicates, false, false, true, []string{"bug"}, "is never"},
+		{"when_needed, missing information", features.ModeApply, "when_needed", missing, false, false, true, []string{"bug"}, ""},
+		{"when_needed, labels held back", features.ModeApply, "when_needed", held, false, false, true, nil, ""},
+		{"never, labels held back", features.ModeApply, "never", held, false, false, false, nil, "is never"},
+		{"when_needed, nothing applied", features.ModeApply, "when_needed", nothing, false, false, true, nil, ""},
+		{"never, nothing applied", features.ModeApply, "never", nothing, false, false, false, nil, "is never"},
+		{"suggest ignores never", features.ModeSuggest, "never", labelsOnly, false, false, true, nil, ""},
+		{"suggest ignores when_needed", features.ModeSuggest, "when_needed", labelsOnly, false, false, true, nil, ""},
+		{"dry run, when_needed", features.ModeApply, "when_needed", labelsOnly, true, false, false, []string{"bug"}, "is when_needed"},
+		{"dry run, always", features.ModeApply, "always", labelsOnly, true, false, false, []string{"bug"}, ""},
+		{"never keeps an earlier comment", features.ModeApply, "never", labelsOnly, false, true, true, []string{"bug"}, "is never"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, repo, is := publishSetup(t)
+			s := forge.IssueSubject(is.Number)
+			if tt.existing {
+				f.AddComment(repoA, s, bot, forge.MarkerText(Marker)+"\nold triage")
+			}
+			res := featurekit.TriageResult{Type: featurekit.TypeBug, Confidence: 0.9, Summary: "s", Labels: []string{"bug"},
+				Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{}, AssigneeCandidates: []featurekit.AssigneeCandidate{},
+				MissingInformation: []string{}}
+			switch tt.variant {
+			case duplicates:
+				res.Duplicates = []featurekit.TriageDuplicate{{Number: 1, Reason: "same panic"}}
+			case missing:
+				res.MissingInformation = []string{"The exact version"}
+			case held:
+				res.Confidence = 0.5
+			case nothing:
+				f.AddLabelAs(repoA, is.Number, "carol", "bug")
+			case labelsOnly:
+			}
+			raw, _ := json.Marshal(res)
+			opts := `{}`
+			if tt.comment != "" {
+				opts = `{"comment":"` + tt.comment + `"}`
+			}
+			p, err := New().Publish(t.Context(), f, repo, job(is, tt.mode, opts), raw, tt.dryRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			skipped := tt.note != ""
+			if p.NoComment != skipped || p.Posted != tt.posted {
+				t.Errorf("no_comment %v posted %v, want %v and %v", p.NoComment, p.Posted, skipped, tt.posted)
+			}
+			// The body is rendered either way, so the preview shows what
+			// the comment would have said.
+			if !strings.Contains(p.Body, "OakAssistant triage") {
+				t.Errorf("body = %q", p.Body)
+			}
+			if !slices.Equal(p.Labels, tt.labels) {
+				t.Errorf("preview labels = %v, want %v", p.Labels, tt.labels)
+			}
+			notes := strings.Join(p.Notes, "\n")
+			if tt.note != "" && !strings.Contains(notes, tt.note) {
+				t.Errorf("notes %q lack %q", p.Notes, tt.note)
+			}
+			if !skipped && strings.Contains(notes, "comment option") {
+				t.Errorf("notes mention the comment option: %q", p.Notes)
+			}
+			if len(p.FollowUps) != 1 {
+				t.Errorf("follow-ups = %+v", p.FollowUps)
+			}
+			if tt.dryRun {
+				for _, m := range []string{"UpsertComment", "AddLabels", "SetAssignees", "SetIssueType"} {
+					if n := f.Calls(m); n != 0 {
+						t.Errorf("dry run called %s", m)
+					}
+				}
+				return
+			}
+			if n := f.Calls("UpsertComment"); (n == 1) == skipped {
+				t.Errorf("UpsertComment called %d times, want the comment skipped %v", n, skipped)
+			}
+			cs := f.Comments(repoA, s)
+			switch {
+			case tt.existing:
+				if len(cs) != 1 || !strings.HasSuffix(cs[0].Body, "\nold triage") {
+					t.Errorf("the earlier comment changed: %+v", cs)
+				}
+			case !skipped && (len(cs) != 1 || p.URL == ""):
+				t.Errorf("comments = %+v url %q", cs, p.URL)
+			case skipped && (len(cs) != 0 || p.URL != ""):
+				t.Errorf("comments = %+v url %q", cs, p.URL)
+			}
+			got, _ := f.GetIssue(t.Context(), repoA, is.Number)
+			if tt.mode == features.ModeApply && tt.variant != nothing && !slices.Equal(got.Labels, nonNil(tt.labels)) {
+				t.Errorf("issue labels = %v, want %v", got.Labels, tt.labels)
 			}
 		})
 	}

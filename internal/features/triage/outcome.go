@@ -175,8 +175,10 @@ func outcomeOf(res featurekit.TriageResult, preview features.Preview, is forge.I
 		}
 	}
 	o.ClosedAsDuplicate = is.State != forge.StateOpen && is.StateReason == forge.StateReasonDuplicate
+	// A job that left out its comment must not take the reactions of an
+	// earlier triage's comment, which still carries the marker.
 	for _, c := range comments {
-		if strings.EqualFold(c.Author.Login, self) && forge.HasMarker(c.Body, Marker) {
+		if !preview.NoComment && strings.EqualFold(c.Author.Login, self) && forge.HasMarker(c.Body, Marker) {
 			o.Reactions = c.Reactions
 			break
 		}

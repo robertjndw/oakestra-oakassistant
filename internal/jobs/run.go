@@ -196,6 +196,9 @@ func (m *Manager) stepPublishing(ctx context.Context, j Job) {
 			what = "Dry run: rendered the preview, nothing was posted."
 		case preview.AlreadyPosted:
 			what = "The forge already had this result; nothing new was posted."
+		case !preview.Posted:
+			// A triage told not to comment that had no change to make.
+			what = "Done; nothing needed changing on the forge."
 		}
 		m.note(ctx, j.ID, what)
 	}

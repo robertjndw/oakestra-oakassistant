@@ -54,10 +54,28 @@ type Options struct {
 	// NeedsInfoLabel is a repository label apply mode adds to a bug whose
 	// report lacks information; empty (the default) adds none.
 	NeedsInfoLabel string `json:"needs_info_label,omitempty"`
+	// Comment is when apply mode posts the triage comment: always (the
+	// default), when_needed or never. Suggest mode always posts it, since
+	// the comment is all it writes.
+	Comment string `json:"comment,omitempty"`
+}
+
+// Values of the comment option.
+const (
+	CommentAlways     = "always"
+	CommentWhenNeeded = "when_needed"
+	CommentNever      = "never"
+)
+
+func (o Options) comment() string {
+	if o.Comment == CommentWhenNeeded || o.Comment == CommentNever {
+		return o.Comment
+	}
+	return CommentAlways
 }
 
 // DefaultOptions is Options with every key at its default.
-const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"issue_type":true,"min_confidence":0.7,"depth":"fast","label_instructions":{},"needs_info_label":""}`
+const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"issue_type":true,"min_confidence":0.7,"depth":"fast","label_instructions":{},"needs_info_label":"","comment":"always"}`
 
 // maxInstructedLabels caps label_instructions, like the allow and deny
 // lists.
@@ -221,6 +239,11 @@ func (*Feature) ValidateOptions(raw json.RawMessage) error {
 	if o.NeedsInfoLabel != "" && !features.ValidLabelName(o.NeedsInfoLabel) {
 		return fmt.Errorf("needs_info_label must be 1 to %d characters without control characters", featurekit.MaxLabelLen)
 	}
+	switch o.Comment {
+	case "", CommentAlways, CommentWhenNeeded, CommentNever:
+	default:
+		return fmt.Errorf("comment must be %q, %q or %q", CommentAlways, CommentWhenNeeded, CommentNever)
+	}
 	return nil
 }
 
@@ -256,7 +279,10 @@ func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repos
 		}
 		// One key for every automatic triage of an issue: reopening it
 		// again and again before the first triage lands must not queue a
-		// job per reopen. A failed one is rerun with /oak triage.
+		// job per reopen. A failed one is rerun with /oak triage. The key
+		// is also what keeps an issue whose automatic triage posted no
+		// comment (the comment option) from being triaged again: the
+		// check above finds nothing there.
 		return []features.Trigger{features.IssueTrigger(*ev.Issue, KeyAutomatic, false)}, nil
 	case forge.EventCommentCreated:
 		is, ok, err := features.IssueCommand(ctx, fg, repo.Repo, ev, f.Trigger, CommandName)

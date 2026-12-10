@@ -234,10 +234,19 @@ type Preview struct {
 	Assignees []string `json:"assignees,omitempty"`
 	// IssueType is the issue type set on the subject, by name.
 	IssueType string `json:"issue_type,omitempty"`
-	// Posted is false on a dry run and when the forge already had it.
+	// Posted is true when the publish wrote anything to the forge: the
+	// comment or review, or labels, assignees or an issue type without
+	// one. It is false on a dry run, when the forge already had it, and
+	// when nothing was written. Package jobs records a published job
+	// (published_mode, outcome checks) only when it is true.
 	Posted        bool   `json:"posted"`
 	AlreadyPosted bool   `json:"already_posted,omitempty"`
 	URL           string `json:"url,omitempty"`
+	// NoComment marks a Body that was rendered but deliberately not
+	// posted because of the repository's options (issue triage's comment
+	// option); Body still shows what it would have said, and the other
+	// changes were made as usual.
+	NoComment bool `json:"no_comment,omitempty"`
 	// Notes say what sanitizing changed (folded comments, cut text,
 	// dropped labels and users).
 	Notes []string `json:"notes,omitempty"`

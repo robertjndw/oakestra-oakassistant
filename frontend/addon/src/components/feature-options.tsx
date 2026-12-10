@@ -169,6 +169,18 @@ const SPECS: Record<string, FieldSpec[]> = {
       help: 'Added to bug reports that lack steps, versions or logs. The label must already exist. It does not count toward the label limit. Leave empty to turn it off.',
     },
     {
+      key: 'comment',
+      kind: 'select',
+      applyOnly: true,
+      label: 'Triage comment',
+      help: 'Whether the assistant posts its triage comment. Only when needed posts it for duplicates, missing information or labels it was unsure about, or when it changed nothing. Never only sets labels, the assignee and the type.',
+      options: [
+        { value: 'always', label: 'Always' },
+        { value: 'when_needed', label: 'Only when needed' },
+        { value: 'never', label: 'Never' },
+      ],
+    },
+    {
       key: 'min_confidence',
       kind: 'number',
       applyOnly: true,

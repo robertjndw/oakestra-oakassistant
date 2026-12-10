@@ -241,7 +241,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   shortened. Review templates (`comment_template`, `summary_template`) are admin text but may
   not carry the marker opener, only place server-rendered values, keep `{{suggestion}}` and
   `{{findings}}` on lines of their own and cannot drop either. Suggest mode writes only the bot's one upserted comment;
-  labels and assignees are only added, never removed.
+  apply mode may leave issue triage's comment out (its `comment` option) but never edits or deletes an
+  earlier one; labels and assignees are only added, never removed.
 - Follow-up jobs (`Preview.FollowUps`) are queued only after a real publish, never by a job
   that is itself a follow-up (`parent_job_id`), and never for the same feature.
 - Outcome checks (`features.OutcomeChecker`) only read the forge, run at most once per job that

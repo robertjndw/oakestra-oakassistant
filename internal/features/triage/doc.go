@@ -74,9 +74,24 @@
 // min_confidence or the decision model rated a missing item at least that
 // likely; it bypasses max_labels and the allow or deny list, a repository
 // without the label gets a note instead, and the comment says the issue is
-// labeled until the report is complete. A dry
+// labeled until the report is complete.
+//
+// The comment option decides whether apply mode posts the comment:
+// always (the default); when_needed only when it says something the
+// changes do not (possible duplicates, missing information, labels held
+// back for low confidence) or when nothing was changed, so a triage never
+// vanishes silently; never not at all. A skipped comment still renders
+// into the preview with NoComment set and a note saying why, the labels,
+// assignee and type are set as usual, and an earlier triage comment is
+// neither edited nor deleted. The preview counts as posted when anything
+// was written (comment, labels, assignee or type). Suggest mode ignores
+// the option, since its comment is all it writes. Without a comment the
+// Triggers check for the bot's comment finds nothing, so a reopened issue
+// is kept from a second automatic triage by the dedupe key alone
+// (KeyAutomatic); an issue only triaged by a command and later reopened
+// gets an automatic triage. A dry
 // run renders the comment, the labels and the assignee into the preview
-// and writes nothing. A result of type bug asks for a bug_enrichment
+// and writes nothing; NoComment and its note show as they would for real. A result of type bug asks for a bug_enrichment
 // follow-up (features.FollowUp with features.KeyBugReport), which the
 // jobs package queues when enrichment is not off on the repository.
 //
@@ -98,7 +113,8 @@
 // Publish set are kept or changed ("" when it set none); duplicates counts
 // the result's duplicates; closed_as_duplicate is a closed issue with
 // state reason duplicate; reactions are the thumbs on the bot's comment
-// under Marker; depth is fast when the decisions block says so, thorough
+// under Marker (none when the job posted no comment, even if an earlier
+// triage's comment is there); depth is fast when the decisions block says so, thorough
 // otherwise; mode is the mode the job published in. SummarizeOutcomes adds
 // the outcomes up for the admin API, leaving gone issues out: label
 // totals (set is kept plus removed, suggested is adopted plus ignored),
@@ -110,11 +126,12 @@
 //
 //	{"label_allowlist": [], "label_denylist": [], "max_labels": 3,
 //	 "assign": true, "issue_type": true, "min_confidence": 0.7, "depth": "fast",
-//	 "label_instructions": {}, "needs_info_label": ""}
+//	 "label_instructions": {}, "needs_info_label": "", "comment": "always"}
 //
 // label_allowlist and label_denylist are exclusive; max_labels is 0 to
 // 10; min_confidence is 0 to 1; depth is fast or thorough;
 // label_instructions maps at most 100 label names to a rule of 1 to 500
 // characters (line breaks and tabs are the only control characters
-// allowed); needs_info_label is empty or a label name.
+// allowed); needs_info_label is empty or a label name; comment is always,
+// when_needed or never.
 package triage

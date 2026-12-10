@@ -858,6 +858,18 @@ describe('feature options in the repository sheet', () => {
     });
   });
 
+  it('sends the triage comment setting when it is off its default', async () => {
+    const user = userEvent.setup();
+    const { calls: made, triage } = await open(user);
+    expect(within(triage).getByText(/Only when needed posts it for duplicates/)).toBeTruthy();
+    await user.click(within(triage).getByRole('combobox', { name: 'Triage comment' }));
+    await user.click(await screen.findByRole('option', { name: 'Only when needed' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/repositories/r1')).toHaveLength(1));
+    const body = calls(made, 'PATCH', '/v1/repositories/r1')[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.issue_triage).toEqual({ mode: 'apply', options: { comment: 'when_needed', min_confidence: 0.9 } });
+  });
+
   it('shows stored label instructions and stops adding rows at the limit', async () => {
     const user = userEvent.setup();
     const many = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`l${i}`, 'x']));

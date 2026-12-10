@@ -103,6 +103,19 @@ func TestCheckOutcome(t *testing.T) {
 				Assignee: FieldChanged, IssueType: FieldChanged},
 		},
 		{
+			// The marked comment is an earlier triage's: this job left
+			// its comment out, so its thumbs are not this job's.
+			name: "no comment: an earlier comment's reactions do not count", mode: features.ModeApply,
+			labels:  []string{"bug"},
+			preview: features.Preview{Labels: []string{"bug"}, NoComment: true},
+			before: func(f *forgetest.Fake, n int) {
+				if err := f.AddLabels(t.Context(), repoA, forge.IssueSubject(n), []string{"bug"}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: Outcome{Depth: "thorough", Mode: "apply", Labels: []LabelOutcome{{"bug", LabelKept}}, Missed: []string{}},
+		},
+		{
 			name: "a label triage may not choose is not missed", mode: features.ModeSuggest,
 			options: `{"label_denylist":["wontfix"]}`,
 			after: func(f *forgetest.Fake, n int) {
@@ -143,7 +156,9 @@ func TestCheckOutcome(t *testing.T) {
 			if err := json.Unmarshal(raw, &got); err != nil {
 				t.Fatal(err)
 			}
-			tt.want.Reactions = forge.Reactions{Up: 2, Down: 1}
+			if !tt.preview.NoComment {
+				tt.want.Reactions = forge.Reactions{Up: 2, Down: 1}
+			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("outcome =\n%+v\nwant\n%+v", got, tt.want)
 			}
