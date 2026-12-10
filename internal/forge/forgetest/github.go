@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
 
 // GitHub is a fake of the GitHub REST API subset the github package uses,
@@ -38,8 +40,10 @@ type GitHub struct {
 	TokenTTL time.Duration
 	// PageSize caps per_page, so tests paginate with few items.
 	PageSize int
-	// RejectInline answers 422 to reviews that carry inline comments.
+	// RejectInline answers 422 to reviews that carry inline comments, and
+	// RejectRanges to reviews that carry a multi-line one.
 	RejectInline bool
+	RejectRanges bool
 	// BasePath is where the API is mounted, for example "/api/v3" as on
 	// GitHub Enterprise Server; ServeHTTP strips it and answers 404 to
 	// anything outside it.
@@ -143,10 +147,12 @@ type GHReview struct {
 
 // GHReviewComment is an inline comment of a GHReview.
 type GHReviewComment struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Side string `json:"side"`
-	Body string `json:"body"`
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line,omitempty"`
+	StartSide string `json:"start_side,omitempty"`
+	Line      int    `json:"line"`
+	Side      string `json:"side"`
+	Body      string `json:"body"`
 }
 
 // GHFile is one changed file of a pull request.
@@ -1133,7 +1139,8 @@ func (g *GitHub) reviews(c *ghCtx, r *ghRepo, n int) {
 		g.fail(c.w, http.StatusUnprocessableEntity, "Unprocessable Entity")
 		return
 	}
-	if len(body.Comments) > 0 && g.RejectInline {
+	ranges := slices.ContainsFunc(body.Comments, func(x GHReviewComment) bool { return x.StartLine > 0 })
+	if (len(body.Comments) > 0 && g.RejectInline) || (ranges && g.RejectRanges) || !r.commentsOnDiff(n, body.Comments) {
 		g.fail(c.w, http.StatusUnprocessableEntity, "Pull request review thread line must be part of the diff")
 		return
 	}
@@ -1142,6 +1149,29 @@ func (g *GitHub) reviews(c *ghCtx, r *ghRepo, n int) {
 	r.reviews[n] = append(r.reviews[n], rv)
 	g.json(c.w, c.r, map[string]any{"id": rv.ID, "commit_id": rv.CommitID,
 		"html_url": fmt.Sprintf("https://github.test/%s/%s/pull/%d#review-%d", r.owner, r.name, n, rv.ID)})
+}
+
+// commentsOnDiff checks review comments the way GitHub does: every line on
+// the new side of the pull request's patches, a range inside one hunk. A
+// pull request without SetFiles has nothing to check against and passes.
+func (r *ghRepo) commentsOnDiff(n int, cs []GHReviewComment) bool {
+	files, ok := r.files[n]
+	if !ok {
+		return true
+	}
+	lines := map[string]map[int]int{}
+	for _, f := range files {
+		forge.DiffLines(f.Patch, f.Filename, lines)
+	}
+	for _, x := range cs {
+		if _, on := lines[x.Path][x.Line]; !on || x.Side != "RIGHT" {
+			return false
+		}
+		if x.StartLine > 0 && (x.StartSide != "RIGHT" || !forge.RangeInHunk(lines, x.Path, x.StartLine, x.Line)) {
+			return false
+		}
+	}
+	return true
 }
 
 // slice cuts one page out of items and builds the Link header.

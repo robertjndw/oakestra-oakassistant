@@ -227,7 +227,11 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   assignees from its assignable users, anything else is dropped and named in the preview.
   Model text in comments goes through `features.SafeText` (no notifying @mentions, not even in
   code, no upsert markers); logins and paths are code spans; a review suggestion is quoted
-  verbatim only when none of its lines could close a code fence. Suggest mode writes only the bot's one upserted comment;
+  verbatim only when none of its lines could close a code fence, and it is an applicable
+  suggestion block only on an inline comment whose range the diff accepts and when it was not
+  shortened. Review templates (`comment_template`, `summary_template`) are admin text but may
+  not carry the marker opener, only place server-rendered values, keep `{{suggestion}}` and
+  `{{findings}}` on lines of their own and cannot drop either. Suggest mode writes only the bot's one upserted comment;
   labels and assignees are only added, never removed.
 - Follow-up jobs (`Preview.FollowUps`) are queued only after a real publish, never by a job
   that is itself a follow-up (`parent_job_id`), and never for the same feature.

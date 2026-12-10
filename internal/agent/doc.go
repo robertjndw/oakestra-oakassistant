@@ -37,6 +37,11 @@
 // symlinks that leave the checkout, and also refuses .git because its config
 // can hold clone credentials. Git tools run with user and system
 // configuration disabled and with refs that cannot become options.
+// git_diff with line_numbers prefixes each added and context line with its
+// new-side line number in a fixed column (removed lines get blanks, headers
+// stay), so a reviewer can cite lines without counting; the hunk walk uses
+// the header counts like forge.DiffLines, and it runs on up to 1 MiB of raw
+// diff before the usual output cap, because a cut hunk cannot be counted.
 //
 // The run tool is a shell and therefore not path-confined. Its protection is
 // the process around it: a scrubbed environment (no OAS_*, OPENAI_*, forge or

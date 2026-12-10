@@ -194,13 +194,17 @@ const (
 	VerdictRequestChanges Verdict = "request_changes"
 )
 
-// ReviewComment is a review note on a line of the new side of the diff.
-// Line 0 means the file as a whole; such notes and notes on lines the diff
-// does not contain are folded into the review body.
+// ReviewComment is a review note on a line, or a range of lines, of the
+// new side of the diff. Line 0 means the file as a whole; such notes and
+// notes on lines the diff does not contain are folded into the review
+// body.
 type ReviewComment struct {
 	Path string `json:"path"`
-	Line int    `json:"line,omitempty"`
-	Body string `json:"body"`
+	// StartLine is the first line of a range ending at Line; 0, or a value
+	// not below Line, means the comment is on Line alone.
+	StartLine int    `json:"start_line,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	Body      string `json:"body"`
 }
 
 // Review is a pull request review to post.
@@ -211,18 +215,24 @@ type Review struct {
 	Verdict  Verdict         `json:"verdict"`
 	Body     string          `json:"body"`
 	Comments []ReviewComment `json:"comments,omitempty"`
+	// Footer goes after the body and any folded comments, so it stays the
+	// last thing in the posted text (ReviewBody).
+	Footer string `json:"footer,omitempty"`
 }
 
 // PostedReview reports what PostReview did.
 type PostedReview struct {
 	URL string `json:"url,omitempty"`
 	// AlreadyPosted is true when the bot had reviewed HeadSHA before and
-	// nothing was sent.
+	// nothing was sent; the other fields are then empty.
 	AlreadyPosted bool `json:"already_posted,omitempty"`
-	// Inline and Folded count the comments placed on lines and the ones
-	// moved into the body.
-	Inline int `json:"inline"`
-	Folded int `json:"folded"`
+	// Body is the review text as posted, folded comments and footer
+	// included.
+	Body string `json:"body,omitempty"`
+	// Inline are the comments placed on lines and Folded the ones that
+	// ended up in Body, after any fallback the forge needed.
+	Inline []ReviewComment `json:"inline,omitempty"`
+	Folded []ReviewComment `json:"folded,omitempty"`
 }
 
 // Permission is a user's access level on a repository, ordered so that

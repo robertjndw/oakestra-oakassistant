@@ -85,10 +85,15 @@
 // # Writes
 //
 // PostReview lists the pull request's reviews and does nothing when the
-// bot already reviewed the head SHA. It fetches the files only when a
-// comment names a line, places comments on changed new-side lines
-// (line plus side RIGHT) and folds the rest into the body; when GitHub
-// still answers 422 or 400 it retries once with everything folded. Events
+// bot already reviewed the head SHA. It does not list the files: the
+// caller checked the lines against the same listing, so every comment
+// with a line goes out inline (line plus side RIGHT, and start_line plus
+// start_side RIGHT for a range) and only line 0 comments are folded into
+// the body. GitHub refuses a whole review over one comment it does not
+// accept, so on 422 or 400 it retries in steps: once more with the ranges
+// folded and the single-line comments kept (skipped when there are no
+// ranges), then with everything folded. The returned PostedReview holds
+// the body and comment lists of the attempt that was accepted. Events
 // are COMMENT or REQUEST_CHANGES; APPROVE is never sent. UpsertComment
 // edits the bot's own comment carrying the marker (PATCH
 // /issues/comments/{id}) or posts a new one. RemoveLabel treats 404 as
