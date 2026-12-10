@@ -1100,10 +1100,42 @@ describe('feature options in the repository sheet', () => {
       'PATCH /v1/repositories/r1': () =>
         errorResponse(422, 'invalid', 'features.issue_triage.options: label_allowlist and label_denylist cannot both be set; use one of them'),
     });
+    await user.type(screen.getByLabelText('Notes for the assistant'), 'x');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await within(triage).findByText(/cannot both be set/)).toBeTruthy();
     expect(within(review).queryByText(/cannot both be set/)).toBeNull();
     expect(screen.queryByText('Could not save the repository')).toBeNull();
+  });
+
+  it('counts unsaved changes, and Discard puts the stored values back', async () => {
+    const user = userEvent.setup();
+    const { triage } = await open(user);
+    const save = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText('No unsaved changes')).toBeTruthy();
+    const confidence = within(triage).getByLabelText('Minimum confidence') as HTMLInputElement;
+    await user.clear(confidence);
+    await user.type(confidence, '0.8');
+    await user.type(screen.getByLabelText('Notes for the assistant'), 'x');
+    expect(screen.getByText('2 unsaved changes')).toBeTruthy();
+    expect(save.disabled).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    await user.click(within(screen.getByRole('group', { name: 'Issue triage' })).getByText(/^Options/));
+    expect((screen.getByLabelText('Minimum confidence') as HTMLInputElement).value).toBe('0.9');
+    expect(screen.getByText('No unsaved changes')).toBeTruthy();
+  });
+
+  it('asks before closing with unsaved changes', async () => {
+    const user = userEvent.setup();
+    await open(user);
+    await user.type(screen.getByLabelText('Notes for the assistant'), 'x');
+    await user.keyboard('{Escape}');
+    const confirm = await screen.findByRole('alertdialog', { name: 'Discard unsaved changes?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Keep editing' }));
+    expect((screen.getByLabelText('Notes for the assistant') as HTMLTextAreaElement).value).toContain('x');
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(screen.queryByLabelText('Notes for the assistant')).toBeNull());
   });
 });
 

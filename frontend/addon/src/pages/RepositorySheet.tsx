@@ -54,6 +54,8 @@ import { errorFor, formatRelative, formLevelError, JobStateBadge } from '../lib'
 
 const DEFAULT_ENDPOINT = '__default';
 
+const pollText = (r: Repository) => (r.poll_interval_seconds ? String(r.poll_interval_seconds) : '');
+
 function RecentJobs({ repositoryId }: { repositoryId: string }) {
   const jobs = useJobs({ repositoryId });
   const features = useFeatures();
@@ -97,7 +99,7 @@ export function RepositorySheet({
   const [modes, setModes] = useState<ModeMap>(() => modesOfRepository(repository.features));
   // Options as edited, only for the features that were touched; the rest follows the repository.
   const [optionDrafts, setOptionDrafts] = useState<Record<string, FeatureOptions>>({});
-  const [interval, setIntervalText] = useState(repository.poll_interval_seconds ? String(repository.poll_interval_seconds) : '');
+  const [interval, setIntervalText] = useState(pollText(repository));
   const [endpointId, setEndpointId] = useState(repository.llm_endpoint_id || DEFAULT_ENDPOINT);
   const [model, setModel] = useState(repository.model);
   const [reproduce, setReproduce] = useState(repository.reproduction_enabled);
@@ -108,9 +110,50 @@ export function RepositorySheet({
   const [node, setNode] = useState(repository.placement_node);
   const [localError, setLocalError] = useState<{ field: string; message: string }>();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  // Some option inputs keep local text and only read their value on mount, so Discard bumps this key.
+  const [discards, setDiscards] = useState(0);
   const [running, setRunning] = useState(false);
   const readOnly = !admin;
   const error = (field: string) => (localError?.field === field ? localError.message : errorFor(update.error, field));
+
+  function reset(r: Repository) {
+    setModes(modesOfRepository(r.features));
+    setOptionDrafts({});
+    setIntervalText(pollText(r));
+    setEndpointId(r.llm_endpoint_id || DEFAULT_ENDPOINT);
+    setModel(r.model);
+    setReproduce(r.reproduction_enabled);
+    setSetupCommand(r.setup_command);
+    setTestCommand(r.test_command);
+    setNotes(r.agent_notes);
+    setCluster(r.placement_cluster);
+    setNode(r.placement_node);
+    setLocalError(undefined);
+  }
+
+  const savedModes = modesOfRepository(repository.features);
+  const unsaved =
+    Object.keys({ ...savedModes, ...modes }).filter((id) => modes[id] !== savedModes[id]).length +
+    (features.data ?? []).filter((f) => optionsPatch(f.default_options, repository.features[f.id]?.options, optionDrafts[f.id]) !== undefined)
+      .length +
+    [
+      interval.trim() !== pollText(repository),
+      endpointId !== (repository.llm_endpoint_id || DEFAULT_ENDPOINT),
+      model.trim() !== repository.model,
+      reproduce !== repository.reproduction_enabled,
+      setupCommand !== repository.setup_command,
+      testCommand !== repository.test_command,
+      notes !== repository.agent_notes,
+      cluster.trim() !== repository.placement_cluster,
+      node.trim() !== repository.placement_node,
+    ].filter(Boolean).length;
+
+  function requestClose() {
+    if (update.isPending) return;
+    if (admin && unsaved > 0) setConfirmClose(true);
+    else onClose();
+  }
 
   function save(event: React.FormEvent) {
     event.preventDefault();
@@ -142,13 +185,14 @@ export function RepositorySheet({
       placement_cluster: cluster.trim(),
       placement_node: node.trim(),
     };
-    update.mutate({ id: repository.id, patch }, { onSuccess: () => setOptionDrafts({}) });
+    // Reset from the saved repository so a value the server normalized doesn't count as unsaved.
+    update.mutate({ id: repository.id, patch }, { onSuccess: reset });
   }
 
   const known = ['poll_interval_seconds', 'model', 'setup_command', 'test_command', 'agent_notes', 'placement_cluster', 'placement_node'];
 
   return (
-    <Sheet open onOpenChange={(open) => !open && onClose()}>
+    <Sheet open onOpenChange={(open) => !open && requestClose()}>
       <SheetContent className="oas:w-full oas:overflow-y-auto oas:sm:max-w-xl">
         <SheetHeader>
           <SheetTitle>{repository.full_name}</SheetTitle>
@@ -157,13 +201,13 @@ export function RepositorySheet({
           </SheetDescription>
         </SheetHeader>
         <div className="oas:space-y-6 oas:px-4 oas:pb-6">
-          <form onSubmit={save} noValidate className="oas:space-y-6">
+          <form id="repo-settings" onSubmit={save} noValidate className="oas:space-y-6">
             <FieldGroup className="oas:gap-6">
               <BackendErrorAlert
                 title="Could not save the repository"
                 error={formLevelError(update.error, ...known, ...Object.keys(modes).map((m) => `features.${m}`), ...(features.data ?? []).map((f) => `features.${f.id}.options`))}
               />
-              <section className="oas:space-y-3" aria-labelledby="repo-features">
+              <section key={discards} className="oas:space-y-3" aria-labelledby="repo-features">
                 <h3 id="repo-features" className="oas:text-sm oas:font-semibold">
                   Features
                 </h3>
@@ -337,12 +381,6 @@ export function RepositorySheet({
                 Leave both empty to let Oakestra choose a worker node. A node can only be named together with its cluster.
               </FieldDescription>
             </FieldGroup>
-            {admin ? (
-              <Button type="submit" disabled={update.isPending}>
-                {update.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-                {update.isPending ? 'Saving...' : 'Save changes'}
-              </Button>
-            ) : null}
           </form>
 
           <Separator />
@@ -398,6 +436,42 @@ export function RepositorySheet({
             </>
           ) : null}
         </div>
+        {/* Outside the form so it stays pinned to the bottom of the sheet while scrolling. */}
+        {admin ? (
+          <div className="oas:sticky oas:bottom-0 oas:z-10 oas:mt-auto oas:flex oas:items-center oas:justify-end oas:gap-3 oas:border-t oas:bg-background/95 oas:px-4 oas:py-3 oas:backdrop-blur">
+            <p className="oas:mr-auto oas:text-sm oas:text-muted-foreground" aria-live="polite">
+              {unsaved === 0 ? 'No unsaved changes' : unsaved === 1 ? '1 unsaved change' : `${unsaved} unsaved changes`}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={unsaved === 0 || update.isPending}
+              onClick={() => {
+                reset(repository);
+                setDiscards((n) => n + 1);
+              }}
+            >
+              Discard
+            </Button>
+            <Button type="submit" form="repo-settings" disabled={unsaved === 0 || update.isPending}>
+              {update.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
+              {update.isPending ? 'Saving...' : 'Save changes'}
+            </Button>
+          </div>
+        ) : null}
+        <ConfirmDialog
+          open={confirmClose}
+          onOpenChange={setConfirmClose}
+          title="Discard unsaved changes?"
+          description={`${unsaved === 1 ? '1 change' : `${unsaved} changes`} to ${repository.full_name} ${unsaved === 1 ? 'is' : 'are'} not saved yet.`}
+          confirmLabel="Discard changes"
+          cancelLabel="Keep editing"
+          destructive
+          onConfirm={() => {
+            setConfirmClose(false);
+            onClose();
+          }}
+        />
         <ConfirmDialog
           open={confirmDelete}
           onOpenChange={setConfirmDelete}
