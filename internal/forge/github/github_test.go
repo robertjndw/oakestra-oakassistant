@@ -1054,3 +1054,166 @@ func TestGraphQLURL(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchWords(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"plain", []string{"crash", "Panic"}, []string{"crash", "Panic"}},
+		{"qualifiers and quotes dropped", []string{"label:bug", `"exact phrase"`, "it's", "ok"}, []string{"ok"}},
+		{"operators dropped", []string{"OR", "and", "Not", "x"}, []string{"x"}},
+		{"separators split", []string{"crash/hang", "(start)", "a+b"}, []string{"crash", "hang", "start", "a", "b"}},
+		{"no exclusion", []string{"-flaky", "--", "..."}, []string{"flaky"}},
+		{"kept characters", []string{"v1.2.3", "snake_case", "kebab-case"}, []string{"v1.2.3", "snake_case", "kebab-case"}},
+		{"duplicates", []string{"Crash", "crash", "CRASH"}, []string{"Crash"}},
+		{"too long", []string{strings.Repeat("a", maxSearchWordLen+1), "b"}, []string{"b"}},
+		{"capped", []string{"a", "b", "c", "d", "e", "f", "g"}, []string{"a", "b", "c", "d", "e", "f"}},
+		{"empty", []string{"", " ", ":"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := searchWords(tt.in); !slices.Equal(got, tt.want) {
+				t.Errorf("searchWords(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSearchIssues(t *testing.T) {
+	for _, basePath := range []string{"", "/api/v3"} {
+		t.Run("base"+basePath, func(t *testing.T) {
+			g := fakeWithRepo()
+			g.BasePath = basePath
+			e := newEnv(t, g)
+			e.url += basePath
+			e.c = e.client(t, g.PrivateKeyPEM(), nil)
+			ctx := t.Context()
+			one := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "Crash on start", Body: "segfault", User: "dave"})
+			two := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "saving fails", Body: "a PANIC and a crash", User: "dave", State: "closed"})
+			g.AddPull("acme/widgets", forgetest.GHPull{Title: "fix the crash", User: "dave", HeadSHA: "h"})
+			g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "unrelated", User: "erin"})
+			three := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "another crash", User: "erin"})
+
+			got, err := e.c.SearchIssues(ctx, repo, []string{"crash", "panic", "label:secret"}, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var nums []int
+			for _, is := range got {
+				nums = append(nums, is.Number)
+			}
+			// Both words first, then newest first; closed issues are in,
+			// the pull request is not.
+			if want := []int{two, three, one}; !slices.Equal(nums, want) {
+				t.Fatalf("SearchIssues = %v, want %v", nums, want)
+			}
+			if got[0].State != forge.StateClosed {
+				t.Errorf("state = %q", got[0].State)
+			}
+			if lim, err := e.c.SearchIssues(ctx, repo, []string{"crash"}, 1); err != nil || len(lim) != 1 {
+				t.Fatalf("limit 1 = %+v, %v", lim, err)
+			}
+			sent := len(g.Requests())
+			if none, err := e.c.SearchIssues(ctx, repo, []string{"OR", "is:pr"}, 10); err != nil || none != nil || len(g.Requests()) != sent {
+				t.Fatalf("no usable words = %v, %v, %d requests", none, err, len(g.Requests())-sent)
+			}
+			if !slices.Contains(g.Requests(), "GET /search/issues") {
+				t.Errorf("requests = %v", g.Requests())
+			}
+			for _, r := range g.TokenRequests() {
+				if !maps.Equal(r.Permissions, map[string]string{"issues": "read"}) || !slices.Equal(r.Repositories, []string{"widgets"}) {
+					t.Errorf("token request = %+v", r)
+				}
+			}
+		})
+	}
+}
+
+// TestSearchRateLimitIsSeparate: the search budget is GitHub's smallest;
+// spending it must not stall the installation's other calls.
+func TestSearchRateLimitIsSeparate(t *testing.T) {
+	g := fakeWithRepo()
+	g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "crash", User: "dave"})
+	e := newEnv(t, g)
+	ctx := t.Context()
+	if _, err := e.c.ListRecentIssues(ctx, repo, 5); err != nil { // warms the token cache
+		t.Fatal(err)
+	}
+	g.RateLimitNext(false, time.Minute)
+	if _, err := e.c.SearchIssues(ctx, repo, []string{"crash"}, 5); err == nil {
+		t.Fatal("search under a rate limit succeeded")
+	} else if _, ok := forge.AsRateLimit(err); !ok {
+		t.Fatalf("err = %v", err)
+	}
+	sent := len(g.Requests())
+	if _, ok := forge.AsRateLimit(func() error { _, err := e.c.SearchIssues(ctx, repo, []string{"crash"}, 5); return err }()); !ok {
+		t.Fatal("search during its limit did not fail fast")
+	}
+	if len(g.Requests()) != sent {
+		t.Fatal("a search went out while its limit was in force")
+	}
+	if _, err := e.c.ListRecentIssues(ctx, repo, 5); err != nil {
+		t.Fatalf("other calls blocked by the search limit: %v", err)
+	}
+	e.now = base.Add(time.Minute + time.Second)
+	if got, err := e.c.SearchIssues(ctx, repo, []string{"crash"}, 5); err != nil || len(got) != 1 {
+		t.Fatalf("after the limit = %v, %v", got, err)
+	}
+}
+
+func TestListLabelEvents(t *testing.T) {
+	g := fakeWithRepo()
+	n := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "it breaks", User: "dave"})
+	pr := g.AddPull("acme/widgets", forgetest.GHPull{Title: "a pull", User: "dave", HeadSHA: "h"})
+	e := newEnv(t, g)
+	ctx := t.Context()
+	self, err := e.c.Self(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	g.AddLabelAs("acme/widgets", n, "erin", "bug")
+	g.AddLabelAs("acme/widgets", n, "erin", "bug") // no change, no event
+	if err := e.c.AddLabels(ctx, repo, forge.IssueSubject(n), []string{"needs-info", "bug"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.RemoveLabel(ctx, repo, forge.IssueSubject(n), "bug"); err != nil {
+		t.Fatal(err)
+	}
+	g.RemoveLabelAs("acme/widgets", n, "erin", "needs-info")
+	g.AddLabelAs("acme/widgets", pr, "erin", "docs")
+
+	evs, err := e.c.ListLabelEvents(ctx, repo, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type ev struct {
+		label, actor string
+		added        bool
+	}
+	var got []ev
+	for _, x := range evs {
+		if x.Issue != n || x.Title != "it breaks" || x.At.IsZero() {
+			t.Errorf("event = %+v", x)
+		}
+		got = append(got, ev{x.Label, x.Actor, x.Added})
+	}
+	want := []ev{{"needs-info", "erin", false}, {"bug", self.Login, false}, {"needs-info", self.Login, true}, {"bug", "erin", true}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ListLabelEvents = %+v, want %+v", got, want)
+	}
+	for i := 1; i < len(evs); i++ {
+		if evs[i].At.After(evs[i-1].At) {
+			t.Errorf("not newest first: %+v", evs)
+		}
+	}
+	// The newest page entry is the pull request's, which is dropped.
+	if one, err := e.c.ListLabelEvents(ctx, repo, 2); err != nil || len(one) != 1 || one[0].Label != "needs-info" || one[0].Added {
+		t.Fatalf("limit 2 = %+v, %v", one, err)
+	}
+	if !slices.Contains(g.Requests(), "GET /repos/acme/widgets/issues/events") {
+		t.Errorf("requests = %v", g.Requests())
+	}
+}

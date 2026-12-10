@@ -69,6 +69,17 @@ type Forge interface {
 	// requests), newest first, from a single request: it is a cheap hint
 	// list (triage's duplicate candidates), not a complete listing.
 	ListRecentIssues(ctx context.Context, repo Repo, limit int) ([]Issue, error)
+	// SearchIssues returns up to limit issues, open or closed (never pull
+	// requests), that match any of words, best match first, from a single
+	// request. Like ListRecentIssues it is a hint list (triage's duplicate
+	// candidates beyond the newest open issues), not a complete search.
+	// Empty words return nothing.
+	SearchIssues(ctx context.Context, repo Repo, words []string, limit int) ([]Issue, error)
+	// ListLabelEvents returns the newest label changes on the repository's
+	// issues (never on pull requests), newest first, up to limit, from a
+	// single request: a hint of how people label, for triage's examples
+	// and corrections, not a complete history.
+	ListLabelEvents(ctx context.Context, repo Repo, limit int) ([]LabelEvent, error)
 	// DefaultBranch returns the default branch and the commit at its head,
 	// so issue jobs can pin the code they look at.
 	DefaultBranch(ctx context.Context, repo Repo) (Branch, error)

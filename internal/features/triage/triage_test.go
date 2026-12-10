@@ -1,9 +1,11 @@
 package triage
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -403,12 +405,61 @@ func TestValidateOptions(t *testing.T) {
 		{`{"depth":"thorough"}`, true},
 		{`{"depth":"deep"}`, false},
 		{`{"depth":1}`, false},
+		{`{"label_instructions":{}}`, true},
+		{`{"label_instructions":{"bug":"Something that used to work is broken.\n\tNot for typos."}}`, true},
+		{`{"label_instructions":{"bug":"` + strings.Repeat("ü", featurekit.MaxLabelInstructions) + `"}}`, true},
+		{`{"label_instructions":{"bug":"` + strings.Repeat("a", featurekit.MaxLabelInstructions+1) + `"}}`, false},
+		{`{"label_instructions":{"bug":"  "}}`, false},
+		{`{"label_instructions":{"bug":"a\u0000b"}}`, false},
+		{`{"label_instructions":{"bug":"a\rb"}}`, false},
+		{`{"label_instructions":{"":"rule"}}`, false},
+		{`{"label_instructions":{"a\nb":"rule"}}`, false},
+		{`{"label_instructions":{"` + strings.Repeat("x", featurekit.MaxLabelLen+1) + `":"rule"}}`, false},
+		{`{"label_instructions":["bug"]}`, false},
+		{`{"label_instructions":{"bug":1}}`, false},
+		{`{"needs_info_label":"needs-info"}`, true},
+		{`{"needs_info_label":""}`, true},
+		{`{"needs_info_label":" "}`, false},
+		{`{"needs_info_label":"a\tb"}`, false},
+		{`{"needs_info_label":true}`, false},
 	}
 	for _, tt := range tests {
 		err := New().ValidateOptions(json.RawMessage(tt.opts))
 		if (err == nil) != tt.ok {
 			t.Errorf("ValidateOptions(%s) = %v, want ok %v", tt.opts, err, tt.ok)
 		}
+	}
+}
+
+func TestValidateOptionsInstructionCount(t *testing.T) {
+	m := map[string]string{}
+	for i := range 101 {
+		m["label"+strconv.Itoa(i)] = "rule"
+	}
+	raw, _ := json.Marshal(map[string]any{"label_instructions": m})
+	if err := New().ValidateOptions(raw); err == nil {
+		t.Error("accepted 101 label instructions")
+	}
+	delete(m, "label0")
+	raw, _ = json.Marshal(map[string]any{"label_instructions": m})
+	if err := New().ValidateOptions(raw); err != nil {
+		t.Errorf("100 label instructions: %v", err)
+	}
+}
+
+func TestDefaultOptions(t *testing.T) {
+	var got map[string]any
+	if err := json.Unmarshal(New().Info().DefaultOptions, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"label_allowlist", "label_denylist", "max_labels", "assign", "issue_type", "min_confidence", "depth",
+		"label_instructions", "needs_info_label"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("default options lack %q", k)
+		}
+	}
+	if len(got) != 9 {
+		t.Errorf("default options = %v", got)
 	}
 }
 
@@ -653,5 +704,208 @@ func TestPublishIssueTypeRefused(t *testing.T) {
 	if got.Type != "" || p.IssueType != "" || strings.Contains(p.Body, "issue type set") || len(got.Labels) == 0 ||
 		!strings.Contains(strings.Join(p.Notes, "\n"), `did not accept the issue type "Bug"`) {
 		t.Errorf("issue %+v preview %+v", got, p)
+	}
+}
+
+func prepareInputs(t *testing.T, f *forgetest.Fake, repo forge.Repository, is forge.Issue, opts string) featurekit.TriageInputs {
+	t.Helper()
+	p, err := New().Prepare(t.Context(), f, repo, job(is, features.ModeSuggest, opts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in featurekit.TriageInputs
+	if err := json.Unmarshal(p.Inputs, &in); err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+func TestPrepareLabelInstructions(t *testing.T) {
+	f, repo := setup(t)
+	is := f.AddIssue(repoA, "alice", "Crash", "boom")
+	in := prepareInputs(t, f, repo, is, `{"label_instructions":{" AREA/jobs ":" When the job runner is involved. ","ghost":"no such label"},`+
+		`"label_denylist":["docs"]}`)
+	got := map[string]string{}
+	for _, l := range in.Labels {
+		got[l.Name] = l.Instructions
+	}
+	if got["Area/Jobs"] != "When the job runner is involved." || got["bug"] != "" || len(got) != 3 {
+		t.Errorf("labels = %+v", in.Labels)
+	}
+}
+
+func TestPrepareDuplicateSearch(t *testing.T) {
+	f, repo := setup(t)
+	old := f.AddIssue(repoA, "dave", "Old crash", "")
+	closed := f.AddIssue(repoA, "dave", "Scheduler deadlock on restart", "")
+	f.UpdateIssue(repoA, closed.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
+	other := f.AddIssue(repoA, "dave", "Deadlock in the UI", "")
+	is := f.AddIssue(repoA, "alice", "Scheduler deadlock when a node restarts", "")
+
+	in := prepareInputs(t, f, repo, is, `{}`)
+	want := []featurekit.IssueRef{{Number: closed.Number, Title: closed.Title, Closed: true}, {Number: other.Number, Title: other.Title},
+		{Number: old.Number, Title: old.Title}}
+	if !slices.Equal(in.RecentIssues, want) {
+		t.Errorf("recent issues = %+v, want %+v", in.RecentIssues, want)
+	}
+
+	// The search and the label history are hints: their failures cost
+	// nothing but the hints, unless the job's context ended.
+	f.FailNext("SearchIssues", errors.New("search is rate limited"))
+	f.FailNext("ListLabelEvents", forge.ErrForbidden)
+	in = prepareInputs(t, f, repo, is, `{}`)
+	if want := []featurekit.IssueRef{{Number: other.Number, Title: other.Title}, {Number: old.Number, Title: old.Title}}; !slices.Equal(in.RecentIssues, want) {
+		t.Errorf("without the search: %+v, want %+v", in.RecentIssues, want)
+	}
+	for _, m := range []string{"SearchIssues", "ListLabelEvents"} {
+		f.FailNext(m, context.DeadlineExceeded)
+		if _, err := New().Prepare(t.Context(), f, repo, job(is, features.ModeSuggest, `{}`)); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s timed out: %v", m, err)
+		}
+	}
+}
+
+func TestPrepareLabelHistory(t *testing.T) {
+	f, repo := setup(t)
+	labeled := f.AddIssue(repoA, "dave", "Docs typo", "")
+	f.AddLabelAs(repoA, labeled.Number, "carol", "docs")
+	f.AddLabelAs(repoA, labeled.Number, "carol", "wontfix") // denied below
+	corrected := f.AddIssue(repoA, "dave", "Slow page", "")
+	if err := f.AddLabels(t.Context(), repoA, forge.IssueSubject(corrected.Number), []string{"bug", "Area/Jobs"}); err != nil {
+		t.Fatal(err)
+	}
+	f.RemoveLabelAs(repoA, corrected.Number, "carol", "bug")
+	f.RemoveLabelAs(repoA, corrected.Number, "carol", "Area/Jobs")
+	f.AddLabelAs(repoA, corrected.Number, "carol", "Area/Jobs") // put back: neither an example of a fix nor a correction
+	pr := f.AddPull(repoA, forge.PullRequest{Author: forge.User{Login: "alice"}})
+	if err := f.AddLabels(t.Context(), repoA, forge.PullSubject(pr.Number), []string{"docs"}); err != nil {
+		t.Fatal(err)
+	}
+	is := f.AddIssue(repoA, "alice", "Crash", "")
+	f.AddLabelAs(repoA, is.Number, "carol", "bug")
+
+	in := prepareInputs(t, f, repo, is, `{"label_denylist":["wontfix"]}`)
+	wantEx := []featurekit.LabelExample{{Number: corrected.Number, Title: "Slow page", Labels: []string{"Area/Jobs"}},
+		{Number: labeled.Number, Title: "Docs typo", Labels: []string{"docs"}}}
+	if !slices.EqualFunc(in.Examples, wantEx, func(a, b featurekit.LabelExample) bool {
+		return a.Number == b.Number && a.Title == b.Title && slices.Equal(a.Labels, b.Labels)
+	}) {
+		t.Errorf("examples = %+v, want %+v", in.Examples, wantEx)
+	}
+	if want := []featurekit.LabelCorrection{{Number: corrected.Number, Title: "Slow page", Label: "bug"}}; !slices.Equal(in.Corrections, want) {
+		t.Errorf("corrections = %+v, want %+v", in.Corrections, want)
+	}
+}
+
+func TestPublishDuplicates(t *testing.T) {
+	f, repo, is := publishSetup(t) // #1 open, #2 the subject
+	closed := f.AddIssue(repoA, "dave", "Crash on start", "")
+	f.UpdateIssue(repoA, closed.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
+	pr := f.AddPull(repoA, forge.PullRequest{Author: forge.User{Login: "alice"}})
+	var res featurekit.TriageResult
+	_ = json.Unmarshal([]byte(result(0.9)), &res)
+	res.Duplicates = []featurekit.TriageDuplicate{{Number: closed.Number, Reason: "fixed already"}, {Number: pr.Number, Reason: "a pull"},
+		{Number: is.Number, Reason: "itself"}, {Number: 999, Reason: "invented"}, {Number: 1, Reason: "same panic"}, {Number: 1, Reason: "again"}}
+	raw, _ := json.Marshal(res)
+	p, err := New().Publish(t.Context(), f, repo, job(is, features.ModeSuggest, `{}`), raw, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "**Possible duplicates:**\n- #3 (closed): fixed already\n- #1: same panic\n\n"; !strings.Contains(p.Body, want) {
+		t.Errorf("body lacks %q:\n%s", want, p.Body)
+	}
+	notes := strings.Join(p.Notes, "\n")
+	for _, want := range []string{"#4: the repository has no such issue", "#2: it is the issue itself", "#999: the repository has no such issue"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes lack %q:\n%s", want, notes)
+		}
+	}
+
+	// A lookup that fails for another reason fails the publish, so it is
+	// retried rather than dropping a real duplicate.
+	f.FailNext("GetIssue", nil) // the subject
+	f.FailNext("GetIssue", errors.New("forge is down"))
+	if _, err := New().Publish(t.Context(), f, repo, job(is, features.ModeSuggest, `{}`), raw, true); err == nil {
+		t.Error("a failed duplicate lookup was ignored")
+	}
+}
+
+func TestPublishNeedsInfo(t *testing.T) {
+	const line = "Labeled `needs-info` until the report is complete."
+	tests := []struct {
+		name       string
+		mode       features.Mode
+		opts       string
+		typ        string
+		confidence float64
+		labels     []string
+		missing    []string
+		decided    map[string]float64
+		repoLacks  bool
+		onIssue    bool
+		want       []string
+		line       bool
+		note       string
+	}{
+		{"set", features.ModeApply, `{"needs_info_label":"Needs-Info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+			false, false, []string{"bug", "needs-info"}, true, ""},
+		{"option off", features.ModeApply, `{}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+			false, false, []string{"bug"}, false, ""},
+		{"suggest", features.ModeSuggest, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+			false, false, nil, false, ""},
+		{"not a bug", features.ModeApply, `{"needs_info_label":"needs-info"}`, featurekit.TypeFeature, 0.9, []string{"docs"}, []string{"Version"}, nil,
+			false, false, []string{"docs"}, false, ""},
+		{"nothing missing", features.ModeApply, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{" "}, nil,
+			false, false, []string{"bug"}, false, ""},
+		{"not confident", features.ModeApply, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.5, []string{"bug"}, []string{"Version"}, nil,
+			false, false, nil, false, ""},
+		{"not confident, missing decided", features.ModeApply, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.5, []string{"bug"},
+			[]string{"Version"}, map[string]float64{"Version": 0.8}, false, false, []string{"needs-info"}, true, ""},
+		{"not confident, missing unlikely", features.ModeApply, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.5, []string{"bug"},
+			[]string{"Version"}, map[string]float64{"Version": 0.6}, false, false, nil, false, ""},
+		{"repository lacks it", features.ModeApply, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+			true, false, []string{"bug"}, false, `"needs-info" is not a label of the repository`},
+		{"past max_labels and the denylist", features.ModeApply, `{"needs_info_label":"needs-info","max_labels":1,"label_denylist":["needs-info"]}`,
+			featurekit.TypeBug, 0.9, []string{"bug", "docs"}, []string{"Version"}, nil, false, false, []string{"bug", "needs-info"}, true, ""},
+		{"on the issue already", features.ModeApply, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+			false, true, []string{"bug"}, true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, repo, is := publishSetup(t)
+			if !tt.repoLacks {
+				f.SetLabels(repoA, forge.Label{Name: "bug"}, forge.Label{Name: "docs"}, forge.Label{Name: "needs-info"})
+			}
+			if tt.onIssue {
+				f.AddLabelAs(repoA, is.Number, "carol", "needs-info")
+			}
+			res := featurekit.TriageResult{Type: tt.typ, Confidence: tt.confidence, Summary: "s", Labels: tt.labels,
+				Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{}, AssigneeCandidates: []featurekit.AssigneeCandidate{},
+				MissingInformation: tt.missing}
+			if tt.decided != nil {
+				res.Decisions = &featurekit.Decisions{Model: "judge", Depth: featurekit.DepthThorough, Threshold: 0.7, Missing: tt.decided}
+			}
+			raw, _ := json.Marshal(res)
+			p, err := New().Publish(t.Context(), f, repo, job(is, tt.mode, tt.opts), raw, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(p.Labels, tt.want) {
+				t.Errorf("labels = %v, want %v", p.Labels, tt.want)
+			}
+			got, _ := f.GetIssue(t.Context(), repoA, is.Number)
+			if tt.mode == features.ModeApply && !tt.onIssue && !slices.Equal(got.Labels, nonNil(tt.want)) {
+				t.Errorf("issue labels = %v, want %v", got.Labels, tt.want)
+			}
+			if strings.Contains(p.Body, line) != tt.line {
+				t.Errorf("body has the needs-info line: %v, want %v:\n%s", !tt.line, tt.line, p.Body)
+			}
+			if tt.note != "" && !strings.Contains(strings.Join(p.Notes, "\n"), tt.note) {
+				t.Errorf("notes %q lack %q", p.Notes, tt.note)
+			}
+			if f.Calls("RemoveLabel") != 0 {
+				t.Error("a label was removed")
+			}
+		})
 	}
 }

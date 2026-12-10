@@ -16,7 +16,7 @@
 // Depth: with a decision model available, a Fast triage (the default) is
 // made by it alone in the runner: type, labels (one yes/no per eligible
 // label, kept at min_confidence, at most max_labels), duplicates among the
-// shown open issues, a missing information checklist for bugs, the
+// shown issues, a missing information checklist for bugs, the
 // confidence from the type's probability and a summary built from those
 // answers; suspected area and assignee stay empty. Thorough runs the agent
 // over the code, with the decision model's answers handed in as decided.
@@ -26,15 +26,28 @@
 //
 // Prepare gathers the issue and its conversation (without the bot's own
 // comments), the label list with descriptions filtered by the allow or
-// deny list, the assignable users, the CODEOWNERS text, the 30 newest open
-// issues as duplicate candidates, and the default branch head, which pins
-// the checkout as a SHA. The runner gets only read-only tools; the prompt
+// deny list (each label with its label_instructions rule, matched by name
+// in any case), the assignable users, the CODEOWNERS text, the duplicate
+// candidates and the label history, and the default branch head, which
+// pins the checkout as a SHA. The duplicate candidates are up to 10 issues,
+// open or closed, from a forge search on the title's distinctive words
+// (searchWords: at most 6, no stopwords or words every issue uses), then
+// the 30 newest open issues, without the issue itself; featurekit cuts the
+// list from its end. The label history (labelHistory) comes from the 100
+// newest label changes: examples are other issues with the eligible labels
+// people (not the bot) gave them and that are still on, at most 20 issues;
+// corrections are eligible labels the bot added and a person removed and
+// nobody put back, newest first, at most 10. Search and history are hints:
+// when the forge cannot answer them, triage runs without them, unless the
+// job's context ended. The runner gets only read-only tools; the prompt
 // asks it to locate the code and use git_log and git_blame on the suspected
 // files to find owners.
 //
 // Publish trusts nothing in the result: labels must be repository labels
 // that pass the allow or deny list (at most max_labels), duplicates must be
-// among the open issues triage was shown, suspected paths must be
+// issues of the repository other than the issue itself (one of the newest
+// open issues, or found with GetIssue; a pull request or unknown number is
+// dropped, and a closed one is rendered "(closed)"), suspected paths must be
 // repository paths, and assignee candidates must be assignable. Dropped
 // items are listed in the preview's notes. Candidates are ranked by Rank:
 // named code owners of a suspected path, then other code owners of those
@@ -55,7 +68,13 @@
 // apply also gives an issue that has no type yet the forge's issue type
 // that fits the triage type (PickIssueType: Bug, Feature, Question, and
 // Documentation or Chore before Task); an issue with a type keeps it, and
-// a type the forge refuses is noted and left out of the comment. A dry
+// a type the forge refuses is noted and left out of the comment. With
+// needs_info_label set, apply adds that label to a bug whose checked
+// missing information list is not empty, when the confidence reaches
+// min_confidence or the decision model rated a missing item at least that
+// likely; it bypasses max_labels and the allow or deny list, a repository
+// without the label gets a note instead, and the comment says the issue is
+// labeled until the report is complete. A dry
 // run renders the comment, the labels and the assignee into the preview
 // and writes nothing. A result of type bug asks for a bug_enrichment
 // follow-up (features.FollowUp with features.KeyBugReport), which the
@@ -64,8 +83,12 @@
 // Options (repo_features.options), all optional:
 //
 //	{"label_allowlist": [], "label_denylist": [], "max_labels": 3,
-//	 "assign": true, "issue_type": true, "min_confidence": 0.7, "depth": "fast"}
+//	 "assign": true, "issue_type": true, "min_confidence": 0.7, "depth": "fast",
+//	 "label_instructions": {}, "needs_info_label": ""}
 //
 // label_allowlist and label_denylist are exclusive; max_labels is 0 to
-// 10; min_confidence is 0 to 1; depth is fast or thorough.
+// 10; min_confidence is 0 to 1; depth is fast or thorough;
+// label_instructions maps at most 100 label names to a rule of 1 to 500
+// characters (line breaks and tabs are the only control characters
+// allowed); needs_info_label is empty or a label name.
 package triage

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
@@ -46,10 +48,31 @@ type Options struct {
 	// make the whole triage when one is available; thorough always runs
 	// the language model over the code.
 	Depth string `json:"depth,omitempty"`
+	// LabelInstructions maps a label name (any case) to the admins' rule
+	// for when it applies, handed to both models next to the description.
+	LabelInstructions map[string]string `json:"label_instructions,omitempty"`
+	// NeedsInfoLabel is a repository label apply mode adds to a bug whose
+	// report lacks information; empty (the default) adds none.
+	NeedsInfoLabel string `json:"needs_info_label,omitempty"`
 }
 
 // DefaultOptions is Options with every key at its default.
-const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"issue_type":true,"min_confidence":0.7,"depth":"fast"}`
+const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"issue_type":true,"min_confidence":0.7,"depth":"fast","label_instructions":{},"needs_info_label":""}`
+
+// maxInstructedLabels caps label_instructions, like the allow and deny
+// lists.
+const maxInstructedLabels = 100
+
+// instructions is LabelInstructions keyed by lower-cased, trimmed name.
+func (o Options) instructions() map[string]string {
+	out := map[string]string{}
+	for name, text := range o.LabelInstructions {
+		if k, t := strings.ToLower(strings.TrimSpace(name)), strings.TrimSpace(text); k != "" && t != "" {
+			out[k] = t
+		}
+	}
+	return out
+}
 
 // DefaultDepth is the depth of a repository that sets none.
 const DefaultDepth = featurekit.DepthFast
@@ -115,9 +138,16 @@ const ArgThorough = "thorough"
 // triage (opened or reopened).
 const KeyAutomatic = "auto"
 
-// recentIssueHints is how many open issues Prepare shows as duplicate
-// candidates; Publish accepts duplicates from the same window.
-const recentIssueHints = 30
+// recentIssueHints is how many of the newest open issues Prepare shows as
+// duplicate candidates, after up to searchHints search matches.
+const (
+	recentIssueHints = 30
+	searchHints      = 10
+)
+
+// labelEventWindow is how many of the newest label changes Prepare reads
+// for examples and corrections: one request's worth.
+const labelEventWindow = 100
 
 // Feature implements features.Feature for issue_triage.
 type Feature struct {
@@ -173,7 +203,30 @@ func (*Feature) ValidateOptions(raw json.RawMessage) error {
 	if o.Depth != "" && o.Depth != featurekit.DepthFast && o.Depth != featurekit.DepthThorough {
 		return fmt.Errorf("depth must be %q or %q", featurekit.DepthFast, featurekit.DepthThorough)
 	}
+	if len(o.LabelInstructions) > maxInstructedLabels {
+		return fmt.Errorf("label_instructions may name at most %d labels", maxInstructedLabels)
+	}
+	for name, text := range o.LabelInstructions {
+		if !features.ValidLabelName(name) {
+			return fmt.Errorf("label_instructions: label %q must be 1 to %d characters without control characters", name, featurekit.MaxLabelLen)
+		}
+		if !validInstruction(text) {
+			return fmt.Errorf("label_instructions: the rule for %q must be 1 to %d characters without control characters other than line breaks and tabs",
+				name, featurekit.MaxLabelInstructions)
+		}
+	}
+	if o.NeedsInfoLabel != "" && !features.ValidLabelName(o.NeedsInfoLabel) {
+		return fmt.Errorf("needs_info_label must be 1 to %d characters without control characters", featurekit.MaxLabelLen)
+	}
 	return nil
+}
+
+// validInstruction reports whether s can be a label rule. It is counted in
+// characters, as the Settings page counts it; the runner clips the
+// decision model's criterion to bytes on its own.
+func validInstruction(s string) bool {
+	return strings.TrimSpace(s) != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= featurekit.MaxLabelInstructions &&
+		!strings.ContainsFunc(s, func(r rune) bool { return r != '\n' && r != '\t' && unicode.IsControl(r) })
 }
 
 func (f *Feature) now() time.Time {
@@ -266,6 +319,17 @@ func (f *Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	if err != nil {
 		return features.Prepared{}, err
 	}
+	// The search and the label history only sharpen the hints; a forge
+	// that cannot answer them (a search rate limit, a token without the
+	// events permission) must not cost the issue its triage.
+	matches, err := fg.SearchIssues(ctx, repo.Repo, searchWords(ic.Issue.Title), searchHints)
+	if err := hardError(ctx, err); err != nil {
+		return features.Prepared{}, err
+	}
+	events, err := fg.ListLabelEvents(ctx, repo.Repo, labelEventWindow)
+	if err := hardError(ctx, err); err != nil {
+		return features.Prepared{}, err
+	}
 	self, err := fg.Self(ctx)
 	if err != nil {
 		return features.Prepared{}, err
@@ -278,9 +342,11 @@ func (f *Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposi
 		in.Depth = featurekit.DepthThorough
 	}
 	eligible := opts.eligibleLabels(labels)
+	rules := opts.instructions()
 	for _, l := range labels {
-		if _, ok := eligible[strings.ToLower(strings.TrimSpace(l.Name))]; ok {
-			in.Labels = append(in.Labels, featurekit.LabelInfo{Name: l.Name, Description: l.Description})
+		k := strings.ToLower(strings.TrimSpace(l.Name))
+		if _, ok := eligible[k]; ok {
+			in.Labels = append(in.Labels, featurekit.LabelInfo{Name: l.Name, Description: l.Description, Instructions: rules[k]})
 		}
 	}
 	for _, u := range users {
@@ -288,11 +354,8 @@ func (f *Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposi
 			in.Assignable = append(in.Assignable, u.Login)
 		}
 	}
-	for _, is := range recent {
-		if is.Number != job.Subject.Number {
-			in.RecentIssues = append(in.RecentIssues, featurekit.IssueRef{Number: is.Number, Title: is.Title})
-		}
-	}
+	in.RecentIssues = duplicateHints(job.Subject.Number, matches, recent)
+	in.Examples, in.Corrections = labelHistory(events, job.Subject.Number, self.Login, eligible)
 	inputs, err := json.Marshal(in)
 	if err != nil {
 		return features.Prepared{}, err

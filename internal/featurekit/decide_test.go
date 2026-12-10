@@ -317,3 +317,125 @@ func TestDecisionProbabilitiesClampedAndFiltered(t *testing.T) {
 		t.Errorf("severity probabilities = %v", got)
 	}
 }
+
+func TestTriageLabelCriterion(t *testing.T) {
+	long := strings.Repeat("x", 800)
+	tests := []struct {
+		name string
+		l    LabelInfo
+		want string
+	}{
+		{"instructions win", LabelInfo{Name: "a", Description: "desc", Instructions: "rule\nline"}, "rule line"},
+		{"description fallback", LabelInfo{Name: "a", Description: "desc"}, "desc"},
+		{"blank instructions fall back", LabelInfo{Name: "a", Description: "desc", Instructions: "  "}, "desc"},
+		{"clipped", LabelInfo{Name: "a", Instructions: long}, long[:jobapi.MaxDecisionCriterion]},
+		{"none", LabelInfo{Name: "a"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plan, err := issueTriageKit{}.Questions(triageSpec(t, TriageInputs{Labels: []LabelInfo{tt.l}, MaxLabels: 1}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range plan.Request.Questions {
+				if q.ID == qLabel+"0" && q.Yes != tt.want {
+					t.Errorf("Yes = %q, want %q", q.Yes, tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestTriageDuplicateQuestionClosed(t *testing.T) {
+	spec := triageSpec(t, TriageInputs{MaxLabels: 1,
+		RecentIssues: []IssueRef{{Number: 3, Title: "Old crash", Closed: true}, {Number: 4, Title: "Dark mode"}}})
+	plan, _ := issueTriageKit{}.Questions(spec)
+	got := map[string]string{}
+	for _, q := range plan.Request.Questions {
+		got[q.ID] = q.Instructions
+	}
+	if !strings.Contains(got[qDuplicate+"3"], "closed issue #3") {
+		t.Errorf("closed question: %q", got[qDuplicate+"3"])
+	}
+	if strings.Contains(got[qDuplicate+"4"], "closed") {
+		t.Errorf("open question: %q", got[qDuplicate+"4"])
+	}
+}
+
+func TestTriageDecisionInputHistory(t *testing.T) {
+	var examples []LabelExample
+	for i := range 40 {
+		examples = append(examples, LabelExample{Number: i + 1, Title: "example " + strconv.Itoa(i), Labels: []string{"bug"}})
+	}
+	var corrections []LabelCorrection
+	for i := range 30 {
+		corrections = append(corrections, LabelCorrection{Number: 100 + i, Title: "wrong " + strconv.Itoa(i), Label: "docs"})
+	}
+	spec := triageSpec(t, TriageInputs{MaxLabels: 1, Examples: examples, Corrections: corrections})
+	plan, _ := issueTriageKit{}.Questions(spec)
+	in := plan.Request.Input
+	if !strings.HasPrefix(in, "Issue #7 in oak/app") {
+		t.Errorf("issue is not first: %q", in[:30])
+	}
+	for _, want := range []string{"Context from other issues", "#1 example 0 -> bug", "#20 example 19 -> bug", "#100 wrong 0: not docs",
+		"#109 wrong 9: not docs"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("input lacks %q", want)
+		}
+	}
+	for _, not := range []string{"#21 example", "#110 wrong"} {
+		if strings.Contains(in, not) {
+			t.Errorf("input has %q beyond the caps", not)
+		}
+	}
+	if err := plan.Request.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enrichment's input is untouched and a triage without history adds nothing.
+	if plain := decisionInput(spec); !strings.HasPrefix(in, plain) || strings.Contains(plain, "Context from") {
+		t.Error("history leaked into the base input")
+	}
+	plan, _ = issueTriageKit{}.Questions(triageSpec(t, TriageInputs{MaxLabels: 1}))
+	if strings.Contains(plan.Request.Input, "Context from") {
+		t.Error("context block without history")
+	}
+}
+
+func TestTriageDecisionInputSizeLimits(t *testing.T) {
+	huge := strings.Repeat("title ", 100)
+	var examples []LabelExample
+	for i := range MaxTriageExamples {
+		examples = append(examples, LabelExample{Number: i, Title: huge, Labels: []string{"bug"}})
+	}
+	tests := []struct {
+		name        string
+		body        string
+		wantContext bool
+		maxHistory  int
+	}{
+		{"short body, history capped", "x", true, maxDecisionHistory},
+		{"huge body keeps the issue", strings.Repeat("y", 100<<10), true, maxDecisionHistory},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := triageSpec(t, TriageInputs{MaxLabels: 1, Examples: examples})
+			spec.Subject.Body = tt.body
+			plan, _ := issueTriageKit{}.Questions(spec)
+			in := plan.Request.Input
+			base := decisionInput(spec)
+			if len(in) > jobapi.MaxDecisionInput {
+				t.Errorf("input is %d bytes, over %d", len(in), jobapi.MaxDecisionInput)
+			}
+			if !strings.HasPrefix(in, base) {
+				t.Error("the issue text was cut for the history")
+			}
+			if extra := len(in) - len(base); extra > tt.maxHistory || (extra > 0) != tt.wantContext {
+				t.Errorf("history is %d bytes, want context %v within %d", extra, tt.wantContext, tt.maxHistory)
+			}
+			if err := plan.Request.Validate(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

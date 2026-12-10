@@ -1,6 +1,7 @@
 package forgetest
 
 import (
+	"cmp"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -179,11 +180,22 @@ type ghRepo struct {
 	collabs     map[string]string
 	contents    map[string]string
 	reactions   []string
+	// labelEvents are label changes, oldest first.
+	labelEvents []ghLabelEvent
 	number      int
 	// branches maps branch names to head commits; defaultBranch is "main"
 	// when empty.
 	branches      map[string]string
 	defaultBranch string
+}
+
+type ghLabelEvent struct {
+	id     int64
+	number int
+	actor  string
+	label  string
+	added  bool
+	at     time.Time
 }
 
 // NewGitHub returns a fake App "oak" (id 42) with the permissions the
@@ -390,6 +402,49 @@ func (g *GitHub) SetLabels(full string, names ...string) {
 	g.mu.Unlock()
 }
 
+// AddLabelAs adds label to issue (or pull request) n as actor, someone
+// other than the App, and records the labeled event if the issue did not
+// carry the label yet.
+func (g *GitHub) AddLabelAs(full string, n int, actor, label string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r := g.repo(full)
+	g.changeLabel(r, r.issues[n], actor, label, true)
+}
+
+// RemoveLabelAs removes label from issue (or pull request) n as actor and
+// records the unlabeled event if the issue carried the label.
+func (g *GitHub) RemoveLabelAs(full string, n int, actor, label string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r := g.repo(full)
+	g.changeLabel(r, r.issues[n], actor, label, false)
+}
+
+// changeLabel applies one label change and records its event; a change
+// that changes nothing records none, as on GitHub.
+func (g *GitHub) changeLabel(r *ghRepo, is *GHIssue, actor, label string, add bool) bool {
+	if is == nil {
+		panic(fmt.Sprintf("forgetest: no issue in %s/%s", r.owner, r.name))
+	}
+	i := slices.Index(is.Labels, label)
+	switch {
+	case add && i < 0:
+		is.Labels = append(is.Labels, label)
+	case !add && i >= 0:
+		is.Labels = slices.Delete(is.Labels, i, i+1)
+	default:
+		return false
+	}
+	g.next++
+	is.UpdatedAt = g.tick()
+	r.labelEvents = append(r.labelEvents, ghLabelEvent{id: g.next, number: is.Number, actor: actor, label: label, added: add, at: is.UpdatedAt})
+	if g.clock != nil && len(r.labelEvents) > maxRecorded {
+		r.labelEvents = slices.Clone(r.labelEvents[len(r.labelEvents)-maxRecorded/2:])
+	}
+	return true
+}
+
 // SetIssueTypes sets the enabled issue types of the repository's owner,
 // served through GraphQL; none (the default) is a user-owned repository.
 func (g *GitHub) SetIssueTypes(full string, names ...string) {
@@ -558,6 +613,10 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "/installation/repositories" {
 		g.installationRepos(c)
+		return
+	}
+	if path == "/search/issues" && r.Method == http.MethodGet {
+		g.searchIssues(c)
 		return
 	}
 	g.serveRepo(c)
@@ -814,6 +873,10 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 		if g.need(c, "issues", "read") {
 			g.listIssues(c, r)
 		}
+	case len(p) == 2 && p[0] == "issues" && p[1] == "events" && m == http.MethodGet:
+		if g.need(c, "issues", "read") {
+			g.listLabelEvents(c, r)
+		}
 	case len(p) == 2 && p[0] == "issues" && p[1] == "comments" && m == http.MethodGet:
 		if g.need(c, "issues", "read") {
 			g.listComments(c, r, 0)
@@ -996,6 +1059,96 @@ func (g *GitHub) listIssues(c *ghCtx, r *ghRepo) {
 	g.paginate(c.w, c.r, items)
 }
 
+// bot is the login the App acts as.
+func (g *GitHub) bot() string { return g.Slug + "[bot]" }
+
+// listLabelEvents serves the repository's issue events, newest first. The
+// fake only knows label changes; like GitHub it lists those on pull
+// requests too, with the pull_request object on their issue.
+func (g *GitHub) listLabelEvents(c *ghCtx, r *ghRepo) {
+	items := []any{}
+	for _, ev := range slices.Backward(r.labelEvents) {
+		kind := "unlabeled"
+		if ev.added {
+			kind = "labeled"
+		}
+		var issue any
+		if is := r.issues[ev.number]; is != nil {
+			issue = g.issueJSON(r, is)
+		}
+		items = append(items, map[string]any{"id": ev.id, "event": kind,
+			"actor": map[string]string{"login": ev.actor, "type": userType(ev.actor)},
+			"label": map[string]string{"name": ev.label, "color": "ededed"}, "issue": issue, "created_at": ev.at})
+	}
+	g.paginate(c.w, c.r, items)
+}
+
+// searchIssues answers the issue search the github package sends: one
+// repo: qualifier, is:issue or is:pr, and words joined with OR, matched
+// case-insensitively in titles and bodies. Results rank by the number of
+// distinct words matched, newest first among equals. Other qualifiers are
+// ignored, and a search without a repository the token reaches is a 422,
+// as GitHub answers it.
+func (g *GitHub) searchIssues(c *ghCtx) {
+	if !g.need(c, "issues", "read") {
+		return
+	}
+	var (
+		full  string
+		kind  string
+		words []string
+	)
+	for f := range strings.FieldsSeq(c.r.URL.Query().Get("q")) {
+		key, val, ok := strings.Cut(f, ":")
+		switch {
+		case ok && key == "repo":
+			full = strings.ToLower(val)
+		case ok && key == "is":
+			kind = val
+		case ok, f == "OR":
+		default:
+			words = append(words, strings.ToLower(f))
+		}
+	}
+	r, ok := g.repos[full]
+	if !ok || !c.grant.canSee(r) {
+		g.fail(c.w, http.StatusUnprocessableEntity, "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.")
+		return
+	}
+	type hit struct {
+		is    *GHIssue
+		score int
+	}
+	var hits []hit
+	for _, is := range r.issues {
+		if _, isPull := r.pulls[is.Number]; (isPull && kind == "issue") || (!isPull && kind == "pr") {
+			continue
+		}
+		text := strings.ToLower(is.Title + "\n" + is.Body)
+		score := 0
+		for _, w := range slices.Compact(slices.Sorted(slices.Values(words))) {
+			if strings.Contains(text, w) {
+				score++
+			}
+		}
+		if score > 0 {
+			hits = append(hits, hit{is, score})
+		}
+	}
+	slices.SortFunc(hits, func(a, b hit) int {
+		if a.score != b.score {
+			return b.score - a.score
+		}
+		return cmp.Or(b.is.CreatedAt.Compare(a.is.CreatedAt), b.is.Number-a.is.Number)
+	})
+	items := []any{}
+	for _, h := range hits {
+		items = append(items, g.issueJSON(r, h.is))
+	}
+	page, _ := g.slice(c.r, items)
+	g.json(c.w, c.r, map[string]any{"total_count": len(items), "incomplete_results": false, "items": page})
+}
+
 func cmpOr(a, b string) string {
 	if a != "" {
 		return a
@@ -1122,12 +1275,13 @@ func (g *GitHub) addLabels(c *ghCtx, r *ghRepo, n int) {
 		Labels []string `json:"labels"`
 	}
 	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	changed := false
 	for _, l := range body.Labels {
-		if !slices.Contains(is.Labels, l) {
-			is.Labels = append(is.Labels, l)
-		}
+		changed = g.changeLabel(r, is, g.bot(), l, true) || changed
 	}
-	is.UpdatedAt = g.tick()
+	if !changed {
+		is.UpdatedAt = g.tick()
+	}
 	g.json(c.w, c.r, []any{})
 }
 
@@ -1140,12 +1294,10 @@ func (g *GitHub) removeLabel(c *ghCtx, r *ghRepo, n int, label string) {
 	if !g.needSubject(c, r, n, "write") {
 		return
 	}
-	i := slices.Index(is.Labels, label)
-	if i < 0 {
+	if !g.changeLabel(r, is, g.bot(), label, false) {
 		g.fail(c.w, http.StatusNotFound, "Label does not exist")
 		return
 	}
-	is.Labels = slices.Delete(is.Labels, i, i+1)
 	g.json(c.w, c.r, []any{})
 }
 
@@ -1214,7 +1366,7 @@ func (g *GitHub) reviews(c *ghCtx, r *ghRepo, n int) {
 		return
 	}
 	g.next++
-	rv := GHReview{ID: g.next, User: g.Slug + "[bot]", CommitID: body.CommitID, Event: body.Event, Body: body.Body, Comments: body.Comments}
+	rv := GHReview{ID: g.next, User: g.bot(), CommitID: body.CommitID, Event: body.Event, Body: body.Body, Comments: body.Comments}
 	r.reviews[n] = append(r.reviews[n], rv)
 	g.json(c.w, c.r, map[string]any{"id": rv.ID, "commit_id": rv.CommitID,
 		"html_url": fmt.Sprintf("https://github.test/%s/%s/pull/%d#review-%d", r.owner, r.name, n, rv.ID)})

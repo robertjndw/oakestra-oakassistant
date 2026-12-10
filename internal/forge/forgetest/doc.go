@@ -20,7 +20,12 @@
 // the real implementations (one review per head SHA, comments off the
 // diff or ranges across hunks folded into the body before the footer,
 // markers found and edited in place), using the shared helpers in package
-// forge.
+// forge. AddLabels and RemoveLabel record a label event by the Fake's own
+// login on issues when the label really changes, AddLabelAs and
+// RemoveLabelAs do the same for anyone else, and ListLabelEvents lists
+// them newest first. SearchIssues matches any of its words in titles and
+// bodies of open and closed issues, case-insensitively, and ranks by the
+// number of distinct words matched, newest first among equals.
 //
 // Driver(f) wraps a Fake as a forge.Driver so code that goes through
 // forge.Factory can run against it. Setting Fake.AppSlug before the Factory
@@ -31,6 +36,12 @@
 // for that package's tests (NewGitHub, on a test clock that SetNow moves)
 // and for the long-running fake of cmd/oas-fakeforge (NewLiveGitHub, on
 // the real clock, with bounded request logs, mounted below BasePath).
+// It serves the issue search (GET /search/issues with a repo: qualifier,
+// is:issue or is:pr and OR'd words, ranked like the Fake's SearchIssues)
+// and the repository's issue events, which hold the label changes made
+// through its API (by "<slug>[bot]") and through AddLabelAs and
+// RemoveLabelAs, newest first, pull requests included as GitHub lists
+// them.
 // TokenCan lets a git server in front of it check installation tokens the
 // way GitHub does for git over HTTP.
 // Like GitHub, it answers 422 to a review whose comment is not on a

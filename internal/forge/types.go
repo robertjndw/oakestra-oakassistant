@@ -97,6 +97,20 @@ type Issue struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// LabelEvent is one label added to or removed from an issue.
+type LabelEvent struct {
+	Issue int `json:"issue"`
+	// Title is the issue's title when the event was read.
+	Title string `json:"title"`
+	Label string `json:"label"`
+	// Added is true for a label that was added, false for one removed.
+	Added bool `json:"added"`
+	// Actor is the login that made the change; it is the bot's own login
+	// (Self) for changes the addon made.
+	Actor string    `json:"actor"`
+	At    time.Time `json:"at"`
+}
+
 // IssueType is a kind an issue can be given in a field of its own, apart
 // from its labels (GitHub's issue types, which an organization defines).
 type IssueType struct {

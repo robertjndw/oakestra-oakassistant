@@ -25,6 +25,8 @@ type plan struct {
 	res        featurekit.TriageResult
 	labels     []string
 	duplicates []featurekit.TriageDuplicate
+	// closed marks the accepted duplicates that are closed issues.
+	closed     map[int]bool
 	areas      []string
 	candidates []Candidate
 	missing    []string
@@ -36,9 +38,13 @@ type plan struct {
 	// heldLabels counts labels apply mode left off the issue because the
 	// confidence was below the threshold.
 	heldLabels int
-	assign     string
-	issueType  string
-	threshold  float64
+	// needsInfo is the needs_info_label in the repository's spelling when
+	// the issue carries it already or apply mode adds it (setLabels then
+	// holds it too).
+	needsInfo string
+	assign    string
+	issueType string
+	threshold float64
 	// trigger starts comment commands, for the fast triage's footer.
 	trigger string
 }
@@ -105,7 +111,8 @@ func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposi
 
 // buildPlan checks every part of the result against what the forge says
 // now: labels must exist (and pass the allow or deny list), duplicates
-// must be open issues triage was shown, candidates must be assignable.
+// must be issues of the repository other than the subject, candidates
+// must be assignable.
 // Whatever is dropped is noted, so the preview explains the comment.
 func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job features.Job, res featurekit.TriageResult) (plan, error) {
 	opts := features.ParseOptions[Options](job.Options)
@@ -138,22 +145,8 @@ func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job feature
 		}
 	}
 
-	recent, err := fg.ListRecentIssues(ctx, repo, recentIssueHints)
-	if err != nil {
+	if err := p.checkDuplicates(ctx, fg, repo, job.Subject.Number, res.Duplicates); err != nil {
 		return p, err
-	}
-	open := map[int]bool{}
-	for _, r := range recent {
-		open[r.Number] = r.Number != job.Subject.Number
-	}
-	for _, d := range res.Duplicates {
-		switch {
-		case !open[d.Number]:
-			p.notes = append(p.notes, fmt.Sprintf("Dropped the duplicate #%d: it is not one of the open issues triage was shown.", d.Number))
-		case slices.ContainsFunc(p.duplicates, func(x featurekit.TriageDuplicate) bool { return x.Number == d.Number }):
-		default:
-			p.duplicates = append(p.duplicates, d)
-		}
 	}
 
 	for _, a := range res.SuspectedArea {
@@ -207,6 +200,7 @@ func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job feature
 			p.heldLabels++
 		}
 	}
+	p.planNeedsInfo(is, labels, opts.NeedsInfoLabel)
 	if !p.confident {
 		what := "nothing was set"
 		if len(p.setLabels) > 0 {
@@ -232,6 +226,89 @@ func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job feature
 		p.planIssueType(is, res.Type, types)
 	}
 	return p, nil
+}
+
+// checkDuplicates keeps the duplicates that are issues of the repository
+// other than the subject. The newest open issues are known from one
+// listing; anything else (a search match triage was shown, often closed)
+// is looked up on its own, so a number the model made up is dropped even
+// though Publish no longer knows which issues the search returned.
+func (p *plan) checkDuplicates(ctx context.Context, fg forge.Forge, repo forge.Repo, subject int, dups []featurekit.TriageDuplicate) error {
+	if len(dups) == 0 {
+		return nil
+	}
+	recent, err := fg.ListRecentIssues(ctx, repo, recentIssueHints)
+	if err != nil {
+		return err
+	}
+	open := map[int]bool{}
+	for _, r := range recent {
+		open[r.Number] = true
+	}
+	p.closed = map[int]bool{}
+	for _, d := range dups {
+		switch {
+		case d.Number == subject:
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the duplicate #%d: it is the issue itself.", d.Number))
+			continue
+		case slices.ContainsFunc(p.duplicates, func(x featurekit.TriageDuplicate) bool { return x.Number == d.Number }):
+			continue
+		case open[d.Number]:
+			p.duplicates = append(p.duplicates, d)
+			continue
+		}
+		is, err := fg.GetIssue(ctx, repo, d.Number)
+		switch {
+		case errors.Is(err, forge.ErrNotFound):
+			p.notes = append(p.notes, fmt.Sprintf("Dropped the duplicate #%d: the repository has no such issue.", d.Number))
+		case err != nil:
+			return err
+		default:
+			p.duplicates = append(p.duplicates, d)
+			p.closed[d.Number] = is.State != forge.StateOpen
+		}
+	}
+	return nil
+}
+
+// planNeedsInfo adds the needs_info_label to a bug report that lacks
+// information. The missing items count when the result is confident or
+// when the decision model rated one of them at or above the threshold on
+// its own, as with labels. The label bypasses the allow or deny list and
+// max_labels: the admin named it explicitly, and it marks the report's
+// state rather than classifying it.
+func (p *plan) planNeedsInfo(is forge.Issue, labels []forge.Label, name string) {
+	name = strings.TrimSpace(name)
+	if name == "" || p.res.Type != featurekit.TypeBug || len(p.missing) == 0 || !(p.confident || decidedMissing(p.res, p.threshold)) {
+		return
+	}
+	canon := features.LabelSet(labels)[strings.ToLower(name)]
+	switch {
+	case canon == "":
+		p.notes = append(p.notes, fmt.Sprintf("The needs_info_label %q is not a label of the repository, so it was not set.",
+			features.ClipText(name, featurekit.MaxLabelLen)))
+	case features.HasLabel(is.Labels, canon):
+		p.needsInfo = canon
+	default:
+		p.needsInfo = canon
+		if !slices.Contains(p.setLabels, canon) {
+			p.setLabels = append(p.setLabels, canon)
+		}
+	}
+}
+
+// decidedMissing reports whether the decision model rated a missing item
+// at least threshold likely.
+func decidedMissing(res featurekit.TriageResult, threshold float64) bool {
+	if res.Decisions == nil {
+		return false
+	}
+	for _, p := range res.Decisions.Missing {
+		if p >= threshold {
+			return true
+		}
+	}
+	return false
 }
 
 // issueTypeNames are the issue type names that fit each triage type, best
@@ -398,7 +475,11 @@ func render(p plan) string {
 	if len(p.duplicates) > 0 {
 		b.WriteString("\n**Possible duplicates:**\n")
 		for _, d := range p.duplicates {
-			fmt.Fprintf(&b, "- #%d: %s\n", d.Number, features.Line(d.Reason, featurekit.MaxReasonLen))
+			state := ""
+			if p.closed[d.Number] {
+				state = " (closed)"
+			}
+			fmt.Fprintf(&b, "- #%d%s: %s\n", d.Number, state, features.Line(d.Reason, featurekit.MaxReasonLen))
 		}
 	}
 	if len(p.areas) > 0 {
@@ -425,6 +506,9 @@ func render(p plan) string {
 		b.WriteString("\n**Missing information.** It would help if the reporter added:\n")
 		for _, m := range p.missing {
 			fmt.Fprintf(&b, "- [ ] %s\n", features.Line(m, featurekit.MaxReasonLen))
+		}
+		if p.needsInfo != "" {
+			fmt.Fprintf(&b, "\nLabeled %s until the report is complete.\n", features.Code(p.needsInfo))
 		}
 	}
 	if d := p.res.Decisions; d != nil && d.Depth == featurekit.DepthFast {

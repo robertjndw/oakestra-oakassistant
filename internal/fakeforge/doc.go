@@ -10,7 +10,10 @@
 //	                     checked against the key generated at start,
 //	                     installation tokens are narrowed by repository and
 //	                     permissions and enforced on every later call,
-//	                     listings answer since, sort and ETags (304)
+//	                     listings answer since, sort and ETags (304);
+//	                     the issue search ranks title and body matches, and
+//	                     the issue events list the label changes made
+//	                     through the API, by the App's bot
 //	/api/graphql         a repository's issue types, the one GraphQL query
 //	                     the GitHub client sends, with the same tokens
 //	/<owner>/<name>.git  git smart HTTP (git http-backend) over a bare

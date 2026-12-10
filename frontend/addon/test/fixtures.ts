@@ -33,7 +33,7 @@ export const features = (): Feature[] => [
     label: 'Issue triage',
     description: 'Suggests labels and an assignee for new issues.',
     modes: ['off', 'suggest', 'apply'],
-    default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, issue_type: true, min_confidence: 0.7, depth: 'fast' },
+    default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, issue_type: true, min_confidence: 0.7, depth: 'fast', label_instructions: {}, needs_info_label: '' },
   },
 ];
 

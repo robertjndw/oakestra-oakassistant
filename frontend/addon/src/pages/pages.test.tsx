@@ -837,6 +837,41 @@ describe('feature options in the repository sheet', () => {
     });
   });
 
+  it('edits label instructions as rows and sends the map', async () => {
+    const user = userEvent.setup();
+    const { calls: made, triage } = await open(user);
+    await user.click(within(triage).getByRole('button', { name: 'Add a label' }));
+    await user.type(within(triage).getByLabelText('Label name 1'), 'docs');
+    await user.type(within(triage).getByLabelText('Instruction for label 1'), 'Only for README changes');
+    await user.click(within(triage).getByRole('button', { name: 'Add a label' }));
+    await user.type(within(triage).getByLabelText('Label name 2'), 'perf');
+    await user.click(within(triage).getByRole('button', { name: 'Remove label 2' }));
+    expect(within(triage).queryByLabelText('Label name 2')).toBeNull();
+    await user.type(within(triage).getByLabelText('Label for bugs that lack information'), 'needs-info');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/repositories/r1')).toHaveLength(1));
+    const body = calls(made, 'PATCH', '/v1/repositories/r1')[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.issue_triage).toEqual({
+      mode: 'apply',
+      options: { label_instructions: { docs: 'Only for README changes' }, needs_info_label: 'needs-info', min_confidence: 0.9 },
+    });
+  });
+
+  it('shows stored label instructions and stops adding rows at the limit', async () => {
+    const user = userEvent.setup();
+    const many = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`l${i}`, 'x']));
+    const backend = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository({ features: { issue_triage: { mode: 'apply', options: { label_instructions: many } } } })],
+    });
+    render(<RepositoriesPage />, backend.addonFetch);
+    await user.click(await screen.findByRole('button', { name: 'oakestra/oakestra' }));
+    const triage = await screen.findByRole('group', { name: 'Issue triage' });
+    await user.click(within(triage).getByText(/^Options/));
+    expect((within(triage).getByLabelText('Label name 1') as HTMLInputElement).value).toBe('l0');
+    expect((within(triage).getByRole('button', { name: 'Add a label' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('resets to the defaults with null', async () => {
     const user = userEvent.setup();
     const { calls: made, triage } = await open(user);

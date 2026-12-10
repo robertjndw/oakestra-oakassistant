@@ -14,7 +14,9 @@
 // kind of call:
 //
 //	ListChangedIssues, GetIssue, ListLabels,
-//	ListAssignableUsers, ListIssueTypes issues:read
+//	ListAssignableUsers, ListIssueTypes,
+//	ListRecentIssues, SearchIssues,
+//	ListLabelEvents                     issues:read
 //	ListChangedPulls, ListOpenPulls,
 //	GetPull, GetPullDiff                pull_requests:read
 //	ListComments                        issues:read + pull_requests:read
@@ -55,9 +57,12 @@
 // App JWT) until X-RateLimit-Reset; a 403 or 429 with Retry-After is a
 // secondary limit; a 403 or 429 mentioning a secondary rate limit without
 // Retry-After waits a minute. While blocked, calls fail fast with
-// *forge.RateLimitError without a request. 401, 403, 404 and 422 unwrap to
-// forge.ErrUnauthorized, ErrForbidden, ErrNotFound and ErrInvalid; echoed
-// messages are cut to 200 bytes, and no error carries a token, JWT or key.
+// *forge.RateLimitError without a request. Searches have a budget of their
+// own at GitHub (30 a minute), so their limits are kept per installation
+// apart from the other calls and block only searches. 401, 403, 404 and
+// 422 unwrap to forge.ErrUnauthorized, ErrForbidden, ErrNotFound and
+// ErrInvalid; echoed messages are cut to 200 bytes, and no error carries
+// a token, JWT or key.
 //
 // # Polling
 //
@@ -100,6 +105,21 @@
 // /issues/comments/{id}) or posts a new one. RemoveLabel treats 404 as
 // done. SetAssignees replaces the list with PATCH /issues/{n}.
 //
+// # Hints for triage
+//
+// Each is a single request, a hint list rather than a complete listing.
+// ListRecentIssues reads GET /repos/{o}/{r}/issues?state=open&sort=created
+// and drops pull requests. SearchIssues sends GET /search/issues with
+// q=repo:{o}/{r} is:issue w1 OR w2 ..., best match first: the words are
+// cut into plain terms of letters, digits, '-', '_' and '.' (a word with a
+// colon or a quote is dropped, a leading '-' is trimmed, OR, AND and NOT
+// are dropped, so no word becomes a qualifier or an operator), at most six
+// of them since GitHub allows five operators, and no words means no
+// request. ListLabelEvents reads GET /repos/{o}/{r}/issues/events (up to
+// 100), keeps labeled and unlabeled events on issues, not pull requests,
+// and returns them newest first; the bot's own changes carry its login
+// "<slug>[bot]", which Self also returns.
+//
 // Issue types are an organization's. ListIssueTypes reads the enabled ones
 // through GraphQL (repository.issueTypes, POST <api>/graphql, or
 // <host>/api/graphql beside GitHub Enterprise Server's /api/v3) with the
@@ -132,7 +152,13 @@
 // and its {"repositories": [...]} envelope; the issues comment listing's
 // since, sort and direction parameters; the raw media type for contents;
 // the CODEOWNERS search order; Repository.issueTypes answering to an
-// installation token with issues:read, PATCH /issues/{n} taking the issue
+// installation token with issues:read; the issue search answering to a
+// repository-narrowed installation token with issues:read (including
+// closed issues of private repositories), its default best-match order
+// and its 30-a-minute budget reported in the usual X-RateLimit headers;
+// the repository's issue events listing newest first and carrying the
+// issue (with pull_request for pull requests) on each event;
+// PATCH /issues/{n} taking the issue
 // type's name in "type" with issues:write, and the issue's "type" object
 // carrying it in "name"; that an App's bot cannot be requested as a
 // reviewer (so Capabilities.ReviewRequests is false); and the App
