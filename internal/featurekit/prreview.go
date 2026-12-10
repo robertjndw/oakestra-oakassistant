@@ -132,6 +132,10 @@ type prReviewKit struct{}
 
 func (prReviewKit) ID() string { return PRReviewID }
 
+// A review reads the diff and then each changed file and its callers, so
+// a large pull request needs many steps; 40 was too few in practice.
+func (prReviewKit) DefaultMaxSteps() int { return 80 }
+
 func (prReviewKit) Schema() json.RawMessage { return PRReviewSchema() }
 
 // reviewSystem is the fixed part of the review prompt. Each rule carries

@@ -80,14 +80,36 @@ func (m *Manager) afterResult(ctx context.Context, j Job) {
 
 // incompleteReason explains a run that ended without a result. Only
 // transient endpoint trouble and a failed checkout are worth another
-// attempt; a bad key, an empty quota or a model that cannot produce the
-// result would fail the same way again.
+// attempt; a bad key, an empty quota, a limit of the job, a refused
+// request or a model that cannot produce the result would fail the same
+// way again. A limit is named with its value and what to change.
 func incompleteReason(j Job) (string, bool) {
+	steps := runnerSteps(j.Transcript)
 	switch j.ErrorKind {
 	case jobapi.ErrorAuth:
 		return "The LLM endpoint rejected the API key. Check the key under LLM endpoints, then retry the job.", false
 	case jobapi.ErrorQuota:
-		return "The LLM endpoint has no quota left, or the job used up its LLM budget (Settings: job_token_budget, job_request_budget).", false
+		return "The LLM endpoint has no quota left. Add quota or pick another endpoint, then retry the job.", false
+	case jobapi.ErrorSteps:
+		n := j.Limits.MaxSteps
+		if n <= 0 {
+			n = steps
+		}
+		what, where := featureWords(j.Feature)
+		return fmt.Sprintf("The %s was not finished after %d steps. Raise the steps for %s under Settings, then retry.", what, n, where), false
+	case jobapi.ErrorBudget:
+		if j.Limits.RequestCeiling > 0 && j.LLMRequests >= j.Limits.RequestCeiling {
+			return fmt.Sprintf("The job reached its safety ceiling of %d LLM requests%s. "+
+				"This usually means requests kept failing or the model went in circles.", j.Limits.RequestCeiling, afterSteps(steps)), false
+		}
+		ceiling := "its safety ceiling"
+		if j.Limits.TokenCeiling > 0 {
+			ceiling += " of " + humanTokens(j.Limits.TokenCeiling) + " tokens"
+		}
+		return fmt.Sprintf("The job reached %s%s. This usually means the model went in circles; "+
+			"if the task really needs more, raise the token ceiling under Settings, then retry.", ceiling, afterSteps(steps)), false
+	case jobapi.ErrorRequest:
+		return "The LLM endpoint rejected a request as invalid. The job's events have the details.", false
 	case jobapi.ErrorModel:
 		return fmt.Sprintf("The LLM endpoint does not serve the model %q. Pick another model for the endpoint or the repository.", j.Model), false
 	case jobapi.ErrorContext:
@@ -100,6 +122,52 @@ func incompleteReason(j Job) (string, bool) {
 		return "The model did not produce a result that matches the feature's schema.", false
 	default:
 		return fmt.Sprintf("The model did not finish the task (%s).", strings.ReplaceAll(j.Outcome, "_", " ")), false
+	}
+}
+
+// runnerSteps reads the steps the agent made from the runner's
+// transcript, 0 when there is none.
+func runnerSteps(raw json.RawMessage) int {
+	var t jobapi.Transcript
+	if len(raw) == 0 || json.Unmarshal(raw, &t) != nil {
+		return 0
+	}
+	return t.Steps
+}
+
+func afterSteps(steps int) string {
+	if steps <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" after %d steps", steps)
+}
+
+// featureWords names a feature's job and the Settings entry of its steps
+// for the steps sentence.
+func featureWords(feature string) (job, settings string) {
+	switch feature {
+	case features.PRReview:
+		return "review", "pull request reviews"
+	case features.IssueTriage:
+		return "triage", "issue triage"
+	case features.BugEnrichment:
+		return "bug enrichment", "bug enrichment"
+	default:
+		return "job", feature
+	}
+}
+
+// humanTokens renders a token count the way the jobs page does: 5.8M,
+// 706.8K, 950.
+func humanTokens(n int64) string {
+	switch {
+	case n >= 999_950:
+		// From here on the K form would round up to 1000K.
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1e6), ".0") + "M"
+	case n >= 1_000:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1e3), ".0") + "K"
+	default:
+		return fmt.Sprint(n)
 	}
 }
 

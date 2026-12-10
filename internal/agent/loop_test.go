@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -218,10 +219,98 @@ func TestLoopStepCap(t *testing.T) {
 	}
 	warned := false
 	for _, m := range srv.Requests()[4].Decoded() {
-		warned = warned || strings.Contains(m.Content, "Only 2 steps remain")
+		warned = warned || strings.Contains(m.Content, "Only 3 steps remain")
 	}
 	if !warned {
 		t.Fatal("the model was not warned before the last steps")
+	}
+}
+
+func TestLoopStepReminders(t *testing.T) {
+	tests := []struct {
+		steps int
+		// at maps a reminder to the request (0-based) that first carries
+		// it; -1 means it never comes.
+		third, last int
+	}{
+		{steps: 5, third: -1, last: 2},
+		{steps: 30, third: 20, last: 27},
+		{steps: 80, third: 54, last: 72},
+	}
+	for _, tt := range tests {
+		t.Run(strconv.Itoa(tt.steps), func(t *testing.T) {
+			srv := agenttest.New(t)
+			srv.Respond = func(_ agenttest.Request, i int) agenttest.Turn {
+				return agenttest.ToolTurn("echo", fmt.Sprintf(`{"n":%d}`, i))
+			}
+			l := newLoop(srv, echoTool())
+			l.Limits.MaxSteps = tt.steps
+			if out := mustRun(t, l); out.Stop != StopMaxSteps {
+				t.Fatalf("stop = %s", out.Stop)
+			}
+			reqs := srv.Requests()
+			if sys := reqs[0].Decoded()[0].Content; !strings.Contains(sys, fmt.Sprintf("at most %d steps", tt.steps)) {
+				t.Errorf("the system prompt does not state the steps: %q", sys)
+			}
+			first := func(text string) int {
+				for i, r := range reqs {
+					for _, m := range r.Decoded() {
+						if m.Role == "user" && strings.Contains(m.Content, text) {
+							return i
+						}
+					}
+				}
+				return -1
+			}
+			if got := first("Start writing your result"); got != tt.third {
+				t.Errorf("third-left reminder first in request %d, want %d", got, tt.third)
+			}
+			if got := first("steps remain. Call the finish tool now"); got != tt.last {
+				t.Errorf("last reminder first in request %d, want %d", got, tt.last)
+			}
+		})
+	}
+}
+
+func TestLoopToolOutputCapFollowsContext(t *testing.T) {
+	big := stubTool{name: "big", fn: func(json.RawMessage) (string, error) { return strings.Repeat("x", 100<<10), nil }}
+	tests := []struct {
+		context int
+		kib     int
+	}{
+		{0, 16},
+		{8000, 4},
+		{32000, 16},
+		{64000, 32},
+		{200000, 48},
+	}
+	for _, tt := range tests {
+		t.Run(strconv.Itoa(tt.context), func(t *testing.T) {
+			srv := agenttest.New(t, agenttest.ToolTurn("big", `{}`), agenttest.FinishTurn(validResult))
+			l := newLoop(srv, big)
+			l.Limits.ContextTokens = tt.context
+			if out := mustRun(t, l); out.Stop != StopFinished {
+				t.Fatalf("stop = %s (%s)", out.Stop, out.Detail)
+			}
+			reqs := srv.Requests()
+			if got := len(reqs[1].LastToolContent()); got < tt.kib<<10 || got > tt.kib<<10+100 {
+				t.Errorf("tool result shown = %d bytes, want about %d KiB", got, tt.kib)
+			}
+			desc := reqs[0].Tools[0].Function.Description
+			if !strings.Contains(desc, fmt.Sprintf("at most %d KiB", tt.kib)) {
+				t.Errorf("description does not state the cap: %q", desc)
+			}
+		})
+	}
+}
+
+func TestLoopSendsOutputCap(t *testing.T) {
+	srv := agenttest.New(t, agenttest.FinishTurn(validResult))
+	l := newLoop(srv)
+	l.Limits.MaxCompletionTokens = 4096
+	mustRun(t, l)
+	if got := srv.Requests()[0].MaxTokens; got != 4096 {
+		t.Errorf("max_tokens = %d, want 4096", got)
 	}
 }
 
@@ -431,6 +520,9 @@ func TestLoopCompactsOldToolOutput(t *testing.T) {
 	}
 	l := newLoop(srv, big)
 	l.Limits.ContextTokens = 6000
+	// The context-sized default would cut each result before compaction
+	// gets to it.
+	l.Limits.MaxToolOutputBytes = 16 << 10
 	out := mustRun(t, l)
 	if out.Stop != StopFinished {
 		t.Fatalf("stop = %s (%s)", out.Stop, out.Detail)

@@ -10,7 +10,6 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
-	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 const decideBody = `{"input":"Title: crash","questions":[
@@ -165,18 +164,18 @@ func TestDecideProxyUpstreamFailureAndScrub(t *testing.T) {
 
 func TestDecideProxyBudget(t *testing.T) {
 	h := newHarness(t, nil)
-	setSetting(t, h.db, store.SettingJobRequestBudget, 1)
 	h.llmSrv.Decide = func(agenttest.DecideRequest) agenttest.DecideTurn {
 		return agenttest.DecideTurn{Answers: map[string]any{"label_0": map[string]any{"noul": 0.5}}}
 	}
 	j, tok := decideJob(t, h, "judge")
+	setLimits(t, h.db, j.ID, Limits{MaxSteps: 5, RequestCeiling: 1, TokenCeiling: 1 << 30, ContextTokens: 32000, MaxCompletionTokens: 8192})
 	path := jobapi.PathPrefix + j.ID + jobapi.RouteDecide
 	if status, body := h.call(http.MethodPost, path, tok, decideBody); status != http.StatusOK {
 		t.Fatalf("first: %d %s", status, body)
 	}
 	status, body := h.call(http.MethodPost, path, tok, decideBody)
-	if status != http.StatusTooManyRequests || !strings.Contains(body, "insufficient_quota") {
-		t.Errorf("over budget: %d %s", status, body)
+	if status != http.StatusTooManyRequests || !strings.Contains(body, "job_limit_reached") || !strings.Contains(body, "request ceiling") {
+		t.Errorf("over the request ceiling: %d %s", status, body)
 	}
 	if n := len(h.llmSrv.DecideRequests()); n != 1 {
 		t.Errorf("upstream decide requests = %d", n)

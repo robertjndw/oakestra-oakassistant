@@ -222,7 +222,7 @@ func (m *Manager) Tick(ctx context.Context) error {
 			if active >= rt.maxJobs || perRepo[j.RepositoryID] >= rt.maxJobsPerRepo {
 				continue
 			}
-			if m.stepQueued(ctx, j) {
+			if m.stepQueued(ctx, j, rt) {
 				active++
 				perRepo[j.RepositoryID]++
 			}

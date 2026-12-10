@@ -15,6 +15,8 @@ export interface Feature {
   modes: Mode[];
   /** Every option at its default; empty for a feature without options. */
   default_options?: FeatureOptions;
+  /** Steps (model turns) a job of this feature may take unless the settings say otherwise. */
+  default_max_steps: number;
 }
 
 /** A feature's options object. An absent key means the feature's default. */
@@ -211,9 +213,24 @@ export interface JobSubject {
 
 export interface LLMUsage {
   requests: number;
+  /** Model turns the job took; 0 until the runner delivered a result. */
+  steps: number;
   prompt_tokens: number;
   completion_tokens: number;
 }
+
+/** What bounded the job, stored on it at launch; absent until the first launch. */
+export interface JobLimits {
+  max_steps: number;
+  /** Tokens, summed over prompt and completion. */
+  token_ceiling: number;
+  request_ceiling: number;
+  context_tokens: number;
+  max_completion_tokens: number;
+}
+
+/** Why a job failed, as a class: auth, quota, steps, budget, bad_request, model_not_found, context_length, transient, workspace, invalid_result, agent. */
+export type JobErrorKind = string;
 
 export interface Job {
   id: string;
@@ -223,6 +240,8 @@ export interface Job {
   subject: JobSubject;
   state: JobState;
   error?: string;
+  error_kind?: JobErrorKind;
+  limits?: JobLimits;
   /** Unix milliseconds. */
   created_at: number;
   started_at?: number;

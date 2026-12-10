@@ -98,6 +98,7 @@ func TestErrorClassification(t *testing.T) {
 		{"403 is auth", agenttest.Turn{Status: 403}, llm.ErrAuth, false},
 		{"429 insufficient_quota is quota", agenttest.Turn{Status: 429, ErrCode: "insufficient_quota"}, llm.ErrQuota, false},
 		{"429 plain is transient", agenttest.Turn{Status: 429, ErrCode: "rate_limit_exceeded"}, llm.ErrTransient, true},
+		{"429 job limit of the proxy", agenttest.Turn{Status: 429, ErrCode: llm.CodeJobLimit, ErrMessage: "the job reached its token ceiling"}, llm.ErrJobLimit, false},
 		{"404 model", agenttest.Turn{Status: 404, ErrCode: "model_not_found", ErrMessage: "no such model"}, llm.ErrModelNotFound, false},
 		{"404 vllm wording", agenttest.Turn{Status: 404, ErrMessage: "The model `x` does not exist."}, llm.ErrModelNotFound, false},
 		{"400 context", agenttest.Turn{Status: 400, ErrMessage: "This model's maximum context length is 8192 tokens"}, llm.ErrContextLength, false},

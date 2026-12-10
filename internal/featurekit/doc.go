@@ -49,6 +49,10 @@
 // repository's admins, is trusted and goes in unfenced after the agent
 // notes, ranked above the default rules but never above the schema.
 //
+// Each kit names its default steps (DefaultMaxSteps): the server stores a
+// job's limits at launch from them (or the job_max_steps setting), and the
+// Settings page shows them through the features API.
+//
 // Adding a feature means a file here with its Kit (registered in kits)
 // and a package under internal/features implementing features.Feature.
 package featurekit

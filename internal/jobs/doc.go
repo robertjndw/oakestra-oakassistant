@@ -17,8 +17,10 @@
 // step claims its job before publishing and again before queuing
 // follow-ups, so a cancel stops a publish the tick had already scheduled. A failure while
 // launching or running goes back to queued with exponential backoff while
-// attempts remain (MaxAttempts); auth, quota, model, invalid-result,
-// timeout and publish failures are final. The automatic retry budget
+// attempts remain (MaxAttempts); auth, quota, steps, budget, refused
+// request, model, invalid-result, timeout and publish failures are final,
+// and each gets a sentence that names the limit or the problem and what to
+// change (incompleteReason). The automatic retry budget
 // counts attempts since retry_base: a manual retry (Retry, or a comment
 // command requeueing a finished job) sets retry_base to the current
 // attempt, so a person retrying gets the full budget again.
@@ -48,17 +50,37 @@
 // launching or running and the hash is cleared when the result is
 // accepted or the job ends. Every other auth failure gets the same 401.
 //
+// # Limits
+//
+// A job's limits are derived once, when the queued step launches it
+// (jobLimits in limits.go), and stored in jobs.limits:
+//
+//   - steps: the job_max_steps setting, else the feature kit's default
+//   - output cap per request: 8192 tokens, or a quarter of a small window
+//   - context size: the window minus the output cap, at most 64000; 32000
+//     when the endpoint does not report a window (contextwindow.go)
+//   - token ceiling: job_token_budget when set, else steps times (context
+//     size plus output cap)
+//   - request ceiling: twice the steps plus 16
+//
+// An automatic retry keeps the limits and shares the ceilings with the
+// earlier attempts. A manual retry clears them, so the next launch takes
+// the current settings. The spec hands the runner the steps, context size,
+// output cap and the tokens left under the ceiling. A job launched before
+// limits were stored gets them on its first use.
+//
 // # LLM proxy
 //
 // The runner's LLM client points at /internal/v1/jobs/{id}/llm/v1. The
 // proxy resolves the job's endpoint, rebuilds the request from an
 // allowlist of fields (proxyFields), injects the real API key, forces the
 // job's model, clamps max_tokens or max_completion_tokens to the rest of
-// the job's token budget and of the model's context window
-// (contextwindow.go), and enforces the per-job request and token budgets
-// (settings job_request_budget and job_token_budget); an answer without
-// usage is charged the clamped output tokens plus an estimate of the
-// input. The key is scrubbed from upstream responses and never
+// the job's token ceiling and of the model's context window
+// (contextwindow.go), sets the job's output cap on a request that names
+// none, and enforces the job's request and token ceilings; over one it
+// answers 429 with code llm.CodeJobLimit, never the endpoint's quota code.
+// An answer without usage is charged estimates of the request and of the
+// answer itself. The key is scrubbed from upstream responses and never
 // logged.
 //
 // # Decision model
@@ -70,7 +92,7 @@
 // jobapi.DecisionSpec. Having none never holds a job back: the event "No
 // decision model is available; the language model decides." says so.
 // POST /internal/v1/jobs/{id}/decide (proxyDecide) is the only way to the
-// decision model: session token, the job's request and token budgets
+// decision model: session token, the job's request and token ceilings
 // (input_tokens and output_tokens, or an estimate without usage), the
 // model stored at launch forced and re-resolved from the stored endpoint
 // (gone means 404), the request rebuilt from questions that pass

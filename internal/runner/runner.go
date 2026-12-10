@@ -170,12 +170,20 @@ func envelope(out *agent.Outcome) jobapi.ResultEnvelope {
 	switch {
 	case errors.Is(out.Err, llm.ErrAuth):
 		env.ErrorKind = jobapi.ErrorAuth
-	case errors.Is(out.Err, llm.ErrQuota), out.Stop == agent.StopTokenBudget:
+	case errors.Is(out.Err, llm.ErrQuota):
 		env.ErrorKind = jobapi.ErrorQuota
+	case errors.Is(out.Err, llm.ErrJobLimit), out.Stop == agent.StopTokenBudget:
+		env.ErrorKind = jobapi.ErrorBudget
+	case out.Stop == agent.StopMaxSteps:
+		env.ErrorKind = jobapi.ErrorSteps
 	case errors.Is(out.Err, llm.ErrModelNotFound):
 		env.ErrorKind = jobapi.ErrorModel
 	case out.Stop == agent.StopContextOverflow:
 		env.ErrorKind = jobapi.ErrorContext
+	case errors.Is(out.Err, llm.ErrBadRequest):
+		// The same request would be refused again, so it is not retried as
+		// network trouble.
+		env.ErrorKind = jobapi.ErrorRequest
 	case out.Stop == agent.StopLLMError:
 		env.ErrorKind = jobapi.ErrorTransient
 	case out.Stop == agent.StopInvalidResult:

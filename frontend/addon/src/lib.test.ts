@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { decidedFields, decisionTime, formatSeconds, goDuration, parseGoDuration } from './lib';
+import { decidedFields, decisionTime, formatSeconds, goDuration, parseGoDuration, usageLine } from './lib';
 
 describe('Go durations', () => {
   it('parses what time.ParseDuration accepts and nothing else', () => {
@@ -55,5 +55,20 @@ describe('decisionTime', () => {
     expect(decisionTime(0)).toBe('under 1 ms');
     expect(decisionTime(140.4)).toBe('140 ms');
     expect(decisionTime(2345)).toBe('2.3 s');
+  });
+});
+
+describe('usageLine', () => {
+  const limits = { max_steps: 80, token_ceiling: 5_800_000, request_ceiling: 160, context_tokens: 128_000, max_completion_tokens: 8192 };
+  const usage = (steps: number, tokens: number) => ({ requests: 1, steps, prompt_tokens: tokens - 100, completion_tokens: 100 });
+
+  it.each([
+    ['steps of the limit and tokens', { llm_usage: usage(39, 706_800), limits }, false, '39 of 80 steps, 706.8K tokens'],
+    ['the token ceiling in the detail', { llm_usage: usage(39, 706_800), limits }, true, '39 of 80 steps, 706.8K of 5.8M tokens'],
+    ['tokens only before the runner delivered a result', { llm_usage: usage(0, 4800), limits }, false, '4.8K tokens'],
+    ['steps without limits', { llm_usage: usage(3, 900), limits: undefined }, true, '3 steps, 900 tokens'],
+    ['nothing before the job ran', { llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits }, true, null],
+  ])('shows %s', (_, job, ceiling, want) => {
+    expect(usageLine(job, ceiling)).toBe(want);
   });
 });

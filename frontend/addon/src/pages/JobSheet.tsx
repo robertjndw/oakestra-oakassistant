@@ -16,7 +16,7 @@ import { CircleXIcon, RotateCcwIcon, SquareIcon, ZapIcon } from 'lucide-react';
 import { isActiveJob, useCancelJob, useFeatures, useJob, useRepositories, useRetryJob } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
 import { JobPreview } from '../components/job-preview';
-import { decidedFields, decisionTime, decisionsOf, formatCount, formatDuration, formatTime, JobStateBadge, MODE_LABELS, safeHref } from '../lib';
+import { decidedFields, decisionTime, decisionsOf, formatCount, formatDuration, formatTime, JobStateBadge, MODE_LABELS, safeHref, usageLine } from '../lib';
 
 const humanize = (text: string) => text.replaceAll('_', ' ');
 
@@ -68,6 +68,7 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                   {job.finished_at && job.started_at ? `, took ${formatDuration(job.finished_at - job.started_at)}` : ''}
                   {job.model && decisions?.depth !== 'fast' ? `, model ${job.model}` : ''}
                 </p>
+                {usageLine(job, true) ? <p className="oas:text-sm oas:text-muted-foreground">Used {usageLine(job, true)}</p> : null}
                 {decisions ? (
                   <p className="oas:flex oas:items-center oas:gap-1.5 oas:text-sm">
                     <ZapIcon className="oas:size-4 oas:shrink-0" aria-hidden />

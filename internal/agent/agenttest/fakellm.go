@@ -53,12 +53,14 @@ func TextTurn(text string) Turn { return Turn{Text: text} }
 
 // Request is a chat request as received.
 type Request struct {
-	Model    string            `json:"model"`
-	Messages []json.RawMessage `json:"messages"`
-	Tools    []struct {
+	Model     string            `json:"model"`
+	MaxTokens int               `json:"max_tokens"`
+	Messages  []json.RawMessage `json:"messages"`
+	Tools     []struct {
 		Function struct {
-			Name       string          `json:"name"`
-			Parameters json.RawMessage `json:"parameters"`
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Parameters  json.RawMessage `json:"parameters"`
 		} `json:"function"`
 	} `json:"tools"`
 	// Header is the HTTP request header.

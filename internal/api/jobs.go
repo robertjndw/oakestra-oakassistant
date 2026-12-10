@@ -43,6 +43,9 @@ type llmUsageJSON struct {
 	Requests         int   `json:"requests"`
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
+	// Steps is what the agent's transcript reports, 0 until the runner
+	// delivered its result.
+	Steps int `json:"steps"`
 }
 
 // jobJSON follows the frontend's Job type; the fields after finished_at
@@ -67,6 +70,12 @@ type jobJSON struct {
 	// may still have fallen back to the language model (see the events).
 	DecisionModel string       `json:"decision_model,omitempty"`
 	LLMUsage      llmUsageJSON `json:"llm_usage"`
+	// ErrorKind is the runner's classification of an incomplete run
+	// (jobapi.Error*), so the UI can tell a limit from an endpoint problem.
+	ErrorKind string `json:"error_kind,omitempty"`
+	// Limits are the limits the job was launched with; absent before its
+	// first launch and after a manual retry until the next one.
+	Limits *jobs.Limits `json:"limits,omitempty"`
 }
 
 type jobEventJSON struct {
@@ -87,6 +96,10 @@ type jobDetailJSON struct {
 }
 
 func jobView(j jobs.Job) jobJSON {
+	var lim *jobs.Limits
+	if j.Limits.Set() {
+		lim = &j.Limits
+	}
 	return jobJSON{
 		ID: j.ID, RepositoryID: j.RepositoryID, Feature: j.Feature,
 		Subject: jobSubjectJSON{Kind: j.SubjectKind, Number: j.Number, Title: j.SubjectTitle, URL: j.SubjectURL},
@@ -94,7 +107,9 @@ func jobView(j jobs.Job) jobJSON {
 		StartedAt: optMillis(j.StartedAt), FinishedAt: optMillis(j.FinishedAt),
 		DryRun: j.DryRun, Mode: j.Mode, HeadSHA: j.HeadSHA, Attempt: j.Attempt, Model: j.Model,
 		DecisionModel: j.DecisionModel,
-		LLMUsage:      llmUsageJSON{Requests: j.LLMRequests, PromptTokens: j.LLMPromptTokens, CompletionTokens: j.LLMCompletionTokens},
+		LLMUsage: llmUsageJSON{Requests: j.LLMRequests, PromptTokens: j.LLMPromptTokens, CompletionTokens: j.LLMCompletionTokens,
+			Steps: j.Steps()},
+		ErrorKind: j.ErrorKind, Limits: lim,
 	}
 }
 

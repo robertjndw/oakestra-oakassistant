@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
@@ -26,6 +27,9 @@ type setting struct {
 	parse func(raw string) (any, error)
 	// def is shown while nothing is stored.
 	def string
+	// optional settings may be unset: "" (or null) deletes the stored
+	// value, and the reader derives one.
+	optional bool
 }
 
 func intSetting(key string, lo, hi, def int) setting {
@@ -59,15 +63,54 @@ var settingDefs = []setting{
 		return raw, nil
 	}},
 	durationSetting(store.SettingJobTimeout, time.Minute, 24*time.Hour, store.DefaultJobTimeout),
-	intSetting(store.SettingJobTokenBudget, 1000, 50_000_000, store.DefaultJobTokenBudget),
+	// Unset is automatic: package jobs derives the ceiling from the steps.
+	optionalSetting(intSetting(store.SettingJobTokenBudget, 1000, 50_000_000, 0)),
+	{key: store.SettingJobMaxSteps, def: "{}", parse: parseMaxSteps},
 	intSetting(store.SettingMaxConcurrentJobsPerRepo, 1, 64, store.DefaultMaxConcurrentJobsPerRepo),
 	durationSetting(store.SettingJobLaunchTimeout, time.Minute, 2*time.Hour, store.DefaultJobLaunchTimeout),
-	intSetting(store.SettingJobRequestBudget, 1, 10_000, store.DefaultJobRequestBudget),
 	// Oakestra only filters scheduling by it; below 128 MB no runner fits.
 	intSetting(store.SettingJobMemoryMB, 128, 1<<20, store.DefaultJobMemoryMB),
 	{key: store.SettingRunnerImageOverrides, def: "{}", parse: parseImageOverrides},
 	intSetting(store.SettingMaxAutoJobsPerRepo, 1, 1000, store.DefaultMaxAutoJobsPerRepo),
 	intSetting(store.SettingMaxAutoJobsPerAuthorHour, 1, 1000, store.DefaultMaxAutoJobsPerAuthorHour),
+}
+
+// optionalSetting makes s optional: shown as "" while unset.
+func optionalSetting(s setting) setting {
+	s.optional, s.def = true, ""
+	return s
+}
+
+// Bounds of a feature's steps in job_max_steps. Fewer than 5 cannot read
+// a file and write a result; more than 500 is a model in circles.
+const (
+	minMaxSteps = 5
+	maxMaxSteps = 500
+)
+
+// parseMaxSteps validates job_max_steps, a JSON object from feature id to
+// steps (in a string or as an object, like runner_image_overrides). A
+// feature it does not name gets its default.
+func parseMaxSteps(raw string) (any, error) {
+	const want = `must be a JSON object mapping a feature id to its steps, such as {"pr_review":120}`
+	m := map[string]json.Number{}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&m); err != nil || m == nil || dec.More() {
+		return nil, errors.New(want)
+	}
+	out := make(map[string]int, len(m))
+	for id, v := range m {
+		if _, ok := features.DefaultMaxSteps(id); !ok {
+			return nil, fmt.Errorf("%q is not a feature id; %s", id, want)
+		}
+		n, err := strconv.Atoi(v.String())
+		if err != nil || n < minMaxSteps || n > maxMaxSteps {
+			return nil, fmt.Errorf("the steps of %s must be a whole number between %d and %d", id, minMaxSteps, maxMaxSteps)
+		}
+		out[id] = n
+	}
+	return out, nil
 }
 
 // maxImageOverrides bounds runner_image_overrides; it maps repositories,
@@ -153,8 +196,9 @@ func (a *API) patchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type change struct {
-		key string
-		val any
+		key   string
+		val   any
+		unset bool
 	}
 	var changes []change
 	for key, v := range body {
@@ -175,25 +219,38 @@ func (a *API) patchSettings(w http.ResponseWriter, r *http.Request) {
 		case float64:
 			raw = strconv.FormatFloat(t, 'f', -1, 64)
 		case map[string]any:
-			// runner_image_overrides may also be sent as an object.
+			// runner_image_overrides and job_max_steps may also be sent as
+			// an object.
 			b, _ := json.Marshal(t)
 			raw = string(b)
+		case nil:
+			raw = ""
 		default:
 			httpx.WriteError(w, r, fieldError(key, "must be a string"))
 			return
+		}
+		if raw == "" && def.optional {
+			changes = append(changes, change{key: key, unset: true})
+			continue
 		}
 		val, err := def.parse(raw)
 		if err != nil {
 			httpx.WriteError(w, r, fieldError(key, "%v", err))
 			return
 		}
-		changes = append(changes, change{key, val})
+		changes = append(changes, change{key: key, val: val})
 	}
 	// One transaction, so a rejected write leaves no half-applied page.
 	ctx := r.Context()
 	err := a.opts.DB.Tx(ctx, func(tx *sql.Tx) error {
 		for _, c := range changes {
-			if err := store.PutSetting(ctx, tx, c.key, c.val); err != nil {
+			var err error
+			if c.unset {
+				err = store.DeleteSetting(ctx, tx, c.key)
+			} else {
+				err = store.PutSetting(ctx, tx, c.key, c.val)
+			}
+			if err != nil {
 				return err
 			}
 		}

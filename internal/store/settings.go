@@ -26,8 +26,14 @@ const (
 	// SettingJobTimeout (string, a Go duration such as "30m") is the
 	// wall-clock limit of one job; the server cancels jobs that run longer.
 	SettingJobTimeout = "job_timeout"
-	// SettingJobTokenBudget (int) caps the LLM tokens one job may use.
+	// SettingJobTokenBudget (int) is the token ceiling of one job, a
+	// safety net against a model that goes in circles. Unset means
+	// automatic: derived from the job's steps and context size.
 	SettingJobTokenBudget = "job_token_budget"
+	// SettingJobMaxSteps (map[string]int) maps a feature id to the model
+	// requests one job of it may make; features not in it use their kit's
+	// default.
+	SettingJobMaxSteps = "job_max_steps"
 
 	// SettingMaxConcurrentJobsPerRepo (int) caps the jobs of one
 	// repository running on Oakestra at once.
@@ -35,9 +41,6 @@ const (
 	// SettingJobLaunchTimeout (string, a Go duration) is how long a job may
 	// wait for Oakestra to start its container before the attempt fails.
 	SettingJobLaunchTimeout = "job_launch_timeout"
-	// SettingJobRequestBudget (int) caps the LLM requests one job may make
-	// through the server's LLM proxy.
-	SettingJobRequestBudget = "job_request_budget"
 	// SettingJobMemoryMB (int) is the memory a job service asks Oakestra
 	// for; it only filters scheduling.
 	SettingJobMemoryMB = "job_memory_mb"
@@ -59,7 +62,6 @@ const (
 const (
 	DefaultMaxConcurrentJobsPerRepo = 2
 	DefaultJobLaunchTimeout         = "10m"
-	DefaultJobRequestBudget         = 80
 	DefaultJobMemoryMB              = 2048
 	DefaultMaxAutoJobsPerRepo       = 20
 	DefaultMaxAutoJobsPerAuthorHour = 10
@@ -71,7 +73,6 @@ const (
 const (
 	DefaultMaxConcurrentJobs = 2
 	DefaultJobTimeout        = "30m"
-	DefaultJobTokenBudget    = 400000
 )
 
 // GetSetting decodes the JSON value stored under key into dst. It reports

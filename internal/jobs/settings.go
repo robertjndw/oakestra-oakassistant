@@ -12,14 +12,14 @@ import (
 
 // runtime are the settings the loop and the job API read, with defaults
 // filled in. They are read per tick, so a change on the Settings page
-// takes effect without a restart.
+// takes effect without a restart; limits only reach jobs launched after
+// the change, since a job keeps the limits it was launched with.
 type runtime struct {
 	maxJobs        int
 	maxJobsPerRepo int
 	jobTimeout     time.Duration
 	launchTimeout  time.Duration
-	tokenBudget    int64
-	requestBudget  int
+	limits         limitSettings
 	memoryMB       int
 	runnerImage    string
 	imageOverrides map[string]string
@@ -32,7 +32,7 @@ type runtime struct {
 // runtimeKeys are the settings runtime reads, fetched in one query.
 var runtimeKeys = []string{
 	store.SettingMaxConcurrentJobs, store.SettingMaxConcurrentJobsPerRepo, store.SettingJobTimeout,
-	store.SettingJobLaunchTimeout, store.SettingJobTokenBudget, store.SettingJobRequestBudget,
+	store.SettingJobLaunchTimeout, store.SettingJobTokenBudget, store.SettingJobMaxSteps,
 	store.SettingJobMemoryMB, store.SettingMaxAutoJobsPerRepo, store.SettingMaxAutoJobsPerAuthorHour,
 	store.SettingRunnerImage, store.SettingRunnerImageOverrides,
 }
@@ -46,8 +46,6 @@ func (m *Manager) runtime(ctx context.Context) runtime {
 		maxJobsPerRepo:   intSetting(m, s, store.SettingMaxConcurrentJobsPerRepo, store.DefaultMaxConcurrentJobsPerRepo),
 		jobTimeout:       durationSetting(m, s, store.SettingJobTimeout, store.DefaultJobTimeout),
 		launchTimeout:    durationSetting(m, s, store.SettingJobLaunchTimeout, store.DefaultJobLaunchTimeout),
-		tokenBudget:      int64(intSetting(m, s, store.SettingJobTokenBudget, store.DefaultJobTokenBudget)),
-		requestBudget:    intSetting(m, s, store.SettingJobRequestBudget, store.DefaultJobRequestBudget),
 		memoryMB:         intSetting(m, s, store.SettingJobMemoryMB, store.DefaultJobMemoryMB),
 		maxAutoJobs:      intSetting(m, s, store.SettingMaxAutoJobsPerRepo, store.DefaultMaxAutoJobsPerRepo),
 		maxAutoPerAuthor: intSetting(m, s, store.SettingMaxAutoJobsPerAuthorHour, store.DefaultMaxAutoJobsPerAuthorHour),
@@ -57,6 +55,10 @@ func (m *Manager) runtime(ctx context.Context) runtime {
 		rt.runnerImage = m.o.DefaultRunnerImage
 	}
 	rt.imageOverrides, _, _ = settingAs[map[string]string](s, store.SettingRunnerImageOverrides)
+	// Unset or unreadable means automatic: the ceiling is derived from the
+	// steps, which is what a broken value should fall back to.
+	rt.limits.tokenBudget = int64(intSetting(m, s, store.SettingJobTokenBudget, 0))
+	rt.limits.maxSteps, _, _ = settingAs[map[string]int](s, store.SettingJobMaxSteps)
 	return rt
 }
 

@@ -572,8 +572,8 @@ Runtime settings live in the database and are changed on the Settings page (admi
 | `default_poll_interval` | `1m0s` | 15s to 24h | poll interval of repositories without their own |
 | `job_timeout` | `30m` | 1m to 24h | wall clock of one job, from the runner start to its result |
 | `job_launch_timeout` | `10m` | 1m to 2h | from claiming a job to its container running |
-| `job_token_budget` | `400000` | 1000 to 50000000 | LLM tokens per job, enforced by the proxy |
-| `job_request_budget` | `80` | 1 to 10000 | LLM requests per job, enforced by the proxy |
+| `job_max_steps` | `{}` | 5 to 500 per feature | steps (model turns) of a job, `{"pr_review": 120}`; a feature not named uses its default: `pr_review` 80, `issue_triage` 25, `bug_enrichment` 60 |
+| `job_token_budget` | unset | 1000 to 50000000 | optional token ceiling per job, enforced by the proxy; unset derives steps times (context tokens plus the per-call output cap), so it cannot run out before the steps do; the request ceiling is always steps times 2 plus 16 |
 | `job_memory_mb` | `2048` | 128 to 1048576 | memory the job service asks Oakestra for (scheduling), and the base of the run tool memory watchdog cap |
 | `runner_image` | `OAS_RUNNER_IMAGE` | | the job container image |
 | `runner_image_overrides` | `{}` | | per repository images, `{"owner/name": "image"}` |
@@ -620,14 +620,14 @@ the job loudly before anything is published, unless the forged result was publis
 checks the session token and rebuilds every request from an allowlist (`messages`, `tools`,
 `tool_choice`, `temperature`, `top_p`, `response_format`, `max_tokens`, `max_completion_tokens`,
 `stop`, `seed`; everything else, such as `n` or `stream`, is dropped). It forces the job's model,
-clamps the output tokens to what is left of the job's token budget and of the model's context
-window, enforces the request budget, charges an answer that reports no usage a conservative estimate
-(the clamped output tokens plus an estimate of the input), adds the real key and scrubs it from
-answers. The context window comes from the endpoint's `/models` (vLLM's `max_model_len`, for
+clamps the output tokens to what is left of the job's token ceiling and of the model's context
+window, gives a request without an output cap the job's per-call cap, enforces the job's request
+ceiling, charges an answer that reports no usage an estimate of its own size and of the input, adds
+the real key and scrubs it from answers. The context window comes from the endpoint's `/models` (vLLM's `max_model_len`, for
 example) or, behind a gateway that lists only model ids, from the engine's error when the cap is too
 large; the request is then retried once with a smaller cap. Windows are cached per endpoint for five
 minutes. The decision model is reached the same way through `/internal/v1/jobs/<id>/decide`: the
-session token, the same budgets, the decision model the job was given at launch forced, only choice,
+session token, the same ceilings, the decision model the job was given at launch forced, only choice,
 yes/no and score questions (at most 64, with bounded sizes), the key added and scrubbed, and only
 the parsed answers sent back.
 
@@ -665,7 +665,10 @@ output on the worker.
 **Failures and retry.** A job that fails while launching or running goes back to the queue with
 a back-off of 30 seconds, doubled per attempt, up to 3 attempts. A rejected model key, an
 exhausted quota, an unknown model, an invalid result, a timeout and publishing that keeps failing
-are final. A failed or cancelled job can be retried from the UI (`POST /admin/v1/jobs/<id>/retry`),
+are final, as is a job that reaches a limit (steps, token ceiling or request ceiling), which fails
+with a sentence naming the limit. A job's limits are computed and stored when it launches, so a
+settings change never reaches a running job; an automatic retry keeps them, a manual one recomputes
+them. A failed or cancelled job can be retried from the UI (`POST /admin/v1/jobs/<id>/retry`),
 which gives it the full retry budget again; a comment command on the same subject does the same.
 Live jobs can be cancelled (`POST /admin/v1/jobs/<id>/cancel`), which deletes their service.
 

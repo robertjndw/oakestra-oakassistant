@@ -12,8 +12,10 @@
 //
 // Failures are returned as *Error with a Kind, so callers can tell a bad key
 // (ErrAuth), an exhausted quota (ErrQuota), an unknown model
-// (ErrModelNotFound) and an overlong prompt (ErrContextLength) from
-// transient trouble (ErrTransient: network errors, timeouts, 5xx, plain rate
+// (ErrModelNotFound), an overlong prompt (ErrContextLength), any other
+// rejected request (ErrBadRequest) and a job that reached its own limit at
+// the server's job proxy (ErrJobLimit, code CodeJobLimit) from transient
+// trouble (ErrTransient: network errors, timeouts, 5xx, plain rate
 // limits). Only transient failures are retried, with exponential backoff
 // that honours Retry-After.
 //
