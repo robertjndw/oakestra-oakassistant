@@ -22,6 +22,9 @@ function renderSettings(stored: Record<string, string>, routes: FakeRoutes = {},
 }
 
 const save = () => screen.getByRole('button', { name: 'Save changes' });
+/** A segment of a preset field, found inside the field so equal labels ("30 min") stay apart. */
+const segment = (field: string, name: string) => within(screen.getByRole('radiogroup', { name: field })).getByRole('radio', { name });
+const customInput = (field: string) => screen.queryByRole<HTMLInputElement>('textbox', { name: `${field}: custom value` });
 
 describe('SettingsPage', () => {
   it('saves only what changed, and keeps keys it does not know editable', async () => {
@@ -42,7 +45,7 @@ describe('SettingsPage', () => {
     renderSettings({ max_concurrent_jobs: '2', job_timeout: '30m', runner_image: 'ghcr.io/x/runner:1', new_backend_key: 'x' });
     const jobs = await screen.findByLabelText('Jobs at the same time');
     expect(screen.getByRole('region', { name: 'Capacity' })).toContainElement(jobs);
-    expect(screen.getByRole('region', { name: 'Limits per job' })).toContainElement(screen.getByLabelText('Longest a job may run'));
+    expect(screen.getByRole('region', { name: 'Limits per job' })).toContainElement(screen.getByRole('slider', { name: 'Longest a job may run' }));
     expect(screen.getByRole('region', { name: 'Other' })).toContainElement(screen.getByLabelText('New backend key'));
     // The image section says what it holds while it is closed.
     expect(screen.getByRole('button', { name: /Job container/ })).toHaveAttribute('aria-expanded', 'false');
@@ -94,51 +97,76 @@ describe('SettingsPage', () => {
     expect(patches()).toHaveLength(0);
   });
 
-  it('shows an empty token ceiling as automatic and sends "" to go back to it', async () => {
+  it('offers the usual token ceilings with Automatic first, and sends "" to go back to it', async () => {
     const { user, patches } = renderSettings({ job_token_budget: '250000', job_max_steps: '{}' });
-    const ceiling = await screen.findByLabelText<HTMLInputElement>('Token ceiling');
-    expect(ceiling.value).toBe('250000');
-    await user.click(screen.getByRole('button', { name: 'Reset to default (Automatic)' }));
-    expect(ceiling.value).toBe('');
-    expect(ceiling.placeholder).toBe('Automatic');
+    expect(await screen.findByRole('radiogroup', { name: 'Token ceiling' })).toBeInTheDocument();
+    // A stored value that is no preset opens on Custom.
+    expect(segment('Token ceiling', 'Custom')).toBeChecked();
+    expect(customInput('Token ceiling')?.value).toBe('250,000');
+    await user.click(segment('Token ceiling', 'Automatic'));
+    expect(customInput('Token ceiling')).toBeNull();
     expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
     await user.click(save());
     await waitFor(() => expect(patches()).toHaveLength(1));
     expect(patches()[0]?.body).toEqual({ job_token_budget: '' });
   });
 
-  it('sets an exact token ceiling from automatic', async () => {
+  it('sets an exact token ceiling from automatic, in the short form people type', async () => {
     const { user, patches } = renderSettings({ job_token_budget: '', job_max_steps: '{}' });
-    const ceiling = await screen.findByLabelText('Token ceiling');
+    expect(await screen.findByRole('radiogroup', { name: 'Token ceiling' })).toBeInTheDocument();
+    expect(segment('Token ceiling', 'Automatic')).toBeChecked();
     expect(screen.getByText('No unsaved changes')).toBeInTheDocument();
-    await user.type(ceiling, '2000000');
+    await user.click(segment('Token ceiling', 'Custom'));
+    // Nothing to start from yet, so an empty Custom is refused rather than saved as Automatic.
+    await user.click(save());
+    expect(await screen.findByText('Enter a number of tokens, such as 2M.')).toBeInTheDocument();
+    expect(patches()).toHaveLength(0);
+    await user.type(customInput('Token ceiling')!, '2.5M');
     await user.click(save());
     await waitFor(() => expect(patches()).toHaveLength(1));
-    expect(patches()[0]?.body).toEqual({ job_token_budget: '2000000' });
+    expect(patches()[0]?.body).toEqual({ job_token_budget: '2500000' });
   });
 
-  it('edits durations in seconds and minutes, and counts "1m0s" as the stored default', async () => {
-    const { user, patches } = renderSettings({ job_memory_mb: '3000', default_poll_interval: '1m0s', job_timeout: '30m' });
-    expect((await screen.findByLabelText<HTMLInputElement>('Default time between checks')).value).toBe('60');
-    expect(screen.queryByRole('button', { name: 'Reset to default (60 seconds)' })).toBeNull();
-    const timeout = screen.getByLabelText<HTMLInputElement>('Longest a job may run');
-    expect(timeout.value).toBe('30');
-    await user.clear(timeout);
-    await user.type(timeout, '90');
-    await user.click(screen.getByRole('button', { name: 'Reset to default (2,048 MB)' }));
+  it('saves a preset with one click', async () => {
+    const { user, patches } = renderSettings({ job_token_budget: '', job_max_steps: '{}' });
+    await user.click(await screen.findByRole('radio', { name: '10M' }));
     await user.click(save());
     await waitFor(() => expect(patches()).toHaveLength(1));
-    expect(patches()[0]?.body).toEqual({ job_memory_mb: '2048', job_timeout: '1h30m' });
+    expect(patches()[0]?.body).toEqual({ job_token_budget: '10000000' });
+  });
+
+  it('moves durations and memory along their stops, and counts "1m0s" as the stored default', async () => {
+    const { user, patches } = renderSettings({ job_memory_mb: '3000', default_poll_interval: '1m0s', job_timeout: '30m' });
+    const poll = await screen.findByRole('slider', { name: 'Default time between checks' });
+    expect(poll).toHaveAttribute('aria-valuetext', '1 min');
+    // The help names the default, since the stops do not mark it.
+    expect(screen.getByText(/The default is 1 min\./)).toBeInTheDocument();
+    // A stored value between two stops is kept as it is until the thumb moves.
+    const memory = screen.getByRole('slider', { name: 'Memory per job' });
+    expect(memory).toHaveAttribute('aria-valuetext', '3,000 MB');
+    expect(screen.getByText('No unsaved changes')).toBeInTheDocument();
+
+    const timeout = screen.getByRole('slider', { name: 'Longest a job may run' });
+    expect(timeout).toHaveAttribute('aria-valuetext', '30 min');
+    timeout.focus();
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    expect(timeout).toHaveAttribute('aria-valuetext', '2 h');
+    memory.focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(memory).toHaveAttribute('aria-valuetext', '1 GB');
+    await user.click(save());
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0]?.body).toEqual({ job_memory_mb: '1024', job_timeout: '2h' });
   });
 
   it('discards unsaved edits', async () => {
     const { user, patches } = renderSettings({ max_concurrent_jobs: '2', job_timeout: '30m' });
-    const field = await screen.findByLabelText<HTMLInputElement>('Longest a job may run');
-    await user.clear(field);
-    await user.type(field, '120');
+    const timeout = await screen.findByRole('slider', { name: 'Longest a job may run' });
+    timeout.focus();
+    await user.keyboard('{ArrowRight}');
     expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(field.value).toBe('30');
+    await waitFor(() => expect(timeout).toHaveAttribute('aria-valuetext', '30 min'));
     expect(save()).toBeDisabled();
     expect(patches()).toHaveLength(0);
   });

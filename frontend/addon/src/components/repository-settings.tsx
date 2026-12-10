@@ -1,5 +1,5 @@
 import { Alert, AlertDescription, AlertTitle, FormSection } from '@oakestra/ui';
-import { NumberField, SelectField, SettingsForm, SwitchField, TextareaField, TextField, useSchemaForm } from '@oakestra/ui/form';
+import { PresetField, SelectField, SettingsForm, SwitchField, TextareaField, TextField, useSchemaForm } from '@oakestra/ui/form';
 import { TriangleAlertIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { useWatch } from 'react-hook-form';
@@ -49,9 +49,9 @@ function schemaFor(features: readonly Feature[]) {
         Object.fromEntries(features.map((f) => [f.id, z.object({ mode: z.enum(['off', 'suggest', 'apply']), options: optionsSchema(f) })])),
       ),
       poll_interval_seconds: z
-        .number({ error: 'Enter a number.' })
+        .number({ error: 'Enter a number of seconds.' })
         .int('Use a whole number of seconds.')
-        .min(15, 'At least 15 seconds. Leave it empty for the default.')
+        .min(15, 'At least 15 seconds. Choose Default to use the one from the settings.')
         .nullable(),
       llm_endpoint_id: z.string(),
       model: z.string(),
@@ -152,13 +152,18 @@ export function RepositorySettings({
         <FeatureSection key={feature.id} feature={feature} decisionModel={decisionModel} readOnly={!admin} />
       ))}
       <FormSection id="polling" title="Polling and model" description="How often GitHub is asked for news, and which model does the work.">
-        <NumberField
+        <PresetField
           name="poll_interval_seconds"
           label="Time between checks"
-          description="OakAssistant asks GitHub regularly whether there is a new pull request, issue or comment. Empty uses the default from the settings."
+          description="OakAssistant asks GitHub regularly whether there is a new pull request, issue or comment. Default uses the time from the settings."
           unit="seconds"
-          placeholder="Default"
-          min={15}
+          presets={[
+            { value: null, label: 'Default' },
+            { value: 60, label: '1 min' },
+            { value: 300, label: '5 min' },
+            { value: 900, label: '15 min' },
+          ]}
+          format={(n) => n.toLocaleString('en')}
         />
         <SelectField
           name="llm_endpoint_id"

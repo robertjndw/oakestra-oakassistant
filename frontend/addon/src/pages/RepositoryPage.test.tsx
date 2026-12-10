@@ -312,10 +312,18 @@ describe('feature options', () => {
 
   it('checks the polling interval before sending', async () => {
     const { user, patches } = await open();
-    await user.type(screen.getByLabelText('Time between checks'), '5');
+    const group = screen.getByRole('radiogroup', { name: 'Time between checks' });
+    expect(within(group).getByRole('radio', { name: 'Default' })).toBeChecked();
+    await user.click(within(group).getByRole('radio', { name: 'Custom' }));
+    await user.type(screen.getByRole('textbox', { name: 'Time between checks: custom value' }), '5');
     await user.click(save());
-    expect(await screen.findByText('At least 15 seconds. Leave it empty for the default.')).toBeInTheDocument();
+    expect(await screen.findByText('At least 15 seconds. Choose Default to use the one from the settings.')).toBeInTheDocument();
     expect(patches()).toHaveLength(0);
+
+    await user.click(within(group).getByRole('radio', { name: '5 min' }));
+    await user.click(save());
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0]?.body).toMatchObject({ poll_interval_seconds: 300 });
   });
 
   it('counts unsaved changes, and Discard puts the stored values back', async () => {

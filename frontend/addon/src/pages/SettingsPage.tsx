@@ -1,5 +1,5 @@
 import { FormSection, Page, QueryState } from '@oakestra/ui';
-import { SettingsForm, TextField, TextareaField, useSchemaForm } from '@oakestra/ui/form';
+import { PresetField, type PresetOption, SettingsForm, SliderField, TextField, TextareaField, useSchemaForm } from '@oakestra/ui/form';
 import { useMemo } from 'react';
 import { useWatch } from 'react-hook-form';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { type Feature, type Settings, useFeatures, useIsAdmin, useSaveSettings, useSettings } from '../api';
 import { DefaultNumberField } from '../components/default-field';
 import { SetupBanner } from '../components/setup-banner';
-import { goDuration, parseGoDuration } from '../lib';
+import { formatSeconds, goDuration, parseGoDuration } from '../lib';
 
 /**
  * How a stored setting is edited. The backend keeps every value as text; durations are Go
@@ -25,7 +25,30 @@ interface Spec {
   max?: number;
   /** The backend's default (internal/store/settings.go), in the unit of the field. */
   def?: number;
+  /**
+   * The few values people usually pick, as segments with a Custom one for any other. They include
+   * the default, which is why these fields offer no "Reset to default": it is one segment away.
+   * `def` stays unset when the default is the `null` preset.
+   */
+  presets?: readonly PresetOption[];
+  /**
+   * For a value where the order of magnitude matters more than the exact number: a slider over
+   * these stops only, which include the default (so again no reset button).
+   */
+  scale?: Scale;
 }
+
+interface Scale {
+  steps: readonly number[];
+  /** The value in the unit of the field as a person reads it: "2 GB", "30 min". */
+  format: (value: number) => string;
+  /** The label under each stop, when `format` is too long for it. */
+  tick?: (value: number) => string;
+}
+
+const megabytes = (mb: number) => (mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb.toLocaleString('en')} MB`);
+const jobCount = (n: number) => `${n.toLocaleString('en')} ${n === 1 ? 'job' : 'jobs'}`;
+const minutes = (m: number) => formatSeconds(m * 60);
 
 // Bounds repeat the backend's (internal/api/settings.go); keep them in step.
 const SPECS: Record<string, Spec> = {
@@ -43,16 +66,19 @@ const SPECS: Record<string, Spec> = {
     label: 'Memory per job',
     help: 'The memory each job container asks Oakestra for. Oakestra only uses it to pick a node with enough free memory.',
     kind: 'count', unit: 'MB', min: 128, def: 2048,
+    scale: { steps: [512, 1024, 2048, 4096, 8192, 16384], format: megabytes },
   },
   default_poll_interval: {
     label: 'Default time between checks',
     help: 'How often each repository is asked for news. A repository can set its own.',
     kind: 'seconds', unit: 'seconds', min: 15, def: 60,
+    scale: { steps: [15, 30, 60, 120, 300, 900, 3600], format: formatSeconds },
   },
   max_auto_jobs_per_repo: {
     label: 'Automatic jobs waiting per repository',
     help: 'How many automatic jobs one repository may have waiting or running. Further triggers are skipped and the repository shows a warning. Comment commands and manual runs do not count.',
     kind: 'count', unit: 'jobs', min: 1, def: 20,
+    scale: { steps: [5, 10, 20, 50, 100, 250], format: jobCount, tick: String },
   },
   max_auto_jobs_per_author_hour: {
     label: 'Automatic jobs per person and hour',
@@ -63,16 +89,23 @@ const SPECS: Record<string, Spec> = {
     label: 'Longest a job may take to start',
     help: 'If Oakestra has not started the job container by then, the job fails. This usually means no node has room for it.',
     kind: 'minutes', unit: 'minutes', def: 10,
+    scale: { steps: [2, 5, 10, 20, 30, 60, 120], format: minutes },
   },
   job_timeout: {
     label: 'Longest a job may run',
     help: 'A job that takes longer is stopped and counted as failed.',
     kind: 'minutes', unit: 'minutes', def: 30,
+    scale: { steps: [10, 15, 30, 60, 120, 240, 480], format: minutes },
   },
   job_token_budget: {
     label: 'Token ceiling',
-    help: 'A safety net against a model going in circles. Left empty it is sized from the steps above, so it cannot run out first. Set a value (1,000 to 50,000,000) only for a hard cost limit.',
+    help: 'A safety net against a model going in circles. Automatic sizes it from the steps above, so it cannot run out first. Set a value (1,000 to 50,000,000) only for a hard cost limit.',
     kind: 'budget', unit: 'tokens', min: 1000, max: 50_000_000,
+    presets: [
+      { value: null, label: 'Automatic' },
+      { value: 1_000_000, label: '1M' },
+      { value: 10_000_000, label: '10M' },
+    ],
   },
   runner_image: {
     label: 'Job container image',
@@ -160,12 +193,22 @@ function toValues(saved: Settings, features: readonly Feature[]): Values {
 }
 
 const NUMBER = { error: 'Enter a number.' } as const;
+// A Custom token ceiling left empty or unreadable is NaN, which z.number() reports with this.
+const TOKENS = { error: 'Enter a number of tokens, such as 2M.' } as const;
+
+/** "2,000,000", "2M" or "500k": token counts are long enough that people type the short form. */
+function parseTokens(text: string): number | null {
+  const match = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(text.replaceAll(',', '').trim());
+  if (!match) return null;
+  const scale = { '': 1, k: 1_000, m: 1_000_000 }[(match[2] ?? '').toLowerCase()] ?? 1;
+  return Math.round(Number(match[1]) * scale);
+}
 
 // "1 job", "15 seconds": units are written in the plural.
 const amount = (n: number, unit = '') => `${n.toLocaleString('en')}${unit ? ` ${n === 1 ? unit.replace(/s$/, '') : unit}` : ''}`;
 
 function numberSchema(spec: Pick<Spec, 'kind' | 'min' | 'max' | 'unit'>) {
-  let n = z.number(NUMBER);
+  let n = z.number(spec.kind === 'budget' ? TOKENS : NUMBER);
   n = spec.kind === 'minutes' ? n.positive('Enter a time above 0.') : n.int('Enter a whole number.');
   if (spec.min !== undefined) n = n.min(spec.min, `At least ${amount(spec.min, spec.unit)}.`);
   if (spec.max !== undefined) n = n.max(spec.max, `At most ${amount(spec.max, spec.unit)}.`);
@@ -223,19 +266,35 @@ function changes(values: Values, saved: Settings, features: readonly Feature[]):
 function MemoryNote() {
   const [jobs, mb] = useWatch({ name: ['known.max_concurrent_jobs', 'known.job_memory_mb'] }) as [unknown, unknown];
   if (typeof jobs !== 'number' || typeof mb !== 'number' || jobs < 2) return null;
-  const total = jobs * mb;
-  const text = total >= 1024 && total % 1024 === 0 ? `${total / 1024} GB` : `${total.toLocaleString('en')} MB`;
-  return <> When all of them run, they ask Oakestra for {text} of memory together.</>;
+  return <> When all of them run, they ask Oakestra for {megabytes(jobs * mb)} of memory together.</>;
 }
 
 function KnownField({ name, spec }: { name: string; spec: Spec }) {
   const path = `known.${name}`;
   if (spec.kind === 'text') return <TextField name={path} label={spec.label} description={spec.help} mono controlWidth="lg" />;
   if (spec.kind === 'json') return <TextareaField name={path} label={spec.label} description={spec.help} mono rows={4} />;
-  const description = name === 'max_concurrent_jobs' ? <>{spec.help}<MemoryNote /></> : spec.help;
-  if (spec.kind === 'budget') {
-    return <DefaultNumberField name={path} label={spec.label} description={description} unit={spec.unit} placeholder="Automatic" def={null} defLabel="Automatic" />;
+  if (spec.scale) {
+    // The stops do not mark the default, so the help names it.
+    const { steps, format, tick } = spec.scale;
+    const description = spec.def === undefined ? spec.help : `${spec.help} The default is ${format(spec.def)}.`;
+    return <SliderField name={path} label={spec.label} description={description} steps={steps} format={format} tick={tick} />;
   }
+  if (spec.presets) {
+    // Only the token ceiling has presets, and its default, Automatic, is the first of them.
+    return (
+      <PresetField
+        name={path}
+        label={spec.label}
+        description={spec.help}
+        unit={spec.unit}
+        presets={spec.presets}
+        parse={spec.kind === 'budget' ? parseTokens : undefined}
+        format={(n) => n.toLocaleString('en')}
+        placeholder={spec.kind === 'budget' ? '2M' : undefined}
+      />
+    );
+  }
+  const description = name === 'max_concurrent_jobs' ? <>{spec.help}<MemoryNote /></> : spec.help;
   return <DefaultNumberField name={path} label={spec.label} description={description} unit={spec.unit} def={spec.def} />;
 }
 
