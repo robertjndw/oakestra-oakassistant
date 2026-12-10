@@ -53,6 +53,9 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
   const repository = repositories.data?.find((r) => r.id === job?.repository_id)?.full_name;
   const [logOpen, setLogOpen] = useState(false);
   const fast = decisions?.depth === 'fast';
+  // Fast or Thorough is only known from the result's decisions block. Until the result is in,
+  // show the decision model the job got at launch.
+  const pendingDecision = !decisions && !!job?.decision_model && isActiveJob(job.state);
   const calls = job ? toolCallsOf(job, fast) : [];
   const latest = job?.events.at(-1);
   const failedCalls = calls.filter((c) => c.error).length;
@@ -145,7 +148,24 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                     </Fact>
                   ) : null}
                   <Fact label="Commit">{job.head_sha ? <code>{job.head_sha.slice(0, 7)}</code> : undefined}</Fact>
-                  <Fact label="Model">{job.model && !fast ? <code>{job.model}</code> : undefined}</Fact>
+                  <Fact label="Model">
+                    {job.model && !fast ? (
+                      <>
+                        <code>{job.model}</code>
+                        {pendingDecision ? <span className="oas:text-muted-foreground"> for anything the decision model can't settle</span> : null}
+                      </>
+                    ) : undefined}
+                  </Fact>
+                  {pendingDecision ? (
+                    <Fact label="Decision model">
+                      <div className="oas:flex oas:items-start oas:gap-1.5">
+                        <ZapIcon className="oas:mt-0.5 oas:size-4 oas:shrink-0" aria-hidden />
+                        <span>
+                          <code>{job.decision_model}</code> decides first
+                        </span>
+                      </div>
+                    </Fact>
+                  ) : null}
                   {decisions ? (
                     <Fact label="Decision model">
                       <div className="oas:flex oas:items-start oas:gap-1.5">
