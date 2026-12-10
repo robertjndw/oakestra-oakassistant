@@ -371,6 +371,14 @@ func completed(result string) jobapi.ResultEnvelope {
 	return jobapi.ResultEnvelope{Status: jobapi.StatusCompleted, Result: json.RawMessage(result), Stop: "finished"}
 }
 
+// setLimits replaces the limits a job was launched with.
+func setLimits(t *testing.T, db *store.DB, id string, l Limits) {
+	t.Helper()
+	if _, err := db.ExecContext(t.Context(), `UPDATE jobs SET limits = ? WHERE id = ?`, encodeLimits(l), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func setSetting(t *testing.T, db *store.DB, key string, v any) {
 	t.Helper()
 	if err := store.PutSetting(t.Context(), db, key, v); err != nil {

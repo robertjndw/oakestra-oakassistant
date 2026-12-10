@@ -28,6 +28,7 @@ export const features = (): Feature[] => [
       comment_template: '',
       summary_template: '',
     },
+    default_max_steps: 80,
   },
   {
     id: 'issue_triage',
@@ -35,6 +36,7 @@ export const features = (): Feature[] => [
     description: 'Suggests labels and an assignee for new issues.',
     modes: ['off', 'suggest', 'apply'],
     default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, issue_type: true, min_confidence: 0.7, depth: 'fast', label_instructions: {}, needs_info_label: '', comment: 'always' },
+    default_max_steps: 25,
   },
 ];
 
@@ -152,7 +154,8 @@ export const job = (over: Partial<Job> = {}): Job => ({
   dry_run: false,
   mode: 'suggest',
   attempt: 1,
-  llm_usage: { requests: 5, prompt_tokens: 4000, completion_tokens: 800 },
+  llm_usage: { requests: 5, steps: 5, prompt_tokens: 4000, completion_tokens: 800 },
+  limits: { max_steps: 80, token_ceiling: 5_800_000, request_ceiling: 160, context_tokens: 128_000, max_completion_tokens: 8192 },
   ...over,
 });
 

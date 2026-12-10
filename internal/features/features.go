@@ -48,6 +48,20 @@ type Info struct {
 	// DefaultOptions is the options object with every key at its default,
 	// so the UI can show what an empty options object means.
 	DefaultOptions json.RawMessage `json:"default_options,omitempty"`
+	// DefaultMaxSteps is the steps a job of the feature gets while the
+	// job_max_steps setting does not name it; filled in by List from the
+	// feature's kit, 0 for a feature without one.
+	DefaultMaxSteps int `json:"default_max_steps,omitempty"`
+}
+
+// DefaultMaxSteps returns the default steps of feature id's kit, false
+// when the feature has no kit.
+func DefaultMaxSteps(id string) (int, bool) {
+	k, ok := featurekit.Lookup(id)
+	if !ok {
+		return 0, false
+	}
+	return k.DefaultMaxSteps(), true
 }
 
 // AllModes is what every built-in feature supports.
@@ -329,6 +343,7 @@ func (r *Registry) List() []Info {
 		info := f.Info()
 		info.Modes = slices.Clone(info.Modes)
 		info.DefaultOptions = slices.Clone(info.DefaultOptions)
+		info.DefaultMaxSteps, _ = DefaultMaxSteps(info.ID)
 		out = append(out, info)
 	}
 	return out

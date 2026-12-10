@@ -152,14 +152,21 @@ func VerifyConfig(ctx context.Context, cfg Config, models []string) []Check {
 	cfg.MaxRetries, cfg.Timeout = -1, verifyTimeout
 	c := New(cfg)
 
-	listed, err := c.ListModels(ctx)
+	infos, err := c.ListModelInfo(ctx)
 	if err != nil {
 		return []Check{ExplainListError(cfg.BaseURL, err), skipped(CheckModel), skipped(CheckChat), skipped(CheckToolCalling)}
+	}
+	listed := make([]string, len(infos))
+	for i, m := range infos {
+		listed[i] = m.ID
 	}
 	out := []Check{{ID: CheckEndpoint, OK: true, Message: fmt.Sprintf("The server at %s answered and accepted the API key.", hostOf(cfg.BaseURL))}}
 
 	want := dedupe(append([]string{cfg.Model}, models...))
 	if m := missingModel(want, listed); m != nil {
+		return append(out, *m, skipped(CheckChat), skipped(CheckToolCalling))
+	}
+	if m := notChatModel(want, infos); m != nil {
 		return append(out, *m, skipped(CheckChat), skipped(CheckToolCalling))
 	}
 	out = append(out, Check{ID: CheckModel, OK: true, Message: "Every chosen model (" + strings.Join(want, ", ") + ") is available on the server."})
@@ -296,6 +303,32 @@ func missingModel(want, listed []string) *Check {
 	return &Check{ID: CheckModel,
 		Message: fmt.Sprintf("%s %s is not offered by the server.", noun, quoteModels(missing)),
 		Hint:    "Change the model name on the endpoint to one the server offers. " + availableHint(listed)}
+}
+
+// notChatModel fails the model check for a chosen model the server lists
+// without the chat capability, such as an embedding model: the chat check
+// would fail too, but with the engine's error instead of the reason. A
+// server that reports no capabilities is not judged.
+func notChatModel(want []string, infos []ModelInfo) *Check {
+	var chat []string
+	for _, m := range infos {
+		if m.Capabilities == nil || slices.Contains(m.Capabilities, CapabilityChat) {
+			chat = append(chat, m.ID)
+		}
+	}
+	for _, m := range infos {
+		if !slices.Contains(want, m.ID) || m.Capabilities == nil || slices.Contains(m.Capabilities, CapabilityChat) {
+			continue
+		}
+		serves := "nothing the assistant can use"
+		if len(m.Capabilities) > 0 {
+			serves = "only " + strings.Join(m.Capabilities, " and ")
+		}
+		return &Check{ID: CheckModel,
+			Message: fmt.Sprintf("The model %s serves %s on this server, not chat.", quoteModels([]string{m.ID}), serves),
+			Hint:    "Pick a chat model for the endpoint. " + availableHint(chat)}
+	}
+	return nil
 }
 
 func availableHint(listed []string) string {

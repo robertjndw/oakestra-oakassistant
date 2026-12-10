@@ -209,6 +209,9 @@ type issueTriageKit struct{}
 
 func (issueTriageKit) ID() string { return IssueTriageID }
 
+// Triage reads little code: the labels, the issue and a few files.
+func (issueTriageKit) DefaultMaxSteps() int { return 25 }
+
 func (issueTriageKit) Schema() json.RawMessage { return IssueTriageSchema() }
 
 func (issueTriageKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error) {

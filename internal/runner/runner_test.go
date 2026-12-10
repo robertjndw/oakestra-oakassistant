@@ -128,8 +128,11 @@ func TestEnvelopeClassifiesStops(t *testing.T) {
 		{"transient", agent.Outcome{Stop: agent.StopLLMError, Err: errors.New("reset")}, jobapi.ErrorTransient},
 		{"context", agent.Outcome{Stop: agent.StopContextOverflow}, jobapi.ErrorContext},
 		{"invalid", agent.Outcome{Stop: agent.StopInvalidResult}, jobapi.ErrorInvalidResult},
-		{"job budget", agent.Outcome{Stop: agent.StopTokenBudget}, jobapi.ErrorQuota},
-		{"steps", agent.Outcome{Stop: agent.StopMaxSteps}, jobapi.ErrorAgent},
+		{"job budget", agent.Outcome{Stop: agent.StopTokenBudget}, jobapi.ErrorBudget},
+		{"proxy job limit", agent.Outcome{Stop: agent.StopLLMError, Err: &llm.Error{Kind: llm.KindJobLimit, Status: 429, Code: llm.CodeJobLimit}}, jobapi.ErrorBudget},
+		{"steps", agent.Outcome{Stop: agent.StopMaxSteps}, jobapi.ErrorSteps},
+		{"bad request", agent.Outcome{Stop: agent.StopLLMError, Err: &llm.Error{Kind: llm.KindBadRequest, Status: 400}}, jobapi.ErrorRequest},
+		{"repeated calls", agent.Outcome{Stop: agent.StopRepeatedCalls}, jobapi.ErrorAgent},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

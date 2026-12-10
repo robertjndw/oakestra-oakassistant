@@ -40,8 +40,8 @@ type readFileArgs struct {
 func readFileTool(root Root) Tool {
 	return newTool("read_file",
 		fmt.Sprintf("Read a text file of the repository with line numbers. Without a range it returns the first %d lines; "+
-			"use start_line and end_line (1-based, inclusive) to page through larger files. Output is capped at %d KiB per call.",
-			defaultReadLines, maxReadBytes>>10),
+			"use start_line and end_line (1-based, inclusive) to page through larger files.",
+			defaultReadLines),
 		`{"type":"object","properties":{
 			"path":{"type":"string","description":"File path relative to the repository root."},
 			"start_line":{"type":"integer","minimum":1,"description":"First line to return."},

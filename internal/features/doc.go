@@ -20,6 +20,8 @@
 // Options are a per repository JSON object the feature interprets and
 // validates (ValidateOptions; Info.DefaultOptions documents the defaults
 // for the UI). An absent key means its default, so {} is always valid.
+// List also fills Info.DefaultMaxSteps from the feature's kit, so the
+// Settings page shows the steps a job gets without repeating them.
 //
 // # Follow-ups
 //

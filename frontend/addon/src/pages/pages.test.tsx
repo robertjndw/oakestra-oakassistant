@@ -342,6 +342,35 @@ describe('JobsPage', () => {
     expect(calls(made, 'GET', '/v1/jobs')[0]?.query.toString()).toBe('');
   });
 
+  it('falls back to tokens or a placeholder while steps and limits are unknown', async () => {
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/jobs': () => [
+        job({ id: 'j1', llm_usage: { requests: 2, steps: 0, prompt_tokens: 2000, completion_tokens: 300 }, limits: undefined }),
+        job({ id: 'j2', state: 'queued', llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits: undefined }),
+        job({ id: 'j3', state: 'failed', llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits: undefined }),
+      ],
+    });
+    render(<JobsPage />, addonFetch);
+    expect(await screen.findByText('2.3K tokens')).toBeTruthy();
+    expect(screen.getByText('Not yet')).toBeTruthy();
+    expect(screen.getAllByText('-').length).toBeGreaterThan(0);
+  });
+
+  it('shows the steps and the token ceiling in the job detail', async () => {
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/jobs': () => [job()],
+      'GET /v1/jobs/j1': () =>
+        jobDetail({ llm_usage: { requests: 40, steps: 39, prompt_tokens: 700_000, completion_tokens: 6800 } }),
+    });
+    const user = userEvent.setup();
+    render(<JobsPage />, addonFetch);
+    await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
+    const sheet = await screen.findByRole('dialog');
+    expect(await within(sheet).findByText('39 of 80 steps, 706.8K of 5.8M tokens')).toBeTruthy();
+  });
+
   it('lists jobs with a link to the subject and starts a dry run from Run now', async () => {
     const { addonFetch, calls: made } = createBackend({
       ...common(),
@@ -355,7 +384,7 @@ describe('JobsPage', () => {
     const link = await screen.findByRole('link', { name: '#42 Fix the scheduler' });
     expect(link.getAttribute('href')).toBe('https://github.com/oakestra/oakestra/pull/42');
     expect(screen.getByText('Dry run')).toBeTruthy();
-    expect(screen.getByText('4.8K tokens, 5 requests')).toBeTruthy();
+    expect(screen.getByText('5 of 80 steps, 4.8K tokens')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
@@ -383,9 +412,61 @@ describe('JobsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
     expect(await screen.findByText('This job failed')).toBeTruthy();
     expect(screen.getAllByText('The model did not answer in time.').length).toBeGreaterThan(0);
-    expect(screen.getByText('The job was queued.')).toBeTruthy();
+    expect(screen.queryByText('The job was queued.')).toBeNull();
     await user.click(screen.getByRole('button', { name: /Retry/ }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/jobs/j1/retry')).toHaveLength(1));
+  });
+
+  it('keeps the log out of the sheet and opens it, with its sources and tool calls, in a dialog', async () => {
+    const created = Date.now() - 600_000;
+    const detail = jobDetail({
+      created_at: created,
+      state: 'running',
+      finished_at: undefined,
+      events: [
+        { seq: 1, at: created, message: 'server: Queued.' },
+        { seq: 2, at: created + 65_000, message: 'runner: Agent started with model m.' },
+      ],
+      transcript: {
+        steps: 2,
+        tool_calls: 2,
+        prompt_tokens: 10,
+        completion_tokens: 5,
+        duration_ms: 3000,
+        calls: [
+          { step: 1, tool: 'read_file', args: 'main.go' },
+          { step: 2, tool: 'grep', args: 'TODO', error: true },
+        ],
+      },
+    });
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/jobs': () => [job({ state: 'running' })],
+      'GET /v1/repositories': () => [repository()],
+      'GET /v1/jobs/j1': () => detail,
+    });
+    const user = userEvent.setup();
+    render(<JobsPage />, addonFetch);
+    await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
+    const sheet = await screen.findByRole('dialog');
+    // A running job shows only its latest event in the sheet.
+    expect(await within(sheet).findByText('Agent started with model m.')).toBeTruthy();
+    expect(within(sheet).queryByText('Queued.')).toBeNull();
+    expect(within(sheet).queryByText('read_file')).toBeNull();
+    const facts = within(sheet).getByRole('region', { name: 'Overview' });
+    expect(within(facts).getByText(/^Running for/)).toBeTruthy();
+    expect(within(facts).getByText((_, el) => el?.tagName === 'DD' && el.textContent === '2 steps, 2 tool calls, 1 failed')).toBeTruthy();
+    expect(within(facts).getByRole('button', { name: 'Copy job id' })).toBeTruthy();
+
+    await user.click(within(sheet).getByRole('button', { name: 'View log' }));
+    const log = await screen.findByRole('dialog', { name: 'Log' });
+    const events = within(within(log).getByRole('region', { name: 'Events' })).getAllByRole('listitem');
+    expect(events.map((e) => e.textContent)).toEqual(['+0:00serverQueued.', '+1:05runnerAgent started with model m.']);
+    expect(within(log).getByRole('button', { name: 'Copy log' })).toBeTruthy();
+
+    await user.click(within(log).getByRole('tab', { name: 'Tool calls (2)' }));
+    const toolCalls = within(within(log).getByRole('region', { name: 'Tool calls' })).getAllByRole('listitem');
+    expect(toolCalls.map((c) => c.textContent)).toEqual(['1.read_filemain.go', '2.grepTODO (failed)']);
   });
 });
 
@@ -681,7 +762,7 @@ describe('decisions in a job', () => {
     expect(await screen.findByTitle('Decision model')).toBeTruthy();
     await user.click(await screen.findByRole('button', { name: 'Issue triage' }));
     const sheet = await screen.findByRole('dialog');
-    expect(await within(sheet).findByText((_, el) => el?.tagName === 'SPAN' && /Decided by judge \(decision model\) in 800 ms/.test(el.textContent ?? ''))).toBeTruthy();
+    expect(await within(sheet).findByText((_, el) => el?.tagName === 'SPAN' && /^judge decided everything in 800 ms$/.test(el.textContent ?? ''))).toBeTruthy();
     const labels = within(within(sheet).getByRole('list', { name: 'Labels' })).getAllByRole('listitem');
     expect(labels.map((l) => l.textContent)).toEqual(['bug91%', 'docsLeft out (61%, below 70%)']);
     expect(within(within(sheet).getByRole('list', { name: 'Issue type' })).getAllByRole('listitem')[0]?.textContent).toBe('bug94%');
@@ -690,20 +771,15 @@ describe('decisions in a job', () => {
 });
 
 describe('SettingsPage', () => {
-  it('moves a budget along its steps and counts one job at a time, saving only what changed', async () => {
+  it('counts one job at a time and saves only what changed', async () => {
     const { addonFetch, calls: made } = createBackend({
       ...common(),
-      'GET /v1/settings': () => ({ max_concurrent_jobs: '2', job_memory_mb: '2048', job_token_budget: '400000', new_backend_key: 'x' }),
-      'PATCH /v1/settings': () => ({ max_concurrent_jobs: '3', job_memory_mb: '2048', job_token_budget: '1000000', new_backend_key: 'x' }),
+      'GET /v1/settings': () => ({ max_concurrent_jobs: '2', job_memory_mb: '2048', job_token_budget: '', job_max_steps: '{}', new_backend_key: 'x' }),
+      'PATCH /v1/settings': () => ({ max_concurrent_jobs: '3', job_memory_mb: '2048', job_token_budget: '', job_max_steps: '{}', new_backend_key: 'x' }),
     });
     const user = userEvent.setup();
     render(<SettingsPage />, addonFetch);
-    const slider = await screen.findByRole('slider', { name: 'Tokens per job' });
-    expect((screen.getByLabelText('New backend key') as HTMLInputElement).value).toBe('x');
-    expect(slider.getAttribute('aria-valuetext')).toBe('400,000 tokens');
-    slider.focus();
-    await user.keyboard('{ArrowRight}');
-    expect(slider.getAttribute('aria-valuetext')).toBe('1,000,000 tokens');
+    expect((await screen.findByLabelText('New backend key') as HTMLInputElement).value).toBe('x');
     // Small counts are no slider: 3 is as valid as 2 or 4.
     expect(screen.queryByRole('slider', { name: 'Jobs at the same time' })).toBeNull();
     const jobs = screen.getByLabelText('Jobs at the same time') as HTMLInputElement;
@@ -712,7 +788,98 @@ describe('SettingsPage', () => {
     expect(screen.getByText(/ask Oakestra for 6 GB of memory together/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(1));
-    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ max_concurrent_jobs: '3', job_token_budget: '1000000' });
+    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ max_concurrent_jobs: '3' });
+  });
+
+  it('offers one steps counter per feature and sends only the values that differ from the default', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/settings': () => ({ job_max_steps: '{"issue_triage":40}', job_token_budget: '' }),
+      'PATCH /v1/settings': () => ({ job_max_steps: '{"pr_review":120}', job_token_budget: '' }),
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage />, addonFetch);
+    const review = (await screen.findByLabelText('Pull request review')) as HTMLInputElement;
+    const triage = screen.getByLabelText('Issue triage') as HTMLInputElement;
+    expect(review.value).toBe('80');
+    expect(triage.value).toBe('40');
+    expect(screen.getByRole('region', { name: 'Limits per job' }).contains(review)).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Reset to default: Pull request review' })).toBeNull();
+    expect(screen.getAllByText(/A step is one turn of the model/).length).toBe(2);
+    expect(screen.queryByText(/Model requests per job/)).toBeNull();
+
+    await user.clear(review);
+    await user.type(review, '120');
+    // Back to its default, the triage entry must leave the map.
+    await user.click(screen.getByRole('button', { name: 'Reset to default: Issue triage' }));
+    expect(triage.value).toBe('25');
+    expect(screen.getByText('2 unsaved changes')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(1));
+    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ job_max_steps: '{"pr_review":120}' });
+  });
+
+  it('sends an empty map when every counter is back at its default, and keeps the steps within bounds', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/settings': () => ({ job_max_steps: '{"pr_review":120}' }),
+      'PATCH /v1/settings': () => ({ job_max_steps: '{}' }),
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage />, addonFetch);
+    const review = (await screen.findByLabelText('Pull request review')) as HTMLInputElement;
+    await user.click(screen.getByRole('button', { name: 'Reset to default: Pull request review' }));
+    expect(review.value).toBe('80');
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(1));
+    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ job_max_steps: '{}' });
+
+    await user.clear(review);
+    await user.type(review, '5');
+    await user.click(review);
+    await user.keyboard('{ArrowDown}');
+    expect(review.value).toBe('5');
+    expect(screen.getByRole('button', { name: 'One less: Pull request review' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('shows the token ceiling as automatic until an exact value is asked for, and sends "" to go back', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/settings': () => ({ job_token_budget: '250000', job_max_steps: '{}' }),
+      'PATCH /v1/settings': () => ({ job_token_budget: '', job_max_steps: '{}' }),
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage />, addonFetch);
+    const ceiling = (await screen.findByLabelText('Token ceiling')) as HTMLInputElement;
+    expect(ceiling.value).toBe('250000');
+    expect(screen.queryByRole('button', { name: /Reset to default: Token ceiling/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Use automatic: Token ceiling' }));
+    expect(screen.getByText('Automatic')).toBeTruthy();
+    expect(screen.queryByLabelText('Token ceiling')).toBeNull();
+    expect(screen.getByText('1 unsaved change')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(1));
+    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ job_token_budget: '' });
+  });
+
+  it('sets an exact token ceiling from automatic', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/settings': () => ({ job_token_budget: '', job_max_steps: '{}' }),
+      'PATCH /v1/settings': () => ({ job_token_budget: '2000000', job_max_steps: '{}' }),
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage />, addonFetch);
+    expect(await screen.findByText('Automatic')).toBeTruthy();
+    expect(screen.queryByText(/Model requests per job|Tokens per job/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Exact value: Token ceiling' }));
+    const ceiling = screen.getByLabelText('Token ceiling') as HTMLInputElement;
+    expect(document.activeElement).toBe(ceiling);
+    expect(screen.getByText('No unsaved changes')).toBeTruthy();
+    await user.type(ceiling, '2000000');
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(1));
+    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ job_token_budget: '2000000' });
   });
 
   it('keeps the counters within the bounds of the backend', async () => {
@@ -1079,7 +1246,11 @@ describe('loading models before saving an endpoint', () => {
     const { addonFetch, calls: made } = createBackend({
       ...common(),
       'GET /v1/llm-endpoints': () => [],
-      'POST /v1/llm-endpoints/probe-models': () => ({ models: ['qwen-7b', 'llama-70b'] }),
+      // An embedding model arrives with an empty list: the backend only passes on chat and decisions.
+      'POST /v1/llm-endpoints/probe-models': () => ({
+        models: ['bge-m3', 'judge', 'qwen-7b', 'llama-70b'],
+        capabilities: { 'bge-m3': [], judge: ['decisions'], 'qwen-7b': ['chat'], 'llama-70b': ['chat', 'decisions'] },
+      }),
       'POST /v1/llm-endpoints': () => new Response(JSON.stringify(endpoint({ id: 'e9' })), { status: 201 }),
       'POST /v1/llm-endpoints/e9/verify': () => ({ checks: [{ id: 'chat', ok: true, message: 'The model answered.' }] }),
     });
@@ -1098,6 +1269,9 @@ describe('loading models before saving an endpoint', () => {
     expect(calls(made, 'POST', '/v1/llm-endpoints')).toHaveLength(0);
 
     await user.click(await within(dialog).findByRole('combobox', { name: 'Model' }));
+    expect(await screen.findByRole('option', { name: 'qwen-7b' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'bge-m3' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'judge' })).toBeNull();
     await user.click(await screen.findByRole('option', { name: 'llama-70b' }));
     await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints')).toHaveLength(1));

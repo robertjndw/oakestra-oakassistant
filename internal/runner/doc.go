@@ -192,6 +192,12 @@
 // Run returns nil once a result was delivered (by the agent or, for a Fast
 // triage, by the decision model alone), also an "incomplete" one
 // (checkout failed, the model gave up, the endpoint refused), with an
-// error kind that tells the server whether a retry can help. It returns an
-// error only when nothing could be delivered.
+// error kind that tells the server whether a retry can help and which
+// limit, if any, ended the run: running out of steps is ErrorSteps, the
+// job's token or request ceiling (the agent's own count, or the proxy's
+// llm.CodeJobLimit) is ErrorBudget, the endpoint's quota is ErrorQuota and
+// a request the endpoint refused as invalid is ErrorRequest, which is not
+// retried. The agent's limits (steps, context size, output cap per
+// request, tokens left) come from the spec as the server fixed them at
+// launch. It returns an error only when nothing could be delivered.
 package runner

@@ -156,7 +156,7 @@ acall GET /settings
 expect 200 "GET /settings"
 settings_before=$body
 for key in max_concurrent_jobs max_concurrent_jobs_per_repo default_poll_interval runner_image \
-  runner_image_overrides job_timeout job_launch_timeout job_token_budget job_request_budget job_memory_mb \
+  runner_image_overrides job_timeout job_launch_timeout job_token_budget job_max_steps job_memory_mb \
   max_auto_jobs_per_repo max_auto_jobs_per_author_hour; do
   jq -e --arg k "$key" 'has($k)' <<<"$body" >/dev/null || fail "settings lack $key: $body"
 done

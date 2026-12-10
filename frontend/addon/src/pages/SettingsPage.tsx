@@ -18,7 +18,7 @@ import {
 import { LoaderCircleIcon, MinusIcon, PencilIcon, PlusIcon, RotateCcwIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { type Settings, useIsAdmin, useSaveSettings, useSettings } from '../api';
+import { type Feature, type Settings, useFeatures, useIsAdmin, useSaveSettings, useSettings } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
 import { SetupBanner } from '../components/setup-banner';
 import { StepSlider } from '../components/step-slider';
@@ -58,6 +58,11 @@ type Meta = {
    * matters: a slider's stops would skip values people really use, such as 3 jobs.
    */
   range?: { min: number; max: number };
+  /**
+   * An empty value means the backend works the limit out itself. It is shown as "Automatic", and
+   * an exact value is something a person has to ask for.
+   */
+  auto?: boolean;
   /** A hint from the current values, such as how two limits interact. */
   note?: (values: Settings) => string | undefined;
 };
@@ -99,6 +104,56 @@ const numberOf = (key: string, text: string) => {
 };
 
 const valueOf = (values: Settings, key: string) => numberOf(key, values[key] ?? '');
+
+/**
+ * The backend keeps the steps of every feature in one setting, a JSON object holding only the
+ * features that differ from their default. The form edits one counter per feature, under keys
+ * of this shape, and folds them back into that object when saving.
+ */
+const STEPS_KEY = 'job_max_steps';
+const stepsField = (id: string) => `${STEPS_KEY}.${id}`;
+const isStepsField = (key: string) => key.startsWith(`${STEPS_KEY}.`);
+
+const parseSteps = (text: string | undefined): Record<string, unknown> => {
+  try {
+    const parsed: unknown = JSON.parse(text || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
+
+const STEPS_HELP =
+  'A step is one turn of the model: it reads some files or writes its result. A job that runs out of steps fails, so raise this if jobs of this kind stop too early.';
+
+const stepsMeta = (feature: Feature): Meta => ({
+  label: feature.label,
+  help: STEPS_HELP,
+  unit: 'steps',
+  kind: 'number',
+  def: String(feature.default_max_steps),
+  range: { min: 5, max: 500 },
+});
+
+/** What each feature's counter shows: the stored override, else the feature's default. */
+function stepsBase(values: Settings, features: readonly Feature[]): Record<string, string> {
+  const stored = parseSteps(values[STEPS_KEY]);
+  return Object.fromEntries(features.map((f) => [f.id, String(stored[f.id] ?? f.default_max_steps)]));
+}
+
+/** The whole map to send: features at their default are left out, features this UI does not know are kept. */
+function stepsToSave(values: Settings, features: readonly Feature[], edits: Record<string, string>): string {
+  const map = parseSteps(values[STEPS_KEY]);
+  const base = stepsBase(values, features);
+  for (const f of features) {
+    const text = (edits[stepsField(f.id)] ?? base[f.id] ?? '').trim();
+    const n = whole(text);
+    // Text that is not a number goes as it is, so the backend names the problem at the field.
+    if (n === f.default_max_steps) delete map[f.id];
+    else map[f.id] = n ?? text;
+  }
+  return JSON.stringify(map);
+}
 
 const KNOWN: Record<string, Meta> = {
   max_concurrent_jobs: {
@@ -180,20 +235,12 @@ const KNOWN: Record<string, Meta> = {
     scale: duration([10, 15, 30, 60, 120, 240, 480]),
   },
   job_token_budget: {
-    label: 'Tokens per job',
-    help: 'The most tokens (pieces of text) one job may use. The job stops when it is used up, so a confused model cannot run up costs.',
+    label: 'Token ceiling',
+    help: 'A safety net against a model going in circles. Automatic is sized from the steps above, so it cannot run out first. Set an exact value (1,000 to 50,000,000 tokens) only if you want a hard cost limit.',
     unit: 'tokens',
     kind: 'number',
-    def: '400000',
-    scale: count([100_000, 200_000, 400_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000], 'token', 'tokens'),
-  },
-  job_request_budget: {
-    label: 'Model requests per job',
-    help: 'The most calls one job may make to the language model, no matter how small.',
-    unit: 'requests',
-    kind: 'number',
-    def: '80',
-    scale: count([20, 40, 80, 150, 300, 500, 1000], 'request', 'requests'),
+    def: '',
+    auto: true,
   },
   runner_image: {
     label: 'Job container image',
@@ -225,8 +272,8 @@ const GROUPS: Group[] = [
   {
     id: 'limits',
     title: 'Limits per job',
-    description: 'A job stops as soon as it hits one of these.',
-    keys: ['job_launch_timeout', 'job_timeout', 'job_token_budget', 'job_request_budget'],
+    description: 'A job fails as soon as it hits one of these.',
+    keys: ['job_launch_timeout', 'job_timeout', STEPS_KEY, 'job_token_budget'],
   },
   {
     id: 'image',
@@ -387,6 +434,9 @@ function SettingRow({
   const [typing, setTyping] = useState(false);
   const slider = scale && !typing && onStep ? { scale, value: parsed } : null;
   const isDefault = meta?.def === undefined || same(name, value, meta.def);
+  // Only meaningful for `auto` settings: whether the person asked to type a value while it is empty.
+  const [custom, setCustom] = useState(false);
+  const automatic = !!meta?.auto && !custom && value.trim() === '';
   const note = meta?.note?.(values);
 
   const snapToStep = () => {
@@ -408,14 +458,18 @@ function SettingRow({
             </Badge>
           ) : null}
         </div>
-        {scale && parsed !== null ? (
+        {automatic ? (
+          <output htmlFor={id} className="oas:shrink-0 oas:text-sm oas:font-semibold">
+            Automatic
+          </output>
+        ) : scale && parsed !== null ? (
           <output htmlFor={id} className="oas:shrink-0 oas:text-sm oas:font-semibold oas:tabular-nums">
             {scale.format(parsed)}
           </output>
         ) : null}
       </div>
       <FieldDescription id={`${id}-help`}>{meta?.help ?? `The setting "${label}".`}</FieldDescription>
-      {slider ? (
+      {automatic ? null : slider ? (
         <StepSlider
           label={label}
           steps={slider.scale.steps}
@@ -425,11 +479,11 @@ function SettingRow({
           tick={slider.scale.tick}
         />
       ) : (
-        <ExactInput id={id} label={label} meta={meta} value={value} error={error} autoFocus={typing} onChange={onChange} />
+        <ExactInput id={id} label={label} meta={meta} value={value} error={error} autoFocus={typing || custom} onChange={onChange} />
       )}
       <FieldError>{error}</FieldError>
       {note ? <p className="oas:text-xs oas:text-muted-foreground">{note}</p> : null}
-      {scale || !isDefault ? (
+      {scale || meta?.auto || !isDefault ? (
         <div className="oas:-ml-2 oas:flex oas:flex-wrap oas:gap-1">
           {scale ? (
             !slider ? (
@@ -444,7 +498,28 @@ function SettingRow({
               </Button>
             )
           ) : null}
-          {!isDefault && meta?.def !== undefined ? (
+          {meta?.auto ? (
+            automatic ? (
+              <Button type="button" variant="ghost" size="xs" onClick={() => setCustom(true)} aria-label={`Exact value: ${label}`}>
+                <PencilIcon aria-hidden />
+                Set an exact value
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  setCustom(false);
+                  onChange('');
+                }}
+                aria-label={`Use automatic: ${label}`}
+              >
+                <RotateCcwIcon aria-hidden />
+                Use automatic
+              </Button>
+            )
+          ) : !isDefault && meta?.def !== undefined ? (
             <Button
               type="button"
               variant="ghost"
@@ -464,11 +539,13 @@ function SettingRow({
 
 function SettingsForm({ values }: { values: Settings }) {
   const save = useSaveSettings();
+  const features = useFeatures().data;
   const [draft, setDraft] = useState<Settings>({});
   const failed = fieldOf(save.error);
   const groups = groupsOf(values);
   const keys = groups.flatMap((g) => g.keys);
-  const base = (key: string) => pretty(key, values[key] ?? '');
+  const steps = stepsBase(values, features ?? []);
+  const base = (key: string) => (isStepsField(key) ? (steps[key.slice(STEPS_KEY.length + 1)] ?? '') : pretty(key, values[key] ?? ''));
   const changed = Object.fromEntries(Object.entries(draft).filter(([k, v]) => !same(k, v, base(k))));
   const count = Object.keys(changed).length;
   const current = { ...values, ...draft };
@@ -479,14 +556,32 @@ function SettingsForm({ values }: { values: Settings }) {
       className="oas:max-w-3xl oas:space-y-6"
       onSubmit={(e) => {
         e.preventDefault();
-        if (count > 0) save.mutate(changed, { onSuccess: () => setDraft({}) });
+        if (count === 0) return;
+        const body = Object.fromEntries(Object.entries(changed).filter(([k]) => !isStepsField(k)));
+        if (Object.keys(changed).some(isStepsField)) body[STEPS_KEY] = stepsToSave(values, features ?? [], { ...draft });
+        save.mutate(body, { onSuccess: () => setDraft({}) });
       }}
     >
       <BackendErrorAlert title="Could not save the settings" error={failed && keys.includes(failed.field) ? undefined : save.error} />
       {groups.map((group) => (
         <SectionCard key={group.id} title={group.title} description={group.description}>
           <div className="oas:divide-y">
-            {group.keys.map((key) => (
+            {group.keys.map((key) =>
+              key === STEPS_KEY ? (
+                (features ?? []).map((f, i) => (
+                  <SettingRow
+                    key={stepsField(f.id)}
+                    name={stepsField(f.id)}
+                    meta={stepsMeta(f)}
+                    label={f.label}
+                    value={draft[stepsField(f.id)] ?? base(stepsField(f.id))}
+                    values={current}
+                    changed={stepsField(f.id) in changed}
+                    error={i === 0 && failed?.field === STEPS_KEY ? failed.message : undefined}
+                    onChange={(v) => setDraft((d) => ({ ...d, [stepsField(f.id)]: v }))}
+                  />
+                ))
+              ) : (
               <SettingRow
                 key={key}
                 name={key}
@@ -498,7 +593,8 @@ function SettingsForm({ values }: { values: Settings }) {
                 error={failed?.field === key ? failed.message : undefined}
                 onChange={(v) => setDraft((d) => ({ ...d, [key]: v }))}
               />
-            ))}
+              ),
+            )}
           </div>
         </SectionCard>
       ))}
@@ -521,27 +617,38 @@ function SettingsForm({ values }: { values: Settings }) {
 /** The value as the form's readout shows it, or the stored text when it is not a number. */
 function shown(key: string, text: string): string {
   const meta = KNOWN[key];
+  if (meta?.auto && text.trim() === '') return 'Automatic';
   const n = meta?.scale?.parse(text);
   if (meta?.scale && n !== null && n !== undefined) return meta.scale.format(n);
   return meta?.unit ? `${text} ${meta.unit}` : text;
 }
 
 function SettingsView({ values }: { values: Settings }) {
+  const features = useFeatures().data ?? [];
+  const steps = stepsBase(values, features);
   return (
     <div className="oas:max-w-3xl oas:space-y-6">
       {groupsOf(values).map((group) => (
         <SectionCard key={group.id} title={group.title} description={group.description}>
           <dl className="oas:divide-y oas:text-sm">
-            {group.keys.map((key) => {
+            {group.keys.flatMap((key) => {
+              if (key === STEPS_KEY) {
+                return features.map((f) => (
+                  <div key={stepsField(f.id)} className="oas:grid oas:gap-1 oas:py-3 oas:first:pt-0 oas:last:pb-0 oas:sm:grid-cols-[minmax(0,1fr)_auto] oas:sm:gap-6">
+                    <dt className="oas:font-medium">{f.label}</dt>
+                    <dd className="oas:text-muted-foreground oas:tabular-nums oas:sm:text-right">{steps[f.id]} steps</dd>
+                  </div>
+                ));
+              }
               const meta = KNOWN[key];
-              return (
+              return [
                 <div key={key} className="oas:grid oas:gap-1 oas:py-3 oas:first:pt-0 oas:last:pb-0 oas:sm:grid-cols-[minmax(0,1fr)_auto] oas:sm:gap-6">
                   <dt className="oas:font-medium">{meta?.label ?? humanize(key)}</dt>
                   <dd className={cn('oas:min-w-0 oas:text-muted-foreground oas:tabular-nums oas:sm:text-right', (meta?.kind === 'text' || meta?.kind === 'json') && 'oas:font-mono oas:text-xs oas:break-all')}>
                     {shown(key, values[key] ?? '')}
                   </dd>
-                </div>
-              );
+                </div>,
+              ];
             })}
           </dl>
         </SectionCard>

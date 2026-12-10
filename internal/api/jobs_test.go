@@ -138,6 +138,37 @@ func TestJobRoutes(t *testing.T) {
 	}
 }
 
+func TestJobViewLimitsAndErrorKind(t *testing.T) {
+	e, repo, reg := newJobsEnv(t)
+	if err := reg.SetModes(t.Context(), e.db, repo.ID, map[string]features.Mode{features.PRReview: features.ModeSuggest}); err != nil {
+		t.Fatal(err)
+	}
+	pr := e.fake.AddPull(repo.Repo, forge.PullRequest{Title: "Add things", Author: forge.User{Login: "alice"}})
+	var j jobJSON
+	e.call(http.MethodPost, Prefix+"/jobs", fmt.Sprintf(`{"repository_id":%q,"feature":"pr_review","number":%d}`, repo.ID, pr.Number),
+		http.StatusCreated, &j)
+	if code, raw := e.do(http.MethodGet, Prefix+"/jobs/"+j.ID, "", ""); code != http.StatusOK ||
+		strings.Contains(string(raw), `"limits"`) || strings.Contains(string(raw), `"error_kind"`) {
+		t.Fatalf("a queued job shows limits or an error kind: %d %s", code, raw)
+	}
+
+	if _, err := e.db.ExecContext(t.Context(), `UPDATE jobs SET state = 'failed', error_kind = 'steps',
+		limits = '{"max_steps":80,"token_ceiling":5800000,"request_ceiling":176,"context_tokens":64000,"max_completion_tokens":8192}',
+		transcript = '{"steps":80,"tool_calls":90,"prompt_tokens":1,"completion_tokens":2,"duration_ms":3}' WHERE id = ?`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	want := jobs.Limits{MaxSteps: 80, TokenCeiling: 5_800_000, RequestCeiling: 176, ContextTokens: 64000, MaxCompletionTokens: 8192}
+	var list []jobJSON
+	e.call(http.MethodGet, Prefix+"/jobs", "", http.StatusOK, &list)
+	var detail jobDetailJSON
+	e.call(http.MethodGet, Prefix+"/jobs/"+j.ID, "", http.StatusOK, &detail)
+	for name, got := range map[string]jobJSON{"list": list[0], "detail": detail.jobJSON} {
+		if got.ErrorKind != "steps" || got.Limits == nil || *got.Limits != want || got.LLMUsage.Steps != 80 {
+			t.Errorf("%s: error_kind %q, limits %+v, steps %d", name, got.ErrorKind, got.Limits, got.LLMUsage.Steps)
+		}
+	}
+}
+
 func TestJobRoutesWithoutJobSystem(t *testing.T) {
 	e := newEnv(t, config.AdminAuthNone, nil)
 	if code, _ := e.do(http.MethodGet, Prefix+"/jobs", "", ""); code != http.StatusServiceUnavailable {

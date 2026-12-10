@@ -24,4 +24,11 @@
 // stays in this standard-library-only package, and
 // DecideRequest.Validate holds the caps the proxy enforces (choice, yes/no
 // or score questions only, at most MaxDecisionQuestions).
+//
+// Spec.Limits carries the limits the server fixed at launch: the steps,
+// the context size the agent compacts against, the output cap per request
+// and the tokens left under the job's ceiling. An incomplete result names
+// which limit ended it (ErrorSteps, ErrorBudget), apart from the
+// endpoint's own quota (ErrorQuota) and a request the endpoint refused as
+// invalid (ErrorRequest), so the server can say what to change.
 package jobapi

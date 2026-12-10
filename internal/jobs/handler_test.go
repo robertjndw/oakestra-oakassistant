@@ -3,6 +3,7 @@ package jobs
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -245,20 +247,24 @@ func TestLLMProxyScrubsEchoedKey(t *testing.T) {
 }
 
 func TestLLMProxyBudget(t *testing.T) {
+	base := Limits{MaxSteps: 5, ContextTokens: 32000, MaxCompletionTokens: 8192}
 	tests := []struct {
-		name    string
-		setting string
-		value   int
-		allowed int
+		name     string
+		requests int
+		tokens   int64
+		allowed  int
+		names    string
 	}{
-		{"request budget", store.SettingJobRequestBudget, 2, 2},
-		{"token budget", store.SettingJobTokenBudget, 1, 1},
+		{"request ceiling", 2, 1 << 30, 2, "request ceiling of 2"},
+		{"token ceiling", 100, 1, 1, "token ceiling of 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			setSetting(t, h.db, tt.setting, tt.value)
 			j, tok := h.launch(h.enqueue(h.addPull(forge.PullRequest{}), false).ID)
+			l := base
+			l.RequestCeiling, l.TokenCeiling = tt.requests, tt.tokens
+			setLimits(t, h.db, j.ID, l)
 			path := jobapi.PathPrefix + j.ID + jobapi.RouteLLM + "/chat/completions"
 			for i := range tt.allowed {
 				if status, body := h.call(http.MethodPost, path, tok, `{"messages":[]}`); status != http.StatusOK {
@@ -266,8 +272,10 @@ func TestLLMProxyBudget(t *testing.T) {
 				}
 			}
 			status, body := h.call(http.MethodPost, path, tok, `{"messages":[]}`)
-			if status != http.StatusTooManyRequests || !strings.Contains(body, "insufficient_quota") {
-				t.Errorf("over budget: %d %s", status, body)
+			// Not the endpoint's quota: the runner must tell the two apart.
+			if status != http.StatusTooManyRequests || !strings.Contains(body, llm.CodeJobLimit) ||
+				!strings.Contains(body, tt.names) || strings.Contains(body, "insufficient_quota") {
+				t.Errorf("over the ceiling: %d %s", status, body)
 			}
 			if n := len(h.llmSrv.Requests()); n != tt.allowed {
 				t.Errorf("upstream requests = %d, want %d", n, tt.allowed)
@@ -291,19 +299,23 @@ func TestSpecSkipCancelsClosedPull(t *testing.T) {
 	}
 }
 
-// upstream is an LLM endpoint that records raw request bodies and answers
-// every chat with a fixed body.
+// upstream is an LLM endpoint that records raw chat request bodies and
+// answers every chat with a fixed body; /models lists no window.
 func upstream(t *testing.T, answer string) (url string, bodies func() []map[string]any) {
 	t.Helper()
 	var mu sync.Mutex
 	var got []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
 		var m map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&m)
 		mu.Lock()
 		got = append(got, m)
 		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, answer)
 	}))
 	t.Cleanup(srv.Close)
@@ -351,10 +363,120 @@ func TestLLMProxyRebuildsRequest(t *testing.T) {
 	}
 }
 
+// vllmUpstream is a vLLM-like endpoint with a context window of window
+// tokens. With listWindow, /models reports it as max_model_len; otherwise
+// /models lists only the id, as a gateway in front of vLLM does, and the
+// window shows only in the rejection of a cap that is too large.
+func vllmUpstream(t *testing.T, window int, listWindow bool) (url string, caps func() []float64) {
+	t.Helper()
+	var mu sync.Mutex
+	var got []float64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			model := map[string]any{"id": "forced-model", "object": "model"}
+			if listWindow {
+				model["max_model_len"] = window
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []any{
+				map[string]any{"id": "other-model", "max_model_len": 1}, model}})
+			return
+		}
+		var m map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		n, _ := m["max_tokens"].(float64)
+		mu.Lock()
+		got = append(got, n)
+		mu.Unlock()
+		if int(n) > window {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintf(w, `{"error":{"message":"max_tokens=%d cannot be greater than max_model_len=%d. Please request fewer output tokens.","type":"BadRequestError","param":"max_tokens","code":400}}`, int(n), window)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, func() []float64 {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]float64(nil), got...)
+	}
+}
+
+func TestLLMProxyCapsOutputToListedWindow(t *testing.T) {
+	h := newHarness(t, nil)
+	setSetting(t, h.db, store.SettingJobTokenBudget, 400000)
+	base, caps := vllmUpstream(t, 350336, true)
+	h.llm.base = base
+	j, tok := h.launch(h.enqueue(h.addPull(forge.PullRequest{}), false).ID)
+	path := jobapi.PathPrefix + j.ID + jobapi.RouteLLM + "/chat/completions"
+
+	for _, body := range []string{`{"messages":[{"role":"user","content":"hi"}]}`,
+		`{"messages":[],"max_tokens":10000000}`, `{"messages":[],"max_tokens":300}`} {
+		if status, resp := h.call(http.MethodPost, path, tok, body); status != http.StatusOK {
+			t.Fatalf("chat %s: %d %s", body, status, resp)
+		}
+	}
+	got := caps()
+	if len(got) != 3 {
+		t.Fatalf("upstream saw %d chats, want 3 without retries: %v", len(got), got)
+	}
+	if got[0] != maxCompletionTokens {
+		t.Errorf("max_tokens = %v, want the job's output cap %d for a request without one", got[0], maxCompletionTokens)
+	}
+	if n := got[1]; n >= 350336 || n < 350336-100 {
+		t.Errorf("max_tokens = %v, want just under the window", n)
+	}
+	if got[2] != 300 {
+		t.Errorf("max_tokens = %v, want the 300 asked for", got[2])
+	}
+}
+
+func TestLLMProxyLearnsWindowFromRejection(t *testing.T) {
+	h := newHarness(t, nil)
+	setSetting(t, h.db, store.SettingJobTokenBudget, 400000)
+	base, caps := vllmUpstream(t, 350336, false)
+	h.llm.base = base
+	j, tok := h.launch(h.enqueue(h.addPull(forge.PullRequest{}), false).ID)
+	path := jobapi.PathPrefix + j.ID + jobapi.RouteLLM + "/chat/completions"
+
+	if status, resp := h.call(http.MethodPost, path, tok, `{"messages":[{"role":"user","content":"hi"}],"max_tokens":10000000}`); status != http.StatusOK {
+		t.Fatalf("chat: %d %s", status, resp)
+	}
+	got := caps()
+	if len(got) != 2 || got[0] != 400000 || got[1] >= 350336 || got[1] < 350336-100 {
+		t.Fatalf("upstream caps = %v, want 400000, then a retry within the window", got)
+	}
+	if n := h.job(j.ID).LLMRequests; n != 1 {
+		t.Errorf("llm_requests = %d, want 1: the rejected attempt used no tokens", n)
+	}
+
+	// The window is remembered: the next chat fits at once.
+	if status, resp := h.call(http.MethodPost, path, tok, `{"messages":[]}`); status != http.StatusOK {
+		t.Fatalf("second chat: %d %s", status, resp)
+	}
+	if got := caps(); len(got) != 3 || got[2] >= 350336 {
+		t.Errorf("upstream caps = %v, want one more chat within the window", got)
+	}
+}
+
+func TestWindowFromError(t *testing.T) {
+	for body, want := range map[string]int64{
+		`max_tokens=400000 cannot be greater than max_model_len=350336.`:                         350336,
+		`This model's maximum context length is 8192 tokens. However, you requested 9000 tokens`: 8192,
+		`{"error":{"message":"rate limited"}}`:                                                   0,
+	} {
+		if got := windowFromError([]byte(body)); got != want {
+			t.Errorf("windowFromError(%q) = %d, want %d", body, got, want)
+		}
+	}
+}
+
 func TestLLMProxyChargesAnswersWithoutUsage(t *testing.T) {
 	h := newHarness(t, nil)
 	setSetting(t, h.db, store.SettingJobTokenBudget, 1000)
-	base, _ := upstream(t, `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
+	const answer = `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`
+	base, _ := upstream(t, answer)
 	h.llm.base = base
 	j, tok := h.launch(h.enqueue(h.addPull(forge.PullRequest{}), false).ID)
 	path := jobapi.PathPrefix + j.ID + jobapi.RouteLLM + "/chat/completions"
@@ -362,14 +484,49 @@ func TestLLMProxyChargesAnswersWithoutUsage(t *testing.T) {
 		t.Fatalf("chat: %d %s", status, resp)
 	}
 	got := h.job(j.ID)
-	if got.LLMCompletionTokens != 300 || got.LLMPromptTokens <= 0 {
-		t.Errorf("charged %d+%d tokens, want the 300 asked for plus an input estimate", got.LLMPromptTokens, got.LLMCompletionTokens)
+	// The answer's own size, not the 300 asked for: a cap the model never
+	// used would end the job after a few requests.
+	if want := inputEstimate([]byte(answer)); got.LLMCompletionTokens != want || got.LLMPromptTokens <= 0 {
+		t.Errorf("charged %d+%d tokens, want an input estimate plus %d", got.LLMPromptTokens, got.LLMCompletionTokens, want)
 	}
-	for range 5 {
-		_, _ = h.call(http.MethodPost, path, tok, `{"messages":[]}`)
+	for i := range 100 {
+		status, body := h.call(http.MethodPost, path, tok, `{"messages":[]}`)
+		if status == http.StatusTooManyRequests {
+			if !strings.Contains(body, "token ceiling") {
+				t.Errorf("over the ceiling: %s", body)
+			}
+			return
+		}
+		if status != http.StatusOK {
+			t.Fatalf("chat %d: %d %s", i, status, body)
+		}
 	}
-	if status, body := h.call(http.MethodPost, path, tok, `{"messages":[]}`); status != http.StatusTooManyRequests {
-		t.Errorf("an endpoint without usage reports kept the budget open: %d %s", status, body)
+	t.Error("an endpoint without usage reports kept the token ceiling open")
+}
+
+func TestLLMProxyDefaultOutputCap(t *testing.T) {
+	tests := []struct {
+		name   string
+		window int
+		want   float64
+	}{
+		{"large window", 350336, maxCompletionTokens},
+		{"small window", 16000, 4000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			base, caps := vllmUpstream(t, tt.window, true)
+			h.llm.base = base
+			j, tok := h.launch(h.enqueue(h.addPull(forge.PullRequest{}), false).ID)
+			path := jobapi.PathPrefix + j.ID + jobapi.RouteLLM + "/chat/completions"
+			if status, resp := h.call(http.MethodPost, path, tok, `{"messages":[{"role":"user","content":"hi"}]}`); status != http.StatusOK {
+				t.Fatalf("chat: %d %s", status, resp)
+			}
+			if got := caps(); len(got) != 1 || got[0] != tt.want {
+				t.Errorf("max_tokens = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

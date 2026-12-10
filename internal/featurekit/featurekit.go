@@ -63,6 +63,10 @@ type Kit interface {
 	// Prompt builds the prompts from the spec and the checkout. Untrusted
 	// text (subject, comments, commits, repository files) is fenced.
 	Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error)
+	// DefaultMaxSteps is how many model requests one job of the feature
+	// may make unless the job_max_steps setting says otherwise. The server
+	// derives a job's other limits from the steps.
+	DefaultMaxSteps() int
 }
 
 var kits = map[string]Kit{}

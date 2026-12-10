@@ -168,7 +168,7 @@ func gitDiffTool(root Root) Tool {
 			"with its merge base with base, which is what a pull request changes. stat_only returns just the changed files. "+
 			"line_numbers puts each added and context line's number in the new version of the file in a %d-character column "+
 			"before the line (removed lines get blanks there, file and hunk headers stay unchanged), for example "+
-			"\"   12 +added\" or \"      -removed\". Output is capped at %d KiB.", lineNumberWidth, maxGitOutput>>10),
+			"\"   12 +added\" or \"      -removed\".", lineNumberWidth),
 		`{"type":"object","properties":{
 			"base":{"type":"string","description":"Base ref, for example origin/main."},
 			"head":{"type":"string","description":"Head ref, for example HEAD."},

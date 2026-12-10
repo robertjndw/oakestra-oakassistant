@@ -40,9 +40,11 @@ func hashToken(token string) string {
 
 // stepQueued claims a queued job: it deletes the previous attempt's
 // service if one is left, resolves the LLM endpoint and moves the job to
-// launching with the next attempt's service name. It reports whether the
-// job now counts against the concurrency caps.
-func (m *Manager) stepQueued(ctx context.Context, j Job) bool {
+// launching with the next attempt's service name. A job without limits
+// (its first launch, or after a manual retry) gets them now; an automatic
+// retry keeps the ones it had. It reports whether the job now counts
+// against the concurrency caps.
+func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
 	if !j.NextAttemptAt.IsZero() && m.now().Before(j.NextAttemptAt) {
 		return false
 	}
@@ -70,13 +72,20 @@ func (m *Manager) stepQueued(ctx context.Context, j Job) bool {
 		return false
 	}
 	decisionModel, decisionEndpoint := m.resolveDecision(ctx, j)
+	limits := j.Limits
+	if !limits.Set() {
+		cfg := res.Config
+		cfg.Model = res.Model
+		facts := m.modelFacts(ctx, cfg)
+		limits = jobLimits(j.Feature, rt.limits, facts.tokens, facts.reasoning)
+	}
 	attempt := j.Attempt + 1
 	name := ServiceName(j.ID, attempt)
 	now := store.Millis(m.now())
 	return m.setState(ctx, j, StateLaunching, `attempt = ?, service_name = ?, service_id = '', service_deleted = 0,
 		deployed_at = NULL, token_hash = '', bootstrap_hash = '', next_attempt_at = NULL, llm_endpoint_id = ?, model = ?,
-		decision_model = ?, decision_endpoint_id = ?, started_at = COALESCE(started_at, ?), error = ''`,
-		attempt, name, res.EndpointID, res.Model, decisionModel, decisionEndpoint, now)
+		decision_model = ?, decision_endpoint_id = ?, limits = ?, started_at = COALESCE(started_at, ?), error = ''`,
+		attempt, name, res.EndpointID, res.Model, decisionModel, decisionEndpoint, encodeLimits(limits), now)
 }
 
 // noDecisionModel is the job event when a feature that can use a decision

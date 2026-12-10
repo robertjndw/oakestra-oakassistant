@@ -150,12 +150,14 @@ func floodCheck(ctx context.Context, tx *sql.Tx, e Enqueue, now time.Time, rt ru
 // name stays on the row until then. Only people requeue (admin retry,
 // comment command), so the automatic retry budget starts over: without
 // that, a job that used up its retries would fail for good on the first
-// transient error after a manual retry.
+// transient error after a manual retry. The limits are cleared too, so the
+// next launch derives them from the settings a person may just have
+// changed to make the job fit.
 func requeue(ctx context.Context, tx *sql.Tx, id string, now int64) error {
 	_, err := tx.ExecContext(ctx, `UPDATE jobs SET state = 'queued', retry_base = attempt, error = '', error_kind = '', outcome = '',
 		result = NULL, preview = NULL, transcript = NULL, token_hash = '', bootstrap_hash = '', publish_attempts = 0,
 		next_attempt_at = NULL, finished_at = NULL, llm_requests = 0, llm_prompt_tokens = 0,
-		llm_completion_tokens = 0, state_since = ?, updated_at = ?
+		llm_completion_tokens = 0, limits = '', state_since = ?, updated_at = ?
 		WHERE id = ? AND state IN ('failed', 'cancelled')`, now, now, id)
 	return err
 }

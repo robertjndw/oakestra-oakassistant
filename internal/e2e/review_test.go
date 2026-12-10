@@ -1,12 +1,16 @@
 package e2e
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 func TestPullRequestReviewEndToEnd(t *testing.T) {
@@ -75,6 +79,43 @@ func TestPullRequestReviewEndToEnd(t *testing.T) {
 	}
 	if j.LLMRequests != 2 || len(j.Transcript) == 0 || len(j.Preview) == 0 {
 		t.Errorf("usage %d, transcript %d bytes, preview %d bytes", j.LLMRequests, len(j.Transcript), len(j.Preview))
+	}
+	e.noSecrets()
+}
+
+func TestReviewOutOfStepsSaysWhichLimit(t *testing.T) {
+	e := newEnv(t, map[string]features.Mode{features.PRReview: features.ModeApply,
+		features.IssueTriage: features.ModeOff, features.BugEnrichment: features.ModeOff},
+		func(string, string) []agenttest.Turn { return nil })
+	// A model that keeps reading and never finishes.
+	e.llm.Respond = func(_ agenttest.Request, i int) agenttest.Turn {
+		return agenttest.ToolTurn("read_file", fmt.Sprintf(`{"path":"main.go","start_line":%d}`, i+1))
+	}
+	if err := store.PutSetting(t.Context(), e.db, store.SettingJobMaxSteps, map[string]int{features.PRReview: 5}); err != nil {
+		t.Fatal(err)
+	}
+
+	pr := e.fake.AddPull(repoA, forge.PullRequest{Title: "Add functions", Author: forge.User{Login: "alice"},
+		HeadSHA: e.head, BaseSHA: e.base, HeadRef: "feature", BaseRef: "main"})
+	e.fake.SetDiff(repoA, pr.Number, forge.Diff{Files: []forge.FilePatch{{Path: "main.go", Status: forge.FileModified,
+		Additions: 2, Patch: "@@ -1 +1,3 @@\n package main\n+func a() {}\n+func b() {}"}}})
+	e.poll()
+	e.settle()
+
+	list := e.jobs()
+	if len(list) != 1 {
+		t.Fatalf("jobs = %d", len(list))
+	}
+	j := list[0]
+	want := "The review was not finished after 5 steps. Raise the steps for pull request reviews under Settings, then retry."
+	if j.State != jobs.StateFailed || j.Error != want || j.ErrorKind != jobapi.ErrorSteps || j.Attempt != 1 {
+		t.Errorf("state %s, attempt %d, kind %q, error %q", j.State, j.Attempt, j.ErrorKind, j.Error)
+	}
+	if j.Limits.MaxSteps != 5 || j.Steps() != 5 || len(e.llm.Requests()) != 5 {
+		t.Errorf("limits %+v, steps %d, LLM requests %d", j.Limits, j.Steps(), len(e.llm.Requests()))
+	}
+	if len(e.fake.Reviews(repoA, pr.Number)) != 0 {
+		t.Error("a job out of steps published a review")
 	}
 	e.noSecrets()
 }

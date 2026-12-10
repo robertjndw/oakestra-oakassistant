@@ -516,6 +516,9 @@ func TestIncompleteResultRetryPolicy(t *testing.T) {
 		{jobapi.ErrorWorkspace, StateQueued},
 		{jobapi.ErrorAuth, StateFailed},
 		{jobapi.ErrorQuota, StateFailed},
+		{jobapi.ErrorSteps, StateFailed},
+		{jobapi.ErrorBudget, StateFailed},
+		{jobapi.ErrorRequest, StateFailed},
 		{jobapi.ErrorInvalidResult, StateFailed},
 		{jobapi.ErrorAgent, StateFailed},
 	}

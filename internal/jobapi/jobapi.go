@@ -135,7 +135,10 @@ type Comment struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Limits bound the agent run. Zero values take the agent defaults.
+// Limits bound the agent run. Zero values take the agent defaults. The
+// server fixes MaxSteps, ContextTokens and MaxCompletionTokens when it
+// launches a job; MaxTotalTokens is the job's token ceiling minus what
+// earlier attempts used.
 type Limits struct {
 	MaxSteps            int   `json:"max_steps,omitempty"`
 	ContextTokens       int   `json:"context_tokens,omitempty"`
@@ -168,10 +171,15 @@ const (
 )
 
 // Error kinds of an incomplete result. The server retries only
-// ErrorTransient and ErrorWorkspace.
+// ErrorTransient and ErrorWorkspace. ErrorQuota is the endpoint's own
+// quota; the job's limits are ErrorSteps (out of steps) and ErrorBudget
+// (its token or request ceiling).
 const (
 	ErrorAuth          = "auth"
 	ErrorQuota         = "quota"
+	ErrorSteps         = "steps"
+	ErrorBudget        = "budget"
+	ErrorRequest       = "bad_request"
 	ErrorModel         = "model_not_found"
 	ErrorContext       = "context_length"
 	ErrorTransient     = "transient"

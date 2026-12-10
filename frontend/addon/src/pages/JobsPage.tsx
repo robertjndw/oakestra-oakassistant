@@ -32,7 +32,7 @@ import {
 } from '../api';
 import { ListPage } from '../components/list-page';
 import { RunJobForm } from '../components/run-job-form';
-import { formatCount, formatDuration, formatRelative, JOB_STATE_LABELS, JobStateBadge, MODE_LABELS, safeHref } from '../lib';
+import { formatDuration, formatRelative, JOB_STATE_LABELS, JobStateBadge, MODE_LABELS, safeHref, usageLine } from '../lib';
 import { JobSheet } from './JobSheet';
 
 const ALL = '__all';
@@ -130,7 +130,7 @@ export function JobsPage() {
               <TableBody>
                 {rows.map((job) => {
                   const href = safeHref(job.subject.url);
-                  const tokens = job.llm_usage.prompt_tokens + job.llm_usage.completion_tokens;
+                  const usage = usageLine(job);
                   return (
                     <TableRow key={job.id}>
                       <TableCell>
@@ -164,11 +164,7 @@ export function JobsPage() {
                             <ZapIcon className="oas:size-3.5" aria-hidden /> {job.decision_model}
                           </span>
                         ) : null}
-                        {job.llm_usage.requests > 0
-                          ? `${formatCount(tokens)} tokens, ${job.llm_usage.requests} ${job.llm_usage.requests === 1 ? 'request' : 'requests'}`
-                          : isActiveJob(job.state)
-                            ? 'Not yet'
-                            : '-'}
+                        {usage ?? (isActiveJob(job.state) ? 'Not yet' : '-')}
                       </TableCell>
                     </TableRow>
                   );
