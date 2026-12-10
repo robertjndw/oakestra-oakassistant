@@ -63,16 +63,18 @@ internal/features     Feature interface and Registry (Builtin), modes and option
 internal/features/prreview  pr_review server side: triggers, /oak review, Prepare, Publish
 internal/features/triage    issue_triage: opened/reopened, /oak triage, labels and assignee ranking
 internal/features/enrich    bug_enrichment: bug label, /oak enrich, triage follow-up, reproduction
-internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup)
-internal/jobapi       job API wire types (Spec, ResultEnvelope), env names, runner client
-internal/jobs         queue, state machine, Oakestra services, job API handlers, LLM proxy, Sink
-internal/runner       runner logic: checkout without persisting the token, agent loop, Harden
+internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup),
+                      decision questions and how answers fill a result (Decider, decisions block)
+internal/jobapi       job API wire types (Spec, ResultEnvelope, decide request and answers), env names, runner client
+internal/jobs         queue, state machine, Oakestra services, job API handlers, LLM and decide proxy, Sink
+internal/runner       runner logic: decision model first, checkout without persisting the token, agent loop, Harden
 internal/agent        agent loop, tools (read-only and run), schema check, agenttest fake LLM
                       (agenttest.Demo: scripted answers that make every feature finish)
 internal/e2e          in-process end-to-end tests only
 internal/poller       per-repository reconciliation loop, cursors in poll_state, Sink
 internal/auth         dashboard token introspection, OAS_ADMIN_AUTH=none dev mode
-internal/llm          OpenAI-compatible client, llm_endpoints store (sealed keys, one default), Resolve, endpoint self-checks
+internal/llm          OpenAI-compatible client, llm_endpoints store (sealed keys, one default, one optional
+                      decision model), Resolve, ResolveDecision, Decide (/systemone, /decisions), endpoint self-checks
 internal/api          admin API under /admin/v1 (admin listener only)
                       (also the setup checklist, GET /admin/v1/setup, and the settings routes: max_concurrent_jobs,
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
@@ -177,7 +179,13 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   manual runs and follow-ups are not capped.
 - The LLM API key never leaves the server: the runner talks to the job's LLM proxy, which
   injects the key, forces the resolved model, enforces the job's budgets and scrubs the key
-  from answers.
+  from answers. The same holds for the decide route (`jobapi.RouteDecide`): it forces the
+  decision model stored on the job at launch, takes only validated choice, yes/no and score
+  questions (at most 64) and returns only the parsed answers. Decision calls happen only in the
+  runner and only through that proxy; a job without a decision model, or one whose decision
+  model fails, runs the language model as if there were none.
+- Only the runner writes a result's `decisions` block: the agent's finish tool never offers it
+  (`featurekit.AgentSchema`) and the runner strips it from the agent's result.
 - The runner never writes the clone token to disk or `.git/config` (git gets it through
   `GIT_CONFIG_*` env per fetch) and drops it after the checkout. It drops root to uid 10001,
   keeping CAP_SETUID, CAP_SETGID and CAP_KILL plus one capability to read the sandbox for the

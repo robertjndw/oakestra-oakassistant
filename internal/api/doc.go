@@ -27,7 +27,9 @@
 //	GET    /jobs                            list (bare array), newest first, at most 200;
 //	                                        ?repository_id= and ?state= filter
 //	GET    /jobs/{id}                       one job plus outcome, result, preview, transcript
-//	                                        and events
+//	                                        and events; a job carries decision_model when it
+//	                                        was given one at launch, and a triage or
+//	                                        enrichment result its decisions block
 //	POST   /jobs                            admin; {repository_id, feature, number, dry_run}:
 //	                                        201 with a new job, 200 with the job that exists
 //	                                        for the same trigger; 422 for a feature that cannot
@@ -38,13 +40,23 @@
 //	POST   /jobs/{id}/cancel                admin; ends a job that has not ended
 //	GET    /llm-endpoints                   list (bare array); never the key, only has_api_key
 //	POST   /llm-endpoints                   admin; {name, base_url, api_key, default_model,
-//	                                        feature_models, is_default}
+//	                                        feature_models, is_default, decision_model};
+//	                                        default_model may be "" only with a decision_model
+//	                                        (a decisions-only endpoint, never the default:
+//	                                        422 is_default)
 //	GET    /llm-endpoints/{id}
-//	PATCH  /llm-endpoints/{id}              admin; api_key "" removes the key
+//	PATCH  /llm-endpoints/{id}              admin; api_key "" removes the key; decision_model
+//	                                        moves the one decision model here ("" removes it)
 //	DELETE /llm-endpoints/{id}              admin; 409 while a repository uses it
-//	POST   /llm-endpoints/{id}/verify       admin; {checks: [...]} (reachable, model, chat, tools)
-//	GET    /llm-endpoints/{id}/models       admin; {models: [...]}
-//	POST   /llm-endpoints/probe-models      admin; {base_url, api_key?, endpoint_id?} -> {models: [...]};
+//	POST   /llm-endpoints/{id}/verify       admin; {checks: [...]} (reachable, model, chat, tools;
+//	                                        only the first two for a decisions-only endpoint)
+//	POST   /llm-endpoints/{id}/verify-decision admin; {checks (endpoint, model, decision), api,
+//	                                        latency_ms?, sample?: {question, answers: [{label,
+//	                                        probability}]}}; 422 without a decision_model
+//	GET    /llm-endpoints/{id}/models       admin; {models: [...], capabilities?}
+//	POST   /llm-endpoints/probe-models      admin; {base_url, api_key?, endpoint_id?} -> {models: [...],
+//	                                        capabilities?: {model: ["chat"|"decisions"]}} (only the
+//	                                        models the server reported capabilities for);
 //	                                        without api_key the stored key of endpoint_id is used,
 //	                                        only for the same scheme, host and port (else 422 api_key);
 //	                                        failures are 502 sentences from llm.ExplainListError
@@ -58,12 +70,15 @@
 //	                                        max_auto_jobs_per_author_hour; all-or-nothing,
 //	                                        422 names the key
 //	GET    /setup                           {complete, steps: [{id, title, description,
-//	                                        status, message, hint, checks, action, checked_at?}]}
+//	                                        status, message, hint, checks, action, optional,
+//	                                        checked_at?}]}
 //	POST   /setup/{step}/verify             admin; re-runs one step now, returns that step
 //
 // The setup checklist runs the steps oakestra, public_url, github_app,
-// github_install, llm_endpoint, repository and test_run in that order; a step
-// is blocked until the one before it is done, and the status is done, todo
+// github_install, llm_endpoint, decision_model, repository and test_run in
+// that order; a step is blocked until the required step before it is done.
+// decision_model is optional: it never counts against complete and never
+// blocks later steps. The status is done, todo
 // (something to do), failing (set up but a check fails; message and hint say
 // what and where to fix) or blocked. Results are cached for 20 seconds and any
 // admin write drops the cache; the verify route bypasses it, and for the
@@ -77,12 +92,23 @@
 // llm_endpoint step never calls the model on a GET: it shows the default
 // endpoint's stored last Verify (llm.EndpointStore.LastVerification) with
 // checked_at, and todo with a Check hint when there is none or the endpoint
-// changed since; only the verify routes run the model. The test_run step asks the job
+// changed since; only the verify routes run the model. The decision_model
+// step works the same way on the decision model's stored last check
+// (llm.EndpointStore.LastDecisionVerification): todo when none is set, it
+// was never checked or its settings changed, failing when the current check
+// failed, done when it passed. The test_run step asks the job
 // system (*jobs.Manager) through the TestRunSource option and stays todo without one.
 //
 // The job routes read and drive package jobs through the JobService option;
 // without it they answer 503. A dry run started through POST /jobs that
 // ends done is what completes the test_run step.
+//
+// An endpoint's JSON also carries serves_chat (false without a
+// default_model), decision_model, decision_api (the route the last decision
+// check found, read-only) and decision_verification ({checks, checked_at,
+// current} or null). A repository cannot name a decisions-only endpoint
+// (422 llm_endpoint_id), and an endpoint a repository names cannot become
+// one (422 default_model).
 //
 // The JSON shapes follow frontend/addon/src/api/types.ts. Timestamps are
 // unix milliseconds. A repository's features map always lists every known

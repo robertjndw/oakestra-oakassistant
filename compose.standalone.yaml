@@ -15,8 +15,8 @@
 # listener at http://oas-server:8080, clones from oas-fakeforge over HTTP and talks to the fake
 # model through the server's LLM proxy. Nothing is configured at start: deploy/smoke.sh creates the
 # connection (base URL http://oas-fakeforge:10040/api/v3), the LLM endpoint
-# (http://oas-fakeforge:10040/v1) and the repository from GET /__fake/app on the fake forge; see
-# cmd/oas-fakeforge/doc.go.
+# (http://oas-fakeforge:10040/v1, with the fake decision model) and the repository from GET
+# /__fake/app on the fake forge; see cmd/oas-fakeforge/doc.go.
 #
 # OAS_IMAGE_TAG (default dev) names the image tags, so a test run can build its own images and
 # remove them afterwards without touching the dev ones.
@@ -51,6 +51,9 @@ services:
       OAS_FAKEFORGE_OWNER: demo-org
       OAS_FAKEFORGE_REPO: app
       OAS_FAKEFORGE_MODEL: fake-model
+      # Served beside the chat model on /v1/systemone and /v1/decisions; deploy/smoke.sh sets it
+      # as the decision model and switches it off once through POST /__fake/decisions.
+      OAS_FAKEFORGE_DECISION_MODEL: fake-judge
     ports:
       # Loopback only: GET /__fake/app hands out the App's private key and the model key.
       - "127.0.0.1:${OAS_FAKEFORGE_PORT:-10031}:10040"

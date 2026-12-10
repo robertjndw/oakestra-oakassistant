@@ -31,6 +31,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("POST "+p+jobapi.RouteEvents, m.authed(m.serveEvent))
 	mux.HandleFunc("POST "+p+jobapi.RouteLLM+"/chat/completions", m.authed(m.proxyChat))
 	mux.HandleFunc("GET "+p+jobapi.RouteLLM+"/models", m.authed(m.proxyModels))
+	mux.HandleFunc("POST "+p+jobapi.RouteDecide, m.authed(m.proxyDecide))
 	mux.HandleFunc(jobapi.PathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NotFound("no route %s %s", r.Method, r.URL.Path))
 	})
@@ -253,6 +254,9 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 	}
 	if _, ok := featurekit.Lookup(j.Feature); !ok {
 		return jobapi.Spec{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
+	}
+	if j.DecisionModel != "" {
+		spec.Decisions = &jobapi.DecisionSpec{Model: j.DecisionModel}
 	}
 	return spec, nil
 }

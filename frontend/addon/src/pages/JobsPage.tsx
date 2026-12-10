@@ -18,7 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from '@oakestra/ui';
-import { ListChecksIcon, PlayIcon, RefreshCwIcon } from 'lucide-react';
+import { ListChecksIcon, PlayIcon, RefreshCwIcon, ZapIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -159,6 +159,11 @@ export function JobsPage() {
                       <TableCell className="oas:text-muted-foreground">{formatRelative(job.started_at ?? job.created_at)}</TableCell>
                       <TableCell className="oas:text-muted-foreground">{jobDuration(job)}</TableCell>
                       <TableCell className="oas:text-muted-foreground">
+                        {job.decision_model ? (
+                          <span className="oas:flex oas:items-center oas:gap-1 oas:text-foreground" title="Decision model">
+                            <ZapIcon className="oas:size-3.5" aria-hidden /> {job.decision_model}
+                          </span>
+                        ) : null}
                         {job.llm_usage.requests > 0
                           ? `${formatCount(tokens)} tokens, ${job.llm_usage.requests} ${job.llm_usage.requests === 1 ? 'request' : 'requests'}`
                           : isActiveJob(job.state)

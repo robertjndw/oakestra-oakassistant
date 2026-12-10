@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ const (
 	StepGitHubApp     = "github_app"
 	StepGitHubInstall = "github_install"
 	StepLLMEndpoint   = "llm_endpoint"
+	StepDecisionModel = "decision_model"
 	StepRepository    = "repository"
 	StepTestRun       = "test_run"
 )
@@ -80,6 +82,17 @@ func (a *API) setupSteps() []setupStep {
 				"if the server wants one, an API key. The model must support tool calling.",
 			run:   a.checkLLMEndpoint,
 			local: true,
+		},
+		{
+			id:    StepDecisionModel,
+			title: "Add a decision model",
+			description: "A decision model answers fixed questions, such as the issue type, which labels apply, whether an issue is a duplicate " +
+				"and how severe a bug is, with a probability for each answer, in seconds and without reading the code. " +
+				"Without one, your language model makes these decisions. Serve one with the Oakestra OpenAI API addon " +
+				"(a model whose Serves includes Decisions) or any vLLM 0.32 or newer that offers /v1/systemone or /v1/decisions.",
+			run:      a.checkDecisionModel,
+			local:    true,
+			optional: true,
 		},
 		{
 			id:    StepRepository,
@@ -496,6 +509,51 @@ func (a *API) checkLLMEndpoint(ctx context.Context, force bool) stepResult {
 	res := failing(toChecks(v.Checks))
 	if res.Status == stepDone {
 		res.Message = "The model \"" + e.DefaultModel + "\" answers and can call tools."
+	}
+	res.CheckedAt = v.At
+	return res
+}
+
+// checkDecisionModel reports the stored result of the decision model's
+// last check, like checkLLMEndpoint: only force (the verify route) makes the
+// model decide. A failing current check is failing; anything not proven,
+// including no decision model at all, is todo, which an optional step may
+// stay.
+func (a *API) checkDecisionModel(ctx context.Context, force bool) stepResult {
+	e, err := a.opts.LLM.DecisionEndpoint(ctx)
+	if errors.Is(err, llm.ErrNoDecisionModel) {
+		return stepResult{Status: stepTodo, Message: "No decision model. Your language model makes every decision.",
+			Hint: "Optional. Add a decision model on the Models page to decide issue type, labels, duplicates and bug severity in seconds."}
+	}
+	if err != nil {
+		return a.internalFailure(ctx, err)
+	}
+	if force {
+		if _, err := a.opts.LLM.VerifyDecision(ctx, e.ID); err != nil {
+			return a.internalFailure(ctx, err)
+		}
+		// The check stored the route it found.
+		if fresh, err := a.opts.LLM.Get(ctx, e.ID); err == nil {
+			e = fresh
+		}
+	}
+	v, ok, err := a.opts.LLM.LastDecisionVerification(ctx, e.ID)
+	if err != nil {
+		return a.internalFailure(ctx, err)
+	}
+	const pressCheck = "Press Check to send the decision model a small test decision. " +
+		"This uses the model, so it only happens when you ask for it. Until then jobs try it and fall back to the language model."
+	switch {
+	case !ok:
+		return stepResult{Status: stepTodo, Message: "The decision model \"" + e.DecisionModel + "\" has not been checked yet.", Hint: pressCheck}
+	case !v.Current:
+		return stepResult{Status: stepTodo, Message: "The decision model settings changed since the last check.", Hint: pressCheck}
+	}
+	res := failing(toChecks(v.Checks))
+	if res.Status == stepDone {
+		res.Message = e.DecisionModel + " on " + e.Name + " answers decisions via /v1/" + cmp.Or(e.DecisionAPI, llm.DecisionAPISystemOne) + "."
+	} else {
+		res.Hint = strings.TrimSpace(res.Hint + " Until it answers, jobs use your language model.")
 	}
 	res.CheckedAt = v.At
 	return res

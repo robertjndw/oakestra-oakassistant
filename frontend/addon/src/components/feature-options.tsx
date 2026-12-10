@@ -42,7 +42,8 @@ interface FieldSpec {
   help: string;
   /** Only has an effect while the feature is in Apply mode. */
   applyOnly?: boolean;
-  kind: 'boolean' | 'number' | 'list' | 'text';
+  /** `depth` has its own toggle above the collapsed options, so it is not rendered here. */
+  kind: 'boolean' | 'number' | 'list' | 'text' | 'depth';
   step?: number;
   min?: number;
   max?: number;
@@ -60,6 +61,7 @@ const SPECS: Record<string, FieldSpec[]> = {
     },
   ],
   issue_triage: [
+    { key: 'depth', kind: 'depth', label: 'Depth', help: '' },
     {
       key: 'label_allowlist',
       kind: 'list',
@@ -274,7 +276,7 @@ export function FeatureOptionsForm({
             {error}
           </p>
         ) : null}
-        {specs.map((spec) => (
+        {specs.filter((spec) => spec.kind !== 'depth').map((spec) => (
           <OptionField
             key={spec.key}
             spec={spec}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
@@ -68,12 +69,48 @@ func (m *Manager) stepQueued(ctx context.Context, j Job) bool {
 		m.log.Warn("jobs: cannot resolve LLM endpoint; will try again", "job", j.ID, "err", err)
 		return false
 	}
+	decisionModel, decisionEndpoint := m.resolveDecision(ctx, j)
 	attempt := j.Attempt + 1
 	name := ServiceName(j.ID, attempt)
 	now := store.Millis(m.now())
 	return m.setState(ctx, j, StateLaunching, `attempt = ?, service_name = ?, service_id = '', service_deleted = 0,
 		deployed_at = NULL, token_hash = '', bootstrap_hash = '', next_attempt_at = NULL, llm_endpoint_id = ?, model = ?,
-		started_at = COALESCE(started_at, ?), error = ''`, attempt, name, res.EndpointID, res.Model, now)
+		decision_model = ?, decision_endpoint_id = ?, started_at = COALESCE(started_at, ?), error = ''`,
+		attempt, name, res.EndpointID, res.Model, decisionModel, decisionEndpoint, now)
+}
+
+// noDecisionModel is the job event when a feature that can use a decision
+// model gets none.
+const noDecisionModel = "No decision model is available; the language model decides."
+
+// resolveDecision picks the decision model of a job whose feature can use
+// one. Not having one is never a reason to hold a job back: the language
+// model decides instead, and the event says so.
+func (m *Manager) resolveDecision(ctx context.Context, j Job) (model, endpointID string) {
+	kit, ok := featurekit.Lookup(j.Feature)
+	if !ok {
+		return "", ""
+	}
+	if _, ok := kit.(featurekit.Decider); !ok {
+		return "", ""
+	}
+	dr, ok := m.o.LLM.(DecisionResolver)
+	if !ok {
+		return "", ""
+	}
+	target, err := dr.ResolveDecision(ctx)
+	if err != nil {
+		m.log.Warn("jobs: cannot resolve the decision model; the language model decides", "job", j.ID, "err", err)
+	}
+	if err != nil || target == nil {
+		// Said once per job, and again only when a retry loses the model an
+		// earlier attempt had.
+		if j.Attempt == 0 || j.DecisionModel != "" {
+			m.note(ctx, j.ID, noDecisionModel)
+		}
+		return "", ""
+	}
+	return target.Model, target.EndpointID
 }
 
 // stepLaunching creates (or adopts) the service, deploys its instance and

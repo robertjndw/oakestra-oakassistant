@@ -17,6 +17,7 @@ func (s *Server) controlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+FakePath+"/pulls/{n}", s.getSubject)
 	mux.HandleFunc("POST "+FakePath+"/pulls/{n}/commits", s.pushPull)
 	mux.HandleFunc("POST "+FakePath+"/comments", s.addComment)
+	mux.HandleFunc("POST "+FakePath+"/decisions", s.setDecisions)
 	mux.HandleFunc(FakePath+"/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NotFound("no route %s %s", r.Method, r.URL.Path))
 	})
@@ -33,6 +34,8 @@ type appJSON struct {
 	Model       string `json:"model"`
 	ModelAPIKey string `json:"model_api_key"`
 	ModelPath   string `json:"model_path"`
+	// DecisionModel is "" when the fake serves no decision model.
+	DecisionModel string `json:"decision_model"`
 }
 
 // getApp hands out the App's private key and the model key: they are what
@@ -41,7 +44,31 @@ type appJSON struct {
 func (s *Server) getApp(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, appJSON{AppID: AppID, AppSlug: AppSlug, PrivateKey: string(s.PrivateKeyPEM()),
 		Owner: s.o.Owner, Repo: s.o.Name, FullName: s.full(), APIPath: APIPath,
-		Model: s.o.Model, ModelAPIKey: s.modelKey, ModelPath: ModelPath})
+		Model: s.o.Model, ModelAPIKey: s.modelKey, ModelPath: ModelPath, DecisionModel: s.o.DecisionModel})
+}
+
+type decisionsBody struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// setDecisions switches the scripted decision model on or off, so a smoke
+// run can show the fallback to the language model.
+func (s *Server) setDecisions(w http.ResponseWriter, r *http.Request) {
+	var b decisionsBody
+	if err := httpx.ReadJSON(r, &b); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if b.Enabled == nil {
+		httpx.WriteError(w, r, httpx.Unprocessable("enabled is required"))
+		return
+	}
+	if s.o.DecisionModel == "" {
+		httpx.WriteError(w, r, httpx.Unprocessable("this fake serves no decision model"))
+		return
+	}
+	s.SetDecisions(*b.Enabled)
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"enabled": *b.Enabled})
 }
 
 type issueBody struct {

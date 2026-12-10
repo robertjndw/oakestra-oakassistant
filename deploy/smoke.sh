@@ -16,8 +16,9 @@
 # connection and the LLM endpoint pass all their checks, the setup checklist is walked to the
 # test run, a dry-run review renders a preview and posts nothing, a pull request gets exactly one
 # review per head with an inline comment, a "/oak review" from a user without write access starts
-# nothing, an issue gets the triage comment and the bug enrichment follow-up, and triage in apply
-# mode sets the label and one assignee. At the end no job service may be left on the fake
+# nothing, an issue gets a Fast triage by the decision model (no agent run) and the bug enrichment
+# follow-up, and triage in apply mode sets the label and one assignee through the language model
+# after the fake decision model was switched off (the fallback). At the end no job service may be left on the fake
 # Oakestra, and neither the App's private key, the model key, a job token nor an installation
 # token may appear in the server's log or in the job processes' output (the fake Oakestra's log).
 #
@@ -176,7 +177,7 @@ step "settings: validation is all-or-nothing, changes are stored and restored"
 
 acall GET /setup
 expect 200 "GET /setup"
-[ "$(jq -c '[.steps[].id]' <<<"$body")" = '["oakestra","public_url","github_app","github_install","llm_endpoint","repository","test_run"]' ] ||
+[ "$(jq -c '[.steps[].id]' <<<"$body")" = '["oakestra","public_url","github_app","github_install","llm_endpoint","decision_model","repository","test_run"]' ] ||
   fail "unexpected setup steps: $body"
 [ "$(jq -r '.steps[0].status' <<<"$body")" = "done" ] || fail "oakestra step is not done: $(jq -c '.steps[0]' <<<"$body")"
 [ "$(jq -r '.steps[1].status' <<<"$body")" = "done" ] || fail "public_url step is not done: $(jq -c '.steps[1]' <<<"$body")"
@@ -185,8 +186,11 @@ step "setup: public URL ok ($(jq -r '.steps[1].message' <<<"$body"))"
 acall GET /connections
 if [ "$(jq 'length' <<<"$body")" = 0 ]; then
   acall GET /setup
-  [ "$(jq -c '[.steps[].status]' <<<"$body")" = '["done","done","todo","blocked","blocked","blocked","blocked"]' ] ||
+  [ "$(jq -c '[.steps[] | select(.optional | not) | .status]' <<<"$body")" = '["done","done","todo","blocked","blocked","blocked","blocked"]' ] ||
     fail "fresh setup should wait on the GitHub App: $(jq -c '[.steps[] | {id, status}]' <<<"$body")"
+  # The optional decision model step is never required and never blocks the steps after it.
+  jq -e '.steps[] | select(.id == "decision_model") | .optional and (.status | IN("todo", "blocked"))' <<<"$body" >/dev/null ||
+    fail "the decision model step should be optional and open: $(jq -c '.steps[] | select(.id == "decision_model")' <<<"$body")"
   [ "$(jq -r '.complete' <<<"$body")" = false ] || fail "setup claims to be complete: $body"
   step "setup: GitHub App step is todo, later steps are blocked"
 fi
@@ -345,6 +349,20 @@ all_ok "fake model endpoint verify"
   fail "expected the four endpoint checks: $body"
 step "LLM endpoint: endpoint, model, chat and tool calling checks pass"
 
+# The decision model lives on the same fake server. An interrupted run may have left its decision
+# routes switched off, so they are switched on first.
+fcall POST /decisions '{"enabled":true}'
+expect 200 "switching the fake decision model on"
+judge=$(jq -r .decision_model <<<"$app")
+acall PATCH "/llm-endpoints/$fendpoint" "$(jq -nc --arg m "$judge" '{decision_model: $m}')"
+expect 200 "PATCH /llm-endpoints (decision model)"
+acall POST "/llm-endpoints/$fendpoint/verify-decision"
+expect 200 "verifying the fake decision model"
+all_ok "fake decision model verify"
+[ "$(jq -c '[.checks[].id]' <<<"$body")" = '["endpoint","model","decision"]' ] && [ "$(jq -r .api <<<"$body")" = systemone ] ||
+  fail "expected the three decision checks on /v1/systemone: $body"
+step "decision model: $judge answers via /v1/systemone"
+
 # Opened before the repository is added, so the baseline treats it as history: only the dry run
 # and the commands below may touch it.
 fcall POST /pulls '{"title":"Add a function (dry run)","user":"erin"}'
@@ -465,7 +483,22 @@ fcall POST /issues '{"title":"Add gives wrong results","body":"Add(2, 2) returns
 expect 201 "opening an issue on the fake"
 issue=$(jq -r .number <<<"$body")
 wait_for "the triage comment on issue #$issue" marked "$issue" issue_triage
-step "issue #$issue: triage comment posted"
+jq -e '.comments[] | select(.body | contains("<!-- oakassistant:issue_triage")) | .body | contains("/oak triage thorough")' <<<"$body" >/dev/null ||
+  fail "the triage comment of a Fast triage does not offer a thorough one: $body"
+# triage_job N: the last body is the detail of issue N's triage job.
+triage_job() {
+  acall GET "/jobs?repository_id=$frepo"
+  local id
+  id=$(jq -r --argjson n "$1" '[.[] | select(.feature == "issue_triage" and .subject.number == $n)][0].id // empty' <<<"$body")
+  [ -n "$id" ] || fail "no triage job for issue #$1"
+  wait_job "$id"
+}
+triage_job "$issue"
+jq -e --arg m "$judge" '.decision_model == $m and .result.decisions.depth == "fast" and .result.decisions.model == $m
+  and any(.events[]; .message | test("Decision model .* answered [0-9]+ questions"))
+  and (any(.events[]; .message | startswith("runner: Agent started")) | not)' <<<"$body" >/dev/null ||
+  fail "issue #$issue was not triaged Fast by the decision model: $(jq -c '{decision_model, decisions: .result.decisions, events: [.events[].message]}' <<<"$body")"
+step "issue #$issue: Fast triage by $judge, comment posted without an agent run"
 wait_for "the bug enrichment comment on issue #$issue" marked "$issue" bug_enrichment
 jq -e '(.labels | length) == 0 and (.assignees | length) == 0' <<<"$body" >/dev/null ||
   fail "suggest mode changed labels or assignees: $body"
@@ -477,6 +510,10 @@ expect 200 "switching triage to apply"
 labelled() {
   marked "$1" issue_triage && jq -e '(.labels | length) > 0' <<<"$body" >/dev/null
 }
+# The decision model stops answering (501, like a vLLM without decision support): the next
+# triage falls back to the language model and still finishes.
+fcall POST /decisions '{"enabled":false}'
+expect 200 "switching the fake decision model off"
 fcall POST /issues '{"title":"Sub panics","body":"Calling Sub(1, 2) panics.","user":"erin"}'
 expect 201 "opening a second issue on the fake"
 issue2=$(jq -r .number <<<"$body")
@@ -486,6 +523,13 @@ fcall GET "/issues/$issue2"
 jq -e '(.labels | index("bug")) != null and (.assignees | length) <= 1' <<<"$body" >/dev/null ||
   fail "apply mode: unexpected labels or assignees: $(jq -c '{labels, assignees}' <<<"$body")"
 step "issue #$issue2 in apply mode: labels $(jq -c .labels <<<"$body"), assignees $(jq -c .assignees <<<"$body")"
+triage_job "$issue2"
+jq -e '(.result.decisions == null) and any(.events[]; .message | contains("The decision model did not answer"))
+  and any(.events[]; .message | startswith("runner: Agent started"))' <<<"$body" >/dev/null ||
+  fail "issue #$issue2 did not fall back to the language model: $(jq -c '{decisions: .result.decisions, events: [.events[].message]}' <<<"$body")"
+fcall POST /decisions '{"enabled":true}'
+expect 200 "switching the fake decision model back on"
+step "issue #$issue2: the decision model did not answer, the language model triaged instead"
 
 acall GET "/jobs?repository_id=$frepo"
 jq -e 'all(.[]; .state == "done")' <<<"$body" >/dev/null ||

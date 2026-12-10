@@ -83,6 +83,9 @@ type Spec struct {
 	// AgentNotes are the repository's notes from the admin, trusted.
 	AgentNotes   string        `json:"agent_notes,omitempty"`
 	Reproduction *Reproduction `json:"reproduction,omitempty"`
+	// Decisions is set when the job may ask the decision model through
+	// RouteDecide; nil means the language model decides everything.
+	Decisions *DecisionSpec `json:"decisions,omitempty"`
 }
 
 // Repo says what to clone and which commits matter.

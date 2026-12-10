@@ -10,12 +10,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -322,5 +324,79 @@ func TestGitRefusesPushAndStrangers(t *testing.T) {
 		if resp.StatusCode != c.want {
 			t.Errorf("%s with %q: HTTP %d, want %d", c.path, c.auth, resp.StatusCode, c.want)
 		}
+	}
+}
+
+// TestDecisionModel answers a Fast triage's questions so that it
+// completes, lists the decision model, and switches it off on request.
+func TestDecisionModel(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	srv, err := New(t.Context(), Options{Owner: repo.Owner, Name: repo.Name, Model: "demo-model", DecisionModel: "demo-judge",
+		DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	e := &env{t: t, srv: srv, url: ts.URL}
+	var app appJSON
+	e.control(http.MethodGet, "/app", nil, &app, http.StatusOK)
+	if app.DecisionModel != "demo-judge" {
+		t.Fatalf("app = %+v", app)
+	}
+	cfg := llm.Config{BaseURL: ts.URL + ModelPath, APIKey: srv.ModelKey(), Model: "demo-judge", MaxRetries: -1}
+	infos, err := llm.New(cfg).ListModelInfo(t.Context())
+	judge := slices.IndexFunc(infos, func(m llm.ModelInfo) bool { return m.ID == "demo-judge" })
+	if err != nil || len(infos) != 2 || judge < 0 || !slices.Equal(infos[judge].Capabilities, []string{llm.CapabilityDecisions}) {
+		t.Fatalf("models = %+v, %v", infos, err)
+	}
+
+	threshold := 0.7
+	in, _ := json.Marshal(featurekit.TriageInputs{Labels: []featurekit.LabelInfo{{Name: "bug"}, {Name: "documentation"}},
+		MaxLabels: 3, Depth: featurekit.DepthFast, MinConfidence: &threshold})
+	spec := jobapi.Spec{Subject: jobapi.Subject{Kind: jobapi.SubjectIssue, Number: 2, Title: "Add is wrong"}, Inputs: in}
+	kit, _ := featurekit.Lookup(featurekit.IssueTriageID)
+	dk, ok := kit.(featurekit.Decider)
+	if !ok {
+		t.Fatal("the triage kit is no Decider")
+	}
+	plan, err := dk.Questions(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := llm.DecideRequest{Input: plan.Request.Input}
+	for _, q := range plan.Request.Questions {
+		lq := llm.DecisionQuestion{ID: q.ID, Type: q.Type, Instructions: q.Instructions, Yes: q.Yes, No: q.No, Levels: q.Levels}
+		for _, o := range q.Options {
+			lq.Options = append(lq.Options, llm.DecisionOption{Name: o.Name, Description: o.Description})
+		}
+		req.Questions = append(req.Questions, lq)
+	}
+	resp, err := llm.New(cfg).Decide(t.Context(), llm.DecisionAPISystemOne, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers := jobapi.DecideResponse{Answers: map[string]jobapi.DecisionAnswer{}}
+	for id, a := range resp.Answers {
+		answers.Answers[id] = jobapi.DecisionAnswer{Choice: a.Choice, Yes: a.Yes, Score: a.Score, Probabilities: a.Probabilities}
+	}
+	d, err := dk.Apply(spec, plan, answers)
+	if err != nil || !d.Complete || d.Fields["type"] != featurekit.TypeBug {
+		t.Fatalf("decided = %+v, %v", d, err)
+	}
+	if labels, _ := d.Fields["labels"].([]string); len(labels) != 1 || labels[0] != "bug" {
+		t.Errorf("labels = %v", d.Fields["labels"])
+	}
+
+	e.control(http.MethodPost, "/decisions", map[string]bool{"enabled": false}, nil, http.StatusOK)
+	_, err = llm.New(cfg).Decide(t.Context(), llm.DecisionAPISystemOne, req)
+	if le, ok := errors.AsType[*llm.Error](err); !ok || le.Status != http.StatusNotImplemented {
+		t.Errorf("switched off: %v", err)
+	}
+	e.control(http.MethodPost, "/decisions", map[string]bool{"enabled": true}, nil, http.StatusOK)
+	if _, err := llm.New(cfg).Decide(t.Context(), llm.DecisionAPIDecisions, req); err != nil {
+		t.Errorf("/decisions after switching back on: %v", err)
 	}
 }

@@ -34,10 +34,12 @@ type plan struct {
 	setLabels []string
 	assign    string
 	threshold float64
+	// trigger starts comment commands, for the fast triage's footer.
+	trigger string
 }
 
 // Publish implements features.Feature.
-func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job, raw json.RawMessage, dryRun bool) (features.Preview, error) {
+func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job, raw json.RawMessage, dryRun bool) (features.Preview, error) {
 	res, err := features.DecodeResult[featurekit.TriageResult](raw, "the triage result")
 	if err != nil {
 		return features.Preview{}, features.Permanent(err)
@@ -48,6 +50,10 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 	p, err := buildPlan(ctx, fg, repo.Repo, job, res)
 	if err != nil {
 		return features.Preview{}, err
+	}
+	p.trigger = f.Trigger
+	if p.trigger == "" {
+		p.trigger = forge.DefaultTrigger
 	}
 	body := render(p)
 	preview := features.Preview{Kind: "comment", Body: body, Notes: p.notes, Labels: p.setLabels}
@@ -277,10 +283,13 @@ func render(p plan) string {
 	if t == "" {
 		t = "Other"
 	}
-	fmt.Fprintf(&b, "**Type:** %s (confidence %s)\n\n", t, features.Percent(p.res.Confidence))
-	summary, _ := features.Clip(strings.TrimSpace(p.res.Summary), featurekit.MaxTriageSummary)
-	b.WriteString(features.SafeText(summary))
-	b.WriteString("\n")
+	fmt.Fprintf(&b, "**Type:** %s (confidence %s)\n", t, features.Percent(p.res.Confidence))
+	// A Fast summary only recaps the type, labels and duplicates listed
+	// right here, so the comment leaves it out.
+	if d := p.res.Decisions; d == nil || d.Depth != featurekit.DepthFast {
+		summary, _ := features.Clip(strings.TrimSpace(p.res.Summary), featurekit.MaxTriageSummary)
+		b.WriteString("\n" + features.SafeText(summary) + "\n")
+	}
 
 	if len(p.labels) > 0 {
 		head := "Suggested labels"
@@ -320,6 +329,10 @@ func render(p plan) string {
 		for _, m := range p.missing {
 			fmt.Fprintf(&b, "- [ ] %s\n", features.Line(m, featurekit.MaxReasonLen))
 		}
+	}
+	if d := p.res.Decisions; d != nil && d.Depth == featurekit.DepthFast {
+		fmt.Fprintf(&b, "\n<sub>Quick triage by a decision model. Comment %s for a look at the code.</sub>\n",
+			features.Code(p.trigger+" "+CommandName+" "+ArgThorough))
 	}
 	switch {
 	case p.apply && !p.confident:

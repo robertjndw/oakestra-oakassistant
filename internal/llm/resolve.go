@@ -21,7 +21,8 @@ type Resolved struct {
 }
 
 // Resolve picks the endpoint and model for a job. endpointID "" means the
-// default endpoint. The model is modelOverride when set, else the endpoint's
+// default endpoint. A decisions-only endpoint never resolves (ErrNoEndpoint).
+// The model is modelOverride when set, else the endpoint's
 // feature_models[feature], else its default model. Config.Model equals
 // Model.
 func (s *EndpointStore) Resolve(ctx context.Context, endpointID, modelOverride, feature string) (Resolved, error) {
@@ -40,6 +41,12 @@ func (s *EndpointStore) Resolve(ctx context.Context, endpointID, modelOverride, 
 	}
 	if err != nil {
 		return Resolved{}, err
+	}
+	// The API refuses to point a repository at a decisions-only endpoint,
+	// but a repository saved before the endpoint lost its chat model, or a
+	// change racing that check, must still never send an agent there.
+	if !e.ServesChat() {
+		return Resolved{}, fmt.Errorf("%w: endpoint %s serves only a decision model", ErrNoEndpoint, e.ID)
 	}
 	model := modelOverride
 	if model == "" {

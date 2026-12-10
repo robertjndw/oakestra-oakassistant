@@ -73,6 +73,9 @@ type stepJSON struct {
 	Hint        string      `json:"hint"`
 	Checks      []checkJSON `json:"checks"`
 	Action      *actionJSON `json:"action,omitempty"`
+	// Optional steps never count against complete and never block the
+	// steps after them.
+	Optional bool `json:"optional"`
 	// CheckedAt is when the result was found (unix ms); absent for blocked
 	// steps and steps nobody checked yet.
 	CheckedAt *int64 `json:"checked_at,omitempty"`
@@ -110,6 +113,9 @@ type setupStep struct {
 	// local steps call nothing outside the addon unless forced, so anyone
 	// may have them evaluated.
 	local bool
+	// optional steps are offered but not needed: they are left out of
+	// complete and of the blocking of later steps.
+	optional bool
 	// stored, when set, rebuilds the step from stored results for readers
 	// who may not trigger outbound checks; ok false means nothing is stored.
 	stored func(ctx context.Context) (res stepResult, ok bool)
@@ -252,12 +258,16 @@ func (a *API) evaluate(ctx context.Context, upTo, forceID string, admin bool) []
 	}
 
 	var out []stepJSON
+	// required is the index of the last required step before the current
+	// one: it alone decides whether the current step is blocked, so an
+	// optional step left undone holds nothing up.
+	required := -1
 	for i, st := range steps {
-		sj := stepJSON{ID: st.id, Title: st.title, Description: st.description, Action: st.action, Checks: []checkJSON{}}
+		sj := stepJSON{ID: st.id, Title: st.title, Description: st.description, Action: st.action, Checks: []checkJSON{}, Optional: st.optional}
 		var res stepResult
 		switch {
-		case i > 0 && out[i-1].Status != stepDone:
-			res = stepResult{Status: stepBlocked, Message: "Finish the step \"" + steps[i-1].title + "\" first."}
+		case required >= 0 && out[required].Status != stepDone:
+			res = stepResult{Status: stepBlocked, Message: "Finish the step \"" + steps[required].title + "\" first."}
 		case admin || st.local:
 			res = a.runStep(ctx, st, st.id == forceID, ttl)
 		default:
@@ -282,6 +292,9 @@ func (a *API) evaluate(ctx context.Context, upTo, forceID string, admin bool) []
 			sj.Checks = res.Checks
 		}
 		out = append(out, sj)
+		if !st.optional {
+			required = i
+		}
 		if st.id == upTo {
 			break
 		}
@@ -307,7 +320,7 @@ func (a *API) getSetup(w http.ResponseWriter, r *http.Request) {
 	steps := a.evaluate(r.Context(), "", "", u.Admin)
 	complete := true
 	for _, s := range steps {
-		complete = complete && s.Status == stepDone
+		complete = complete && (s.Optional || s.Status == stepDone)
 	}
 	httpx.WriteJSON(w, http.StatusOK, setupJSON{Complete: complete, Steps: steps})
 }

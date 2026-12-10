@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatSeconds, goDuration, parseGoDuration } from './lib';
+import { decidedFields, decisionTime, formatSeconds, goDuration, parseGoDuration } from './lib';
 
 describe('Go durations', () => {
   it('parses what time.ParseDuration accepts and nothing else', () => {
@@ -38,5 +38,22 @@ describe('Go durations', () => {
     expect(formatSeconds(120)).toBe('2 min');
     expect(formatSeconds(3600)).toBe('1 h');
     expect(formatSeconds(5400)).toBe('1 h 30 min');
+  });
+});
+
+describe('decidedFields', () => {
+  const block = { model: 'judge', depth: 'thorough' as const, duration_ms: 800, threshold: 0.7 };
+  it('names only the fields in the block', () => {
+    expect(decidedFields({ ...block, severity: { high: 0.8 } })).toBe('Severity');
+    expect(decidedFields({ ...block, type: { bug: 0.9 }, labels: { ui: 0.8 } })).toBe('Type and labels');
+    expect(decidedFields({ ...block, type: {}, labels: {}, missing: {} })).toBe('Type, labels and missing information');
+  });
+});
+
+describe('decisionTime', () => {
+  it('keeps milliseconds readable', () => {
+    expect(decisionTime(0)).toBe('under 1 ms');
+    expect(decisionTime(140.4)).toBe('140 ms');
+    expect(decisionTime(2345)).toBe('2.3 s');
   });
 });

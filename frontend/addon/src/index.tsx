@@ -22,7 +22,7 @@ export default defineAddon({
     { path: 'repositories', crumb: 'Repositories', Component: RepositoriesPage },
     { path: 'jobs', crumb: 'Jobs', Component: JobsPage },
     { path: 'connections', crumb: 'Connections', Component: ConnectionsPage },
-    { path: 'llm-endpoints', crumb: 'LLM endpoints', Component: LLMEndpointsPage },
+    { path: 'llm-endpoints', crumb: 'Models', Component: LLMEndpointsPage },
     // Only Settings is gated by role; the backend enforces admin rights on every call anyway.
     { path: 'settings', crumb: 'Settings', roles: ['Admin'], Component: SettingsPage },
   ],
@@ -38,7 +38,7 @@ export default defineAddon({
           { id: 'repositories', label: 'Repositories', path: 'repositories' },
           { id: 'jobs', label: 'Jobs', path: 'jobs' },
           { id: 'connections', label: 'Connections', path: 'connections' },
-          { id: 'llm-endpoints', label: 'LLM endpoints', path: 'llm-endpoints' },
+          { id: 'llm-endpoints', label: 'Models', path: 'llm-endpoints' },
           { id: 'settings', label: 'Settings', path: 'settings', roles: ['Admin'] },
         ],
       },

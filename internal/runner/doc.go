@@ -1,9 +1,29 @@
 // Package runner is the job container's logic: fetch the spec with the
 // per-job start token (which the server swaps for a session token that only
-// the job API client holds), check the repository out at the pinned commit,
-// run the feature's agent loop against the server's LLM proxy and deliver
-// the result. It imports jobapi, featurekit, agent and llm only, never the
-// store, the forge clients or the Oakestra client.
+// the job API client holds), ask the decision model when the job has one,
+// check the repository out at the pinned commit, run the feature's agent
+// loop against the server's LLM proxy and deliver the result. It imports
+// jobapi, featurekit, agent and llm only, never the store, the forge
+// clients or the Oakestra client.
+//
+// # Decision model
+//
+// When the spec carries Decisions and the kit is a featurekit.Decider, the
+// runner asks the kit's questions through the job's decide route before
+// the checkout, once, with DecideTimeout (30 s) and no retry. Decision
+// calls happen only here, only through the server's proxy, which holds the
+// key. When the answers make the whole result (a Fast triage), the result
+// is checked against the full schema and delivered without a checkout or
+// an agent run. Otherwise (Thorough, enrichment, or answers that leave the
+// type open) the decided fields go into the prompt as already decided and
+// are written over the agent's result afterwards, so the decision model
+// wins deterministically. The agent's finish tool never offers the
+// decisions property (featurekit.AgentSchema) and any decisions block in
+// its result is stripped; only the runner writes one. Any failure (an
+// error, 501, the budget, the timeout, a result that does not validate)
+// is an event, "The decision model did not answer (...); the language
+// model decides instead.", and the job runs as without a decision model:
+// a Fast triage becomes Thorough.
 //
 // # Checkout
 //
@@ -169,7 +189,8 @@
 //
 // # Result
 //
-// Run returns nil once a result was delivered, also an "incomplete" one
+// Run returns nil once a result was delivered (by the agent or, for a Fast
+// triage, by the decision model alone), also an "incomplete" one
 // (checkout failed, the model gave up, the endpoint refused), with an
 // error kind that tells the server whether a retry can help. It returns an
 // error only when nothing could be delivered.

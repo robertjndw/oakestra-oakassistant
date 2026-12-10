@@ -186,7 +186,7 @@ func statuses(s setupJSON) string {
 	return strings.Join(out, ",")
 }
 
-var stepOrder = []string{StepOakestra, StepPublicURL, StepGitHubApp, StepGitHubInstall, StepLLMEndpoint, StepRepository, StepTestRun}
+var stepOrder = []string{StepOakestra, StepPublicURL, StepGitHubApp, StepGitHubInstall, StepLLMEndpoint, StepDecisionModel, StepRepository, StepTestRun}
 
 // readyUntil does what a user would to finish every step before stop, so
 // stop is the first one not done. "done" finishes the repository step too,
@@ -236,10 +236,10 @@ func TestSetupFreshInstall(t *testing.T) {
 			t.Errorf("step %s misses title, description or checks: %+v", st.ID, st)
 		}
 	}
-	if got := strings.Join(ids, ","); got != "oakestra,public_url,github_app,github_install,llm_endpoint,repository,test_run" {
+	if got := strings.Join(ids, ","); got != "oakestra,public_url,github_app,github_install,llm_endpoint,decision_model,repository,test_run" {
 		t.Fatalf("steps = %s", got)
 	}
-	if got := statuses(s); got != "todo,blocked,blocked,blocked,blocked,blocked,blocked" {
+	if got := statuses(s); got != "todo,blocked,blocked,blocked,blocked,blocked,blocked,blocked" {
 		t.Fatalf("statuses = %s", got)
 	}
 	if s.Steps[0].Message == "" || s.Steps[0].Hint == "" || s.Steps[1].Message == "" {
@@ -382,13 +382,13 @@ func TestSetupCompleteOnlyWhenAllDone(t *testing.T) {
 	e.readyUntil("done")
 	e.verifyStep(StepRepository) // polls
 	s := e.setup()
-	if s.Complete || statuses(s) != "done,done,done,done,done,done,todo" {
+	if s.Complete || statuses(s) != "done,done,done,done,done,todo,done,todo" {
 		t.Fatalf("complete = %v, statuses = %s", s.Complete, statuses(s))
 	}
 	e.runs.done = true
 	e.verifyStep(StepTestRun)
 	s = e.setup()
-	if !s.Complete || statuses(s) != "done,done,done,done,done,done,done" {
+	if !s.Complete || statuses(s) != "done,done,done,done,done,todo,done,done" {
 		t.Fatalf("complete = %v, statuses = %s", s.Complete, statuses(s))
 	}
 	// A step that breaks again blocks the ones after it and reopens the
@@ -396,7 +396,7 @@ func TestSetupCompleteOnlyWhenAllDone(t *testing.T) {
 	e.fake.FailCheck(forge.CheckPermissions, "The App lost a permission.", "Open the App.")
 	e.clock.Advance(time.Hour)
 	s = e.setup()
-	if s.Complete || statuses(s) != "done,done,failing,blocked,blocked,blocked,blocked" {
+	if s.Complete || statuses(s) != "done,done,failing,blocked,blocked,blocked,blocked,blocked" {
 		t.Fatalf("complete = %v, statuses = %s", s.Complete, statuses(s))
 	}
 }
@@ -517,7 +517,7 @@ func TestSetupCachesChecksOfCancelledRequests(t *testing.T) {
 	// The detached checks finish on their own; the next load waits for or
 	// reuses them instead of starting new ones.
 	s := e.setup()
-	if statuses(s) != "done,done,todo,blocked,blocked,blocked,blocked" {
+	if statuses(s) != "done,done,todo,blocked,blocked,blocked,blocked,blocked" {
 		t.Fatalf("statuses = %s", statuses(s))
 	}
 	if e.publicN != 1 {
@@ -570,11 +570,11 @@ func TestSetupNonAdminGetsOnlyCachedOrStoredResults(t *testing.T) {
 
 	// The admin's load checks for real; the non-admin then sees the cache.
 	s = get(jwt("alice"))
-	if statuses(s) != "done,done,done,done,done,done,todo" {
+	if statuses(s) != "done,done,done,done,done,todo,done,todo" {
 		t.Fatalf("admin statuses = %s", statuses(s))
 	}
 	before = calls()
-	if s := get(jwt("bob")); statuses(s) != "done,done,done,done,done,done,todo" {
+	if s := get(jwt("bob")); statuses(s) != "done,done,done,done,done,todo,done,todo" {
 		t.Fatalf("non-admin after the admin = %s", statuses(s))
 	}
 	if got := calls(); got != before {

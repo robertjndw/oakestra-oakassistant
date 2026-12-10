@@ -273,23 +273,53 @@ func argumentsText(raw json.RawMessage) string {
 // ListModels returns the model ids the endpoint serves, sorted. A settings
 // health check uses it to prove URL and key work.
 func (c *Client) ListModels(ctx context.Context) ([]string, error) {
+	infos, err := c.ListModelInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(infos))
+	for i, m := range infos {
+		out[i] = m.ID
+	}
+	return out, nil
+}
+
+// Model capabilities as servers such as the oakestra-openai-api addon
+// report them in the model list.
+const (
+	CapabilityChat      = "chat"
+	CapabilityDecisions = "decisions"
+)
+
+// ModelInfo is one entry of the model list.
+type ModelInfo struct {
+	ID string
+	// Capabilities is what the server says the model serves (CapabilityChat,
+	// CapabilityDecisions); nil when it says nothing, which most servers do
+	// and which then means "unknown", not "none".
+	Capabilities []string
+}
+
+// ListModelInfo is ListModels with each model's capabilities, sorted by id.
+func (c *Client) ListModelInfo(ctx context.Context) ([]ModelInfo, error) {
 	raw, err := c.do(ctx, http.MethodGet, "/models", nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	var resp struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID           string   `json:"id"`
+			Capabilities []string `json:"capabilities"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return nil, &Error{Kind: KindOther, Message: "model list is not valid JSON", Err: err}
 	}
-	out := make([]string, 0, len(resp.Data))
+	out := make([]ModelInfo, 0, len(resp.Data))
 	for _, m := range resp.Data {
-		out = append(out, m.ID)
+		out = append(out, ModelInfo{ID: m.ID, Capabilities: m.Capabilities})
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, func(a, b ModelInfo) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
 }
 

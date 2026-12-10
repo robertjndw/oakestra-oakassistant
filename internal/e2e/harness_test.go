@@ -58,12 +58,38 @@ func (d localDriver) New(forge.Connection, []byte, forge.Settings) (forge.Forge,
 	return d.f, nil
 }
 
-type fixedLLM struct{ base string }
+// fixedLLM resolves every job to the fake LLM, and hands out the decision
+// model judge on the same server when it is set.
+type fixedLLM struct{ base, judge string }
 
 func (r fixedLLM) Resolve(context.Context, string, string, string) (llm.Resolved, error) {
 	cfg := llm.Config{BaseURL: r.base, APIKey: secretKey, Model: "review-model"}
 	return llm.Resolved{Config: cfg, Model: "review-model", EndpointID: "ep1"}, nil
 }
+
+func (r fixedLLM) ResolveDecision(ctx context.Context) (*llm.DecisionTarget, error) {
+	if r.judge == "" {
+		return nil, nil
+	}
+	return r.DecisionTargetFor(ctx, "ep1", r.judge)
+}
+
+func (r fixedLLM) DecisionTargetFor(_ context.Context, endpointID, model string) (*llm.DecisionTarget, error) {
+	if r.judge == "" || endpointID != "ep1" {
+		return nil, llm.ErrNoDecisionModel
+	}
+	return &llm.DecisionTarget{Config: llm.Config{BaseURL: r.base, APIKey: secretKey, Model: model}, Model: model,
+		API: llm.DecisionAPISystemOne, EndpointID: "ep1"}, nil
+}
+
+// envOpt configures newEnv.
+type envOpt func(*envCfg)
+
+type envCfg struct{ judge string }
+
+// withJudge gives jobs the decision model judge, served by the fake LLM
+// with agenttest.DemoDecide.
+func withJudge(judge string) envOpt { return func(c *envCfg) { c.judge = judge } }
 
 // gitRepo creates a repository whose main branch has main.go with one line
 // and whose feature branch adds two functions to it.
@@ -123,8 +149,12 @@ type env struct {
 
 // newEnv builds the system. script gets main's and the feature branch's
 // head commits, which the fake LLM's tool calls may need to name.
-func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head string) []agenttest.Turn) *env {
+func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head string) []agenttest.Turn, opts ...envOpt) *env {
 	t.Helper()
+	var cfg envCfg
+	for _, o := range opts {
+		o(&cfg)
+	}
 	ctx := t.Context()
 	e := &env{t: t, logs: &lockedBuffer{}, runErrs: make(chan error, 8)}
 	src, base, head := gitRepo(t)
@@ -162,6 +192,9 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 
 	e.llm = agenttest.New(t, script(base, head)...)
 	e.llm.RequireKey = secretKey
+	if cfg.judge != "" {
+		e.llm.Decide = agenttest.DemoDecide("bug")
+	}
 	logger := slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	// The fake Oakestra "starts the container": it runs the runner logic
@@ -203,7 +236,7 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 	pub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
 	t.Cleanup(pub.Close)
 	e.m = jobs.New(jobs.Options{DB: db, Repos: e.repos, Forges: factory, Features: e.reg, Oakestra: oak,
-		LLM: fixedLLM{base: e.llm.BaseURL()}, PublicURL: pub.URL, DefaultRunnerImage: "runner:test", Logger: logger})
+		LLM: fixedLLM{base: e.llm.BaseURL(), judge: cfg.judge}, PublicURL: pub.URL, DefaultRunnerImage: "runner:test", Logger: logger})
 	handler = e.m.Handler()
 	e.p = poller.New(poller.Options{DB: db, Repos: e.repos, Forges: factory, Sink: e.m.Sink(), Now: e.fake.Now, Logger: logger})
 	if err := e.p.PollRepository(ctx, e.repo.ID); err != nil { // baseline
@@ -282,6 +315,30 @@ func (e *env) done(feature string) jobs.Job {
 		e.t.Fatalf("%s: state %s, error %q, events %+v", feature, j.State, j.Error, evs)
 	}
 	return j
+}
+
+// events returns the messages of job id.
+func (e *env) events(id string) []string {
+	e.t.Helper()
+	evs, err := e.m.Events(e.t.Context(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	out := make([]string, len(evs))
+	for i, ev := range evs {
+		out[i] = ev.Message
+	}
+	return out
+}
+
+// hasEvent reports whether one of msgs contains sub.
+func hasEvent(msgs []string, sub string) bool {
+	for _, m := range msgs {
+		if strings.Contains(m, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // noSecrets fails when the endpoint key or the clone token was logged.

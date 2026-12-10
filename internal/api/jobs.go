@@ -58,12 +58,15 @@ type jobJSON struct {
 	StartedAt    *int64         `json:"started_at,omitempty"`
 	FinishedAt   *int64         `json:"finished_at,omitempty"`
 
-	DryRun   bool          `json:"dry_run"`
-	Mode     features.Mode `json:"mode,omitempty"`
-	HeadSHA  string        `json:"head_sha,omitempty"`
-	Attempt  int           `json:"attempt"`
-	Model    string        `json:"model,omitempty"`
-	LLMUsage llmUsageJSON  `json:"llm_usage"`
+	DryRun  bool          `json:"dry_run"`
+	Mode    features.Mode `json:"mode,omitempty"`
+	HeadSHA string        `json:"head_sha,omitempty"`
+	Attempt int           `json:"attempt"`
+	Model   string        `json:"model,omitempty"`
+	// DecisionModel is the decision model the job was given at launch; it
+	// may still have fallen back to the language model (see the events).
+	DecisionModel string       `json:"decision_model,omitempty"`
+	LLMUsage      llmUsageJSON `json:"llm_usage"`
 }
 
 type jobEventJSON struct {
@@ -90,7 +93,8 @@ func jobView(j jobs.Job) jobJSON {
 		State:   j.State, Error: j.Error, CreatedAt: store.Millis(j.CreatedAt),
 		StartedAt: optMillis(j.StartedAt), FinishedAt: optMillis(j.FinishedAt),
 		DryRun: j.DryRun, Mode: j.Mode, HeadSHA: j.HeadSHA, Attempt: j.Attempt, Model: j.Model,
-		LLMUsage: llmUsageJSON{Requests: j.LLMRequests, PromptTokens: j.LLMPromptTokens, CompletionTokens: j.LLMCompletionTokens},
+		DecisionModel: j.DecisionModel,
+		LLMUsage:      llmUsageJSON{Requests: j.LLMRequests, PromptTokens: j.LLMPromptTokens, CompletionTokens: j.LLMCompletionTokens},
 	}
 }
 

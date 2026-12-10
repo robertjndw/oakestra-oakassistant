@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -161,6 +162,11 @@ func classify(status int, body []byte, retryAfter time.Duration, secret string) 
 	case code == "context_length_exceeded" || (status == 400 && (strings.Contains(lower, "context length") ||
 		strings.Contains(lower, "maximum context") || strings.Contains(lower, "context window"))):
 		e.Kind = KindContextLength
+	case status == http.StatusNotImplemented:
+		// vLLM answers 501 for a route the model cannot serve (a decision
+		// checkpoint on /decisions, a model without a logprobs mode);
+		// asking again gets the same answer.
+		e.Kind = KindBadRequest
 	case status == 429 || status == 408 || status == 425 || status >= 500:
 		e.Kind = KindTransient
 	case status >= 400 && status < 500:

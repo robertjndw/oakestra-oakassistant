@@ -18,7 +18,7 @@ import { Link } from 'react-router';
 import { type SetupStep, useIsAdmin, useSetup } from '../api';
 import { GitHubAppStep, GitHubInstallStep } from './setup/github-steps';
 import { EnvironmentStep, type StepProps, StepStatus } from './setup/parts';
-import { LLMStep, RepositoryStep, TestRunStep } from './setup/work-steps';
+import { DecisionModelStep, LLMStep, RepositoryStep, TestRunStep } from './setup/work-steps';
 
 const BODIES: Record<string, React.ComponentType<StepProps>> = {
   oakestra: EnvironmentStep,
@@ -26,6 +26,7 @@ const BODIES: Record<string, React.ComponentType<StepProps>> = {
   github_app: GitHubAppStep,
   github_install: GitHubInstallStep,
   llm_endpoint: LLMStep,
+  decision_model: DecisionModelStep,
   repository: RepositoryStep,
   test_run: TestRunStep,
 };
@@ -58,6 +59,13 @@ function StepMarker({ step, index }: { step: SetupStep; index: number }) {
     return (
       <span className={cn(MARKER, 'oas:bg-muted oas:text-muted-foreground')} aria-hidden>
         <LockIcon className="oas:size-3.5" />
+      </span>
+    );
+  }
+  if (step.optional && step.status === 'todo') {
+    return (
+      <span className={cn(MARKER, 'oas:border-dashed oas:text-muted-foreground')} aria-hidden>
+        {index + 1}
       </span>
     );
   }
@@ -97,9 +105,12 @@ function StepCard({
         </span>
         {summary ? <span className="oas:text-sm oas:text-muted-foreground">{summary}</span> : null}
       </span>
-      <Badge variant={step.status === 'done' ? 'success' : step.status === 'failing' ? 'destructive' : 'neutral'}>
-        {STATUS_LABEL[step.status]}
-      </Badge>
+      {step.optional && step.status !== 'done' ? <Badge variant="outline">Optional</Badge> : null}
+      {step.optional && step.status === 'todo' ? null : (
+        <Badge variant={step.status === 'done' ? 'success' : step.status === 'failing' ? 'destructive' : 'neutral'}>
+          {STATUS_LABEL[step.status]}
+        </Badge>
+      )}
     </>
   );
   return (
@@ -163,8 +174,10 @@ export function SetupPage() {
   }
 
   const { steps, complete } = setup.data;
-  const doneCount = steps.filter((s) => s.status === 'done').length;
-  const openId = pinned ?? steps.find((s) => s.status !== 'done')?.id ?? null;
+  // An optional step never counts and is never opened for the person; they open it when they want it.
+  const required = steps.filter((s) => !s.optional);
+  const doneCount = required.filter((s) => s.status === 'done').length;
+  const openId = pinned ?? required.find((s) => s.status !== 'done')?.id ?? null;
 
   return (
     <div className="oas:space-y-6">
@@ -190,9 +203,9 @@ export function SetupPage() {
       ) : null}
       <div className="oas:space-y-1.5">
         <p className="oas:text-sm oas:font-medium" aria-live="polite">
-          {doneCount} of {steps.length} steps done
+          {doneCount} of {required.length} steps done
         </p>
-        <Progress value={(doneCount / steps.length) * 100} aria-label="Setup progress" />
+        <Progress value={(doneCount / Math.max(1, required.length)) * 100} aria-label="Setup progress" />
       </div>
       <ol className="oas:space-y-3">
         {steps.map((step, index) => (

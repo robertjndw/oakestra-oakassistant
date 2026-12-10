@@ -10,7 +10,19 @@
 // triggers and gets an "eyes" reaction. Automatic triggers of an issue all
 // end their dedupe key in KeyAutomatic, so opening and reopening it any
 // number of times yields one automatic job; a command's key ends in the
-// event's TriggerID, so one comment never yields two jobs.
+// event's TriggerID, so one comment never yields two jobs, and a plain and
+// a "/oak triage thorough" comment are two jobs.
+//
+// Depth: with a decision model available, a Fast triage (the default) is
+// made by it alone in the runner: type, labels (one yes/no per eligible
+// label, kept at min_confidence, at most max_labels), duplicates among the
+// shown open issues, a missing information checklist for bugs, the
+// confidence from the type's probability and a summary built from those
+// answers; suspected area and assignee stay empty. Thorough runs the agent
+// over the code, with the decision model's answers handed in as decided.
+// "/oak triage thorough" forces Thorough for that run: Prepare reads the
+// command from the job's stored triggering event. Without a decision model
+// every triage is Thorough with nothing handed in.
 //
 // Prepare gathers the issue and its conversation (without the bot's own
 // comments), the label list with descriptions filtered by the allow or
@@ -28,7 +40,9 @@
 // named code owners of a suspected path, then other code owners of those
 // paths, then the model's order. The comment renders every login and label
 // as a code span and defuses mentions in model text, so it notifies
-// nobody; it is upserted under Marker, so a rerun edits it in place.
+// nobody; it is upserted under Marker, so a rerun edits it in place. A
+// result whose decisions block says fast ends with a line offering
+// "/oak triage thorough" (the configured trigger) for a look at the code.
 //
 // suggest posts or updates that comment and changes nothing else. apply
 // also adds the labels and assigns the top candidate, but only when the
@@ -42,8 +56,8 @@
 // Options (repo_features.options), all optional:
 //
 //	{"label_allowlist": [], "label_denylist": [], "max_labels": 3,
-//	 "assign": true, "min_confidence": 0.7}
+//	 "assign": true, "min_confidence": 0.7, "depth": "fast"}
 //
 // label_allowlist and label_denylist are exclusive; max_labels is 0 to
-// 10; min_confidence is 0 to 1.
+// 10; min_confidence is 0 to 1; depth is fast or thorough.
 package triage

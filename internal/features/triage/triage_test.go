@@ -397,6 +397,10 @@ func TestValidateOptions(t *testing.T) {
 		{`{"label_denylist":[""]}`, false},
 		{`{"label_denylist":["a\nb"]}`, false},
 		{`{"labels":["bug"]}`, false},
+		{`{"depth":"fast"}`, true},
+		{`{"depth":"thorough"}`, true},
+		{`{"depth":"deep"}`, false},
+		{`{"depth":1}`, false},
 	}
 	for _, tt := range tests {
 		err := New().ValidateOptions(json.RawMessage(tt.opts))
@@ -432,5 +436,96 @@ func TestRank(t *testing.T) {
 	again, _ := Rank(cands, []string{"api/v1.go", "main.go"}, co, users, bot)
 	if !slices.Equal(again, ranked) {
 		t.Error("ranking is not deterministic")
+	}
+}
+
+func TestPrepareDepth(t *testing.T) {
+	tests := []struct {
+		name, opts, comment string
+		want                string
+		threshold           float64
+	}{
+		{"default is fast", `{}`, "", featurekit.DepthFast, 0.7},
+		{"repository thorough", `{"depth":"thorough","min_confidence":0.8}`, "", featurekit.DepthThorough, 0.8},
+		{"plain command keeps the repository's depth", `{}`, "/oak triage", featurekit.DepthFast, 0.7},
+		{"thorough command", `{}`, "/oak triage thorough", featurekit.DepthThorough, 0.7},
+		{"thorough command, any case and punctuation", `{"depth":"fast"}`, "/oak triage Thorough!", featurekit.DepthThorough, 0.7},
+		{"other words are not thorough", `{}`, "/oak triage please", featurekit.DepthFast, 0.7},
+		{"quoted thorough is not a command", `{}`, "> /oak triage thorough", featurekit.DepthFast, 0.7},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, repo := setup(t)
+			f.SetDefaultBranch(repoA, forge.Branch{Name: "main", SHA: "cafe"})
+			is := f.AddIssue(repoA, "alice", "Crash", "boom")
+			job := features.Job{ID: "j1", Feature: features.IssueTriage, Mode: features.ModeSuggest,
+				Subject: forge.IssueSubject(is.Number), Options: json.RawMessage(tt.opts)}
+			if tt.comment != "" {
+				c := f.AddComment(repoA, forge.IssueSubject(is.Number), "writer", tt.comment)
+				job.Event = forge.Event{Kind: forge.EventCommentCreated, Repo: repoA, Subject: forge.IssueSubject(is.Number), Comment: &c}
+			}
+			p, err := New().Prepare(t.Context(), f, repo, job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var in featurekit.TriageInputs
+			if err := json.Unmarshal(p.Inputs, &in); err != nil {
+				t.Fatal(err)
+			}
+			if in.Depth != tt.want || in.MinConfidence == nil || *in.MinConfidence != tt.threshold {
+				t.Errorf("depth %q threshold %v, want %q %v", in.Depth, in.MinConfidence, tt.want, tt.threshold)
+			}
+		})
+	}
+}
+
+// A plain and a thorough command on the same issue are two jobs: each
+// comment is its own dedupe key.
+func TestThoroughCommandIsItsOwnJob(t *testing.T) {
+	f, repo := setup(t)
+	s := forge.IssueSubject(f.AddIssue(repoA, "alice", "Crash", "").Number)
+	var keys []string
+	for _, body := range []string{"/oak triage", "/oak triage thorough"} {
+		c := f.AddComment(repoA, s, "writer", body)
+		got, err := New().Triggers(t.Context(), f, repo, forge.Event{Kind: forge.EventCommentCreated, Repo: repoA, Subject: s, Comment: &c},
+			features.ModeSuggest, nil)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%q: %+v %v", body, got, err)
+		}
+		keys = append(keys, got[0].Key)
+	}
+	if keys[0] == keys[1] {
+		t.Errorf("both commands got the key %q", keys[0])
+	}
+}
+
+func TestPublishFastTriage(t *testing.T) {
+	f, repo, is := publishSetup(t)
+	res := featurekit.TriageResult{Type: featurekit.TypeBug, Confidence: 0.92, Summary: "Looks like a bug (92%). Labels: bug.",
+		Labels: []string{"bug"}, Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{},
+		AssigneeCandidates: []featurekit.AssigneeCandidate{}, MissingInformation: []string{},
+		Decisions: &featurekit.Decisions{Model: "judge", Depth: featurekit.DepthFast, Threshold: 0.7}}
+	raw, _ := json.Marshal(res)
+	p, err := New().Publish(t.Context(), f, repo, job(is, features.ModeApply, `{}`), raw, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.Body, "Quick triage by a decision model. Comment `/oak triage thorough` for a look at the code.") ||
+		strings.Contains(p.Body, "Suspected area") || strings.Contains(p.Body, "Who could look") || strings.Contains(p.Body, "Looks like") ||
+		!slices.Equal(p.Labels, []string{"bug"}) || len(p.Assignees) != 0 || len(p.FollowUps) != 1 {
+		t.Errorf("preview = %+v", p)
+	}
+	res.Decisions.Depth = featurekit.DepthThorough
+	raw, _ = json.Marshal(res)
+	tr := New()
+	tr.Trigger = "/bot"
+	if p, _ := tr.Publish(t.Context(), f, repo, job(is, features.ModeApply, `{}`), raw, true); strings.Contains(p.Body, "Quick triage") ||
+		!strings.Contains(p.Body, "Looks like a bug") {
+		t.Errorf("a thorough triage says it was quick or lost its summary: %s", p.Body)
+	}
+	res.Decisions.Depth = featurekit.DepthFast
+	raw, _ = json.Marshal(res)
+	if p, _ := tr.Publish(t.Context(), f, repo, job(is, features.ModeApply, `{}`), raw, true); !strings.Contains(p.Body, "`/bot triage thorough`") {
+		t.Errorf("the footer ignores the trigger: %s", p.Body)
 	}
 }
