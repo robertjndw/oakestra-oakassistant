@@ -392,6 +392,7 @@ describe('JobsPage', () => {
     const detail = jobDetail({
       created_at: created,
       state: 'running',
+      finished_at: undefined,
       events: [
         { seq: 1, at: created, message: 'server: Queued.' },
         { seq: 2, at: created + 65_000, message: 'runner: Agent started with model m.' },
@@ -422,6 +423,10 @@ describe('JobsPage', () => {
     expect(await within(sheet).findByText('Agent started with model m.')).toBeTruthy();
     expect(within(sheet).queryByText('Queued.')).toBeNull();
     expect(within(sheet).queryByText('read_file')).toBeNull();
+    const facts = within(sheet).getByRole('region', { name: 'Overview' });
+    expect(within(facts).getByText(/^Running for/)).toBeTruthy();
+    expect(within(facts).getByText((_, el) => el?.tagName === 'DD' && el.textContent === '2 steps, 2 tool calls, 1 failed')).toBeTruthy();
+    expect(within(facts).getByRole('button', { name: 'Copy job id' })).toBeTruthy();
 
     await user.click(within(sheet).getByRole('button', { name: 'View log' }));
     const log = await screen.findByRole('dialog', { name: 'Log' });
@@ -727,7 +732,7 @@ describe('decisions in a job', () => {
     expect(await screen.findByTitle('Decision model')).toBeTruthy();
     await user.click(await screen.findByRole('button', { name: 'Issue triage' }));
     const sheet = await screen.findByRole('dialog');
-    expect(await within(sheet).findByText((_, el) => el?.tagName === 'SPAN' && /Decided by judge \(decision model\) in 800 ms/.test(el.textContent ?? ''))).toBeTruthy();
+    expect(await within(sheet).findByText((_, el) => el?.tagName === 'SPAN' && /^judge decided everything in 800 ms$/.test(el.textContent ?? ''))).toBeTruthy();
     const labels = within(within(sheet).getByRole('list', { name: 'Labels' })).getAllByRole('listitem');
     expect(labels.map((l) => l.textContent)).toEqual(['bug91%', 'docsLeft out (61%, below 70%)']);
     expect(within(within(sheet).getByRole('list', { name: 'Issue type' })).getAllByRole('listitem')[0]?.textContent).toBe('bug94%');

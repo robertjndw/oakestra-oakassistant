@@ -4,6 +4,9 @@ import {
   AlertTitle,
   Badge,
   Button,
+  CopyButton,
+  Fact,
+  FactList,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -23,17 +26,20 @@ import {
   decisionTime,
   decisionsOf,
   formatCount,
-  formatDuration,
+  formatRelative,
   formatTime,
+  jobDuration,
   JobStateBadge,
   MODE_LABELS,
+  plural,
+  previewSummary,
   safeHref,
   splitEvent,
 } from '../lib';
 
 const humanize = (text: string) => text.replaceAll('_', ' ');
 
-/** One job: how it ended and what it posted or would have posted. The full log is in JobLogDialog. */
+/** One job: key facts, then what it posted or would have posted. The full log is in JobLogDialog. */
 export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: boolean; onClose: () => void }) {
   const query = useJob(jobId);
   const features = useFeatures();
@@ -49,6 +55,7 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
   const fast = decisions?.depth === 'fast';
   const calls = job ? toolCallsOf(job, fast) : [];
   const latest = job?.events.at(-1);
+  const failedCalls = calls.filter((c) => c.error).length;
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
@@ -80,21 +87,6 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                     </>
                   )}
                 </p>
-                <p className="oas:text-sm oas:text-muted-foreground">
-                  Created {formatTime(job.created_at)}
-                  {job.finished_at && job.started_at ? `, took ${formatDuration(job.finished_at - job.started_at)}` : ''}
-                  {job.model && decisions?.depth !== 'fast' ? `, model ${job.model}` : ''}
-                </p>
-                {decisions ? (
-                  <p className="oas:flex oas:items-center oas:gap-1.5 oas:text-sm">
-                    <ZapIcon className="oas:size-4 oas:shrink-0" aria-hidden />
-                    <span>
-                      {decisions.depth === 'fast' ? 'Decided' : `${decidedFields(decisions)} decided`} by <code>{decisions.model}</code> (decision model) in{' '}
-                      {decisionTime(decisions.duration_ms)}
-                      {decisions.depth === 'fast' ? '' : ', the rest by the language model'}
-                    </span>
-                  </p>
-                ) : null}
               </div>
 
               {isActiveJob(job.state) && latest ? (
@@ -133,6 +125,62 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                 </Alert>
               ) : null}
 
+              <section className="oas:space-y-3" aria-labelledby="job-overview">
+                <h3 id="job-overview" className="oas:text-sm oas:font-semibold">
+                  Overview
+                </h3>
+                <FactList>
+                  <Fact label="Result">{job.preview ? previewSummary(job.preview, job.dry_run) : undefined}</Fact>
+                  <Fact label="Duration">{jobDuration(job, Date.now())}</Fact>
+                  <Fact label="Created">
+                    <time dateTime={new Date(job.created_at).toISOString()} title={formatTime(job.created_at)}>
+                      {formatRelative(job.created_at)}
+                    </time>
+                  </Fact>
+                  {isActiveJob(job.state) && latest ? (
+                    <Fact label="Last activity">
+                      <time dateTime={new Date(latest.at).toISOString()} title={formatTime(latest.at)}>
+                        {formatRelative(latest.at)}
+                      </time>
+                    </Fact>
+                  ) : null}
+                  <Fact label="Commit">{job.head_sha ? <code>{job.head_sha.slice(0, 7)}</code> : undefined}</Fact>
+                  <Fact label="Model">{job.model && !fast ? <code>{job.model}</code> : undefined}</Fact>
+                  {decisions ? (
+                    <Fact label="Decision model">
+                      <div className="oas:flex oas:items-start oas:gap-1.5">
+                        <ZapIcon className="oas:mt-0.5 oas:size-4 oas:shrink-0" aria-hidden />
+                        <span>
+                          <code>{decisions.model}</code> {decisions.depth === 'fast' ? 'decided everything' : `decided ${decidedFields(decisions).toLowerCase()}`} in{' '}
+                          {decisionTime(decisions.duration_ms)}
+                          {decisions.depth === 'fast' ? '' : ', the language model the rest'}
+                        </span>
+                      </div>
+                    </Fact>
+                  ) : null}
+                  {/* A Fast job never ran the agent, so its transcript is all zeros. */}
+                  <Fact label="Agent">
+                    {job.transcript && !fast ? (
+                      <>
+                        {plural(job.transcript.steps, 'step')}, {plural(job.transcript.tool_calls, 'tool call')}
+                        {failedCalls > 0 ? <span className="oas:text-destructive">, {failedCalls} failed</span> : null}
+                      </>
+                    ) : undefined}
+                  </Fact>
+                  <Fact label="Model usage">
+                    {job.llm_usage.requests > 0
+                      ? `${formatCount(job.llm_usage.prompt_tokens + job.llm_usage.completion_tokens)} tokens, ${plural(job.llm_usage.requests, 'request')}`
+                      : undefined}
+                  </Fact>
+                  <Fact label="Job id">
+                    <span className="oas:inline-flex oas:items-center oas:gap-1">
+                      <code className="oas:text-xs">{job.id}</code>
+                      <CopyButton value={job.id} label="Copy job id" size="icon-xs" />
+                    </span>
+                  </Fact>
+                </FactList>
+              </section>
+
               {job.preview ? (
                 <section className="oas:space-y-3" aria-labelledby="job-preview">
                   <h3 id="job-preview" className="oas:text-sm oas:font-semibold">
@@ -142,19 +190,6 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                 </section>
               ) : null}
 
-              {/* A Fast job never ran the agent, so its transcript is all zeros. */}
-              {job.transcript && !fast ? (
-                <section className="oas:space-y-3" aria-labelledby="job-transcript">
-                  <h3 id="job-transcript" className="oas:text-sm oas:font-semibold">
-                    How the assistant worked
-                  </h3>
-                  <p className="oas:text-sm oas:text-muted-foreground">
-                    {job.transcript.steps} steps, {job.transcript.tool_calls} tool calls (looking at files and the like),{' '}
-                    {formatCount(job.transcript.prompt_tokens + job.transcript.completion_tokens)} tokens, in{' '}
-                    {formatDuration(job.transcript.duration_ms)}.
-                  </p>
-                </section>
-              ) : null}
             </>
           ) : null}
         </div>
