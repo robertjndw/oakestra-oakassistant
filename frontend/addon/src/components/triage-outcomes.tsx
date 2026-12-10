@@ -186,11 +186,11 @@ function Depths({ byDepth }: { byDepth: TriageOutcomeSummary["by_depth"] }) {
     const decided = d.labels.set + d.labels.suggested;
     const kept = d.labels.kept + d.labels.adopted;
     return {
-      label: `${name} (${plural(d.jobs, "triage", "triages")}, ${d.labels.missed} missed)`,
+      label: `${name}, ${plural(d.jobs, "triage", "triages")}`,
       value: share(kept, decided),
       note:
         decided > 0
-          ? `${formatPercent(share(kept, decided))} kept`
+          ? `${formatPercent(share(kept, decided))} kept, ${d.labels.missed} missed`
           : "no labels",
     };
   };
