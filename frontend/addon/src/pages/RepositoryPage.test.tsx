@@ -11,7 +11,7 @@ import type { Repository } from '../api';
 import { adminMe, decisionModel, endpoint, features, memberMe, repository, setupFixture, triageOutcomes } from '../../test/fixtures';
 import { RepositoryPage } from './RepositoryPage';
 
-// The test host lends no router link to page components (the shell does), so tab links get one here.
+// The test host lends no router link to page components (the shell does), so page links get one here.
 function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
   return <NavLink to={href} {...props} />;
 }
@@ -84,10 +84,11 @@ describe('RepositoryPage', () => {
     });
     const notes = await screen.findByLabelText('Notes for the assistant');
     await user.type(notes, 'x');
-    await user.click(screen.getByRole('link', { name: 'Activity' }));
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
     expect(await screen.findByText('No jobs yet')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Activity' })).toHaveAttribute('aria-current', 'page');
-    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'false');
+    await user.click(screen.getByRole('tab', { name: 'Settings' }));
     expect(screen.getByLabelText('Notes for the assistant')).toHaveValue('x');
   });
 

@@ -24,8 +24,9 @@ import {
   RelativeTime,
   RowMenu,
   SectionCard,
-  TabNav,
-  TabNavLink,
+  Tabs,
+  TabsList,
+  TabsTrigger,
 } from '@oakestra/ui';
 import { HistoryIcon, PlayIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
@@ -128,12 +129,11 @@ export function RepositoryPage() {
   const admin = useIsAdmin();
   const query = useRepository(repositoryId);
   const repository = query.data;
-  const [tab] = useTabParam(TABS);
+  const [tab, setTab] = useTabParam(TABS);
   const verify = useVerifyRepository();
   const remove = useDeleteRepository();
   const [dialog, setDialog] = useState<'run' | 'check' | 'remove'>();
   const close = () => setDialog(undefined);
-  const here = path('repositories', repositoryId ?? '');
 
   return (
     <Page
@@ -144,14 +144,13 @@ export function RepositoryPage() {
       meta={repository ? <RepositoryStatus repository={repository} /> : null}
       tabs={
         repository ? (
-          <TabNav aria-label="Repository sections">
-            <TabNavLink href={here} current={tab === 'settings'}>
-              Settings
-            </TabNavLink>
-            <TabNavLink href={path('repositories', repositoryId ?? '', { search: { tab: 'activity' } })} current={tab === 'activity'}>
-              Activity
-            </TabNavLink>
-          </TabNav>
+          // Both tabs share one path, so a route tab row would mark both as current.
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList variant="underline" aria-label="Repository sections">
+              <TabsTrigger value="settings">Settings</TabsTrigger>
+              <TabsTrigger value="activity">Activity</TabsTrigger>
+            </TabsList>
+          </Tabs>
         ) : null
       }
       actions={
