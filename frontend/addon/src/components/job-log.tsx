@@ -1,5 +1,6 @@
 import {
   Button,
+  cn,
   CopyButton,
   Dialog,
   DialogContent,
@@ -7,7 +8,11 @@ import {
   DialogHeader,
   DialogTitle,
   downloadText,
+  focusRingClassName,
+  Inline,
   SourceTag,
+  Stack,
+  TabCount,
   Tabs,
   TabsContent,
   TabsList,
@@ -50,7 +55,7 @@ function useFollow(dependency: unknown) {
   return { ref, onScroll };
 }
 
-const scrollRegion = 'oas:max-h-[60vh] oas:overflow-auto oas:rounded-md oas:border oas:bg-muted/40 oas:p-3 oas:font-mono oas:text-xs';
+const scrollRegion = cn('oas:max-h-[60vh] oas:overflow-auto oas:rounded-lg oas:border oas:bg-muted/40 oas:p-3 oas:font-mono oas:text-xs', focusRingClassName);
 
 function EventList({ job }: { job: JobDetail }) {
   const follow = useFollow(job.events.length);
@@ -120,16 +125,16 @@ export function JobLogDialog({
 }) {
   const text = logText(job, calls);
   const tools = (
-    <div className="oas:flex oas:gap-2">
-      <CopyButton value={text} label="Copy log" text="Copy" variant="outline" />
+    <Inline gap="sm">
+      <CopyButton value={text} label="Copy log" text="Copy" variant="outline" size="sm" />
       <Button type="button" variant="outline" size="sm" aria-label="Download log" onClick={() => downloadText(`oakassistant-job-${job.id}.log`, text)}>
         <DownloadIcon aria-hidden /> Download
       </Button>
-    </div>
+    </Inline>
   );
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="oas:sm:max-w-4xl">
+      <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle>Log</DialogTitle>
           <DialogDescription>
@@ -140,8 +145,12 @@ export function JobLogDialog({
           <Tabs defaultValue="events" className="oas:min-w-0">
             <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
               <TabsList>
-                <TabsTrigger value="events">Events ({job.events.length})</TabsTrigger>
-                <TabsTrigger value="calls">Tool calls ({calls.length})</TabsTrigger>
+                <TabsTrigger value="events">
+                  Events <TabCount count={job.events.length} />
+                </TabsTrigger>
+                <TabsTrigger value="calls">
+                  Tool calls <TabCount count={calls.length} />
+                </TabsTrigger>
               </TabsList>
               {tools}
             </div>
@@ -153,10 +162,10 @@ export function JobLogDialog({
             </TabsContent>
           </Tabs>
         ) : (
-          <div className="oas:min-w-0 oas:space-y-2">
+          <Stack gap="sm" className="oas:min-w-0">
             <div className="oas:flex oas:justify-end">{tools}</div>
             <EventList job={job} />
-          </div>
+          </Stack>
         )}
       </DialogContent>
     </Dialog>

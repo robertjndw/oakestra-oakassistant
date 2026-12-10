@@ -74,8 +74,8 @@ describe('usageLine', () => {
   const usage = (steps: number, tokens: number) => ({ requests: 1, steps, prompt_tokens: tokens - 100, completion_tokens: 100 });
 
   it.each([
-    ['steps of the limit and tokens', { llm_usage: usage(39, 706_800), limits }, false, '39 of 80 steps, 706.8K tokens'],
-    ['the token ceiling in the detail', { llm_usage: usage(39, 706_800), limits }, true, '39 of 80 steps, 706.8K of 5.8M tokens'],
+    ['steps of the limit and tokens', { llm_usage: usage(39, 706_800), limits }, false, '39/80 steps, 706.8K tokens'],
+    ['the token ceiling in the detail', { llm_usage: usage(39, 706_800), limits }, true, '39/80 steps, 706.8K/5.8M tokens'],
     ['tokens only before the runner delivered a result', { llm_usage: usage(0, 4800), limits }, false, '4.8K tokens'],
     ['steps without limits', { llm_usage: usage(3, 900), limits: undefined }, true, '3 steps, 900 tokens'],
     ['nothing before the job ran', { llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits }, true, null],

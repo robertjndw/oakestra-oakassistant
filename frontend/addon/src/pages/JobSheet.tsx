@@ -5,28 +5,34 @@ import {
   Badge,
   Button,
   CopyButton,
+  cn,
   Fact,
   FactList,
+  focusRingClassName,
+  InlineCode,
+  Inline,
+  MetaList,
+  PageSection,
+  QueryErrorAlert,
+  RelativeTime,
+  SectionSkeleton,
   Sheet,
   SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
-  Skeleton,
+  Stack,
 } from '@oakestra/ui';
-import { CircleXIcon, LoaderCircleIcon, RotateCcwIcon, ScrollTextIcon, SquareIcon, ZapIcon } from 'lucide-react';
+import { CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, RotateCcwIcon, ScrollTextIcon, SquareIcon, ZapIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { isActiveJob, useCancelJob, useFeatures, useJob, useRepositories, useRetryJob } from '../api';
-import { BackendErrorAlert } from '../components/backend-error';
 import { JobLogDialog, toolCallsOf } from '../components/job-log';
 import { JobPreview } from '../components/job-preview';
 import {
   decidedFields,
   decisionTime,
   decisionsOf,
-  formatRelative,
-  formatTime,
   jobDuration,
   JobStateBadge,
   MODE_LABELS,
@@ -39,7 +45,6 @@ import {
 
 const humanize = (text: string) => text.replaceAll('_', ' ');
 
-/** One job: key facts, then what it posted or would have posted. The full log is in JobLogDialog. */
 /** The current time, ticking every second while a duration is still growing. */
 function useNow(ticking: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -51,6 +56,7 @@ function useNow(ticking: boolean): number {
   return now;
 }
 
+/** One job: key facts, then what it posted or would have posted. The full log is in JobLogDialog. */
 export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: boolean; onClose: () => void }) {
   const query = useJob(jobId);
   const features = useFeatures();
@@ -74,27 +80,36 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="oas:w-full oas:overflow-y-auto oas:sm:max-w-xl">
+      <SheetContent size="lg" className="oas:w-full oas:overflow-y-auto">
         <SheetHeader>
           <SheetTitle>{feature ?? 'Job'}</SheetTitle>
           <SheetDescription>{repository ?? 'Details of this run.'}</SheetDescription>
         </SheetHeader>
-        <div className="oas:space-y-6 oas:px-4 oas:pb-6">
-          {query.isError ? <BackendErrorAlert title="Could not load the job" error={query.error} /> : null}
-          {!job && !query.isError ? <Skeleton className="oas:h-48 oas:w-full" /> : null}
+        <Stack gap="lg" className="oas:px-5 oas:pb-5">
+          {query.isError ? (
+            <QueryErrorAlert title="Could not load the job" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+          ) : null}
+          {!job && !query.isError ? <SectionSkeleton rows={6} /> : null}
           {job ? (
             <>
-              <div className="oas:space-y-2">
-                <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-2">
+              <Stack gap="sm">
+                <MetaList>
                   <JobStateBadge state={job.state} />
                   {job.dry_run ? <Badge variant="outline">Dry run</Badge> : null}
-                  {job.mode ? <Badge variant="secondary">Mode: {MODE_LABELS[job.mode]}</Badge> : null}
-                  {job.attempt > 1 ? <Badge variant="secondary">Attempt {job.attempt}</Badge> : null}
-                </div>
+                  {job.mode ? <span>{MODE_LABELS[job.mode]} mode</span> : null}
+                  {job.attempt > 1 ? <span>Attempt {job.attempt}</span> : null}
+                </MetaList>
                 <p className="oas:text-sm">
                   {href ? (
-                    <a href={href} target="_blank" rel="noreferrer" className="oas:underline">
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={cn('oas:inline-flex oas:items-center oas:gap-1 oas:rounded-sm oas:font-medium oas:text-primary oas:hover:underline', focusRingClassName)}
+                    >
                       #{job.subject.number} {job.subject.title}
+                      <ExternalLinkIcon className="oas:size-3 oas:shrink-0" aria-hidden />
+                      <span className="oas:sr-only"> (opens in a new tab)</span>
                     </a>
                   ) : (
                     <>
@@ -102,30 +117,30 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                     </>
                   )}
                 </p>
-              </div>
+              </Stack>
 
               {isActiveJob(job.state) && latest ? (
                 <p className="oas:flex oas:items-center oas:gap-1.5 oas:text-sm oas:text-muted-foreground" aria-live="polite">
-                  <LoaderCircleIcon className="oas:size-4 oas:shrink-0 oas:motion-safe:animate-spin" aria-hidden />
+                  <LoaderCircleIcon className="oas:size-4 oas:shrink-0 oas:animate-spin" aria-hidden />
                   <span>{splitEvent(latest.message).text}</span>
                 </p>
               ) : null}
 
-              <div className="oas:flex oas:flex-wrap oas:gap-2">
+              <Inline gap="sm">
                 <Button type="button" variant="outline" onClick={() => setLogOpen(true)}>
                   <ScrollTextIcon aria-hidden /> View log
                 </Button>
                 {admin && isActiveJob(job.state) ? (
-                  <Button type="button" variant="outline" onClick={() => cancel.mutate(job.id)} disabled={cancel.isPending}>
+                  <Button type="button" variant="outline" onClick={() => cancel.mutate(job.id)} loading={cancel.isPending}>
                     <SquareIcon aria-hidden /> Cancel job
                   </Button>
                 ) : null}
                 {admin && (job.state === 'failed' || job.state === 'cancelled') ? (
-                  <Button type="button" variant="outline" onClick={() => retry.mutate(job.id)} disabled={retry.isPending}>
-                    <RotateCcwIcon aria-hidden /> Retry
+                  <Button type="button" variant="outline" onClick={() => retry.mutate(job.id)} loading={retry.isPending}>
+                    <RotateCcwIcon aria-hidden /> Run again
                   </Button>
                 ) : null}
-              </div>
+              </Inline>
 
               {job.state === 'failed' || job.state === 'cancelled' ? (
                 <Alert variant="destructive">
@@ -140,30 +155,23 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                 </Alert>
               ) : null}
 
-              <section className="oas:space-y-3" aria-labelledby="job-overview">
-                <h3 id="job-overview" className="oas:text-sm oas:font-semibold">
-                  Overview
-                </h3>
+              <PageSection title="Overview" headingLevel={3}>
                 <FactList>
                   <Fact label="Result">{job.preview ? previewSummary(job.preview, job.dry_run) : undefined}</Fact>
                   <Fact label="Duration">{jobDuration(job, now)}</Fact>
                   <Fact label="Created">
-                    <time dateTime={new Date(job.created_at).toISOString()} title={formatTime(job.created_at)}>
-                      {formatRelative(job.created_at)}
-                    </time>
+                    <RelativeTime value={job.created_at} />
                   </Fact>
                   {isActiveJob(job.state) && latest ? (
                     <Fact label="Last activity">
-                      <time dateTime={new Date(latest.at).toISOString()} title={formatTime(latest.at)}>
-                        {formatRelative(latest.at)}
-                      </time>
+                      <RelativeTime value={latest.at} />
                     </Fact>
                   ) : null}
-                  <Fact label="Commit">{job.head_sha ? <code>{job.head_sha.slice(0, 7)}</code> : undefined}</Fact>
+                  <Fact label="Commit">{job.head_sha ? <InlineCode>{job.head_sha.slice(0, 7)}</InlineCode> : undefined}</Fact>
                   <Fact label="Model">
                     {job.model && !fast ? (
                       <>
-                        <code>{job.model}</code>
+                        <InlineCode>{job.model}</InlineCode>
                         {pendingDecision ? <span className="oas:text-muted-foreground"> for anything the decision model can't settle</span> : null}
                       </>
                     ) : undefined}
@@ -171,9 +179,9 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                   {pendingDecision ? (
                     <Fact label="Decision model">
                       <div className="oas:flex oas:items-start oas:gap-1.5">
-                        <ZapIcon className="oas:mt-0.5 oas:size-4 oas:shrink-0" aria-hidden />
+                        <ZapIcon className="oas:mt-0.5 oas:size-4 oas:shrink-0 oas:text-muted-foreground" aria-hidden />
                         <span>
-                          <code>{job.decision_model}</code> decides first
+                          <InlineCode>{job.decision_model}</InlineCode> decides first
                         </span>
                       </div>
                     </Fact>
@@ -181,9 +189,9 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                   {decisions ? (
                     <Fact label="Decision model">
                       <div className="oas:flex oas:items-start oas:gap-1.5">
-                        <ZapIcon className="oas:mt-0.5 oas:size-4 oas:shrink-0" aria-hidden />
+                        <ZapIcon className="oas:mt-0.5 oas:size-4 oas:shrink-0 oas:text-muted-foreground" aria-hidden />
                         <span>
-                          <code>{decisions.model}</code> {decisions.depth === 'fast' ? 'decided everything' : `decided ${decidedFields(decisions).toLowerCase()}`} in{' '}
+                          <InlineCode>{decisions.model}</InlineCode> {decisions.depth === 'fast' ? 'decided everything' : `decided ${decidedFields(decisions).toLowerCase()}`} in{' '}
                           {decisionTime(decisions.duration_ms)}
                           {decisions.depth === 'fast' ? '' : ', the language model the rest'}
                         </span>
@@ -200,27 +208,23 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                     ) : undefined}
                   </Fact>
                   <Fact label="Model usage">{usageLine(job, true) ?? undefined}</Fact>
-                  <Fact label="Job id">
+                  <Fact label="Job ID">
                     <span className="oas:inline-flex oas:items-center oas:gap-1">
-                      <code className="oas:text-xs">{job.id}</code>
-                      <CopyButton value={job.id} label="Copy job id" size="icon-xs" />
+                      <InlineCode>{job.id}</InlineCode>
+                      <CopyButton value={job.id} label="Copy job ID" size="icon-xs" />
                     </span>
                   </Fact>
                 </FactList>
-              </section>
+              </PageSection>
 
               {job.preview ? (
-                <section className="oas:space-y-3" aria-labelledby="job-preview">
-                  <h3 id="job-preview" className="oas:text-sm oas:font-semibold">
-                    {job.dry_run ? 'What would have been posted' : 'What was posted'}
-                  </h3>
+                <PageSection title={job.dry_run ? 'What would have been posted' : 'What was posted'} headingLevel={3}>
                   <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} />
-                </section>
+                </PageSection>
               ) : null}
-
             </>
           ) : null}
-        </div>
+        </Stack>
         {job && logOpen ? <JobLogDialog job={job} calls={calls} title={feature ?? 'Job'} onClose={() => setLogOpen(false)} /> : null}
       </SheetContent>
     </Sheet>

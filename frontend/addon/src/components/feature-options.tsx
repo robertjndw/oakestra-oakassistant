@@ -1,4 +1,4 @@
-import { Button, FormSection, Input, SettingRow, Textarea, plural } from '@oakestra/ui';
+import { Button, DisabledReason, FormSection, Input, SettingRow, Textarea, plural } from '@oakestra/ui';
 import {
   ListField,
   NumberField,
@@ -248,9 +248,11 @@ function InstructionsField({ name, label, description, spec, readOnly }: { name:
             </div>
           ))}
           <div>
-            <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => append({ name: '', text: '' })}>
-              <PlusIcon aria-hidden /> Add a label
-            </Button>
+            <DisabledReason reason={full ? `At most ${spec.maxEntries ?? 0} labels.` : undefined}>
+              <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => append({ name: '', text: '' })}>
+                <PlusIcon aria-hidden /> Add label
+              </Button>
+            </DisabledReason>
           </div>
         </div>
       )}
@@ -291,16 +293,19 @@ function ResetOptions({ feature }: { feature: Feature }) {
   const name = `features.${feature.id}.options`;
   const base = optionsToForm(feature, undefined);
   const values = (useWatch({ name }) ?? {}) as FeatureOptions;
+  const atDefaults = same(sortKeys(values), sortKeys(base));
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      disabled={same(sortKeys(values), sortKeys(base))}
-      onClick={() => setValue(name, base, { shouldDirty: true, shouldValidate: true })}
-    >
-      <RotateCcwIcon aria-hidden /> Reset to defaults
-    </Button>
+    <DisabledReason reason={atDefaults ? 'Every option is at its default.' : undefined}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={atDefaults}
+        onClick={() => setValue(name, base, { shouldDirty: true, shouldValidate: true })}
+      >
+        <RotateCcwIcon aria-hidden /> Reset to defaults
+      </Button>
+    </DisabledReason>
   );
 }
 

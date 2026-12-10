@@ -1,10 +1,9 @@
-import { Alert, AlertDescription, Button } from '@oakestra/ui';
+import { Alert, AlertDescription, AlertTitle, Button, captionClassName, RelativeTime, Stack } from '@oakestra/ui';
 import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
 
 import { type SetupStep, useVerifyStep } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { CheckList } from '../../components/checks';
-import { formatRelative } from '../../lib';
 
 export interface StepProps {
   step: SetupStep;
@@ -36,26 +35,26 @@ export function StepStatus({ step, checking }: { step: SetupStep; checking?: boo
   const repeated = step.checks.some((c) => !c.ok && c.message === step.message);
   const showMessage = step.status !== 'done' && !!step.message && !repeated;
   return (
-    <div className="oas:space-y-3" aria-live="polite">
+    <Stack gap="sm" aria-live="polite">
       {checking ? (
         <p className="oas:flex oas:items-center oas:gap-2 oas:text-sm oas:text-muted-foreground" role="status">
-          <LoaderCircleIcon className="oas:size-4 oas:animate-spin" aria-hidden />
+          <LoaderCircleIcon className="oas:size-4 oas:shrink-0 oas:animate-spin" aria-hidden />
           Checking now. Some checks talk to GitHub or the language model and can take a little while.
         </p>
       ) : null}
       {showMessage ? (
         <Alert variant={step.status === 'failing' ? 'destructive' : 'warning'}>
-          <AlertDescription>
-            <p className="oas:font-medium oas:text-foreground">{step.message}</p>
-            {step.hint ? <p>{step.hint}</p> : null}
-          </AlertDescription>
+          <AlertTitle>{step.message}</AlertTitle>
+          {step.hint ? <AlertDescription>{step.hint}</AlertDescription> : null}
         </Alert>
       ) : null}
       <CheckList checks={step.checks} />
       {step.checked_at != null && step.status !== 'blocked' ? (
-        <p className="oas:text-xs oas:text-muted-foreground">Last checked {formatRelative(step.checked_at)}.</p>
+        <p className={captionClassName}>
+          Last checked <RelativeTime value={step.checked_at} />.
+        </p>
       ) : null}
-    </div>
+    </Stack>
   );
 }
 
@@ -71,8 +70,8 @@ export function CheckAgainButton({
   variant?: 'outline' | 'default';
 }) {
   return (
-    <Button type="button" variant={variant} onClick={onClick} disabled={pending}>
-      {pending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : <RefreshCwIcon aria-hidden />}
+    <Button type="button" variant={variant} onClick={onClick} loading={pending}>
+      <RefreshCwIcon aria-hidden />
       {pending ? 'Checking...' : label}
     </Button>
   );
@@ -82,16 +81,16 @@ export function CheckAgainButton({
 export function EnvironmentStep({ step, admin, onDone }: StepProps) {
   const { verify, pending, error } = useStepVerifier(step, onDone);
   return (
-    <div className="oas:space-y-4">
+    <Stack>
       <p className="oas:text-sm oas:text-muted-foreground">
         There is nothing to enter here. This is set in the environment of the addon by whoever installed it, so
         {admin ? ' ask them if a check below fails.' : ' an administrator has to fix it if a check below fails.'}
       </p>
       <StepStatus step={step} checking={pending} />
-      <BackendErrorAlert title="The check could not be run" error={error} />
+      <BackendErrorAlert title="Could not run the check" error={error} />
       {admin ? (
         <CheckAgainButton pending={pending} onClick={() => void verify()} />
       ) : null}
-    </div>
+    </Stack>
   );
 }

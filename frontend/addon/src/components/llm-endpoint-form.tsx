@@ -1,5 +1,6 @@
 import {
   Button,
+  DisabledReason,
   Field,
   FieldDescription,
   FieldError,
@@ -13,8 +14,10 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  InlineCode,
+  SubmitButton,
 } from '@oakestra/ui';
-import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
+import { RefreshCwIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { errorText, type Feature, type LLMEndpoint, useProbeModels, useSaveLLMEndpoint } from '../api';
@@ -228,9 +231,9 @@ export function LLMEndpointForm({
             aria-describedby={id('base_url-hint')}
           />
           <FieldDescription id={id('base_url-hint')}>
-            The address of any server that speaks the OpenAI API. It usually ends in <code>/v1</code>. To use the Oakestra OpenAI API addon,
+            The address of any server that speaks the OpenAI API. It usually ends in <InlineCode>/v1</InlineCode>. To use the Oakestra OpenAI API addon,
             enter the address of the machine that runs the Oakestra root orchestrator with port 8095, for example{' '}
-            <code>http://10.0.0.1:8095/v1</code>.
+            <InlineCode>http://10.0.0.1:8095/v1</InlineCode>.
           </FieldDescription>
           <FieldError>{error('base_url')}</FieldError>
         </Field>
@@ -252,7 +255,7 @@ export function LLMEndpointForm({
             aria-describedby={id('api_key-hint')}
           />
           <FieldDescription id={id('api_key-hint')}>
-            For the Oakestra OpenAI API addon, create a key on its "API keys" page: it starts with <code>sk-ooa-</code>. Leave the field
+            For the Oakestra OpenAI API addon, create a key on its "API keys" page: it starts with <InlineCode>sk-ooa-</InlineCode>. Leave the field
             empty if your server needs no key.
           </FieldDescription>
           <FieldError>{error('api_key')}</FieldError>
@@ -283,17 +286,20 @@ export function LLMEndpointForm({
                   : 'Press "Load models" to choose from the models the server has, or type the name. The model must support tool calling.'}
           </FieldDescription>
           <FieldError>{error('default_model')}</FieldError>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="oas:w-fit"
-            onClick={() => void loadModels(true)}
-            disabled={!validAddress || probe.isPending}
-          >
-            {probe.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : <RefreshCwIcon aria-hidden />}
-            Load models
-          </Button>
+          <DisabledReason className="oas:w-fit" reason={validAddress ? undefined : 'Enter the server address first.'}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="oas:w-fit"
+              onClick={() => void loadModels(true)}
+              disabled={!validAddress}
+              loading={probe.isPending}
+            >
+              <RefreshCwIcon aria-hidden />
+              Load models
+            </Button>
+          </DisabledReason>
         </Field>
         {withOverrides && features.length > 0 ? (
           <FieldSet className="oas:gap-3">
@@ -326,10 +332,9 @@ export function LLMEndpointForm({
         ) : null}
       </FieldGroup>
       <div className="oas:flex oas:gap-2">
-        <Button type="submit" disabled={busy}>
-          {busy ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-          {busy ? 'Saving and checking...' : submitLabel}
-        </Button>
+        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
+          {submitLabel}
+        </SubmitButton>
         {onCancel ? (
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             Cancel

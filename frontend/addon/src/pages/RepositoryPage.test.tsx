@@ -1,4 +1,4 @@
-import { PageChromeProvider } from '@oakestra/ui';
+import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { createFakeBackend, json, renderInHost, type FakeRouteHandler, type FakeRoutes } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -27,9 +27,12 @@ function renderRepository(routes: FakeRoutes, { tab, admin = true }: { tab?: str
     ...routes,
   });
   const host = renderInHost(
-    <PageChromeProvider Link={RouterLink}>
-      <RepositoryPage />
-    </PageChromeProvider>,
+    // The shell provides the tooltip provider; the test host does not.
+    <TooltipProvider>
+      <PageChromeProvider Link={RouterLink}>
+        <RepositoryPage />
+      </PageChromeProvider>
+    </TooltipProvider>,
     {
       addon: { addonId: ADDON_ID },
       backend,
@@ -120,7 +123,7 @@ describe('triage depth', () => {
 
   it('runs Fast with the decision model and sends depth only when it differs from the default', async () => {
     const { triage, user, patches } = await openTriage([endpoint(), decisionModel()]);
-    await waitFor(() => expect(within(triage).getByTestId('depth-engine').textContent).toBe('Runs: Fast, with decision model judge'));
+    await waitFor(() => expect(within(triage).getByTestId('depth-engine').textContent).toBe('Runs: Fast, with decision model judge.'));
     await user.click(within(triage).getByRole('radio', { name: 'Thorough' }));
     expect(within(triage).getByTestId('depth-engine').textContent).toBe('Runs: Thorough. Labels and type still come from judge first.');
     // Depth is a choice next to the mode, not a text box among the options.
@@ -185,10 +188,10 @@ describe('feature options', () => {
   it('edits label instructions as rows and sends the map', async () => {
     const { user, triage, patches } = await open();
     await openGroup(user, triage, 'Labels');
-    await user.click(within(triage).getByRole('button', { name: 'Add a label' }));
+    await user.click(within(triage).getByRole('button', { name: 'Add label' }));
     await user.type(within(triage).getByLabelText('Label name 1'), 'docs');
     await user.type(within(triage).getByLabelText('Instruction for label 1'), 'Only for README changes');
-    await user.click(within(triage).getByRole('button', { name: 'Add a label' }));
+    await user.click(within(triage).getByRole('button', { name: 'Add label' }));
     await user.type(within(triage).getByLabelText('Label name 2'), 'perf');
     await user.click(within(triage).getByRole('button', { name: 'Remove label 2' }));
     expect(within(triage).queryByLabelText('Label name 2')).toBeNull();
@@ -234,7 +237,7 @@ describe('feature options', () => {
     expect(within(triage).getByRole('button', { name: /^Labels/ })).toHaveTextContent('1 change from the defaults');
     await openGroup(user, triage, 'Labels');
     expect(within(triage).getByLabelText('Label name 1')).toHaveValue('l0');
-    expect(within(triage).getByRole('button', { name: 'Add a label' })).toBeDisabled();
+    expect(within(triage).getByRole('button', { name: 'Add label' })).toBeDisabled();
   });
 
   it('resets to the defaults with null', async () => {
@@ -349,13 +352,13 @@ describe('triage results on the Activity tab', () => {
     const { section: found } = await open(() => triageOutcomes());
     const headlines = await within(found).findByLabelText('Headline numbers');
     const text = headlines.textContent ?? '';
-    expect(text).toContain('Labels kept75%30 of 40 labels it set');
-    expect(text).toContain('Suggestions adopted40%4 of 10');
+    expect(text).toContain('Labels kept75%30/40 labels it set');
+    expect(text).toContain('Suggestions adopted40%4/10');
     expect(text).toContain('Labels it missed7');
     expect(text).toContain('6 up, 1 down');
-    expect(text).toContain('Assignee kept4 of 5');
-    expect(text).toContain('Issue type kept8 of 8');
-    expect(text).toContain('Duplicates confirmed2 of 6');
+    expect(text).toContain('Assignee kept4/5');
+    expect(text).toContain('Issue type kept8/8');
+    expect(text).toContain('Duplicates confirmed2/6');
     const table = within(found).getByRole('table', { name: 'Labels people corrected most' });
     expect(within(table).getByText('area/ui')).toBeInTheDocument();
     // A label nobody corrected is not a candidate for an instruction.

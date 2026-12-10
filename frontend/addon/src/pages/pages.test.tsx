@@ -1,6 +1,7 @@
 import { createFakeBackend, type FakeBackend, type FakeCall, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { createMemoryPreferenceStore, preferenceKey } from '@oakestra/dashboard-sdk';
+import { TooltipProvider } from '@oakestra/ui';
 import userEvent from '@testing-library/user-event';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
@@ -26,7 +27,9 @@ import { LLMEndpointsPage } from './LLMEndpointsPage';
 import { RepositoriesPage } from './RepositoriesPage';
 import { SetupPage } from './SetupPage';
 
-const render = (ui: React.ReactElement, backend: FakeBackend) => renderInHost(ui, { addon: { addonId: ADDON_ID }, backend });
+// The shell provides the tooltip provider (DisabledReason needs one); the test host does not.
+const render = (ui: React.ReactElement, backend: FakeBackend) =>
+  renderInHost(<TooltipProvider>{ui}</TooltipProvider>, { addon: { addonId: ADDON_ID }, backend });
 
 /** The routes are keyed `METHOD /v1/path`; `calls` is the live list of requests the page sent. */
 const createBackend = (routes: FakeRoutes) => {
@@ -94,7 +97,7 @@ describe('SetupPage', () => {
     });
     render(<SetupPage />, backend);
 
-    expect(await screen.findByText('2 of 7 steps done')).toBeTruthy();
+    expect(await screen.findByText('2/7 steps done')).toBeTruthy();
     const open = (await screen.findAllByRole('button', { expanded: true })).map((b) => b.textContent);
     expect(open).toHaveLength(1);
     expect(open[0]).toContain('Create the GitHub App');
@@ -164,7 +167,7 @@ describe('SetupPage', () => {
     await user.upload(screen.getByLabelText('Private key'), new File([PEM], 'app.private-key.pem'));
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
 
-    await waitFor(() => expect(screen.getByText('3 of 7 steps done')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('3/7 steps done')).toBeTruthy());
     const trail = made.map((c) => `${c.method} ${c.path}`);
     const create = trail.indexOf('POST /v1/connections');
     const verify = trail.indexOf('POST /v1/setup/github_app/verify');
@@ -245,7 +248,7 @@ describe('SetupPage', () => {
     });
     render(<SetupPage />, backend);
     expect(await screen.findByText('Only an administrator can change this')).toBeTruthy();
-    expect(screen.getByText('2 of 7 steps done')).toBeTruthy();
+    expect(screen.getByText('2/7 steps done')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save and check' })).toBeNull();
     expect(screen.queryByLabelText('App ID')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
@@ -255,9 +258,14 @@ describe('SetupPage', () => {
     const all = Object.fromEntries(['oakestra', 'public_url', 'github_app', 'github_install', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
     const { backend } = createBackend({ ...common(), 'GET /v1/setup': () => setupFixture(all) });
     const preferences = createMemoryPreferenceStore();
-    renderInHost(<SetupPage />, { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } });
+    renderInHost(
+      <TooltipProvider>
+        <SetupPage />
+      </TooltipProvider>,
+      { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } },
+    );
     expect(await screen.findByText('Setup is complete')).toBeTruthy();
-    expect(screen.getByText('7 of 7 steps done')).toBeTruthy();
+    expect(screen.getByText('7/7 steps done')).toBeTruthy();
     expect(screen.queryAllByRole('button', { expanded: true })).toHaveLength(0);
   });
 });
@@ -277,7 +285,7 @@ describe('LandingPage', () => {
   it('opens the checklist while setup is incomplete', async () => {
     const { backend } = createBackend({ ...common(), 'GET /v1/connections': () => [] });
     render(<LandingPage />, backend);
-    expect(await screen.findByText('2 of 7 steps done')).toBeTruthy();
+    expect(await screen.findByText('2/7 steps done')).toBeTruthy();
   });
 });
 
@@ -301,7 +309,7 @@ describe('RepositoriesPage', () => {
   it('shows the setup banner while the checklist is open', async () => {
     const { backend } = createBackend({ ...common(), 'GET /v1/repositories': () => [] });
     render(<RepositoriesPage />, backend);
-    expect(await screen.findByText('Setup: 2 of 7 done')).toBeTruthy();
+    expect(await screen.findByText('Setup: 2/7 steps done')).toBeTruthy();
   });
 
   it('lists repositories with their modes and last error, and pauses one with the switch', async () => {
@@ -370,8 +378,7 @@ describe('JobsPage', () => {
     });
     render(<JobsPage />, backend);
     expect(await screen.findByText('2.3K tokens')).toBeTruthy();
-    expect(screen.getByText('Not yet')).toBeTruthy();
-    expect(screen.getAllByText('-').length).toBeGreaterThan(0);
+    expect(screen.getByText('No model usage yet')).toBeTruthy();
   });
 
   it('shows the steps and the token ceiling in the job detail', async () => {
@@ -385,7 +392,7 @@ describe('JobsPage', () => {
     render(<JobsPage />, backend);
     await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
     const sheet = await screen.findByRole('dialog');
-    expect(await within(sheet).findByText('39 of 80 steps, 706.8K of 5.8M tokens')).toBeTruthy();
+    expect(await within(sheet).findByText('39/80 steps, 706.8K/5.8M tokens')).toBeTruthy();
   });
 
   it('lists jobs with a link to the subject and starts a dry run from Run now', async () => {
@@ -398,10 +405,10 @@ describe('JobsPage', () => {
     });
     const user = userEvent.setup();
     render(<JobsPage />, backend);
-    const link = await screen.findByRole('link', { name: '#42 Fix the scheduler' });
+    const link = await screen.findByRole('link', { name: /^#42 Fix the scheduler/ });
     expect(link.getAttribute('href')).toBe('https://github.com/oakestra/oakestra/pull/42');
     expect(screen.getByText('Dry run')).toBeTruthy();
-    expect(screen.getByText('5 of 80 steps, 4.8K tokens')).toBeTruthy();
+    expect(screen.getByText('5/80 steps, 4.8K tokens')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
@@ -430,7 +437,7 @@ describe('JobsPage', () => {
     expect(await screen.findByText('This job failed')).toBeTruthy();
     expect(screen.getAllByText('The model did not answer in time.').length).toBeGreaterThan(0);
     expect(screen.queryByText('The job was queued.')).toBeNull();
-    await user.click(screen.getByRole('button', { name: /Retry/ }));
+    await user.click(screen.getByRole('button', { name: /Run again/ }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/jobs/j1/retry')).toHaveLength(1));
   });
 
@@ -473,7 +480,7 @@ describe('JobsPage', () => {
     const facts = within(sheet).getByRole('region', { name: 'Overview' });
     expect(within(facts).getByText(/^Running for/)).toBeTruthy();
     expect(within(facts).getByText((_, el) => el?.tagName === 'DD' && el.textContent === '2 steps, 2 tool calls, 1 failed')).toBeTruthy();
-    expect(within(facts).getByRole('button', { name: 'Copy job id' })).toBeTruthy();
+    expect(within(facts).getByRole('button', { name: 'Copy job ID' })).toBeTruthy();
 
     await user.click(within(sheet).getByRole('button', { name: 'View log' }));
     const log = await screen.findByRole('dialog', { name: 'Log' });
@@ -481,7 +488,7 @@ describe('JobsPage', () => {
     expect(events.map((e) => e.textContent)).toEqual(['+0:00serverQueued.', '+1:05runnerAgent started with model m.']);
     expect(within(log).getByRole('button', { name: 'Copy log' })).toBeTruthy();
 
-    await user.click(within(log).getByRole('tab', { name: 'Tool calls (2)' }));
+    await user.click(within(log).getByRole('tab', { name: /^Tool calls/ }));
     const toolCalls = within(within(log).getByRole('region', { name: 'Tool calls' })).getAllByRole('listitem');
     expect(toolCalls.map((c) => c.textContent)).toEqual(['1.read_filemain.go', '2.grepTODO (failed)']);
   });
@@ -583,8 +590,9 @@ describe('decision model on the Models page', () => {
     expect(await screen.findByText('Ready')).toBeTruthy();
     expect(screen.getByText('judge')).toBeTruthy();
     expect(screen.getByText(/\/v1\/systemone/)).toBeTruthy();
-    expect(screen.getByText(/checked 3 minutes ago/)).toBeTruthy();
-    expect(screen.getByText(/Issue type · Labels · Duplicates · Missing info · Bug severity/)).toBeTruthy();
+    expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === 'Checked 3 minutes ago')).toBeTruthy();
+    expect(screen.getByText('Missing info')).toBeTruthy();
+    expect(screen.getByText('Bug severity')).toBeTruthy();
     // The badge sits on the endpoint that serves the decision model.
     expect(within(await endpointItem('Local vLLM')).getByText('Decisions')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Remove' }));
@@ -696,7 +704,7 @@ describe('optional setup step', () => {
       'GET /v1/connections': () => [],
     });
     render(<SetupPage />, backend);
-    expect(await screen.findByText('2 of 7 steps done')).toBeTruthy();
+    expect(await screen.findByText('2/7 steps done')).toBeTruthy();
     const step = screen.getByRole('button', { name: /Add a decision model/ });
     expect(within(step).getByText('Optional')).toBeTruthy();
     expect(step.getAttribute('aria-expanded')).toBe('false');
@@ -709,11 +717,16 @@ describe('optional setup step', () => {
     const { backend } = createBackend({ ...common(), 'GET /v1/setup': () => setupFixture(all), 'GET /v1/llm-endpoints': () => [endpoint()] });
     const user = userEvent.setup();
     const preferences = createMemoryPreferenceStore();
-    renderInHost(<SetupPage />, { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } });
+    renderInHost(
+      <TooltipProvider>
+        <SetupPage />
+      </TooltipProvider>,
+      { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } },
+    );
     expect(await screen.findByText('Setup is complete')).toBeTruthy();
-    expect(screen.getByText('7 of 7 steps done')).toBeTruthy();
+    expect(screen.getByText('7/7 steps done')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /Add a decision model/ }));
-    expect(screen.getByRole('button', { name: 'Set up' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Set up decision model' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Skip for now' }));
     expect(preferences.get(preferenceKey('admin', ADDON_ID, 'setup.skipped.decision_model'))).toBe('true');
     expect(screen.getByRole('button', { name: /Add a decision model/ }).getAttribute('aria-expanded')).toBe('false');
@@ -883,7 +896,7 @@ describe('language model step', () => {
     });
     render(<SetupPage />, backend);
     expect(await screen.findByText(/instead of calling the test tool/)).toBeTruthy();
-    expect(screen.getByText(/Last checked .*3 hours ago/)).toBeTruthy();
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Last checked .*3 hours ago\.$/.test(el.textContent ?? ''))).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull();
   });
 });

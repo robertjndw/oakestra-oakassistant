@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  captionClassName,
   ConfirmDialog,
   Dialog,
   DialogContent,
@@ -9,15 +10,15 @@ import {
   DialogHeader,
   DialogTitle,
   EmptyState,
-  Fact,
-  FactList,
   Item,
   ItemActions,
   ItemContent,
   ItemTitle,
+  MetaList,
   Page,
   QueryState,
   SectionCard,
+  Stack,
 } from '@oakestra/ui';
 import { DataList } from '@oakestra/ui/data-table';
 import { BrainCircuitIcon, PlusIcon } from 'lucide-react';
@@ -25,6 +26,7 @@ import { useState } from 'react';
 
 import {
   type Check,
+  errorText,
   type LLMEndpoint,
   useDeleteLLMEndpoint,
   useFeatures,
@@ -49,24 +51,24 @@ function EndpointDialog({ endpoint, onClose }: { endpoint?: LLMEndpoint; onClose
   const [checking, setChecking] = useState(false);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="oas:max-h-[90vh] oas:overflow-y-auto oas:sm:max-w-xl">
+      <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>{endpoint ? `Edit ${endpoint.name}` : 'Add an LLM endpoint'}</DialogTitle>
+          <DialogTitle>{endpoint ? `Edit ${endpoint.name}` : 'Add endpoint'}</DialogTitle>
           <DialogDescription>
             An LLM endpoint is a server that runs a language model and speaks the OpenAI API. Saving it also checks that it answers.
           </DialogDescription>
         </DialogHeader>
         {checking || checks ? (
-          <div className="oas:space-y-4">
+          <Stack>
             {checking ? <PendingStatus>Checking. This can take a minute while the model answers.</PendingStatus> : null}
-            <BackendErrorAlert title="The check could not be run" error={verify.error} />
+            <BackendErrorAlert title="Could not run the check" error={verify.error} />
             {checks ? <CheckList checks={checks} /> : null}
             <DialogFooter>
               <Button onClick={onClose} disabled={checking}>
                 Close
               </Button>
             </DialogFooter>
-          </div>
+          </Stack>
         ) : (
           <LLMEndpointForm
             idPrefix="llm"
@@ -104,18 +106,16 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
       <ItemContent>
         <ItemTitle>
           {endpoint.name}
-          {endpoint.is_default ? <Badge>Default</Badge> : null}
+          {endpoint.is_default ? <Badge variant="secondary">Default</Badge> : null}
           {endpoint.decision_model ? <Badge variant="secondary">Decisions</Badge> : null}
         </ItemTitle>
-        <FactList layout="inline">
-          <Fact label="Address">{endpoint.base_url}</Fact>
-          <Fact label="Model">
-            {endpoint.serves_chat ? endpoint.default_model : <span className="oas:text-muted-foreground">Decisions only</span>}
-          </Fact>
-          <Fact label="API key">{endpoint.has_api_key ? 'Stored' : 'None'}</Fact>
-        </FactList>
+        <MetaList size="xs">
+          <span>{endpoint.base_url}</span>
+          <span>{endpoint.serves_chat ? endpoint.default_model : 'Decisions only'}</span>
+          <span>{endpoint.has_api_key ? 'API key stored' : 'No API key'}</span>
+        </MetaList>
         {overrides.length > 0 ? (
-          <ul className="oas:text-xs oas:text-muted-foreground" aria-label="Models per feature">
+          <ul className={captionClassName} aria-label="Models per feature">
             {overrides.map(([id, model]) => (
               <li key={id}>
                 {featureLabel(id)}: {model}
@@ -132,7 +132,7 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
             </Button>
           ) : null}
           {endpoint.is_default || !endpoint.serves_chat ? null : (
-            <Button size="sm" variant="outline" onClick={() => makeDefault.mutate(endpoint)} disabled={makeDefault.isPending}>
+            <Button size="sm" variant="outline" onClick={() => makeDefault.mutate(endpoint)} loading={makeDefault.isPending}>
               Make default
             </Button>
           )}
@@ -141,7 +141,7 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
               Edit
             </Button>
           ) : null}
-          <Button size="sm" variant="ghost" onClick={() => { remove.reset(); setDialog('delete'); }}>
+          <Button size="sm" variant="outline" onClick={() => { remove.reset(); setDialog('delete'); }}>
             Delete
           </Button>
         </ItemActions>
@@ -162,16 +162,10 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
         open={dialog === 'delete'}
         onOpenChange={(open) => !open && close()}
         title={`Delete ${endpoint.name}?`}
-        description={
-          <>
-            <span className="oas:block">
-              This only works when no repository is set to use this endpoint. If one does, point it to another endpoint or to the default
-              first.
-            </span>
-            {remove.error ? <BackendErrorAlert className="oas:mt-3" title="It could not be deleted" error={remove.error} /> : null}
-          </>
-        }
+        description="This only works when no repository is set to use this endpoint. If one does, point it to another endpoint or to the default first."
+        error={remove.error ? errorText(remove.error) : undefined}
         confirmLabel="Delete endpoint"
+        pendingLabel="Deleting..."
         destructive
         pending={remove.isPending}
         onConfirm={() => remove.mutate(endpoint, { onSuccess: close })}
@@ -194,7 +188,7 @@ export function LLMEndpointsPage() {
   return (
     <Page title="Models" description="The language model writes the reviews. An optional decision model makes the quick decisions.">
       <SetupBanner />
-      <QueryState query={query} skeleton="cards" errorTitle="Could not load models">
+      <QueryState query={query} skeleton="cards" errorTitle="Could not load the models">
         {(rows) => {
           const hasChat = rows.some((e) => e.serves_chat);
           return (
@@ -216,6 +210,7 @@ export function LLMEndpointsPage() {
                   />
                 ) : (
                   <EmptyState
+                    size="sm"
                     icon={<BrainCircuitIcon />}
                     title="No LLM endpoints yet"
                     description={admin ? 'Add the address of a language model server so OakAssistant can write reviews.' : 'An administrator has to add a language model server.'}

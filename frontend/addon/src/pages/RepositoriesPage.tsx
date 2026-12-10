@@ -7,6 +7,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DisabledReason,
   EmptyState,
   Item,
   ItemActions,
@@ -57,13 +58,15 @@ function ModeBadges({ repository, features }: { repository: Repository; features
 function EnabledSwitch({ repository, admin }: { repository: Repository; admin: boolean }) {
   const update = useUpdateRepository({ errorMessage: 'Could not change the repository' });
   return (
-    <Switch
-      className="oas:relative oas:z-10"
-      checked={repository.enabled}
-      disabled={!admin || update.isPending}
-      aria-label={`Watch ${repository.full_name}`}
-      onCheckedChange={(enabled) => update.mutate({ id: repository.id, patch: { enabled } })}
-    />
+    <DisabledReason className="oas:relative oas:z-10" reason={admin ? undefined : 'Only an administrator can pause a repository.'}>
+      <Switch
+        className="oas:relative oas:z-10"
+        checked={repository.enabled}
+        disabled={!admin || update.isPending}
+        aria-label={`Watch ${repository.full_name}`}
+        onCheckedChange={(enabled) => update.mutate({ id: repository.id, patch: { enabled } })}
+      />
+    </DisabledReason>
   );
 }
 

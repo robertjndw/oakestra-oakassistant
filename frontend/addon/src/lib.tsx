@@ -1,8 +1,14 @@
-import { formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
+import { cn, focusRingClassName, formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
 
 import { type Decisions, fieldOf, type Job, type JobState, type Mode, type Preview } from './api';
 
 export { fieldOf };
+
+/**
+ * A link inside running text (alerts, field help). It keeps the colour of the text around it,
+ * because alerts tint their text, so the underline is what marks it as a link.
+ */
+export const inlineLinkClassName = cn('oas:rounded-sm oas:font-medium oas:underline oas:underline-offset-2', focusRingClassName);
 
 export function formatRelative(ms: number | null | undefined): string {
   return ms == null ? 'never' : formatRelativeTime(ms);
@@ -25,9 +31,9 @@ const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFracti
 export const formatCount = (n: number): string => (n < 1000 ? String(n) : compact.format(n));
 
 /**
- * "39 of 80 steps, 706.8K tokens", or with `ceiling` "706.8K of 5.8M tokens". Null while nothing is
+ * "39/80 steps, 706.8K tokens", or with `ceiling` "706.8K/5.8M tokens". Null while nothing is
  * known, so callers pick their own placeholder. Steps stay 0 until the runner delivered a result, and
- * a job that never launched has no limits; each part is left out then rather than shown as "0 of".
+ * a job that never launched has no limits; each part is left out then rather than shown as "0/80".
  */
 export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = false): string | null {
   const { steps, prompt_tokens, completion_tokens } = job.llm_usage;
@@ -35,11 +41,11 @@ export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = fals
   const parts: string[] = [];
   if (steps > 0) {
     const limit = job.limits?.max_steps;
-    parts.push(limit ? `${steps} of ${limit} ${limit === 1 ? 'step' : 'steps'}` : `${steps} ${steps === 1 ? 'step' : 'steps'}`);
+    parts.push(limit ? `${steps}/${limit} ${limit === 1 ? 'step' : 'steps'}` : `${steps} ${steps === 1 ? 'step' : 'steps'}`);
   }
   if (tokens > 0) {
     const max = job.limits?.token_ceiling;
-    parts.push(ceiling && max ? `${formatCount(tokens)} of ${formatCount(max)} tokens` : `${formatCount(tokens)} tokens`);
+    parts.push(ceiling && max ? `${formatCount(tokens)}/${formatCount(max)} tokens` : `${formatCount(tokens)} tokens`);
   }
   return parts.length > 0 ? parts.join(', ') : null;
 }
@@ -118,7 +124,7 @@ export function readFileText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(new Error('The file could not be read.'));
+    reader.onerror = () => reject(new Error('Could not read the file.'));
     reader.readAsText(file);
   });
 }

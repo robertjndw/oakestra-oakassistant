@@ -1,5 +1,12 @@
 import {
-  Separator,
+  captionClassName,
+  EmptyState,
+  QueryState,
+  SectionCard,
+  Stack,
+  StatCard,
+  StatGroup,
+  Subsection,
   Table,
   TableBody,
   TableCell,
@@ -9,6 +16,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@oakestra/ui";
+import { ListChecksIcon } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -18,7 +26,6 @@ import {
   useTriageOutcomes,
 } from "../api";
 import { formatPercent } from "../lib";
-import { BackendErrorAlert } from "./backend-error";
 import { ProbabilityBars } from "./probability-bars";
 
 const WINDOWS = [30, 90] as const;
@@ -27,28 +34,6 @@ const WORST_LABELS = 5;
 const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
 const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
-
-function Stat({
-  label,
-  value,
-  detail,
-}: {
-  label: string;
-  value: string;
-  detail?: string;
-}) {
-  return (
-    <div className="oas:rounded-lg oas:border oas:px-3 oas:py-2">
-      <dt className="oas:text-xs oas:text-muted-foreground">{label}</dt>
-      <dd className="oas:text-lg oas:font-semibold oas:tabular-nums">
-        {value}
-      </dd>
-      {detail ? (
-        <dd className="oas:text-xs oas:text-muted-foreground">{detail}</dd>
-      ) : null}
-    </div>
-  );
-}
 
 function Headlines({ summary }: { summary: TriageOutcomeSummary }) {
   const {
@@ -59,39 +44,41 @@ function Headlines({ summary }: { summary: TriageOutcomeSummary }) {
     reactions,
   } = summary;
   return (
-    <dl
-      className="oas:grid oas:gap-2 oas:sm:grid-cols-2"
+    // Up to seven tiles: one row of all of them would be too narrow to read, so they wrap by four.
+    <StatGroup
+      role="group"
       aria-label="Headline numbers"
+      className="oas:lg:grid-flow-row oas:lg:grid-cols-4"
     >
       {labels.set > 0 ? (
-        <Stat
+        <StatCard
           label="Labels kept"
           value={formatPercent(share(labels.kept, labels.set))}
-          detail={`${labels.kept} of ${labels.set} labels it set`}
+          hint={`${labels.kept}/${labels.set} labels it set`}
         />
       ) : null}
       {labels.suggested > 0 ? (
-        <Stat
+        <StatCard
           label="Suggestions adopted"
           value={formatPercent(share(labels.adopted, labels.suggested))}
-          detail={`${labels.adopted} of ${labels.suggested} labels it suggested`}
+          hint={`${labels.adopted}/${labels.suggested} labels it suggested`}
         />
       ) : null}
-      <Stat
+      <StatCard
         label="Labels it missed"
         value={String(labels.missed)}
-        detail="added by people, not named by triage"
+        hint="Added by people, not named by triage"
       />
-      <Stat
+      <StatCard
         label="Reactions"
         value={`${reactions.up} up, ${reactions.down} down`}
-        detail="on triage comments"
+        hint="On triage comments"
       />
       {assignee.set > 0 ? (
-        <Stat
+        <StatCard
           label="Assignee kept"
-          value={`${assignee.kept} of ${assignee.set}`}
-          detail={
+          value={`${assignee.kept}/${assignee.set}`}
+          hint={
             assignee.changed > 0
               ? `${assignee.changed} changed by people`
               : undefined
@@ -99,10 +86,10 @@ function Headlines({ summary }: { summary: TriageOutcomeSummary }) {
         />
       ) : null}
       {issueType.set > 0 ? (
-        <Stat
+        <StatCard
           label="Issue type kept"
-          value={`${issueType.kept} of ${issueType.set}`}
-          detail={
+          value={`${issueType.kept}/${issueType.set}`}
+          hint={
             issueType.changed > 0
               ? `${issueType.changed} changed by people`
               : undefined
@@ -110,13 +97,13 @@ function Headlines({ summary }: { summary: TriageOutcomeSummary }) {
         />
       ) : null}
       {duplicates.jobs_with_duplicates > 0 ? (
-        <Stat
+        <StatCard
           label="Duplicates confirmed"
-          value={`${duplicates.closed_as_duplicate} of ${duplicates.jobs_with_duplicates}`}
-          detail="triages that named duplicates, later closed as one"
+          value={`${duplicates.closed_as_duplicate}/${duplicates.jobs_with_duplicates}`}
+          hint="Triages that named duplicates, later closed as one"
         />
       ) : null}
-    </dl>
+    </StatGroup>
   );
 }
 
@@ -126,10 +113,7 @@ function WorstLabels({ labels }: { labels: LabelOutcome[] }) {
     .slice(0, WORST_LABELS);
   if (rows.length === 0) return null;
   return (
-    <div className="oas:space-y-2">
-      <h4 className="oas:text-sm oas:font-medium">
-        Labels people corrected most
-      </h4>
+    <Subsection title="Labels people corrected most">
       <div className="oas:rounded-lg oas:border">
         <Table aria-label="Labels people corrected most">
           <TableHeader>
@@ -171,11 +155,11 @@ function WorstLabels({ labels }: { labels: LabelOutcome[] }) {
           </TableBody>
         </Table>
       </div>
-      <p className="oas:text-xs oas:text-muted-foreground">
+      <p className={captionClassName}>
         A label that is often removed or missed is a good candidate for a label
         instruction in the triage options on the Settings tab.
       </p>
-    </div>
+    </Subsection>
   );
 }
 
@@ -191,17 +175,16 @@ function Depths({ byDepth }: { byDepth: TriageOutcomeSummary["by_depth"] }) {
       note:
         decided > 0
           ? `${formatPercent(share(kept, decided))} kept, ${d.labels.missed} missed`
-          : "no labels",
+          : "No labels",
     };
   };
   return (
-    <div className="oas:space-y-2">
-      <h4 className="oas:text-sm oas:font-medium">Fast and Thorough</h4>
+    <Subsection title="Fast and Thorough">
       <ProbabilityBars
         label="Labels kept, Fast and Thorough"
         bars={[column("Fast", fast), column("Thorough", thorough)]}
       />
-    </div>
+    </Subsection>
   );
 }
 
@@ -209,27 +192,21 @@ function Body({ data, days }: { data: TriageOutcomes; days: number }) {
   const { summary } = data;
   if (!summary) {
     return (
-      <div
-        className="oas:space-y-1 oas:text-sm oas:text-muted-foreground"
+      <EmptyState
+        size="sm"
         data-testid="outcomes-empty"
-      >
-        <p>No checked triages in the last {days} days yet.</p>
-        <p>
-          Each triage is checked once, {plural(data.delay_days, "day", "days")}{" "}
-          after it was posted, to see whether people kept its labels, assignee
-          and type.
-        </p>
-        {data.pending > 0 ? (
-          <p>
-            {plural(data.pending, "triage is", "triages are")} waiting to be
-            checked.
-          </p>
-        ) : null}
-      </div>
+        icon={<ListChecksIcon />}
+        title={`No checked triages in the last ${days} days`}
+        description={`Each triage is checked once, ${plural(data.delay_days, "day", "days")} after it was posted, to see whether people kept its labels, assignee and type.${
+          data.pending > 0
+            ? ` ${plural(data.pending, "triage is", "triages are")} waiting to be checked.`
+            : ""
+        }`}
+      />
     );
   }
   return (
-    <div className="oas:space-y-4">
+    <Stack>
       <p className="oas:text-sm oas:text-muted-foreground">
         Based on {plural(summary.jobs, "triage", "triages")} checked{" "}
         {plural(data.delay_days, "day", "days")} after posting.
@@ -240,7 +217,7 @@ function Body({ data, days }: { data: TriageOutcomes; days: number }) {
       <Headlines summary={summary} />
       <Depths byDepth={summary.by_depth} />
       <WorstLabels labels={summary.per_label} />
-    </div>
+    </Stack>
   );
 }
 
@@ -261,39 +238,33 @@ export function TriageOutcomesSection({
   )
     return null;
   return (
-    <>
-      <Separator />
-      <section className="oas:space-y-3" aria-labelledby="repo-outcomes">
-        <div className="oas:flex oas:items-center oas:justify-between">
-          <h3 id="repo-outcomes" className="oas:text-sm oas:font-semibold">
-            How triage did
-          </h3>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            aria-label="Time window"
-            value={String(days)}
-            onValueChange={(next) => next && setDays(Number(next))}
-          >
-            {WINDOWS.map((w) => (
-              <ToggleGroupItem key={w} value={String(w)} className="oas:px-3">
-                {w} days
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-        {outcomes.isPending ? (
-          <p className="oas:text-sm oas:text-muted-foreground">Loading...</p>
-        ) : null}
-        {outcomes.isError ? (
-          <BackendErrorAlert
-            title="Could not load the triage results"
-            error={outcomes.error}
-          />
-        ) : null}
-        {outcomes.data ? <Body data={outcomes.data} days={days} /> : null}
-      </section>
-    </>
+    <SectionCard
+      title="How triage did"
+      description="Whether people kept the labels, assignee and type that triage set."
+      actions={
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          aria-label="Time window"
+          value={String(days)}
+          onValueChange={(next) => next && setDays(Number(next))}
+        >
+          {WINDOWS.map((w) => (
+            <ToggleGroupItem key={w} value={String(w)} className="oas:px-3">
+              {w} days
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      }
+    >
+      <QueryState
+        query={outcomes}
+        scope="section"
+        errorTitle="Could not load the triage results"
+      >
+        {(data) => <Body data={data} days={days} />}
+      </QueryState>
+    </SectionCard>
   );
 }

@@ -12,9 +12,9 @@ import {
   SelectTrigger,
   SelectValue,
   Skeleton,
+  SubmitButton,
   Switch,
 } from '@oakestra/ui';
-import { LoaderCircleIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { type Job, useFeatures, useRepositories, useRunJob } from '../api';
@@ -143,10 +143,9 @@ export function RunJobForm({
         )}
       </FieldGroup>
       <div className="oas:flex oas:gap-2">
-        <Button type="submit" disabled={run.isPending}>
-          {run.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-          {run.isPending ? 'Starting...' : submitLabel}
-        </Button>
+        <SubmitButton pending={run.isPending} pendingLabel="Starting...">
+          {submitLabel}
+        </SubmitButton>
         {onCancel ? (
           <Button type="button" variant="outline" onClick={onCancel} disabled={run.isPending}>
             Cancel

@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  captionClassName,
   ConfirmDialog,
   Dialog,
   DialogContent,
@@ -16,9 +17,11 @@ import {
   ItemContent,
   ItemFooter,
   ItemTitle,
+  MetaList,
   Page,
   QueryState,
   RelativeTime,
+  Stack,
   StatusBadge,
 } from '@oakestra/ui';
 import { DataList } from '@oakestra/ui/data-table';
@@ -28,6 +31,7 @@ import { useState } from 'react';
 import {
   type Check,
   type Connection,
+  errorText,
   useConnections,
   useDeleteConnection,
   useIsAdmin,
@@ -48,23 +52,23 @@ function ConnectionDialog({ connection, onClose }: { connection?: Connection; on
   const [checks, setChecks] = useState<Check[]>();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="oas:max-h-[90vh] oas:overflow-y-auto oas:sm:max-w-xl">
+      <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>{connection ? `Edit ${connection.name}` : 'Add a GitHub App connection'}</DialogTitle>
+          <DialogTitle>{connection ? `Edit ${connection.name}` : 'Add connection'}</DialogTitle>
           <DialogDescription>
             A connection is the GitHub App OakAssistant works as. Saving it also checks it with GitHub.
           </DialogDescription>
         </DialogHeader>
         {checks ? (
-          <div className="oas:space-y-4">
+          <Stack>
             <CheckList checks={checks} />
             <DialogFooter>
               <Button onClick={onClose}>Close</Button>
             </DialogFooter>
-          </div>
+          </Stack>
         ) : (
           <>
-            <BackendErrorAlert title="The check could not be run" error={verify.error} />
+            <BackendErrorAlert title="Could not run the check" error={verify.error} />
             <ConnectionForm
               idPrefix="conn"
               connection={connection}
@@ -101,13 +105,13 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
         {connection.last_error ? (
           <p className="oas:max-w-readable oas:text-sm oas:break-words oas:text-muted-foreground">{connection.last_error}</p>
         ) : null}
-        <FactList layout="inline">
-          <Fact label="GitHub">{connection.base_url}</Fact>
-          <Fact label="App ID">{connection.app_id}</Fact>
-          <Fact label="Added">
-            <RelativeTime value={connection.created_at} />
-          </Fact>
-        </FactList>
+        <MetaList size="xs">
+          <span>{connection.base_url}</span>
+          <span>App ID {connection.app_id}</span>
+          <span>
+            Added <RelativeTime value={connection.created_at} />
+          </span>
+        </MetaList>
       </ItemContent>
       {admin ? (
         <ItemActions>
@@ -120,7 +124,7 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
           <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>
             Edit
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => { remove.reset(); setDialog('delete'); }}>
+          <Button size="sm" variant="outline" onClick={() => { remove.reset(); setDialog('delete'); }}>
             Delete
           </Button>
         </ItemActions>
@@ -160,17 +164,19 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
       ) : null}
       {dialog === 'sync' ? (
         <Dialog open onOpenChange={(open) => !open && close()}>
-          <DialogContent className="oas:max-h-[90vh] oas:overflow-y-auto">
+          <DialogContent>
             <DialogHeader>
               <DialogTitle>What {connection.name} can see</DialogTitle>
               <DialogDescription>The accounts the App is installed on and their repositories.</DialogDescription>
             </DialogHeader>
             {sync.isPending ? <PendingStatus>Asking GitHub...</PendingStatus> : null}
-            <BackendErrorAlert title="Could not ask GitHub" error={sync.error} />
+            <BackendErrorAlert title="Could not find the repositories" error={sync.error} />
             {sync.data ? (
-              <div className="oas:space-y-3 oas:text-sm">
+              <Stack gap="sm" className="oas:text-sm">
                 <p>
-                  Accounts: {sync.data.accounts.length > 0 ? sync.data.accounts.join(', ') : 'none. Install the App on GitHub first.'}
+                  {sync.data.accounts.length > 0
+                    ? `Accounts: ${sync.data.accounts.join(', ')}`
+                    : 'The App is not installed on any account yet. Install it on GitHub first.'}
                 </p>
                 {sync.data.accounts.length === 0 && connection.install_url ? (
                   <p>
@@ -185,15 +191,15 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
                           {r.full_name}
                           {r.private ? <span className="oas:text-muted-foreground"> (private)</span> : null}
                         </span>
-                        {r.added ? <Badge variant="secondary">Added</Badge> : <span className="oas:text-muted-foreground">Not added</span>}
+                        {r.added ? <Badge variant="secondary">Added</Badge> : <span className="oas:text-xs oas:text-muted-foreground">Not added</span>}
                       </li>
                     ))}
                   </ul>
                 ) : (
                   <p className="oas:text-muted-foreground">The App can see no repository.</p>
                 )}
-                {sync.data.truncated ? <p className="oas:text-muted-foreground">The list is cut off; GitHub has more.</p> : null}
-              </div>
+                {sync.data.truncated ? <p className={captionClassName}>The list is cut off. GitHub has more.</p> : null}
+              </Stack>
             ) : null}
             <DialogFooter>
               <Button onClick={close}>Close</Button>
@@ -205,16 +211,10 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
         open={dialog === 'delete'}
         onOpenChange={(open) => !open && close()}
         title={`Delete ${connection.name}?`}
-        description={
-          <>
-            <span className="oas:block">
-              OakAssistant forgets this GitHub App and its private key. This only works when no repository uses the connection: remove
-              those repositories first. The App itself stays on GitHub.
-            </span>
-            {remove.error ? <BackendErrorAlert className="oas:mt-3" title="It could not be deleted" error={remove.error} /> : null}
-          </>
-        }
+        description="OakAssistant forgets this GitHub App and its private key. This only works when no repository uses the connection: remove those repositories first. The App itself stays on GitHub."
+        error={remove.error ? errorText(remove.error) : undefined}
         confirmLabel="Delete connection"
+        pendingLabel="Deleting..."
         destructive
         pending={remove.isPending}
         onConfirm={() => remove.mutate(connection, { onSuccess: close })}
@@ -240,7 +240,7 @@ export function ConnectionsPage() {
         actions={query.data && query.data.length > 0 ? addButton : null}
       >
         <SetupBanner />
-        <QueryState query={query} skeleton="list" errorTitle="Could not load connections">
+        <QueryState query={query} skeleton="list" errorTitle="Could not load the connections">
           {(rows) => (
             <DataList
               label="Connections"

@@ -1,5 +1,4 @@
-import { Button, Field, FieldDescription, FieldError, FieldGroup, FieldLabel, Input, Textarea } from '@oakestra/ui';
-import { LoaderCircleIcon } from 'lucide-react';
+import { Button, cn, Field, FieldDescription, FieldError, FieldGroup, FieldLabel, focusRingClassName, Input, SubmitButton, Textarea } from '@oakestra/ui';
 import { useRef, useState } from 'react';
 
 import { type Connection, useSaveConnection } from '../api';
@@ -167,7 +166,7 @@ export function ConnectionForm({
         </Field>
         <details className="oas:text-sm" // A base_url error must not hide in a closed section.
         open={(!!connection && baseUrl !== '' && !baseUrl.startsWith('https://api.github.com')) || !!error('base_url')}>
-          <summary className="oas:cursor-pointer oas:font-medium">Using GitHub Enterprise Server?</summary>
+          <summary className={cn('oas:w-fit oas:cursor-pointer oas:rounded-sm oas:font-medium', focusRingClassName)}>Using GitHub Enterprise Server?</summary>
           <Field className="oas:mt-3" data-invalid={!!error('base_url')}>
             <FieldLabel htmlFor={id('base_url')}>API address</FieldLabel>
             <Input
@@ -187,10 +186,9 @@ export function ConnectionForm({
         </details>
       </FieldGroup>
       <div className="oas:flex oas:gap-2">
-        <Button type="submit" disabled={busy}>
-          {busy ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-          {busy ? 'Saving and checking...' : submitLabel}
-        </Button>
+        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
+          {submitLabel}
+        </SubmitButton>
         {onCancel ? (
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             Cancel

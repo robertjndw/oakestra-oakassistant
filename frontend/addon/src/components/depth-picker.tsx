@@ -1,8 +1,10 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { SettingRow, ToggleGroup, ToggleGroupItem } from '@oakestra/ui';
+import { InlineCode, SettingRow, ToggleGroup, ToggleGroupItem } from '@oakestra/ui';
 import { SegmentedField } from '@oakestra/ui/form';
 import { useWatch } from 'react-hook-form';
 import { Link } from 'react-router';
+
+import { inlineLinkClassName } from '../lib';
 
 export type Depth = 'fast' | 'thorough';
 
@@ -21,21 +23,22 @@ function Engine({ depth, decisionModel }: { depth: Depth; decisionModel?: string
     line = (
       <>
         Runs: Thorough. No decision model is set up, so Fast is not available yet.{' '}
-        <Link to={path('llm-endpoints')} className="oas:underline">
+        <Link to={path('llm-endpoints')} className={inlineLinkClassName}>
           Set one up
         </Link>
+        .
       </>
     );
   } else if (depth === 'fast') {
     line = (
       <>
-        Runs: Fast, with decision model <code>{decisionModel}</code>
+        Runs: Fast, with decision model <InlineCode>{decisionModel}</InlineCode>.
       </>
     );
   } else {
     line = (
       <>
-        Runs: Thorough. Labels and type still come from <code>{decisionModel}</code> first.
+        Runs: Thorough. Labels and type still come from <InlineCode>{decisionModel}</InlineCode> first.
       </>
     );
   }
@@ -93,7 +96,7 @@ export function DepthField({ name, decisionModel, readOnly }: { name: string; de
 export function SeverityLine({ decisionModel }: { decisionModel?: string }) {
   return (
     <p className="oas:text-sm oas:text-muted-foreground">
-      Severity: decided by {decisionModel ? <code>{decisionModel}</code> : 'your language model'}
+      Severity: decided by {decisionModel ? <InlineCode>{decisionModel}</InlineCode> : 'your language model'}
     </p>
   );
 }

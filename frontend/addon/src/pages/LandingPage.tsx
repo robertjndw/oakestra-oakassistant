@@ -1,4 +1,4 @@
-import { Page, Skeleton } from '@oakestra/ui';
+import { BodySkeleton, Page } from '@oakestra/ui';
 
 import { useSetup } from '../api';
 import { RepositoriesPage } from './RepositoriesPage';
@@ -14,7 +14,7 @@ export function LandingPage() {
   if (setup.isPending) {
     return (
       <Page title={undefined} fallbackTitle="OakAssistant" pending>
-        <Skeleton className="oas:h-64 oas:w-full" />
+        <BodySkeleton preset="list" />
       </Page>
     );
   }

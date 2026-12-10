@@ -18,8 +18,9 @@ import {
   SelectTrigger,
   SelectValue,
   Skeleton,
+  SubmitButton,
 } from '@oakestra/ui';
-import { LoaderCircleIcon, LockIcon } from 'lucide-react';
+import { LockIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -205,10 +206,9 @@ export function AddRepositoryForm({
         </FieldSet>
       </FieldGroup>
       <div className="oas:flex oas:gap-2">
-        <Button type="submit" disabled={busy}>
-          {busy ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-          {busy ? 'Adding and checking...' : submitLabel}
-        </Button>
+        <SubmitButton pending={busy} pendingLabel="Adding and checking...">
+          {submitLabel}
+        </SubmitButton>
         {onCancel ? (
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             Cancel

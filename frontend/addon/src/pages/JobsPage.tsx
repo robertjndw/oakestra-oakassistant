@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  captionClassName,
   cn,
   Dialog,
   DialogContent,
@@ -8,12 +9,13 @@ import {
   DialogHeader,
   DialogTitle,
   EmptyState,
-  Fact,
-  FactList,
+  focusRingClassName,
+  Inline,
   Item,
   ItemContent,
   ItemDescription,
   ItemTitle,
+  MetaList,
   Page,
   QueryState,
   RelativeTime,
@@ -25,7 +27,7 @@ import {
   stretchedLinkClassName,
 } from '@oakestra/ui';
 import { DataList } from '@oakestra/ui/data-table';
-import { ListChecksIcon, PlayIcon, RefreshCwIcon, ZapIcon } from 'lucide-react';
+import { ExternalLinkIcon, ListChecksIcon, PlayIcon, RefreshCwIcon, ZapIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -67,7 +69,7 @@ export function JobsPage() {
   const filtered = repositoryId !== ALL || state !== ALL;
 
   const toolbar = (
-    <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-3">
+    <Inline gap="sm">
       <Select value={repositoryId} onValueChange={setRepositoryId}>
         <SelectTrigger className="oas:w-56" aria-label="Filter by repository">
           <SelectValue />
@@ -94,28 +96,28 @@ export function JobsPage() {
           ))}
         </SelectContent>
       </Select>
-      <Button variant="ghost" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>
-        <RefreshCwIcon className={query.isFetching ? 'oas:animate-spin' : undefined} aria-hidden /> Refresh
+      <Button variant="outline" size="sm" onClick={() => void query.refetch()} loading={query.isFetching}>
+        <RefreshCwIcon aria-hidden /> Refresh
       </Button>
-      <span className="oas:text-xs oas:text-muted-foreground">The list updates by itself.</span>
-    </div>
+      <span className={captionClassName}>The list updates by itself.</span>
+    </Inline>
   );
+
+  const runButton = admin ? (
+    <Button onClick={() => setRunning(true)}>
+      <PlayIcon aria-hidden /> Run now
+    </Button>
+  ) : null;
 
   return (
     <>
       <Page
         title="Jobs"
         description="Every review, triage and enrichment run, newest first."
-        actions={
-          admin ? (
-            <Button onClick={() => setRunning(true)}>
-              <PlayIcon aria-hidden /> Run now
-            </Button>
-          ) : null
-        }
+        actions={runButton}
       >
         <SetupBanner />
-        <QueryState query={query} skeleton="list" errorTitle="Could not load jobs">
+        <QueryState query={query} skeleton="list" errorTitle="Could not load the jobs">
           {(rows) => (
             <DataList
               label="Jobs"
@@ -132,8 +134,9 @@ export function JobsPage() {
                   description={
                     filtered
                       ? 'Choose "All repositories" and "All states" to see every job.'
-                      : 'Jobs appear here once a watched repository has a pull request or issue to handle. You can also start one by hand with "Run now".'
+                      : 'Jobs appear here once a watched repository has a pull request or issue to handle. You can also start one by hand.'
                   }
+                  actions={filtered ? undefined : runButton}
                 />
               }
               renderItem={(job) => {
@@ -156,28 +159,38 @@ export function JobsPage() {
                       </ItemTitle>
                       <ItemDescription>
                         {href ? (
-                          <a href={href} target="_blank" rel="noreferrer" className="oas:relative oas:z-10 oas:underline-offset-2 oas:hover:underline">
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={cn(
+                              'oas:relative oas:z-10 oas:inline-flex oas:items-center oas:gap-1 oas:rounded-sm oas:underline-offset-2 oas:hover:underline',
+                              focusRingClassName,
+                            )}
+                          >
                             {subject}
+                            <ExternalLinkIcon className="oas:size-3 oas:shrink-0" aria-hidden />
+                            <span className="oas:sr-only"> (opens in a new tab)</span>
                           </a>
                         ) : (
                           subject
                         )}
                       </ItemDescription>
-                      <FactList layout="inline">
-                        <Fact label="Mode">{job.mode ? MODE_LABELS[job.mode] : '-'}</Fact>
-                        <Fact label="Started">
-                          <RelativeTime value={job.started_at ?? job.created_at} />
-                        </Fact>
-                        <Fact label="Took">{jobDuration(job)}</Fact>
-                        <Fact label="Decision model">
-                          {job.decision_model ? (
-                            <span className="oas:inline-flex oas:items-center oas:gap-1" title="Decision model">
-                              <ZapIcon className="oas:size-3.5" aria-hidden /> {job.decision_model}
-                            </span>
-                          ) : null}
-                        </Fact>
-                        <Fact label="Model usage">{usage ?? (isActiveJob(job.state) ? 'Not yet' : '-')}</Fact>
-                      </FactList>
+                      <MetaList size="xs">
+                        {job.mode ? <span>{MODE_LABELS[job.mode]} mode</span> : null}
+                        <span>
+                          Started <RelativeTime value={job.started_at ?? job.created_at} />
+                        </span>
+                        {job.started_at ? <span>Took {jobDuration(job)}</span> : null}
+                        {job.decision_model ? (
+                          <span className="oas:inline-flex oas:items-center oas:gap-1" title="Decision model">
+                            <ZapIcon className="oas:size-3 oas:text-muted-foreground" aria-hidden />
+                            <span className="oas:sr-only">Decision model </span>
+                            {job.decision_model}
+                          </span>
+                        ) : null}
+                        {usage ? <span>{usage}</span> : isActiveJob(job.state) ? <span>No model usage yet</span> : null}
+                      </MetaList>
                     </ItemContent>
                   </Item>
                 );

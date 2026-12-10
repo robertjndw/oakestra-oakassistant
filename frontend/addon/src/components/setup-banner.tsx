@@ -20,7 +20,7 @@ export function SetupBanner() {
       <ListChecksIcon aria-hidden />
       <AlertDescription className="oas:flex oas:flex-wrap oas:items-center oas:gap-3">
         <span className="oas:font-medium oas:text-foreground">
-          Setup: {done} of {required.length} done
+          Setup: {done}/{required.length} steps done
         </span>
         <Button asChild size="sm" variant="outline">
           <Link to={path('setup')}>Continue setup</Link>

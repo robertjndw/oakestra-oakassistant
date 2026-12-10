@@ -6,10 +6,14 @@ import {
   Badge,
   Button,
   cn,
+  focusRingClassName,
   Page,
   Progress,
   QueryState,
+  rowHoverClassName,
   Stack,
+  StatusBadge,
+  type StatusTone,
 } from '@oakestra/ui';
 import { CheckIcon, ChevronDownIcon, CircleCheckIcon, InfoIcon, LockIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -37,11 +41,11 @@ function StepBody(props: StepProps) {
   return Body ? <Body {...props} /> : <StepStatus step={props.step} />;
 }
 
-const STATUS_LABEL: Record<SetupStep['status'], string> = {
-  done: 'Done',
-  todo: 'To do',
-  failing: 'Needs attention',
-  blocked: 'Locked',
+const STATUS: Record<SetupStep['status'], { label: string; tone: StatusTone }> = {
+  done: { label: 'Done', tone: 'success' },
+  todo: { label: 'To do', tone: 'neutral' },
+  failing: { label: 'Needs attention', tone: 'destructive' },
+  blocked: { label: 'Locked', tone: 'neutral' },
 };
 
 const MARKER =
@@ -107,19 +111,18 @@ function StepCard({
       </span>
       {step.optional && step.status !== 'done' ? <Badge variant="outline">Optional</Badge> : null}
       {step.optional && step.status === 'todo' ? null : (
-        <Badge variant={step.status === 'done' ? 'success' : step.status === 'failing' ? 'destructive' : 'neutral'}>
-          {STATUS_LABEL[step.status]}
-        </Badge>
+        <StatusBadge tone={STATUS[step.status].tone}>{STATUS[step.status].label}</StatusBadge>
       )}
     </>
   );
   return (
     <li
-      className={cn('oas:rounded-lg oas:border oas:bg-card', locked && 'oas:bg-muted/40 oas:text-muted-foreground', open && 'oas:shadow-xs')}
+      className={cn('oas:rounded-lg oas:border oas:bg-card oas:shadow-xs', locked && 'oas:bg-muted/40 oas:text-muted-foreground')}
       data-step={step.id}
       data-status={step.status}
     >
-      <h3>
+      {/* Steps sit right below the page title, so they are its second level. */}
+      <h2>
         {locked ? (
           <div className="oas:flex oas:items-center oas:gap-3 oas:p-4" aria-disabled="true">
             {heading}
@@ -127,16 +130,19 @@ function StepCard({
         ) : (
           <button
             type="button"
-            className="oas:flex oas:w-full oas:items-center oas:gap-3 oas:rounded-lg oas:p-4 oas:focus-visible:ring-2 oas:focus-visible:ring-ring/40 oas:focus-visible:outline-none"
+            className={cn('oas:flex oas:w-full oas:items-center oas:gap-3 oas:rounded-lg oas:p-4', rowHoverClassName, focusRingClassName)}
             aria-expanded={open}
             aria-controls={panelId}
             onClick={onToggle}
           >
             {heading}
-            <ChevronDownIcon className={cn('oas:size-4 oas:shrink-0 oas:transition-transform', open && 'oas:rotate-180')} aria-hidden />
+            <ChevronDownIcon
+              className={cn('oas:size-4 oas:shrink-0 oas:text-muted-foreground oas:transition-transform oas:duration-200', open && 'oas:rotate-180')}
+              aria-hidden
+            />
           </button>
         )}
-      </h3>
+      </h2>
       {open && !locked ? (
         <div id={panelId} className="oas:space-y-4 oas:border-t oas:px-4 oas:py-4 oas:sm:pl-14">
           <p className="oas:max-w-readable oas:text-sm">{step.description}</p>
@@ -189,7 +195,7 @@ function SetupSteps({
       ) : null}
       <div className="oas:space-y-1.5">
         <p className="oas:text-sm oas:font-medium" aria-live="polite">
-          {doneCount} of {required.length} steps done
+          {doneCount}/{required.length} steps done
         </p>
         <Progress value={(doneCount / Math.max(1, required.length)) * 100} aria-label="Setup progress" />
       </div>

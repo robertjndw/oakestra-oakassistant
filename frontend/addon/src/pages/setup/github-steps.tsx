@@ -1,12 +1,25 @@
-import { Alert, AlertDescription, Button, Field, FieldDescription, FieldLabel, Input, Separator } from '@oakestra/ui';
-import { ExternalLinkIcon, LoaderCircleIcon } from 'lucide-react';
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Field,
+  FieldDescription,
+  FieldLabel,
+  Inline,
+  Input,
+  QueryErrorAlert,
+  Separator,
+  Stack,
+  Subsection,
+} from '@oakestra/ui';
+import { ExternalLinkIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { useConnections, useDiscovery, useGitHubAppUrl } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { ConnectionForm } from '../../components/connection-form';
 import { InstallLink } from '../../components/install-link';
-import { safeHref } from '../../lib';
+import { inlineLinkClassName, safeHref } from '../../lib';
 import { CheckAgainButton, type StepProps, StepStatus, useStepVerifier } from './parts';
 
 export function GitHubAppStep({ step, admin, onDone }: StepProps) {
@@ -30,15 +43,12 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
   }
 
   return (
-    <div className="oas:space-y-5">
+    <Stack gap="lg">
       <StepStatus step={step} checking={pending} />
-      <BackendErrorAlert title="The check could not be run" error={error} />
+      <BackendErrorAlert title="Could not run the check" error={error} />
       {admin ? (
         <>
-          <section className="oas:space-y-3" aria-labelledby="gh-app-create">
-            <h4 id="gh-app-create" className="oas:text-sm oas:font-semibold">
-              1. Create the App on GitHub
-            </h4>
+          <Subsection title="1. Create the App on GitHub" headingLevel={3} className="oas:gap-3">
             <Field>
               <FieldLabel htmlFor="gh-org">Organization (optional)</FieldLabel>
               <Input
@@ -54,37 +64,34 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
                 The name of a GitHub organization that should own the App. Leave this empty to create the App under your personal account. The App is private, so it can only be installed on the account that owns it: enter the organization here if your repositories live in one (this needs an owner of the organization or a GitHub App manager). An App already created under your account can be moved later under Advanced &gt; Transfer ownership on GitHub.
               </FieldDescription>
             </Field>
-            <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-3">
-              <Button type="button" onClick={() => void openGitHub()} disabled={urlRequest.isPending}>
-                {urlRequest.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : <ExternalLinkIcon aria-hidden />}
+            <Inline gap="sm">
+              <Button type="button" onClick={() => void openGitHub()} loading={urlRequest.isPending}>
+                <ExternalLinkIcon aria-hidden />
                 Create the GitHub App on GitHub
               </Button>
               {url ? (
-                <a href={url} target="_blank" rel="noreferrer" className="oas:text-sm oas:underline">
+                <a href={url} target="_blank" rel="noreferrer" className={`oas:text-sm ${inlineLinkClassName}`}>
                   GitHub did not open? Use this link.
                 </a>
               ) : null}
-            </div>
+            </Inline>
             <BackendErrorAlert title="Could not prepare the GitHub link" error={urlRequest.error} />
             <p className="oas:text-sm oas:text-muted-foreground">
               GitHub opens in a new tab with everything filled in. Press the green "Create GitHub App" button there.
             </p>
-          </section>
+          </Subsection>
           <Separator />
-          <section className="oas:space-y-3" aria-labelledby="gh-app-connect">
-            <h4 id="gh-app-connect" className="oas:text-sm oas:font-semibold">
-              2. Tell OakAssistant about it
-            </h4>
+          <Subsection title="2. Tell OakAssistant about it" headingLevel={3} className="oas:gap-3">
             <ConnectionForm
               idPrefix="gh-app"
               connection={connection}
               submitLabel="Save and check"
               onSaved={() => verify()}
             />
-          </section>
+          </Subsection>
         </>
       ) : null}
-    </div>
+    </Stack>
   );
 }
 
@@ -111,9 +118,9 @@ export function GitHubInstallStep({ step, admin, onDone }: StepProps) {
 
   const repositories = discovery.data?.repositories ?? [];
   return (
-    <div className="oas:space-y-4">
+    <Stack>
       <StepStatus step={step} checking={busy && pending} />
-      <BackendErrorAlert title="The check could not be run" error={error} />
+      <BackendErrorAlert title="Could not run the check" error={error} />
       {admin ? (
         <>
           {connection ? (
@@ -127,18 +134,26 @@ export function GitHubInstallStep({ step, admin, onDone }: StepProps) {
               </span>
             </p>
           ) : null}
-          {discovery.isError ? <BackendErrorAlert title="Could not ask GitHub what the App can see" error={discovery.error} /> : null}
+          {discovery.isError ? (
+            <QueryErrorAlert
+              title="Could not load the repositories the App can see"
+              error={discovery.error}
+              onRetry={() => void discovery.refetch()}
+              retrying={discovery.isFetching}
+            />
+          ) : null}
           {repositories.length > 0 ? (
-            <div className="oas:space-y-1">
-              <p className="oas:text-sm oas:font-medium">
-                Repositories the App can see{discovery.data?.accounts.length ? ` (${discovery.data.accounts.join(', ')})` : ''}
-              </p>
+            <Subsection
+              headingLevel={3}
+              title="Repositories the App can see"
+              description={discovery.data?.accounts.length ? `Installed on ${discovery.data.accounts.join(', ')}.` : undefined}
+            >
               <ul className="oas:max-h-40 oas:overflow-y-auto oas:rounded-lg oas:border oas:p-2 oas:text-sm" aria-label="Repositories found">
                 {repositories.map((r) => (
                   <li key={r.full_name}>{r.full_name}</li>
                 ))}
               </ul>
-            </div>
+            </Subsection>
           ) : discovery.isSuccess ? (
             <Alert variant="warning">
               <AlertDescription>The App can see no repository yet.</AlertDescription>
@@ -147,6 +162,6 @@ export function GitHubInstallStep({ step, admin, onDone }: StepProps) {
           <CheckAgainButton pending={busy} onClick={() => void checkAgain()} />
         </>
       ) : null}
-    </div>
+    </Stack>
   );
 }

@@ -1,5 +1,5 @@
 import { usePreference } from '@oakestra/dashboard-sdk';
-import { Alert, AlertDescription, AlertTitle, Button } from '@oakestra/ui';
+import { Alert, AlertDescription, AlertTitle, Button, cn, focusRingClassName, Inline, InlineCode, QueryErrorAlert, Stack } from '@oakestra/ui';
 import { CircleXIcon, ZapIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
@@ -20,9 +20,9 @@ export function LLMStep({ step, admin, onDone }: StepProps) {
   const features = useFeatures();
   const endpoint = endpoints.data?.find((e) => e.is_default) ?? endpoints.data?.[0];
   return (
-    <div className="oas:space-y-4">
+    <Stack>
       <StepStatus step={step} checking={pending} />
-      <BackendErrorAlert title="The check could not be run" error={error} />
+      <BackendErrorAlert title="Could not run the check" error={error} />
       {admin && endpoints.isSuccess && features.isSuccess ? (
         <LLMEndpointForm
           idPrefix="llm-step"
@@ -35,7 +35,7 @@ export function LLMStep({ step, admin, onDone }: StepProps) {
         // The checklist only shows the last check of the model; a new one runs on this button alone.
         <CheckAgainButton pending={pending} onClick={() => void verify()} label={step.checked_at == null ? 'Check' : 'Check again'} />
       ) : null}
-    </div>
+    </Stack>
   );
 }
 
@@ -53,44 +53,44 @@ export function DecisionModelStep({ step, admin, onDone }: StepProps) {
     onDone();
   };
   return (
-    <div className="oas:space-y-4">
+    <Stack>
       {current ? (
         <>
           <p className="oas:text-sm">
-            <ZapIcon className="oas:mr-1 oas:inline oas:size-4" aria-hidden />
-            <code>{current.decision_model}</code> on {current.name}
+            <ZapIcon className="oas:mr-1 oas:inline oas:size-4 oas:text-muted-foreground" aria-hidden />
+            <InlineCode>{current.decision_model}</InlineCode> on {current.name}
             {decisionHealth(current) === 'unchecked' ? ' has not been checked yet.' : ''}
           </p>
           {step.status === 'todo' ? <p className="oas:text-sm oas:text-muted-foreground">{step.message}</p> : <StepStatus step={step} checking={pending} />}
-          <BackendErrorAlert title="The check could not be run" error={error} />
+          <BackendErrorAlert title="Could not run the check" error={error} />
           {admin ? (
-            <div className="oas:flex oas:flex-wrap oas:gap-2">
+            <Inline gap="sm">
               <CheckAgainButton pending={pending} onClick={() => void verify()} label={step.status === 'done' ? 'Check again' : 'Check'} />
               <Button type="button" variant="outline" onClick={() => setDialog(true)}>
                 Change
               </Button>
-            </div>
+            </Inline>
           ) : null}
         </>
       ) : (
         <>
           {skipped ? <p className="oas:text-sm oas:text-muted-foreground">Skipped. You can set one up later.</p> : null}
           {admin ? (
-            <div className="oas:flex oas:flex-wrap oas:gap-2">
+            <Inline gap="sm">
               <Button type="button" onClick={() => setDialog(true)}>
-                Set up
+                Set up decision model
               </Button>
               {skipped ? null : (
                 <Button type="button" variant="ghost" onClick={skip}>
                   Skip for now
                 </Button>
               )}
-            </div>
+            </Inline>
           ) : null}
         </>
       )}
       {dialog ? <DecisionModelDialog endpoints={list} current={current} onClose={() => setDialog(false)} /> : null}
-    </div>
+    </Stack>
   );
 }
 
@@ -99,16 +99,16 @@ export function RepositoryStep({ step, admin, onDone }: StepProps) {
   const { verify, pending, error } = useStepVerifier(step, onDone);
   const hasRepositories = (repositories.data?.length ?? 0) > 0;
   return (
-    <div className="oas:space-y-4">
+    <Stack>
       <StepStatus step={step} checking={pending} />
-      <BackendErrorAlert title="The check could not be run" error={error} />
+      <BackendErrorAlert title="Could not run the check" error={error} />
       {admin ? (
         <>
           {hasRepositories ? (
             <>
               <CheckAgainButton pending={pending} onClick={() => void verify()} />
               <details className="oas:rounded-lg oas:border oas:p-3">
-                <summary className="oas:cursor-pointer oas:text-sm oas:font-medium">Add another repository</summary>
+                <summary className={cn('oas:w-fit oas:cursor-pointer oas:rounded-sm oas:text-sm oas:font-medium', focusRingClassName)}>Add another repository</summary>
                 <div className="oas:mt-4">
                   <AddRepositoryForm idPrefix="repo-step-more" submitLabel="Add and check" onAdded={() => verify()} />
                 </div>
@@ -119,7 +119,7 @@ export function RepositoryStep({ step, admin, onDone }: StepProps) {
           )}
         </>
       ) : null}
-    </div>
+    </Stack>
   );
 }
 
@@ -139,27 +139,29 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
   }, [detail]);
 
   return (
-    <div className="oas:space-y-4">
+    <Stack>
       <StepStatus step={step} checking={pending} />
-      <BackendErrorAlert title="The check could not be run" error={error} />
+      <BackendErrorAlert title="Could not run the check" error={error} />
       {admin ? (
         jobId ? (
-          <div className="oas:space-y-4" aria-live="polite">
-            {job.isError ? <BackendErrorAlert title="Could not read the test run" error={job.error} /> : null}
+          <Stack aria-live="polite">
+            {job.isError ? (
+              <QueryErrorAlert title="Could not load the test run" error={job.error} onRetry={() => void job.refetch()} retrying={job.isFetching} />
+            ) : null}
             {!detail ? (
               <p className="oas:text-sm oas:text-muted-foreground">Starting the test run...</p>
             ) : (
               <>
-                <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-3 oas:text-sm">
+                <Inline className="oas:text-sm">
                   <JobStateBadge state={detail.state} />
                   <span className="oas:text-muted-foreground">
                     {isActiveJob(detail.state)
                       ? `The test run takes a minute or two. It started ${formatRelative(detail.created_at)}.`
                       : (detail.events.at(-1)?.message ?? JOB_STATE_LABELS[detail.state])}
                   </span>
-                </div>
+                </Inline>
                 {detail.state === 'done' && detail.preview ? (
-                  <JobPreview preview={detail.preview} dryRun decisions={decisionsOf(detail.result)} />
+                  <JobPreview preview={detail.preview} dryRun decisions={decisionsOf(detail.result)} headingLevel={3} />
                 ) : null}
                 {detail.state === 'done' && !detail.preview ? (
                   <Alert variant="info">
@@ -181,7 +183,7 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
                 ) : null}
               </>
             )}
-          </div>
+          </Stack>
         ) : (
           <RunJobForm
             idPrefix="test-run"
@@ -191,6 +193,6 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
           />
         )
       ) : null}
-    </div>
+    </Stack>
   );
 }
