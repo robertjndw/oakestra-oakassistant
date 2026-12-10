@@ -108,6 +108,13 @@ export function LLMEndpointForm({
     document.getElementById(id(field))?.focus();
   }
 
+  // Errors from the last save refer to the values at that time, so they go stale as soon as
+  // their field is edited.
+  function clearError(...fields: string[]) {
+    if (localError && fields.includes(localError.field)) setLocalError(undefined);
+    if (errorFor(save.error, ...fields)) save.reset();
+  }
+
   // The list belongs to the address and key it was loaded with.
   function forgetModels() {
     round.current++;
@@ -130,12 +137,18 @@ export function LLMEndpointForm({
       });
       if (mine !== round.current) return;
       setList(models);
+      clearError('base_url', 'api_key', 'default_model');
     } catch (e) {
       if (mine !== round.current) return;
       setList([]);
       asked.current = '';
       setProbeError(`${errorText(e)} You can type the model name instead.`);
     }
+  }
+
+  function changeModel(value: string) {
+    setModel(value);
+    clearError('default_model', 'model');
   }
 
   // Loading on blur saves a click once address and key are both there; typing never triggers it.
@@ -183,7 +196,16 @@ export function LLMEndpointForm({
         />
         <Field data-invalid={!!error('name')}>
           <FieldLabel htmlFor={id('name')}>Name</FieldLabel>
-          <Input id={id('name')} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" aria-invalid={!!error('name')} />
+          <Input
+            id={id('name')}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              clearError('name');
+            }}
+            autoComplete="off"
+            aria-invalid={!!error('name')}
+          />
           <FieldError>{error('name')}</FieldError>
         </Field>
         <Field data-invalid={!!error('base_url')}>
@@ -194,6 +216,7 @@ export function LLMEndpointForm({
             onChange={(e) => {
               setBaseUrl(e.target.value);
               forgetModels();
+              clearError('base_url');
             }}
             onBlur={autoLoad}
             autoComplete="off"
@@ -218,6 +241,7 @@ export function LLMEndpointForm({
             onChange={(e) => {
               setApiKey(e.target.value);
               forgetModels();
+              clearError('api_key');
             }}
             onBlur={autoLoad}
             autoComplete="new-password"
@@ -234,12 +258,12 @@ export function LLMEndpointForm({
         <Field data-invalid={!!error('default_model')}>
           <FieldLabel htmlFor={id('default_model')}>Model</FieldLabel>
           {list.length > 0 ? (
-            <ModelSelect id={id('default_model')} value={model} onChange={setModel} models={list} placeholder="Choose a model" />
+            <ModelSelect id={id('default_model')} value={model} onChange={changeModel} models={list} placeholder="Choose a model" />
           ) : (
             <Input
               id={id('default_model')}
               value={model}
-              onChange={(e) => setModel(e.target.value)}
+              onChange={(e) => changeModel(e.target.value)}
               autoComplete="off"
               spellCheck={false}
               placeholder="Name of the model"

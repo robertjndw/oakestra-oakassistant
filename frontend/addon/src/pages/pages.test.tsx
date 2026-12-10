@@ -789,6 +789,49 @@ describe('loading models before saving an endpoint', () => {
     expect(calls(made, 'POST', '/v1/llm-endpoints')[0]?.body).toMatchObject({ default_model: 'my-model' });
   });
 
+  it('drops the "choose a model" message once the models load after a failed try', async () => {
+    let probes = 0;
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/setup': llmSetup,
+      'GET /v1/llm-endpoints': () => [],
+      'POST /v1/llm-endpoints/probe-models': () =>
+        ++probes === 1 ? errorResponse(502, 'bad_gateway', 'The server refused the API key.') : { models: ['qwen-7b'] },
+    });
+    const user = userEvent.setup();
+    render(<SetupPage />, addonFetch);
+    await user.type(await screen.findByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.click(screen.getByRole('button', { name: 'Load models' }));
+    expect(await screen.findByText(/refused the API key/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Save and check' }));
+    expect(await screen.findByText(/Choose a model/)).toBeTruthy();
+
+    await user.type(screen.getByLabelText('API key'), 'sk-ooa-right');
+    await user.click(screen.getByRole('button', { name: 'Load models' }));
+    expect(await screen.findByRole('combobox')).toBeTruthy();
+    expect(screen.queryByText(/Choose a model\. Press/)).toBeNull();
+    expect(screen.queryByText(/refused the API key/)).toBeNull();
+  });
+
+  it('drops a save error at a field once that field is edited', async () => {
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/setup': llmSetup,
+      'GET /v1/llm-endpoints': () => [],
+      'POST /v1/llm-endpoints': () => errorResponse(422, 'invalid', 'api_key: is too long to be an API key'),
+    });
+    const user = userEvent.setup();
+    render(<SetupPage />, addonFetch);
+    await user.type(await screen.findByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(screen.getByLabelText('Model'), 'my-model');
+    await user.click(screen.getByRole('button', { name: 'Save and check' }));
+    expect(await screen.findByText(/too long to be an API key/)).toBeTruthy();
+    await user.type(screen.getByLabelText('Model'), 'x');
+    expect(screen.getByText(/too long to be an API key/)).toBeTruthy();
+    await user.type(screen.getByLabelText('API key'), 'k');
+    expect(screen.queryByText(/too long to be an API key/)).toBeNull();
+  });
+
   it('loads on blur once address and key are filled', async () => {
     const { addonFetch, calls: made } = createBackend({
       ...common(),
