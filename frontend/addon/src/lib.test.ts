@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { decidedFields, decisionTime, formatSeconds, goDuration, parseGoDuration, usageLine } from './lib';
+import {
+  decidedFields,
+  decisionTime,
+  formatOffset,
+  formatSeconds,
+  goDuration,
+  jobDuration,
+  parseGoDuration,
+  previewSummary,
+  splitEvent,
+  usageLine,
+} from './lib';
 
 describe('Go durations', () => {
   it('parses what time.ParseDuration accepts and nothing else', () => {
@@ -70,5 +81,45 @@ describe('usageLine', () => {
     ['nothing before the job ran', { llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits }, true, null],
   ])('shows %s', (_, job, ceiling, want) => {
     expect(usageLine(job, ceiling)).toBe(want);
+  });
+});
+
+describe('job log lines', () => {
+  it('takes the source off a stored event and leaves other text whole', () => {
+    expect(splitEvent('server: Queued.')).toEqual({ source: 'server', text: 'Queued.' });
+    expect(splitEvent('runner: Agent started with model m.')).toEqual({ source: 'runner', text: 'Agent started with model m.' });
+    expect(splitEvent('The job was queued.')).toEqual({ text: 'The job was queued.' });
+    expect(splitEvent('serverless: no')).toEqual({ text: 'serverless: no' });
+  });
+
+  it('formats offsets as a clock that grows an hour field only when needed', () => {
+    const cases: [number, string][] = [
+      [0, '+0:00'],
+      [-5, '+0:00'],
+      [65_400, '+1:05'],
+      [3_599_999, '+59:59'],
+      [3_723_000, '+1:02:03'],
+    ];
+    for (const [ms, want] of cases) expect(formatOffset(ms), String(ms)).toBe(want);
+  });
+});
+
+describe('job overview', () => {
+  it('sums up what a job wrote and whether it reached GitHub', () => {
+    const base = { kind: 'review', body: '', posted: false };
+    expect(previewSummary({ ...base, posted: true, comments: [{ path: 'a', line: 1, body: '' }] }, false)).toBe('Review, 1 inline comment, posted');
+    expect(previewSummary({ ...base, kind: 'comment', labels: ['bug', 'docs'], assignees: ['x'] }, true)).toBe(
+      'Comment, 2 labels, 1 assignee, not posted (dry run)',
+    );
+    expect(previewSummary({ ...base, already_posted: true }, false)).toBe('Review, already on GitHub from an earlier run');
+    expect(previewSummary(base, false)).toBe('Review, not posted');
+  });
+
+  it('names the wait apart from the run and counts on while the job is active', () => {
+    const created = 1_000_000;
+    expect(jobDuration({ created_at: created }, created + 30_000)).toBe('Waiting for 30 s');
+    expect(jobDuration({ created_at: created, started_at: created + 200 }, created + 65_000)).toBe('Running for 1 min 5 s');
+    expect(jobDuration({ created_at: created, started_at: created + 4_000, finished_at: created + 184_000 }, 0)).toBe('3 min 0 s, after waiting 4 s');
+    expect(jobDuration({ created_at: created, finished_at: created + 5_000 }, 0)).toBeUndefined();
   });
 });
