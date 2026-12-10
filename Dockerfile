@@ -73,7 +73,7 @@ CMD ["oas-runner"]
 
 # Alpine rather than distroless so a compose healthcheck has wget. /data is created owned by
 # the runtime user: a fresh named volume copies that ownership, so SQLite can write without root.
-FROM alpine:3.22 AS server
+FROM alpine:3.25 AS server
 RUN adduser -D -H -u 10001 oas \
  && mkdir /data && chown oas:oas /data
 COPY --from=build-server /out/oas-server /usr/local/bin/oas-server
@@ -109,7 +109,7 @@ ENTRYPOINT ["oas-fakeoak"]
 # commits to its repositories and serves them through git http-backend, which Alpine ships in
 # git-daemon. Its state lives in memory and a scratch directory under /tmp, so a restart starts
 # over with new keys.
-FROM alpine:3.22 AS fakeforge
+FROM alpine:3.25 AS fakeforge
 RUN apk add --no-cache git git-daemon \
  && adduser -D -H -u 10001 oas
 COPY --from=build-fakeforge /out/oas-fakeforge /usr/local/bin/oas-fakeforge
