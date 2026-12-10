@@ -585,7 +585,7 @@ func TestDefaultLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantBody := "**OakAssistant review** of " + featurekit.ShortSHA(job.HeadSHA) + "\n\nAdds a and b.\n\n" +
+	wantBody := "**OakAssistant review** of " + featurekit.ShortSHA(job.HeadSHA) + " · Findings: 1 major, 3 minor, 1 nit\n\nAdds a and b.\n\n" +
 		"_The reviewer asked for changes before merging. This repository only lets OakAssistant comment, so the review does not block the merge._\n\n" +
 		"#### General\n\n**Minor: General point**\n\nAdd a migration.\n\n" +
 		"#### Files\n\n`main.go`\n\n**Minor: File point**\n\nSplit the file.\n\n" +

@@ -361,7 +361,7 @@ General, Files, Outside the diff and collapsed sections). The defaults are:
 ```
 
 ```text
-**OakAssistant review** of {{sha}}
+**OakAssistant review** of {{sha}} · {{stats}}
 
 {{summary}}
 
