@@ -116,6 +116,10 @@ type Manager struct {
 
 	// schemas holds each feature's compiled result schema by feature id.
 	schemas sync.Map
+
+	// windows caches the context window of each LLM endpoint's model for
+	// the proxy's output cap.
+	windows windowCache
 }
 
 // New returns a Manager.
@@ -218,7 +222,7 @@ func (m *Manager) Tick(ctx context.Context) error {
 			if active >= rt.maxJobs || perRepo[j.RepositoryID] >= rt.maxJobsPerRepo {
 				continue
 			}
-			if m.stepQueued(ctx, j) {
+			if m.stepQueued(ctx, j, rt) {
 				active++
 				perRepo[j.RepositoryID]++
 			}

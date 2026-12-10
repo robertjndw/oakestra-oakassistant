@@ -29,7 +29,15 @@ const (
 	// KindTransient is worth retrying: network errors, timeouts, 5xx and
 	// ordinary rate limits.
 	KindTransient
+	// KindJobLimit means the server's job proxy refused the request because
+	// the job reached its token or request ceiling (CodeJobLimit).
+	KindJobLimit
 )
+
+// CodeJobLimit is the error code the job proxy answers with when a job
+// reached one of its own limits. It is not the endpoint's quota, and
+// retrying cannot help.
+const CodeJobLimit = "job_limit_reached"
 
 func (k Kind) String() string {
 	switch k {
@@ -45,6 +53,8 @@ func (k Kind) String() string {
 		return "bad_request"
 	case KindTransient:
 		return "transient"
+	case KindJobLimit:
+		return "job_limit"
 	case KindOther:
 		return "other"
 	default:
@@ -60,6 +70,7 @@ var (
 	ErrContextLength = &Error{Kind: KindContextLength}
 	ErrBadRequest    = &Error{Kind: KindBadRequest}
 	ErrTransient     = &Error{Kind: KindTransient}
+	ErrJobLimit      = &Error{Kind: KindJobLimit}
 )
 
 // Error is a failed call to the endpoint.
@@ -152,6 +163,8 @@ func classify(status int, body []byte, retryAfter time.Duration, secret string) 
 	code := strings.ToLower(e.Code)
 	typ = strings.ToLower(typ)
 	switch {
+	case code == CodeJobLimit:
+		e.Kind = KindJobLimit
 	case status == 401 || status == 403:
 		e.Kind = KindAuth
 	case status == 402 || code == "insufficient_quota" || typ == "insufficient_quota" ||

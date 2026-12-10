@@ -99,6 +99,9 @@ type Job struct {
 	// was given at launch; "" when it had none.
 	DecisionModel      string
 	DecisionEndpointID string
+	// Limits are the limits the job was launched with; zero until its
+	// first launch and again after a manual retry.
+	Limits Limits
 
 	// Outcome is non-empty once the runner delivered a result envelope.
 	Outcome    string
@@ -121,6 +124,10 @@ type Job struct {
 	UpdatedAt  time.Time
 }
 
+// Steps is how many steps the agent made, from the runner's transcript; 0
+// before a result arrived.
+func (j Job) Steps() int { return runnerSteps(j.Transcript) }
+
 // Subject is the forge subject of the job.
 func (j Job) Subject() forge.Subject {
 	return forge.Subject{Number: j.Number, Pull: j.SubjectKind == "pull"}
@@ -131,11 +138,11 @@ const jobCols = `id, repository_id, feature, dedupe_key, number, head_sha, subje
 	llm_endpoint_id, model, outcome, error_kind, result, preview, transcript, error,
 	llm_requests, llm_prompt_tokens, llm_completion_tokens, publish_attempts, next_attempt_at,
 	state_since, created_at, started_at, finished_at, updated_at, retry_base, parent_job_id, bootstrap_hash, author, automatic,
-	decision_model, decision_endpoint_id`
+	decision_model, decision_endpoint_id, limits`
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
-	var event, state, mode string
+	var event, state, mode, limits string
 	var result, preview, transcript sql.NullString
 	var deployed, next, started, finished sql.NullInt64
 	var since, created, updated int64
@@ -144,10 +151,13 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 		&j.ServiceDeleted, &deployed, &j.TokenHash, &j.LLMEndpointID, &j.Model, &j.Outcome, &j.ErrorKind,
 		&result, &preview, &transcript, &j.Error, &j.LLMRequests, &j.LLMPromptTokens, &j.LLMCompletionTokens,
 		&j.PublishAttempts, &next, &since, &created, &started, &finished, &updated, &j.RetryBase, &j.ParentJobID,
-		&j.BootstrapHash, &j.Author, &j.Automatic, &j.DecisionModel, &j.DecisionEndpointID)
+		&j.BootstrapHash, &j.Author, &j.Automatic, &j.DecisionModel, &j.DecisionEndpointID, &limits)
 	if err != nil {
 		return Job{}, err
 	}
+	// Unreadable limits read as none; the job API then derives them anew
+	// rather than failing the job.
+	j.Limits, _ = decodeLimits(limits)
 	j.Event, j.State, j.Mode = json.RawMessage(event), State(state), features.Mode(mode)
 	if result.Valid {
 		j.Result = json.RawMessage(result.String)
@@ -235,12 +245,13 @@ func collect(rows *sql.Rows) ([]Job, error) {
 
 // listCols leave out the documents (event, result, preview, transcript):
 // the job list is polled every few seconds by the UI and each of them can
-// be up to a megabyte. Get reads a job in full.
+// be up to a megabyte. Of the transcript only the steps are kept, for
+// Steps; Get reads a job in full.
 var listCols = strings.NewReplacer(
 	"event,", "'' AS event,",
 	"result,", "NULL AS result,",
 	"preview,", "NULL AS preview,",
-	"transcript,", "NULL AS transcript,",
+	"transcript,", "CASE WHEN json_valid(transcript) THEN json_object('steps', json_extract(transcript, '$.steps')) END AS transcript,",
 ).Replace(jobCols)
 
 // workCols are jobCols without the preview, which no step of the loop

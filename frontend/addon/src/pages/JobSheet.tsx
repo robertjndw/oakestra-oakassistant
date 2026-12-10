@@ -25,7 +25,6 @@ import {
   decidedFields,
   decisionTime,
   decisionsOf,
-  formatCount,
   formatRelative,
   formatTime,
   jobDuration,
@@ -35,6 +34,7 @@ import {
   previewSummary,
   safeHref,
   splitEvent,
+  usageLine,
 } from '../lib';
 
 const humanize = (text: string) => text.replaceAll('_', ' ');
@@ -167,11 +167,7 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                       </>
                     ) : undefined}
                   </Fact>
-                  <Fact label="Model usage">
-                    {job.llm_usage.requests > 0
-                      ? `${formatCount(job.llm_usage.prompt_tokens + job.llm_usage.completion_tokens)} tokens, ${plural(job.llm_usage.requests, 'request')}`
-                      : undefined}
-                  </Fact>
+                  <Fact label="Model usage">{usageLine(job, true) ?? undefined}</Fact>
                   <Fact label="Job id">
                     <span className="oas:inline-flex oas:items-center oas:gap-1">
                       <code className="oas:text-xs">{job.id}</code>

@@ -150,10 +150,16 @@ func TestMeAndFeatures(t *testing.T) {
 		Label       string   `json:"label"`
 		Description string   `json:"description"`
 		Modes       []string `json:"modes"`
+		Steps       int      `json:"default_max_steps"`
 	}
 	e.call(http.MethodGet, Prefix+"/features", "", http.StatusOK, &fs)
 	if len(fs) != 3 || fs[0].ID != "pr_review" || fs[0].Label == "" || strings.Join(fs[0].Modes, ",") != "off,suggest,apply" {
 		t.Fatalf("features = %+v", fs)
+	}
+	for _, f := range fs {
+		if want := map[string]int{"pr_review": 80, "issue_triage": 25, "bug_enrichment": 60}[f.ID]; f.Steps != want {
+			t.Errorf("%s default_max_steps = %d, want %d", f.ID, f.Steps, want)
+		}
 	}
 }
 

@@ -22,6 +22,26 @@ export function formatDuration(ms: number): string {
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 export const formatCount = (n: number): string => (n < 1000 ? String(n) : compact.format(n));
 
+/**
+ * "39 of 80 steps, 706.8K tokens", or with `ceiling` "706.8K of 5.8M tokens". Null while nothing is
+ * known, so callers pick their own placeholder. Steps stay 0 until the runner delivered a result, and
+ * a job that never launched has no limits; each part is left out then rather than shown as "0 of".
+ */
+export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = false): string | null {
+  const { steps, prompt_tokens, completion_tokens } = job.llm_usage;
+  const tokens = prompt_tokens + completion_tokens;
+  const parts: string[] = [];
+  if (steps > 0) {
+    const limit = job.limits?.max_steps;
+    parts.push(limit ? `${steps} of ${limit} ${limit === 1 ? 'step' : 'steps'}` : `${steps} ${steps === 1 ? 'step' : 'steps'}`);
+  }
+  if (tokens > 0) {
+    const max = job.limits?.token_ceiling;
+    parts.push(ceiling && max ? `${formatCount(tokens)} of ${formatCount(max)} tokens` : `${formatCount(tokens)} tokens`);
+  }
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
 export const MODE_LABELS: Record<Mode, string> = {
   off: 'Off',
   suggest: 'Suggest',

@@ -78,7 +78,7 @@ internal/llm          OpenAI-compatible client, llm_endpoints store (sealed keys
 internal/api          admin API under /admin/v1 (admin listener only)
                       (also the setup checklist, GET /admin/v1/setup, and the settings routes: max_concurrent_jobs,
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
-                      job_timeout, job_launch_timeout, job_token_budget, job_request_budget, job_memory_mb,
+                      job_timeout, job_launch_timeout, job_max_steps, job_token_budget, job_memory_mb,
                       max_auto_jobs_per_repo, max_auto_jobs_per_author_hour; per feature options through PATCH /repositories/{id})
 frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template
 oakestra-addon.json   marketplace manifest: services oas (host port 8098) and oas_ui, ui block
@@ -178,8 +178,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   cap is skipped with a warning on the repository. Comment commands of people with write access,
   manual runs and follow-ups are not capped.
 - The LLM API key never leaves the server: the runner talks to the job's LLM proxy, which
-  injects the key, forces the resolved model, enforces the job's budgets and scrubs the key
-  from answers. The same holds for the decide route (`jobapi.RouteDecide`): it forces the
+  injects the key, forces the resolved model, enforces the token and request ceilings stored on
+  the job and scrubs the key from answers. The same holds for the decide route (`jobapi.RouteDecide`): it forces the
   decision model stored on the job at launch, takes only validated choice, yes/no and score
   questions (at most 64) and returns only the parsed answers. Decision calls happen only in the
   runner and only through that proxy; a job without a decision model, or one whose decision
@@ -241,5 +241,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   not carry the marker opener, only place server-rendered values, keep `{{suggestion}}` and
   `{{findings}}` on lines of their own and cannot drop either. Suggest mode writes only the bot's one upserted comment;
   labels and assignees are only added, never removed.
+- A job's limits (steps, token and request ceilings, context size, output cap) are computed once at launch
+  and stored in `jobs.limits`; a settings change never reaches a running job, an automatic retry keeps
+  them and a manual retry recomputes them.
 - Follow-up jobs (`Preview.FollowUps`) are queued only after a real publish, never by a job
   that is itself a follow-up (`parent_job_id`), and never for the same feature.

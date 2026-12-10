@@ -12,8 +12,10 @@
 //
 // Failures are returned as *Error with a Kind, so callers can tell a bad key
 // (ErrAuth), an exhausted quota (ErrQuota), an unknown model
-// (ErrModelNotFound) and an overlong prompt (ErrContextLength) from
-// transient trouble (ErrTransient: network errors, timeouts, 5xx, plain rate
+// (ErrModelNotFound), an overlong prompt (ErrContextLength), any other
+// rejected request (ErrBadRequest) and a job that reached its own limit at
+// the server's job proxy (ErrJobLimit, code CodeJobLimit) from transient
+// trouble (ErrTransient: network errors, timeouts, 5xx, plain rate
 // limits). Only transient failures are retried, with exponential backoff
 // that honours Retry-After.
 //
@@ -36,6 +38,8 @@
 // wrong path such as a missing /v1 and rejected key are told apart), the
 // chosen models are listed, a short chat works, and a request offering a
 // tool gets a tool call back (with the vLLM flags to switch it on when not).
+// Where the server reports capabilities, a chosen model that does not serve
+// chat, such as an embedding model, fails the model check by name.
 // Their messages are written for people new to model servers and never
 // contain the key or the endpoint's raw error text. Verify stores its result
 // in llm_endpoints.last_verification with a fingerprint of the address, key

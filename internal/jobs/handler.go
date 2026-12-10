@@ -224,12 +224,16 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 		return jobapi.Spec{}, err
 	}
 	rt := m.runtime(ctx)
+	lim := m.limitsOf(ctx, j)
 	spec := jobapi.Spec{
 		JobID: j.ID, Feature: j.Feature, Mode: string(mode), DryRun: j.DryRun, Model: j.Model,
 		Subject: prep.Subject, Comments: prep.Comments, Inputs: prep.Inputs, ToolSet: prep.ToolSet,
 		ResultSchema: f.ResultSchema(), AgentNotes: repo.AgentNotes,
 		Limits: jobapi.Limits{
-			MaxTotalTokens: rt.tokenBudget,
+			MaxSteps: lim.MaxSteps, ContextTokens: lim.ContextTokens, MaxCompletionTokens: lim.MaxCompletionTokens,
+			// Earlier attempts since the last manual retry share the ceiling;
+			// at least 1, since 0 would mean unlimited to the agent.
+			MaxTotalTokens: max(1, lim.TokenCeiling-j.LLMPromptTokens-j.LLMCompletionTokens),
 			// The agent stops a minute before the server's timeout, so the
 			// runner still has time to deliver an incomplete result.
 			WallClockSeconds: int(max(time.Minute, rt.jobTimeout-time.Minute) / time.Second),

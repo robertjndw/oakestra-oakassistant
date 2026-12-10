@@ -136,6 +136,10 @@ type bugEnrichmentKit struct{}
 
 func (bugEnrichmentKit) ID() string { return BugEnrichmentID }
 
+// Enrichment traces a bug through the code and, with reproduction, runs
+// commands, so it needs more steps than triage but fewer than a review.
+func (bugEnrichmentKit) DefaultMaxSteps() int { return 60 }
+
 func (bugEnrichmentKit) Schema() json.RawMessage { return BugEnrichmentSchema() }
 
 func (bugEnrichmentKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error) {

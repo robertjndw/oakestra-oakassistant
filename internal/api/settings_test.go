@@ -13,8 +13,8 @@ func TestSettings(t *testing.T) {
 	var got map[string]string
 	e.call(http.MethodGet, Prefix+"/settings", "", http.StatusOK, &got)
 	want := map[string]string{
-		"max_concurrent_jobs": "2", "default_poll_interval": "1m0s", "runner_image": "", "job_timeout": "30m", "job_token_budget": "400000",
-		"max_concurrent_jobs_per_repo": "2", "job_launch_timeout": "10m", "job_request_budget": "80", "job_memory_mb": "2048",
+		"max_concurrent_jobs": "2", "default_poll_interval": "1m0s", "runner_image": "", "job_timeout": "30m", "job_token_budget": "",
+		"job_max_steps": "{}", "max_concurrent_jobs_per_repo": "2", "job_launch_timeout": "10m", "job_memory_mb": "2048",
 		"runner_image_overrides": "{}", "max_auto_jobs_per_repo": "20", "max_auto_jobs_per_author_hour": "10",
 	}
 	if len(got) != len(want) {
@@ -34,9 +34,9 @@ func TestSettings(t *testing.T) {
 	}
 
 	e.call(http.MethodPatch, Prefix+"/settings", `{"max_concurrent_jobs_per_repo":"3","job_launch_timeout":"15m",
-		"job_request_budget":120,"job_memory_mb":"4096","runner_image_overrides":"{\"acme/app\":\"ghcr.io/acme/runner:2\"}"}`,
+		"job_max_steps":"{\"pr_review\":120}","job_memory_mb":"4096","runner_image_overrides":"{\"acme/app\":\"ghcr.io/acme/runner:2\"}"}`,
 		http.StatusOK, &got)
-	if got["max_concurrent_jobs_per_repo"] != "3" || got["job_launch_timeout"] != "15m" || got["job_request_budget"] != "120" ||
+	if got["max_concurrent_jobs_per_repo"] != "3" || got["job_launch_timeout"] != "15m" || got["job_max_steps"] != `{"pr_review":120}` ||
 		got["job_memory_mb"] != "4096" || got["runner_image_overrides"] != `{"acme/app":"ghcr.io/acme/runner:2"}` {
 		t.Fatalf("patched job settings = %v", got)
 	}
@@ -54,7 +54,7 @@ func TestSettings(t *testing.T) {
 	if s, ok, err := store.GetSettingAs[string](t.Context(), e.db, store.SettingDefaultPollInterval); err != nil || !ok || s != "90s" {
 		t.Fatalf("default_poll_interval = %q %v %v", s, ok, err)
 	}
-	for key, want := range map[string]int{store.SettingMaxConcurrentJobsPerRepo: 3, store.SettingJobRequestBudget: 120, store.SettingJobMemoryMB: 4096} {
+	for key, want := range map[string]int{store.SettingMaxConcurrentJobsPerRepo: 3, store.SettingJobTokenBudget: 250000, store.SettingJobMemoryMB: 4096} {
 		if n, ok, err := store.GetSettingAs[int](t.Context(), e.db, key); err != nil || !ok || n != want {
 			t.Fatalf("%s = %d %v %v", key, n, ok, err)
 		}
@@ -65,6 +65,25 @@ func TestSettings(t *testing.T) {
 	m, ok, err := store.GetSettingAs[map[string]string](t.Context(), e.db, store.SettingRunnerImageOverrides)
 	if err != nil || !ok || len(m) != 1 || m["acme/web"] != "ghcr.io/acme/web:1" {
 		t.Fatalf("runner_image_overrides = %v %v %v", m, ok, err)
+	}
+
+	// job_max_steps as an object; package jobs reads it as map[string]int.
+	e.call(http.MethodPatch, Prefix+"/settings", `{"job_max_steps":{"issue_triage":5,"bug_enrichment":500}}`, http.StatusOK, &got)
+	steps, ok, err := store.GetSettingAs[map[string]int](t.Context(), e.db, store.SettingJobMaxSteps)
+	if err != nil || !ok || len(steps) != 2 || steps["issue_triage"] != 5 || steps["bug_enrichment"] != 500 {
+		t.Fatalf("job_max_steps = %v %v %v", steps, ok, err)
+	}
+
+	// The token ceiling goes back to automatic with "" or null.
+	for _, reset := range []string{`""`, `null`} {
+		e.call(http.MethodPatch, Prefix+"/settings", `{"job_token_budget":250000}`, http.StatusOK, &got)
+		e.call(http.MethodPatch, Prefix+"/settings", `{"job_token_budget":`+reset+`}`, http.StatusOK, &got)
+		if got["job_token_budget"] != "" {
+			t.Fatalf("job_token_budget after %s = %q, want automatic", reset, got["job_token_budget"])
+		}
+		if _, ok, err := store.GetSettingAs[int](t.Context(), e.db, store.SettingJobTokenBudget); err != nil || ok {
+			t.Fatalf("job_token_budget still stored after %s: %v %v", reset, ok, err)
+		}
 	}
 }
 
@@ -91,8 +110,15 @@ func TestSettingsValidation(t *testing.T) {
 		{"launch timeout too short", `{"job_launch_timeout":"30s"}`, "job_launch_timeout"},
 		{"launch timeout too long", `{"job_launch_timeout":"3h"}`, "job_launch_timeout"},
 		{"launch timeout not a duration", `{"job_launch_timeout":"soon"}`, "job_launch_timeout"},
-		{"request budget zero", `{"job_request_budget":0}`, "job_request_budget"},
-		{"request budget huge", `{"job_request_budget":"100000"}`, "job_request_budget"},
+		{"budget too large", `{"job_token_budget":"50000001"}`, "job_token_budget"},
+		{"request budget removed", `{"job_request_budget":80}`, "job_request_budget"},
+		{"steps not JSON", `{"job_max_steps":"pr_review=80"}`, "job_max_steps"},
+		{"steps not an object", `{"job_max_steps":"[80]"}`, "job_max_steps"},
+		{"steps unknown feature", `{"job_max_steps":{"pr_reviews":80}}`, "job_max_steps"},
+		{"steps too few", `{"job_max_steps":{"pr_review":4}}`, "job_max_steps"},
+		{"steps too many", `{"job_max_steps":{"pr_review":501}}`, "job_max_steps"},
+		{"steps fraction", `{"job_max_steps":{"pr_review":80.5}}`, "job_max_steps"},
+		{"steps reset with null", `{"job_max_steps":null}`, "job_max_steps"},
 		{"memory too small", `{"job_memory_mb":"64"}`, "job_memory_mb"},
 		{"memory fraction", `{"job_memory_mb":"512.5"}`, "job_memory_mb"},
 		{"overrides not JSON", `{"runner_image_overrides":"acme/app=img"}`, "runner_image_overrides"},

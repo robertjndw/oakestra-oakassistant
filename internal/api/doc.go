@@ -5,7 +5,8 @@
 // needs an admin (auth.RequireAdmin).
 //
 //	GET    /me                              {username, admin}
-//	GET    /features                        the feature list with modes
+//	GET    /features                        the feature list with modes, default_options
+//	                                        and default_max_steps
 //	GET    /connections                     list (bare array)
 //	POST   /connections                     admin; {name, kind, base_url, app_id, private_key}
 //	GET    /connections/github-app-url      admin; ?org=&base_url= -> {url}
@@ -29,7 +30,10 @@
 //	GET    /jobs/{id}                       one job plus outcome, result, preview, transcript
 //	                                        and events; a job carries decision_model when it
 //	                                        was given one at launch, and a triage or
-//	                                        enrichment result its decisions block
+//	                                        enrichment result its decisions block; list and
+//	                                        detail carry llm_usage.steps, error_kind (when
+//	                                        the runner classified a failure) and limits
+//	                                        (once launched)
 //	POST   /jobs                            admin; {repository_id, feature, number, dry_run}:
 //	                                        201 with a new job, 200 with the job that exists
 //	                                        for the same trigger; 422 for a feature that cannot
@@ -64,8 +68,8 @@
 //	PATCH  /settings                        admin; any of max_concurrent_jobs,
 //	                                        max_concurrent_jobs_per_repo, default_poll_interval,
 //	                                        runner_image, runner_image_overrides, job_timeout,
-//	                                        job_launch_timeout, job_token_budget,
-//	                                        job_request_budget, job_memory_mb,
+//	                                        job_launch_timeout, job_token_budget ("" or
+//	                                        null: automatic), job_max_steps, job_memory_mb,
 //	                                        max_auto_jobs_per_repo,
 //	                                        max_auto_jobs_per_author_hour; all-or-nothing,
 //	                                        422 names the key
@@ -116,8 +120,12 @@
 // stored row; GET /features carries each feature's default_options, so
 // the UI can show what {} means. A rejected options object is a 422 naming
 // features.<id>.options, and nothing of the request is applied.
-// runner_image_overrides travels as a JSON object string (every setting is
+// runner_image_overrides and job_max_steps (feature id to steps, 5 to 500,
+// unknown ids rejected) travel as a JSON object string (every setting is
 // a string on the wire); PATCH also accepts a plain object.
+// job_token_budget is optional: GET shows "" while it is unset, which
+// means the ceiling is derived from the steps, and PATCH with "" or null
+// unsets it.
 //
 // A connection also carries app_slug and install_url, both always present
 // and "" until the forge reported the App's slug (verify, sync and polling

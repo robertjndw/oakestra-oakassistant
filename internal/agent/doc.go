@@ -25,6 +25,14 @@
 //     Limits.ContextTokens), calibrated against the token counts the endpoint
 //     reports. Step, token and wall-clock caps bound the rest.
 //
+// The model is told its steps in the system prompt, reminded once when a
+// third of them is left and told to finish when max(3, steps/10) remain.
+// Limits.MaxCompletionTokens goes out as max_tokens on every request. What
+// one tool result shows the model (MaxToolOutputBytes) defaults to a size
+// that follows ContextTokens (16 KiB at 32000 tokens, 4 to 48 KiB), and
+// the loop appends that cap to every tool's description, so the tools
+// themselves name none.
+//
 // Every end is a typed StopReason in the Outcome; only a misconfigured Loop
 // returns an error from Run. An endpoint failure is StopLLMError with the
 // llm error attached, so the caller can distinguish a bad key from a quota.

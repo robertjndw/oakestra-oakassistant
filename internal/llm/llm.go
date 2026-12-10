@@ -287,8 +287,19 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 // Model capabilities as servers such as the oakestra-openai-api addon
 // report them in the model list.
 const (
-	CapabilityChat      = "chat"
-	CapabilityDecisions = "decisions"
+	CapabilityChat       = "chat"
+	CapabilityDecisions  = "decisions"
+	CapabilityEmbeddings = "embeddings"
+)
+
+// Model features as the same servers report them: what a model's requests
+// may use beyond its routes.
+const (
+	// FeatureTools means the engine accepts tools in a chat request.
+	FeatureTools = "tools"
+	// FeatureReasoning means the model thinks before it answers, and those
+	// tokens count against a request's max_tokens.
+	FeatureReasoning = "reasoning"
 )
 
 // ModelInfo is one entry of the model list.
@@ -298,9 +309,15 @@ type ModelInfo struct {
 	// CapabilityDecisions); nil when it says nothing, which most servers do
 	// and which then means "unknown", not "none".
 	Capabilities []string
+	// Features is what the server says the model's requests may use
+	// (FeatureTools, FeatureReasoning); nil when it says nothing. An empty
+	// list is not proof of absence either: the openai-api addon reports
+	// none for "auto", whatever model that ends up at.
+	Features []string
 }
 
-// ListModelInfo is ListModels with each model's capabilities, sorted by id.
+// ListModelInfo is ListModels with each model's capabilities and features,
+// sorted by id.
 func (c *Client) ListModelInfo(ctx context.Context) ([]ModelInfo, error) {
 	raw, err := c.do(ctx, http.MethodGet, "/models", nil, nil)
 	if err != nil {
@@ -310,6 +327,7 @@ func (c *Client) ListModelInfo(ctx context.Context) ([]ModelInfo, error) {
 		Data []struct {
 			ID           string   `json:"id"`
 			Capabilities []string `json:"capabilities"`
+			Features     []string `json:"features"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
@@ -317,7 +335,7 @@ func (c *Client) ListModelInfo(ctx context.Context) ([]ModelInfo, error) {
 	}
 	out := make([]ModelInfo, 0, len(resp.Data))
 	for _, m := range resp.Data {
-		out = append(out, ModelInfo{ID: m.ID, Capabilities: m.Capabilities})
+		out = append(out, ModelInfo{ID: m.ID, Capabilities: m.Capabilities, Features: m.Features})
 	}
 	slices.SortFunc(out, func(a, b ModelInfo) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil

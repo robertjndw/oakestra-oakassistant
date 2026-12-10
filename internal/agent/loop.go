@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,10 +45,12 @@ const (
 type Limits struct {
 	// MaxSteps is the number of model requests (default 40).
 	MaxSteps int
-	// MaxToolOutputBytes caps what one tool result shows the model (16 KiB).
+	// MaxToolOutputBytes caps what one tool result shows the model. The
+	// default follows ContextTokens: 16 KiB at 32000 tokens, between 4 and
+	// 48 KiB.
 	MaxToolOutputBytes int
-	// ContextTokens is the model's window; history is compacted at 70% of it
-	// (default 32000).
+	// ContextTokens is the prompt size the history must fit; it is
+	// compacted at 70% of it (default 32000).
 	ContextTokens int
 	// MaxTotalTokens caps prompt plus completion tokens summed over the run;
 	// 0 means unlimited.
@@ -77,8 +80,10 @@ func (l Limits) withDefaults() Limits {
 		}
 	}
 	def(&l.MaxSteps, 40)
-	def(&l.MaxToolOutputBytes, 16<<10)
 	def(&l.ContextTokens, 32000)
+	// A larger window holds more of a file per read, which saves steps; a
+	// small one would be compacted after a handful of full-size results.
+	def(&l.MaxToolOutputBytes, min(max(int(int64(l.ContextTokens)*(16<<10)/32000), 4<<10), 48<<10))
 	def(&l.MaxFinishRetries, 3)
 	def(&l.MaxNudges, 2)
 	def(&l.MaxInvalidCalls, 6)
@@ -148,10 +153,15 @@ type Loop struct {
 // protocolNote ends every system prompt. Tool results are not fenced (a
 // fence would break the line numbers and diffs the model quotes back), yet
 // in a pull request review every file, diff, commit message and command
-// output was written by the author, so the note says they are data.
-const protocolNote = "\n\nYou work autonomously: nobody answers questions and plain text replies are ignored. " +
-	"Use the tools to investigate. End the task by calling the " + FinishTool + " tool exactly once with the final result; " +
-	"never write the result as plain text.\n\n" + ToolDataNotice
+// output was written by the author, so the note says they are data. The
+// step count is part of it because a model that knows its budget plans its
+// reading instead of running out halfway.
+func protocolNote(steps int) string {
+	return "\n\nYou work autonomously: nobody answers questions and plain text replies are ignored. " +
+		"Use the tools to investigate. End the task by calling the " + FinishTool + " tool exactly once with the final result; " +
+		"never write the result as plain text. You have at most " + strconv.Itoa(steps) + " steps (replies) for the whole task, " +
+		"the " + FinishTool + " call included; plan your reading so the result is written before they run out.\n\n" + ToolDataNotice
+}
 
 // ToolDataNotice tells the model that tool results are data. It is part of
 // every system prompt the loop sends.
@@ -215,6 +225,7 @@ type run struct {
 	invalidInARow   int
 	finishFailures  int
 	nudges          int
+	warnedThird     bool
 	warnedLastSteps bool
 	// anchorTokens is the prompt size the endpoint counted for the last
 	// request, anchorBytes the history size it corresponds to. The context
@@ -234,9 +245,13 @@ func (r *run) loop(parent context.Context) *Outcome {
 		ctx, cancel = context.WithTimeout(parent, r.lim.WallClock)
 		defer cancel()
 	}
-	r.msgs = []llm.Message{{Role: "system", Content: r.l.System + protocolNote}, {Role: "user", Content: r.l.User}}
+	r.msgs = []llm.Message{{Role: "system", Content: r.l.System + protocolNote(r.lim.MaxSteps)}, {Role: "user", Content: r.l.User}}
+	// The tools cannot know the loop's cap on what the model sees, so the
+	// loop states it; a description that promised more would make the model
+	// ask for ranges it then never sees in full.
+	capNote := fmt.Sprintf(" The model sees at most %d KiB of one result; longer output is cut in the middle.", r.lim.MaxToolOutputBytes>>10)
 	for _, t := range r.reg.List() {
-		r.defs = append(r.defs, llm.ToolDef{Name: t.Name(), Description: t.Description(), Parameters: t.Schema()})
+		r.defs = append(r.defs, llm.ToolDef{Name: t.Name(), Description: t.Description() + capNote, Parameters: t.Schema()})
 	}
 	r.defs = append(r.defs, llm.ToolDef{Name: FinishTool, Parameters: r.l.ResultSchema,
 		Description: "End the task. The arguments are the final result and must match the schema exactly."})
@@ -265,10 +280,7 @@ func (r *run) loop(parent context.Context) *Outcome {
 		if r.lim.MaxTotalTokens > 0 && r.tr.PromptTokens+r.tr.CompletionTokens >= r.lim.MaxTotalTokens {
 			return end(StopTokenBudget, fmt.Sprintf("token budget of %d used up", r.lim.MaxTotalTokens), nil)
 		}
-		if left := r.lim.MaxSteps - r.tr.Steps; left == 2 && !r.warnedLastSteps {
-			r.warnedLastSteps = true
-			r.msgs = append(r.msgs, llm.Message{Role: "user", Content: "Only 2 steps remain. Call the " + FinishTool + " tool now with your best result."})
-		}
+		r.remind()
 		if !r.fit(0.9) {
 			return end(StopContextOverflow, "the prompt does not fit the context window even after dropping old tool output", nil)
 		}
@@ -304,6 +316,27 @@ func (r *run) loop(parent context.Context) *Outcome {
 			out.Transcript.Duration = time.Since(start)
 			return out
 		}
+	}
+}
+
+// remind tells the model twice that its steps run out: when a third is
+// left, so it starts writing while there is room to check the result, and
+// at the end, when only finishing makes sense. A run too short for both
+// gets only the last one, and none before its first step.
+func (r *run) remind() {
+	left := r.lim.MaxSteps - r.tr.Steps
+	last := max(3, r.lim.MaxSteps/10)
+	switch {
+	case r.tr.Steps == 0 || r.warnedLastSteps:
+	case left <= last:
+		r.warnedLastSteps, r.warnedThird = true, true
+		r.msgs = append(r.msgs, llm.Message{Role: "user", Content: fmt.Sprintf(
+			"Only %d steps remain. Call the %s tool now with your best result.", left, FinishTool)})
+	case left <= r.lim.MaxSteps/3 && !r.warnedThird:
+		r.warnedThird = true
+		r.msgs = append(r.msgs, llm.Message{Role: "user", Content: fmt.Sprintf(
+			"%d steps left. Start writing your result: finish what you are checking and call the %s tool well before the steps run out.",
+			left, FinishTool)})
 	}
 }
 
