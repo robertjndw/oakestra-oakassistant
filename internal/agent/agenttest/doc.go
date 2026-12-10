@@ -18,4 +18,12 @@
 // review with one finding on the first added line of the diff and one on
 // a file outside it, a bug triage with one label and one assignee, a
 // static bug enrichment).
+//
+// With Server.Decide set it also serves a decision model on /v1/systemone
+// and /v1/decisions, recording each request (DecideRequests) in a shape
+// that covers both routes; SetDecideStatus makes them fail (501 for a
+// server without decision support). DemoDecide answers so that a Fast
+// triage completes: type bug, yes to the one label it is given and to the
+// missing version, a medium severity. DecisionModels are listed with the
+// capability "decisions".
 package agenttest

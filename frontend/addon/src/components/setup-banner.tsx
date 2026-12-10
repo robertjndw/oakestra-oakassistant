@@ -13,13 +13,14 @@ export function SetupBanner() {
   const setup = useSetup();
   const path = useAddonPath();
   if (!setup.data || setup.data.complete) return null;
-  const done = setup.data.steps.filter((s) => s.status === 'done').length;
+  const required = setup.data.steps.filter((s) => !s.optional);
+  const done = required.filter((s) => s.status === 'done').length;
   return (
     <Alert variant="info">
       <ListChecksIcon aria-hidden />
       <AlertDescription className="oas:flex oas:flex-wrap oas:items-center oas:gap-3">
         <span className="oas:font-medium oas:text-foreground">
-          Setup: {done} of {setup.data.steps.length} done
+          Setup: {done} of {required.length} done
         </span>
         <Button asChild size="sm" variant="outline">
           <Link to={path('setup')}>Continue setup</Link>

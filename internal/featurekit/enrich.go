@@ -55,6 +55,8 @@ type EnrichResult struct {
 	// Reproduction is only meaningful when the run tool was offered; the
 	// publisher drops it otherwise.
 	Reproduction *ReproductionAttempt `json:"reproduction,omitempty"`
+	// Decisions is set by the runner when a decision model answered.
+	Decisions *Decisions `json:"decisions,omitempty"`
 }
 
 // SuspectedFile is a file that likely holds the bug.
@@ -111,10 +113,11 @@ var bugEnrichmentSchema = json.RawMessage(fmt.Sprintf(`{
           "description": "The exact commands you ran, in order."},
         "log": {"type": "string", "maxLength": %d, "description": "The relevant part of the output."},
         "notes": {"type": "string", "maxLength": %d}
-      }}
+      }},
+    "decisions": %s
   }
 }`, MaxRestatement, MaxMissingInfo, MaxMissingInfoItem, MaxSuspectedFiles, MaxPathLen, MaxReasonLen,
-	MaxSuspectedCommit, MaxCommitSummary, MaxReasonLen, MaxRecipe, MaxCommands, MaxCommandLen, MaxReproLog, MaxReproNotes))
+	MaxSuspectedCommit, MaxCommitSummary, MaxReasonLen, MaxRecipe, MaxCommands, MaxCommandLen, MaxReproLog, MaxReproNotes, decisionsSchema))
 
 // BugEnrichmentSchema returns the result schema of bug_enrichment.
 func BugEnrichmentSchema() json.RawMessage {

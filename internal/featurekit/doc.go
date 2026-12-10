@@ -26,6 +26,19 @@
 // (Workspace.RunNetwork: loopback only or none), so the model neither
 // reruns the setup nor tries to download.
 //
+// Decisions (decide.go): issue_triage and bug_enrichment implement
+// Decider. Questions builds a decide request within jobapi's caps (one
+// choice for the type, a yes/no per eligible label and per shown open
+// issue, a bug report checklist; a severity score for enrichment), Apply
+// turns the answers into result fields, the decisions block (probabilities
+// per answer and the threshold) and, unless they make the whole result
+// (Complete, a Fast triage), a fenced "already decided" prompt section.
+// Labels are asked all or not at all: more than fit the 64 question cap
+// next to the duplicate window go to the agent, and a Fast triage then runs
+// Thorough. Both issue schemas carry the optional decisions property;
+// AgentSchema removes it from what the agent's finish tool offers, and the
+// runner alone writes it (Overlay, StripDecisions).
+//
 // The review prompt's fixed rules (what to report, verifying, severity,
 // finding shape, placement, suggestions, summary) sit in the system prompt,
 // which is never compacted, so they stay short. It has the model diff with

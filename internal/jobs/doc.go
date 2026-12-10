@@ -60,6 +60,24 @@
 // the input. The key is scrubbed from upstream responses and never
 // logged.
 //
+// # Decision model
+//
+// At launch, a job whose feature's kit is a featurekit.Decider (triage,
+// enrichment) is given the decision model llm.ResolveDecision picks, when
+// the LLMResolver also implements DecisionResolver; decision_model and
+// decision_endpoint_id are stored on the row and the spec carries
+// jobapi.DecisionSpec. Having none never holds a job back: the event "No
+// decision model is available; the language model decides." says so.
+// POST /internal/v1/jobs/{id}/decide (proxyDecide) is the only way to the
+// decision model: session token, the job's request and token budgets
+// (input_tokens and output_tokens, or an estimate without usage), the
+// model stored at launch forced and re-resolved from the stored endpoint
+// (gone means 404), the request rebuilt from questions that pass
+// jobapi.DecideRequest.Validate (choice, yes/no or score only, at most 64,
+// bounded sizes), the key injected and scrubbed through the same forward
+// as chat, and only the normalised answers sent back, never the upstream
+// body. A job without a decision model gets 404 there.
+//
 // # Sink and flood caps
 //
 // Sink asks every feature that is not off for triggers. It returns an

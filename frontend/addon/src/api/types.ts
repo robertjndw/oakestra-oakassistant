@@ -132,8 +132,45 @@ export interface LLMEndpoint {
   is_default: boolean;
   /** The key itself is never returned. */
   has_api_key: boolean;
+  /** The model this endpoint serves for decisions; empty when it provides none. At most one endpoint has one. */
+  decision_model: string;
+  /** Which decision route the last check found working; empty until a check ran. */
+  decision_api: DecisionApi;
+  decision_verification: DecisionVerification | null;
+  /** False for a decisions-only server (no chat model). Such an endpoint cannot be the default. */
+  serves_chat: boolean;
   created_at: number;
   updated_at: number;
+}
+
+export type DecisionApi = '' | 'systemone' | 'decisions';
+
+export interface DecisionVerification {
+  checks: Check[];
+  /** Unix milliseconds. */
+  checked_at: number;
+  /** False once the model, address or key changed after the check. */
+  current: boolean;
+}
+
+export interface DecisionSample {
+  question: string;
+  answers: { label: string; probability: number }[];
+}
+
+export interface DecisionVerifyResult {
+  checks: Check[];
+  api: DecisionApi;
+  latency_ms?: number;
+  sample?: DecisionSample;
+}
+
+export type ModelCapability = 'chat' | 'decisions';
+
+export interface ProbeModelsResult {
+  models: string[];
+  /** Only for the models the server reported capabilities for. */
+  capabilities?: Record<string, ModelCapability[]>;
 }
 
 export interface LLMEndpointInput {
@@ -141,9 +178,12 @@ export interface LLMEndpointInput {
   base_url: string;
   /** Left out on an update to keep the stored key. */
   api_key?: string;
+  /** Empty only together with a decision model (a decisions-only server). */
   default_model: string;
   feature_models?: Record<string, string>;
   is_default?: boolean;
+  /** Empty clears it. */
+  decision_model?: string;
 }
 
 export interface ProbeModelsInput {
@@ -192,7 +232,25 @@ export interface Job {
   head_sha?: string;
   attempt: number;
   model?: string;
+  /** The decision model the job was given at launch; it may still have fallen back to the language model. */
+  decision_model?: string;
   llm_usage: LLMUsage;
+}
+
+/** Probabilities the decision model gave, per answer. Only present when it produced (part of) the result. */
+export interface Decisions {
+  model: string;
+  /** `fast`: the decision model produced the whole result. */
+  depth: 'fast' | 'thorough';
+  duration_ms: number;
+  /** Labels and duplicates were kept at this probability or higher. */
+  threshold: number;
+  type?: Record<string, number>;
+  labels?: Record<string, number>;
+  /** Issue number as a string. */
+  duplicates?: Record<string, number>;
+  missing?: Record<string, number>;
+  severity?: Record<string, number>;
 }
 
 export interface JobEvent {
@@ -266,6 +324,7 @@ export type SetupStepId =
   | 'github_app'
   | 'github_install'
   | 'llm_endpoint'
+  | 'decision_model'
   | 'repository'
   | 'test_run'
   | (string & {});
@@ -289,6 +348,8 @@ export interface SetupStep {
   message: string;
   hint: string;
   checks: Check[];
+  /** Never counts against `complete` and never blocks the steps after it. */
+  optional?: boolean;
   action?: SetupAction;
   /**
    * When the shown result was found (unix ms). For the language model step it is the last check an

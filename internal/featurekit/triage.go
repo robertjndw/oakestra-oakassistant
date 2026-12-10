@@ -58,6 +58,8 @@ type TriageResult struct {
 	SuspectedArea      []string            `json:"suspected_area"`
 	AssigneeCandidates []AssigneeCandidate `json:"assignee_candidates"`
 	MissingInformation []string            `json:"missing_information"`
+	// Decisions is set by the runner when a decision model answered.
+	Decisions *Decisions `json:"decisions,omitempty"`
 }
 
 // TriageDuplicate is an open issue that may report the same thing.
@@ -101,10 +103,11 @@ var issueTriageSchema = json.RawMessage(fmt.Sprintf(`{
         "detail": {"type": "string", "maxLength": %d}
       }}},
     "missing_information": {"type": "array", "maxItems": %d, "items": {"type": "string", "minLength": 1, "maxLength": %d},
-      "description": "What the reporter should add (versions, logs, steps); empty when the report is complete."}
+      "description": "What the reporter should add (versions, logs, steps); empty when the report is complete."},
+    "decisions": %s
   }
 }`, MaxTriageSummary, MaxTriageLabels, MaxLabelLen, MaxDuplicates, MaxReasonLen, MaxAreaPaths, MaxPathLen,
-	MaxCandidates, MaxLoginLen, MaxReasonLen, MaxMissingInfo, MaxMissingInfoItem))
+	MaxCandidates, MaxLoginLen, MaxReasonLen, MaxMissingInfo, MaxMissingInfoItem, decisionsSchema))
 
 // IssueTriageSchema returns the result schema of issue_triage.
 func IssueTriageSchema() json.RawMessage { return append(json.RawMessage(nil), issueTriageSchema...) }
@@ -118,6 +121,12 @@ type TriageInputs struct {
 	Codeowners   string      `json:"codeowners,omitempty"`
 	RecentIssues []IssueRef  `json:"recent_issues,omitempty"`
 	MaxLabels    int         `json:"max_labels"`
+	// Depth is DepthFast or DepthThorough; anything else runs Thorough.
+	// Fast only takes effect when the job has a decision model.
+	Depth string `json:"depth,omitempty"`
+	// MinConfidence is the repository's threshold; decided labels,
+	// duplicates and missing items need at least this probability.
+	MinConfidence *float64 `json:"min_confidence,omitempty"`
 }
 
 // LabelInfo is a repository label.

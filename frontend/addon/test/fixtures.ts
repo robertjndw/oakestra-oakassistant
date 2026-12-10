@@ -33,7 +33,7 @@ export const features = (): Feature[] => [
     label: 'Issue triage',
     description: 'Suggests labels and an assignee for new issues.',
     modes: ['off', 'suggest', 'apply'],
-    default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, min_confidence: 0.7 },
+    default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, min_confidence: 0.7, depth: 'fast' },
   },
 ];
 
@@ -45,17 +45,19 @@ const STEP_TITLES: [string, string][] = [
   ['github_app', 'Create the GitHub App'],
   ['github_install', 'Install the App on your repositories'],
   ['llm_endpoint', 'Connect a language model'],
+  ['decision_model', 'Add a decision model'],
   ['repository', 'Add a repository'],
   ['test_run', 'Try a test run'],
 ];
 
-/** The backend's seven steps; `status` maps a step id to its status, the rest is blocked. */
+/** The backend's steps (the decision model one optional, `todo` unless given); `status` maps a step id to its status, the rest is blocked. */
 export function setupFixture(
   status: Partial<Record<string, SetupStep['status']>>,
   overrides: Partial<Record<string, Partial<SetupStep>>> = {},
 ): Setup {
   const steps = STEP_TITLES.map(([id, title]): SetupStep => {
-    const s = status[id] ?? 'blocked';
+    const optional = id === 'decision_model';
+    const s = status[id] ?? (optional ? 'todo' : 'blocked');
     return {
       id,
       title,
@@ -64,10 +66,11 @@ export function setupFixture(
       message: s === 'blocked' ? 'Finish the previous step first.' : s === 'done' ? `${title} works.` : '',
       hint: '',
       checks: [],
+      optional,
       ...overrides[id],
     };
   });
-  return { complete: steps.every((s) => s.status === 'done'), steps };
+  return { complete: steps.filter((s) => !s.optional).every((s) => s.status === 'done'), steps };
 }
 
 export const connection = (over: Partial<Connection> = {}): Connection => ({
@@ -114,10 +117,27 @@ export const endpoint = (over: Partial<LLMEndpoint> = {}): LLMEndpoint => ({
   feature_models: {},
   is_default: true,
   has_api_key: true,
+  decision_model: '',
+  decision_api: '',
+  decision_verification: null,
+  serves_chat: true,
   created_at: Date.now(),
   updated_at: Date.now(),
   ...over,
 });
+
+/** The endpoint that provides the decision model; checked and ready unless overridden. */
+export const decisionModel = (over: Partial<LLMEndpoint> = {}): LLMEndpoint =>
+  endpoint({
+    id: 'e2',
+    name: 'Local vLLM',
+    base_url: 'http://10.0.0.2:8000/v1',
+    is_default: false,
+    decision_model: 'judge',
+    decision_api: 'systemone',
+    decision_verification: { checks: [{ id: 'decision', ok: true, message: 'Answered a test decision.' }], checked_at: Date.now() - 180_000, current: true },
+    ...over,
+  });
 
 export const job = (over: Partial<Job> = {}): Job => ({
   id: 'j1',

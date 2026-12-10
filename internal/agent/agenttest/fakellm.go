@@ -125,13 +125,21 @@ type Server struct {
 	// MaxRecorded, when positive, keeps only about that many of the latest
 	// requests, so a long-running server does not grow without bound.
 	MaxRecorded int
+	// Decide, when set, answers POST /v1/systemone and /v1/decisions; without
+	// it both answer 404, like a server that serves no decision model.
+	Decide func(DecideRequest) DecideTurn
+	// DecisionModels are listed by GET /v1/models with the capability
+	// "decisions" (and the Models with "chat") when set.
+	DecisionModels []string
 
-	mu       sync.Mutex
-	script   []Turn
-	next     int
-	requests []Request
-	count    int
-	listings int
+	mu           sync.Mutex
+	decideStatus int
+	decides      []DecideRequest
+	script       []Turn
+	next         int
+	requests     []Request
+	count        int
+	listings     int
 }
 
 // New starts a server that is closed when the test ends.
@@ -150,7 +158,8 @@ func NewServer(script ...Turn) *Server {
 	return &Server{script: script, Fallback: TextTurn("done"), Models: []string{"fake-model"}}
 }
 
-// Handler serves /v1/models and /v1/chat/completions.
+// Handler serves /v1/models, /v1/chat/completions, and with Decide set
+// /v1/systemone and /v1/decisions.
 func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.serve) }
 
 // BaseURL is the OpenAI base URL, ending in /v1.
@@ -179,16 +188,27 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
 		s.mu.Lock()
 		s.listings++
-		models := s.Models
+		models, deciders := s.Models, s.DecisionModels
 		s.mu.Unlock()
-		data := make([]map[string]any, 0, len(models))
+		data := make([]map[string]any, 0, len(models)+len(deciders))
 		for _, m := range models {
-			data = append(data, map[string]any{"id": m, "object": "model"})
+			entry := map[string]any{"id": m, "object": "model"}
+			if len(deciders) > 0 {
+				entry["capabilities"] = []string{"chat"}
+			}
+			data = append(data, entry)
+		}
+		for _, m := range deciders {
+			data = append(data, map[string]any{"id": m, "object": "model", "capabilities": []string{"decisions"}})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
 		s.chat(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/systemone":
+		s.decide(w, r, "systemone")
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/decisions":
+		s.decide(w, r, "decisions")
 	default:
 		http.NotFound(w, r)
 	}

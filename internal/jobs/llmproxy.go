@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
@@ -222,4 +224,121 @@ func (m *Manager) forward(ctx context.Context, w http.ResponseWriter, cfg llm.Co
 	}
 	// Some gateways echo the key they rejected.
 	return resp.StatusCode, []byte(llm.Redact(string(raw), cfg.APIKey)), true
+}
+
+// maxDecideRequest caps a decide request body: the input and 64 short
+// questions fit easily.
+const maxDecideRequest = 256 << 10
+
+// proxyDecide forwards one decide request to the decision model the job
+// was given at launch, with the same guarantees as proxyChat: the request
+// is rebuilt from the validated questions, the model is forced, the key is
+// injected and scrubbed from the answer, and the request counts against
+// the job's budgets. Only the normalised answers go back, never the
+// upstream body.
+func (m *Manager) proxyDecide(w http.ResponseWriter, r *http.Request, j Job) {
+	ctx := r.Context()
+	if j.DecisionModel == "" {
+		openAIError(w, http.StatusNotFound, "model_not_found", "the job has no decision model")
+		return
+	}
+	var in jobapi.DecideRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDecideRequest))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		openAIError(w, http.StatusBadRequest, "invalid_request_error", "the request is not a decide request or larger than the proxy accepts")
+		return
+	}
+	if err := in.Validate(); err != nil {
+		openAIError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return
+	}
+	target, ok := m.decisionTargetFor(ctx, w, j)
+	if !ok {
+		return
+	}
+	req := llm.DecideRequest{Model: target.Model, Input: in.Input, Questions: make([]llm.DecisionQuestion, len(in.Questions))}
+	for i, q := range in.Questions {
+		lq := llm.DecisionQuestion{ID: q.ID, Type: q.Type, Instructions: q.Instructions, Yes: q.Yes, No: q.No, Levels: q.Levels}
+		for _, o := range q.Options {
+			lq.Options = append(lq.Options, llm.DecisionOption{Name: o.Name, Description: o.Description})
+		}
+		req.Questions[i] = lq
+	}
+	path, body, err := llm.EncodeDecideRequest(target.API, req)
+	if err != nil {
+		m.log.Warn("jobs: cannot encode a decide request", "job", j.ID, "err", err)
+		openAIError(w, http.StatusBadGateway, "server_error", "the decision model's route is not known")
+		return
+	}
+	rt := m.runtime(ctx)
+	if !m.takeRequest(ctx, w, j, rt) {
+		return
+	}
+	start := m.now()
+	status, raw, ok := m.forward(ctx, w, target.Config, http.MethodPost, path, body)
+	if !ok {
+		return
+	}
+	if status < 200 || status >= 300 {
+		// The upstream body is not passed on: the runner only needs to know
+		// that it should fall back, and the status says enough for the event.
+		openAIError(w, status, "upstream_error", fmt.Sprintf("the decision model answered HTTP %d", status))
+		return
+	}
+	resp, err := llm.ParseDecideResponse(raw, req.Questions)
+	if err != nil {
+		openAIError(w, http.StatusBadGateway, "upstream_error", "the decision model's answer could not be read")
+		return
+	}
+	// An engine that reports no usage is charged an estimate, as chat is,
+	// so decide requests cannot bypass the token budget.
+	prompt, completion := resp.Usage.InputTokens, resp.Usage.OutputTokens
+	if prompt <= 0 && completion <= 0 {
+		prompt, completion = inputEstimate(body), int64(len(req.Questions))
+	}
+	_, err = m.o.DB.ExecContext(ctx, `UPDATE jobs SET llm_prompt_tokens = llm_prompt_tokens + ?,
+		llm_completion_tokens = llm_completion_tokens + ?, updated_at = ? WHERE id = ?`,
+		max(0, prompt), max(0, completion), store.Millis(m.now()), j.ID)
+	if err != nil {
+		m.log.Warn("jobs: cannot record decision usage", "job", j.ID, "err", err)
+	}
+	out := jobapi.DecideResponse{Model: target.Model, Answers: map[string]jobapi.DecisionAnswer{},
+		DurationMillis: m.now().Sub(start).Milliseconds()}
+	for id, a := range resp.Answers {
+		out.Answers[id] = jobapi.DecisionAnswer{Choice: a.Choice, Yes: a.Yes, Score: a.Score,
+			Probabilities: a.Probabilities, Confidence: a.Confidence}
+	}
+	enc, err := json.Marshal(out)
+	if err != nil {
+		openAIError(w, http.StatusBadGateway, "server_error", "the decision model's answer could not be encoded")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	// forward scrubbed the raw answer already; option names are echoed
+	// from it, so the encoded answer is scrubbed again.
+	_, _ = w.Write([]byte(llm.Redact(string(enc), target.Config.APIKey)))
+}
+
+// decisionTargetFor re-resolves the decision model the job was given at
+// launch. ok is false when it already answered.
+func (m *Manager) decisionTargetFor(ctx context.Context, w http.ResponseWriter, j Job) (*llm.DecisionTarget, bool) {
+	dr, ok := m.o.LLM.(DecisionResolver)
+	if !ok {
+		openAIError(w, http.StatusNotFound, "model_not_found", "the job's decision model is not configured any more")
+		return nil, false
+	}
+	target, err := dr.DecisionTargetFor(ctx, j.DecisionEndpointID, j.DecisionModel)
+	if errors.Is(err, llm.ErrNoDecisionModel) {
+		openAIError(w, http.StatusNotFound, "model_not_found", "the job's decision model is not configured any more")
+		return nil, false
+	}
+	if err != nil || target == nil {
+		m.log.Warn("jobs: cannot resolve the decision model for the proxy", "job", j.ID, "err", err)
+		openAIError(w, http.StatusServiceUnavailable, "server_error", "the decision model configuration could not be read")
+		return nil, false
+	}
+	target.Config.Model = target.Model
+	return target, true
 }

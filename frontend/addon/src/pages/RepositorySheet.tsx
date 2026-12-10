@@ -46,6 +46,7 @@ import {
 import { BackendErrorAlert } from '../components/backend-error';
 import { CheckList } from '../components/checks';
 import { ModePicker, type ModeMap, modesOfRepository, modesToPayload } from '../components/mode-picker';
+import { asDepth, DepthPicker, SeverityLine } from '../components/depth-picker';
 import { effectiveOptions, FeatureOptionsForm, optionsPatch } from '../components/feature-options';
 import { RunJobForm } from '../components/run-job-form';
 import { errorFor, formatRelative, formLevelError, JobStateBadge } from '../lib';
@@ -91,6 +92,7 @@ export function RepositorySheet({
   const update = useUpdateRepository();
   const remove = useDeleteRepository();
   const verify = useVerifyRepository();
+  const decisionModel = endpoints.data?.find((e) => e.decision_model)?.decision_model || undefined;
   const [modes, setModes] = useState<ModeMap>(() => modesOfRepository(repository.features));
   // Options as edited, only for the features that were touched; the rest follows the repository.
   const [optionDrafts, setOptionDrafts] = useState<Record<string, FeatureOptions>>({});
@@ -171,17 +173,33 @@ export function RepositorySheet({
                     onChange={setModes}
                     disabled={readOnly}
                     idPrefix="repo-mode"
-                    renderExtra={(feature, mode) => (
-                      <FeatureOptionsForm
-                        feature={feature}
-                        mode={mode}
-                        idPrefix={`repo-opt-${feature.id}`}
-                        disabled={readOnly}
-                        values={optionDrafts[feature.id] ?? effectiveOptions(feature.default_options, repository.features[feature.id]?.options)}
-                        error={errorFor(update.error, `features.${feature.id}.options`)}
-                        onChange={(next) => setOptionDrafts((d) => ({ ...d, [feature.id]: next }))}
-                      />
-                    )}
+                    renderExtra={(feature, mode) => {
+                      const values = optionDrafts[feature.id] ?? effectiveOptions(feature.default_options, repository.features[feature.id]?.options);
+                      const change = (next: FeatureOptions) => setOptionDrafts((d) => ({ ...d, [feature.id]: next }));
+                      return (
+                        <>
+                          {feature.id === 'issue_triage' ? (
+                            <DepthPicker
+                              id="repo-depth"
+                              value={asDepth(values.depth)}
+                              onChange={(depth) => change({ ...values, depth })}
+                              decisionModel={decisionModel}
+                              disabled={readOnly}
+                            />
+                          ) : null}
+                          {feature.id === 'bug_enrichment' ? <SeverityLine decisionModel={decisionModel} /> : null}
+                          <FeatureOptionsForm
+                            feature={feature}
+                            mode={mode}
+                            idPrefix={`repo-opt-${feature.id}`}
+                            disabled={readOnly}
+                            values={values}
+                            error={errorFor(update.error, `features.${feature.id}.options`)}
+                            onChange={change}
+                          />
+                        </>
+                      );
+                    }}
                   />
                 ) : null}
               </section>

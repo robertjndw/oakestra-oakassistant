@@ -1,19 +1,59 @@
 import { Alert, AlertDescription, AlertTitle, Badge } from '@oakestra/ui';
-import { CircleCheckIcon, ShieldCheckIcon } from 'lucide-react';
+import { CircleCheckIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
 
-import type { Preview } from '../api';
-import { safeHref } from '../lib';
+import type { Decisions, Preview } from '../api';
+import { formatPercent, safeHref } from '../lib';
+import { type Bar, byProbability, ProbabilityBars } from './probability-bars';
 
 const VERDICTS: Record<string, string> = {
   comment: 'Comment only',
   request_changes: 'Requests changes',
 };
 
+/** An answer below the threshold was not used; it stays listed so the threshold is easy to tune. */
+function thresholdBars(entries: Record<string, number> | undefined, threshold: number, name = (key: string) => key): Bar[] {
+  return byProbability(entries).map(([key, value]) => {
+    const applied = value >= threshold;
+    return {
+      label: name(key),
+      value,
+      muted: !applied,
+      note: applied ? undefined : `Left out (${formatPercent(value)}, below ${formatPercent(threshold)})`,
+    };
+  });
+}
+
+/** How sure the decision model was of each answer, as bars. */
+function DecisionProbabilities({ decisions }: { decisions: Decisions }) {
+  const { threshold } = decisions;
+  const groups: { title: string; bars: Bar[] }[] = [
+    { title: 'Issue type', bars: byProbability(decisions.type).map(([label, value], i) => ({ label, value, muted: i > 0 })) },
+    { title: 'Labels', bars: thresholdBars(decisions.labels, threshold) },
+    { title: 'Possible duplicates', bars: thresholdBars(decisions.duplicates, threshold, (n) => `#${n}`) },
+    { title: 'Missing information', bars: thresholdBars(decisions.missing, threshold) },
+    { title: 'Bug severity', bars: byProbability(decisions.severity).map(([label, value], i) => ({ label, value, muted: i > 0 })) },
+  ].filter((g) => g.bars.length > 0);
+  if (groups.length === 0) return null;
+  return (
+    <section aria-label="How sure the decision model was" className="oas:space-y-3">
+      <h4 className="oas:flex oas:items-center oas:gap-1.5 oas:text-sm oas:font-medium">
+        <ZapIcon className="oas:size-4" aria-hidden /> How sure <code>{decisions.model}</code> was
+      </h4>
+      {groups.map((g) => (
+        <div key={g.title} className="oas:space-y-1.5">
+          <p className="oas:text-xs oas:font-medium oas:text-muted-foreground">{g.title}</p>
+          <ProbabilityBars label={g.title} bars={g.bars} />
+        </div>
+      ))}
+    </section>
+  );
+}
+
 /**
  * What a job wrote to the forge, or would have written on a dry run, laid out the way it appears
  * there. The notice on top says which of the two it is, because that is the first thing to know.
  */
-export function JobPreview({ preview, dryRun }: { preview: Preview; dryRun: boolean }) {
+export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; dryRun: boolean; decisions?: Decisions }) {
   const href = safeHref(preview.url);
   return (
     <div className="oas:space-y-4">
@@ -87,6 +127,7 @@ export function JobPreview({ preview, dryRun }: { preview: Preview; dryRun: bool
           ))}
         </section>
       ) : null}
+      {decisions ? <DecisionProbabilities decisions={decisions} /> : null}
       {preview.notes && preview.notes.length > 0 ? (
         <ul className="oas:list-disc oas:space-y-1 oas:pl-5 oas:text-sm oas:text-muted-foreground" aria-label="Notes">
           {preview.notes.map((n) => (

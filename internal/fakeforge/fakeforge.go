@@ -51,8 +51,12 @@ type Options struct {
 	// Owner and Name are the seeded repository; the App is installed on
 	// Owner.
 	Owner, Name string
-	// Model is the one model the fake model server lists.
+	// Model is the chat model the fake model server lists.
 	Model string
+	// DecisionModel, when set, is listed as a decision model, and the
+	// model server answers /v1/systemone and /v1/decisions with
+	// agenttest.DemoDecide.
+	DecisionModel string
 	// DataDir is where a fresh directory for the git repositories is
 	// made (the system's temporary directory when empty); Close removes
 	// it. Nothing survives a restart, like the rest of the fake's state.
@@ -128,6 +132,10 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	s.llm.MaxRecorded = 200
 	s.llm.Respond = agenttest.Demo(agenttest.DemoOptions{Label: "bug", Assignee: Codeowner, AreaFile: "calc.go",
 		OffDiffFiles: []string{"README.md", "go.mod"}})
+	if o.DecisionModel != "" {
+		s.llm.DecisionModels = []string{o.DecisionModel}
+		s.llm.Decide = agenttest.DemoDecide("bug")
+	}
 	return s, nil
 }
 
@@ -199,6 +207,17 @@ func (s *Server) GitHub() *forgetest.GitHub { return s.gh }
 
 // PrivateKeyPEM is the App's private key.
 func (s *Server) PrivateKeyPEM() []byte { return s.gh.PrivateKeyPEM() }
+
+// SetDecisions switches the decision routes on or off; off answers 501,
+// as a vLLM build without decision support does, so jobs fall back to the
+// language model.
+func (s *Server) SetDecisions(on bool) {
+	status := 0
+	if !on {
+		status = http.StatusNotImplemented
+	}
+	s.llm.SetDecideStatus(status)
+}
 
 // ModelKey is the API key the model server wants.
 func (s *Server) ModelKey() string { return s.modelKey }

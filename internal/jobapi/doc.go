@@ -17,4 +17,11 @@
 // prompts, the model) comes from GET spec; the LLM API key never reaches
 // the runner, which talks to the server's LLM proxy with the session token
 // as its bearer.
+//
+// A job given a decision model at launch gets Spec.Decisions; the runner
+// asks it through RouteDecide (Client.Decide), again only with the session
+// token. The question and answer types mirror llm's so the wire contract
+// stays in this standard-library-only package, and
+// DecideRequest.Validate holds the caps the proxy enforces (choice, yes/no
+// or score questions only, at most MaxDecisionQuestions).
 package jobapi

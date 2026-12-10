@@ -8,6 +8,7 @@ import { createBackend, errorResponse, type RecordedCall } from '../../test/back
 import {
   adminMe,
   connection,
+  decisionModel,
   endpoint,
   features,
   job,
@@ -57,7 +58,7 @@ describe('addon definition', () => {
       'Repositories',
       'Jobs',
       'Connections',
-      'LLM endpoints',
+      'Models',
       'Settings',
     ]);
     expect(item?.children?.find((c) => c.id === 'settings')?.roles).toEqual(['Admin']);
@@ -450,6 +451,240 @@ describe('LLMEndpointsPage', () => {
     expect(await screen.findByText('Check tools')).toBeTruthy();
     expect(screen.getAllByRole('listitem').filter((li) => li.getAttribute('data-check')).length).toBe(4);
     expect(screen.getByText(/Use a tool-calling model/)).toBeTruthy();
+  });
+});
+
+describe('decision model on the Models page', () => {
+  it('shows the empty card with what to do next', async () => {
+    const { addonFetch } = createBackend({ ...common(), 'GET /v1/llm-endpoints': () => [endpoint()] });
+    render(<LLMEndpointsPage />, addonFetch);
+    expect(await screen.findByText('Decision model (optional)')).toBeTruthy();
+    expect(screen.getByText('Without one, your language model makes every decision.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Set up decision model' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'What is a decision model?' })).toBeTruthy();
+    expect(screen.queryByText('Decisions')).toBeNull();
+  });
+
+  it('shows the configured decision model and removes it with an empty decision_model', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/llm-endpoints': () => [endpoint(), decisionModel()],
+      'PATCH /v1/llm-endpoints/e2': () => decisionModel({ decision_model: '' }),
+    });
+    const user = userEvent.setup();
+    render(<LLMEndpointsPage />, addonFetch);
+    expect(await screen.findByText('Ready')).toBeTruthy();
+    expect(screen.getByText('judge')).toBeTruthy();
+    expect(screen.getByText(/\/v1\/systemone/)).toBeTruthy();
+    expect(screen.getByText(/checked 3 minutes ago/)).toBeTruthy();
+    expect(screen.getByText(/Issue type · Labels · Duplicates · Missing info · Bug severity/)).toBeTruthy();
+    // The badge sits on the endpoint that serves the decision model.
+    expect(within(screen.getByRole('row', { name: /Local vLLM/ })).getByText('Decisions')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove decision model' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')).toHaveLength(1));
+    expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')[0]?.body).toEqual({ decision_model: '' });
+  });
+
+  it('warns when the decision model does not answer', async () => {
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/llm-endpoints': () => [
+        endpoint(),
+        decisionModel({
+          decision_verification: { checks: [{ id: 'decision', ok: false, message: 'The model did not answer.', hint: 'Start it.' }], checked_at: Date.now(), current: true },
+        }),
+      ],
+    });
+    render(<LLMEndpointsPage />, addonFetch);
+    expect(await screen.findByText('Not answering')).toBeTruthy();
+    expect(screen.getByText(/Jobs use your language model until it does/)).toBeTruthy();
+    expect(screen.getByText('The model did not answer.')).toBeTruthy();
+  });
+
+  it('marks a decisions-only server and offers no default for it', async () => {
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/llm-endpoints': () => [endpoint(), decisionModel({ default_model: '', serves_chat: false })],
+    });
+    render(<LLMEndpointsPage />, addonFetch);
+    const row = await screen.findByRole('row', { name: /Local vLLM/ });
+    expect(within(row).getByText('Decisions only')).toBeTruthy();
+    expect(within(row).queryByRole('button', { name: 'Make default' })).toBeNull();
+  });
+
+  it('lists decision models first, disables chat-only ones, then saves and shows the check', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/llm-endpoints': () => [endpoint()],
+      'POST /v1/llm-endpoints/probe-models': () => ({
+        models: ['qwen-7b', 'embed', 'judge'],
+        capabilities: { 'qwen-7b': ['chat'], judge: ['chat', 'decisions'] },
+      }),
+      'PATCH /v1/llm-endpoints/e1': () => endpoint({ decision_model: 'judge' }),
+      'POST /v1/llm-endpoints/e1/verify-decision': () => ({
+        checks: [{ id: 'decision', ok: true, message: 'The model answered a test decision.' }],
+        api: 'systemone',
+        latency_ms: 140,
+        sample: { question: 'What kind of issue is this?', answers: [{ label: 'feature', probability: 0.04 }, { label: 'bug', probability: 0.94 }] },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<LLMEndpointsPage />, addonFetch);
+    await user.click(await screen.findByRole('button', { name: 'Set up decision model' }));
+    const dialog = await screen.findByRole('dialog');
+    // The only endpoint is preselected and its models load by themselves.
+    await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints/probe-models')).toHaveLength(1));
+    expect(calls(made, 'POST', '/v1/llm-endpoints/probe-models')[0]?.body).toEqual({ base_url: 'http://10.0.0.1:8095/v1', endpoint_id: 'e1' });
+    await user.click(await within(dialog).findByRole('combobox', { name: 'Model' }));
+    const options = await screen.findAllByRole('option');
+    expect(options.map((o) => o.textContent)).toEqual(['judgeDecisions', 'embed', 'qwen-7bChat only']);
+    expect(options[2]?.getAttribute('aria-disabled')).toBe('true');
+    expect(options[0]?.getAttribute('aria-disabled')).not.toBe('true');
+    await user.click(options[0] as HTMLElement);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/llm-endpoints/e1')).toHaveLength(1));
+    expect(calls(made, 'PATCH', '/v1/llm-endpoints/e1')[0]?.body).toEqual({ decision_model: 'judge' });
+    expect(await within(dialog).findByText('The model answered a test decision.')).toBeTruthy();
+    const bars = within(within(dialog).getByRole('list', { name: 'Sample answer' })).getAllByRole('listitem');
+    expect(bars.map((b) => b.textContent)).toEqual(['bug94%', 'feature4%']);
+  });
+
+  it('creates a decisions-only endpoint for another server', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/llm-endpoints': () => [],
+      'POST /v1/llm-endpoints/probe-models': () => ({ models: ['judge'] }),
+      'POST /v1/llm-endpoints': () => new Response(JSON.stringify(decisionModel({ id: 'e5', serves_chat: false })), { status: 201 }),
+      'POST /v1/llm-endpoints/e5/verify-decision': () => ({ checks: [{ id: 'decision', ok: true, message: 'Fine.' }], api: 'decisions' }),
+    });
+    const user = userEvent.setup();
+    render(<LLMEndpointsPage />, addonFetch);
+    await user.click(await screen.findByRole('button', { name: 'Set up decision model' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Server address'), 'http://10.0.0.9:8095/v1');
+    await user.type(within(dialog).getByLabelText('API key'), 'sk-ooa-x');
+    await user.click(within(dialog).getByRole('button', { name: 'Load models' }));
+    // No capabilities reported: the model can simply be typed.
+    await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints/probe-models').length).toBeGreaterThan(0));
+    await user.type(within(dialog).getByLabelText('Model'), 'judge');
+    await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
+    await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints')).toHaveLength(1));
+    expect(calls(made, 'POST', '/v1/llm-endpoints')[0]?.body).toMatchObject({
+      base_url: 'http://10.0.0.9:8095/v1',
+      api_key: 'sk-ooa-x',
+      default_model: '',
+      decision_model: 'judge',
+    });
+    expect(await within(dialog).findByText('Fine.')).toBeTruthy();
+  });
+});
+
+describe('optional setup step', () => {
+  it('shows the decision model step as optional and leaves it out of the count', async () => {
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', github_app: 'todo' }),
+      'GET /v1/connections': () => [],
+    });
+    render(<SetupPage />, addonFetch);
+    expect(await screen.findByText('2 of 7 steps done')).toBeTruthy();
+    const step = screen.getByRole('button', { name: /Add a decision model/ });
+    expect(within(step).getByText('Optional')).toBeTruthy();
+    expect(step.getAttribute('aria-expanded')).toBe('false');
+    // The first required step stays the one that is open.
+    expect((await screen.findAllByRole('button', { expanded: true })).map((b) => b.textContent)).toEqual([expect.stringContaining('Create the GitHub App')]);
+  });
+
+  it('is complete without it, and Skip for now is remembered', async () => {
+    localStorage.removeItem('oas.setup.skipped.decision_model');
+    const all = Object.fromEntries(['oakestra', 'public_url', 'github_app', 'github_install', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
+    const { addonFetch } = createBackend({ ...common(), 'GET /v1/setup': () => setupFixture(all), 'GET /v1/llm-endpoints': () => [endpoint()] });
+    const user = userEvent.setup();
+    render(<SetupPage />, addonFetch);
+    expect(await screen.findByText('Setup is complete')).toBeTruthy();
+    expect(screen.getByText('7 of 7 steps done')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /Add a decision model/ }));
+    expect(screen.getByRole('button', { name: 'Set up' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Skip for now' }));
+    expect(localStorage.getItem('oas.setup.skipped.decision_model')).toBe('1');
+    expect(screen.getByRole('button', { name: /Add a decision model/ }).getAttribute('aria-expanded')).toBe('false');
+    localStorage.removeItem('oas.setup.skipped.decision_model');
+  });
+});
+
+describe('triage depth in the repository sheet', () => {
+  const openTriage = async (user: ReturnType<typeof userEvent.setup>, endpoints: unknown[]) => {
+    const backend = createBackend({
+      ...common(),
+      'GET /v1/llm-endpoints': () => endpoints,
+      'GET /v1/repositories': () => [repository({ features: { pr_review: { mode: 'suggest', options: {} }, issue_triage: { mode: 'suggest', options: {} } } })],
+      'PATCH /v1/repositories/r1': () => repository(),
+    });
+    render(<RepositoriesPage />, backend.addonFetch);
+    await user.click(await screen.findByRole('button', { name: 'oakestra/oakestra' }));
+    return { ...backend, triage: await screen.findByRole('group', { name: 'Issue triage' }) };
+  };
+
+  it('disables Fast without a decision model and says what runs instead', async () => {
+    const user = userEvent.setup();
+    const { triage } = await openTriage(user, [endpoint()]);
+    expect(within(triage).getByRole('radio', { name: 'Fast' }).hasAttribute('disabled')).toBe(true);
+    expect(within(triage).getByRole('radio', { name: 'Thorough' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(triage).getByTestId('depth-engine').textContent).toContain('Runs: Thorough. No decision model is set up, so Fast is not available yet. Set one up');
+    expect(within(triage).getByRole('link', { name: 'Set one up' })).toBeTruthy();
+    expect(within(triage).getByText(/Your language model reads the code/)).toBeTruthy();
+  });
+
+  it('runs Fast with the decision model and sends depth only when it differs from the default', async () => {
+    const user = userEvent.setup();
+    const { triage, calls: made } = await openTriage(user, [endpoint(), decisionModel()]);
+    await waitFor(() => expect(within(triage).getByTestId('depth-engine').textContent).toBe('Runs: Fast, with decision model judge'));
+    await user.click(within(triage).getByRole('radio', { name: 'Thorough' }));
+    expect(within(triage).getByTestId('depth-engine').textContent).toBe('Runs: Thorough. Labels and type still come from judge first.');
+    // Depth has its toggle, not a text box among the options.
+    expect(within(triage).queryByRole('textbox', { name: 'Depth' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/repositories/r1')).toHaveLength(1));
+    const body = calls(made, 'PATCH', '/v1/repositories/r1')[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.issue_triage).toEqual({ mode: 'suggest', options: { depth: 'thorough' } });
+  });
+});
+
+describe('decisions in a job', () => {
+  it('shows who decided and the probabilities, with labels below the threshold greyed', async () => {
+    const decisions = {
+      model: 'judge',
+      depth: 'fast',
+      duration_ms: 800,
+      threshold: 0.7,
+      type: { bug: 0.94, feature: 0.04 },
+      labels: { bug: 0.91, docs: 0.61 },
+      duplicates: { '12': 0.3 },
+    };
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/jobs': () => [job({ id: 'j2', feature: 'issue_triage', decision_model: 'judge' })],
+      'GET /v1/jobs/j2': () =>
+        jobDetail({
+          id: 'j2',
+          feature: 'issue_triage',
+          decision_model: 'judge',
+          result: { decisions },
+          preview: { kind: 'comment', body: 'Looks like a bug.', labels: ['bug'], posted: false },
+        }),
+    });
+    const user = userEvent.setup();
+    render(<JobsPage />, addonFetch);
+    expect(await screen.findByTitle('Decision model')).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'Issue triage' }));
+    const sheet = await screen.findByRole('dialog');
+    expect(await within(sheet).findByText((_, el) => el?.tagName === 'SPAN' && /Decided by judge \(decision model\) in 800 ms/.test(el.textContent ?? ''))).toBeTruthy();
+    const labels = within(within(sheet).getByRole('list', { name: 'Labels' })).getAllByRole('listitem');
+    expect(labels.map((l) => l.textContent)).toEqual(['bug91%', 'docsLeft out (61%, below 70%)']);
+    expect(within(within(sheet).getByRole('list', { name: 'Issue type' })).getAllByRole('listitem')[0]?.textContent).toBe('bug94%');
+    expect(within(sheet).getByText('#12')).toBeTruthy();
   });
 });
 

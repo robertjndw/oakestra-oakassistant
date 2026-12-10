@@ -11,12 +11,12 @@ import {
   SheetTitle,
   Skeleton,
 } from '@oakestra/ui';
-import { CircleXIcon, RotateCcwIcon, SquareIcon } from 'lucide-react';
+import { CircleXIcon, RotateCcwIcon, SquareIcon, ZapIcon } from 'lucide-react';
 
 import { isActiveJob, useCancelJob, useFeatures, useJob, useRepositories, useRetryJob } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
 import { JobPreview } from '../components/job-preview';
-import { formatCount, formatDuration, formatTime, JobStateBadge, MODE_LABELS, safeHref } from '../lib';
+import { decidedFields, decisionTime, decisionsOf, formatCount, formatDuration, formatTime, JobStateBadge, MODE_LABELS, safeHref } from '../lib';
 
 const humanize = (text: string) => text.replaceAll('_', ' ');
 
@@ -28,6 +28,7 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
   const retry = useRetryJob();
   const cancel = useCancelJob();
   const job = query.data;
+  const decisions = decisionsOf(job?.result);
   const href = safeHref(job?.subject.url);
   const feature = features.data?.find((f) => f.id === job?.feature)?.label ?? job?.feature;
   const repository = repositories.data?.find((r) => r.id === job?.repository_id)?.full_name;
@@ -65,8 +66,18 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                 <p className="oas:text-sm oas:text-muted-foreground">
                   Created {formatTime(job.created_at)}
                   {job.finished_at && job.started_at ? `, took ${formatDuration(job.finished_at - job.started_at)}` : ''}
-                  {job.model ? `, model ${job.model}` : ''}
+                  {job.model && decisions?.depth !== 'fast' ? `, model ${job.model}` : ''}
                 </p>
+                {decisions ? (
+                  <p className="oas:flex oas:items-center oas:gap-1.5 oas:text-sm">
+                    <ZapIcon className="oas:size-4 oas:shrink-0" aria-hidden />
+                    <span>
+                      {decisions.depth === 'fast' ? 'Decided' : `${decidedFields(decisions)} decided`} by <code>{decisions.model}</code> (decision model) in{' '}
+                      {decisionTime(decisions.duration_ms)}
+                      {decisions.depth === 'fast' ? '' : ', the rest by the language model'}
+                    </span>
+                  </p>
+                ) : null}
               </div>
 
               {admin ? (
@@ -102,7 +113,7 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                   <h3 id="job-preview" className="oas:text-sm oas:font-semibold">
                     {job.dry_run ? 'What would have been posted' : 'What was posted'}
                   </h3>
-                  <JobPreview preview={job.preview} dryRun={job.dry_run} />
+                  <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} />
                 </section>
               ) : null}
 
@@ -124,7 +135,8 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                 )}
               </section>
 
-              {job.transcript ? (
+              {/* A Fast job never ran the agent, so its transcript is all zeros. */}
+              {job.transcript && decisions?.depth !== 'fast' ? (
                 <section className="oas:space-y-3" aria-labelledby="job-transcript">
                   <h3 id="job-transcript" className="oas:text-sm oas:font-semibold">
                     How the assistant worked

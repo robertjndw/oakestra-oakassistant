@@ -23,6 +23,11 @@
 //	                     tool calls, then a schema-valid finish for the
 //	                     feature it recognises; the API key is generated
 //	                     at start
+//	/v1/systemone, /v1/decisions
+//	                     with Options.DecisionModel: agenttest.DemoDecide,
+//	                     answers that make a Fast triage complete; the
+//	                     decision model is listed with the capability
+//	                     "decisions" (the chat model with "chat")
 //	/__fake/...          the control API below
 //	/healthz
 //
@@ -35,7 +40,9 @@
 //
 //	GET  /__fake/app                 {app_id, app_slug, private_key, owner, repo,
 //	                                 full_name, api_path, model, model_api_key,
-//	                                 model_path}
+//	                                 model_path, decision_model ("" for none)}
+//	POST /__fake/decisions           {enabled} switches the decision routes on,
+//	                                 or off (501), to show the fallback
 //	POST /__fake/issues              {title, body, user} -> {number}
 //	GET  /__fake/issues/{n}          {number, title, state, labels, assignees,
 //	                                 comments: [{id, user, body}], reactions}

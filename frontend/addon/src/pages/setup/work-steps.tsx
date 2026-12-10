@@ -1,14 +1,16 @@
 import { Alert, AlertDescription, AlertTitle, Button } from '@oakestra/ui';
-import { CircleXIcon } from 'lucide-react';
+import { CircleXIcon, ZapIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { isActiveJob, useFeatures, useJob, useLLMEndpoints, useRepositories } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { JobPreview } from '../../components/job-preview';
+import { decisionHealth } from '../../components/decision-model-card';
+import { DecisionModelDialog } from '../../components/decision-model-dialog';
 import { LLMEndpointForm } from '../../components/llm-endpoint-form';
 import { AddRepositoryForm } from '../../components/repository-form';
 import { RunJobForm } from '../../components/run-job-form';
-import { formatRelative, JOB_STATE_LABELS, JobStateBadge } from '../../lib';
+import { decisionsOf, formatRelative, JOB_STATE_LABELS, JobStateBadge } from '../../lib';
 import { CheckAgainButton, type StepProps, StepStatus, useStepVerifier } from './parts';
 
 export function LLMStep({ step, admin, onDone }: StepProps) {
@@ -32,6 +34,75 @@ export function LLMStep({ step, admin, onDone }: StepProps) {
         // The checklist only shows the last check of the model; a new one runs on this button alone.
         <CheckAgainButton pending={pending} onClick={() => void verify()} label={step.checked_at == null ? 'Check' : 'Check again'} />
       ) : null}
+    </div>
+  );
+}
+
+const SKIP_KEY = 'oas.setup.skipped.decision_model';
+
+function readSkipped(): boolean {
+  try {
+    return localStorage.getItem(SKIP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** The optional decision model: a pitch, Set up and Skip for now, and the check once one exists. */
+export function DecisionModelStep({ step, admin, onDone }: StepProps) {
+  const endpoints = useLLMEndpoints();
+  const { verify, pending, error } = useStepVerifier(step, onDone);
+  const [dialog, setDialog] = useState(false);
+  const [skipped, setSkipped] = useState(readSkipped);
+  const list = endpoints.data ?? [];
+  const current = list.find((e) => e.decision_model);
+  const skip = () => {
+    try {
+      localStorage.setItem(SKIP_KEY, '1');
+    } catch {
+      // Without storage the choice only lasts until the page reloads.
+    }
+    setSkipped(true);
+    onDone();
+  };
+  return (
+    <div className="oas:space-y-4">
+      {current ? (
+        <>
+          <p className="oas:text-sm">
+            <ZapIcon className="oas:mr-1 oas:inline oas:size-4" aria-hidden />
+            <code>{current.decision_model}</code> on {current.name}
+            {decisionHealth(current) === 'unchecked' ? ' has not been checked yet.' : ''}
+          </p>
+          {step.status === 'todo' ? <p className="oas:text-sm oas:text-muted-foreground">{step.message}</p> : <StepStatus step={step} checking={pending} />}
+          <BackendErrorAlert title="The check could not be run" error={error} />
+          {admin ? (
+            <div className="oas:flex oas:flex-wrap oas:gap-2">
+              <CheckAgainButton pending={pending} onClick={() => void verify()} label={step.status === 'done' ? 'Check again' : 'Check'} />
+              <Button type="button" variant="outline" onClick={() => setDialog(true)}>
+                Change
+              </Button>
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <>
+          {skipped ? <p className="oas:text-sm oas:text-muted-foreground">Skipped. You can set one up later.</p> : null}
+          {admin ? (
+            <div className="oas:flex oas:flex-wrap oas:gap-2">
+              <Button type="button" onClick={() => setDialog(true)}>
+                Set up
+              </Button>
+              {skipped ? null : (
+                <Button type="button" variant="ghost" onClick={skip}>
+                  Skip for now
+                </Button>
+              )}
+            </div>
+          ) : null}
+        </>
+      )}
+      {dialog ? <DecisionModelDialog endpoints={list} current={current} onClose={() => setDialog(false)} /> : null}
     </div>
   );
 }
@@ -101,7 +172,7 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
                   </span>
                 </div>
                 {detail.state === 'done' && detail.preview ? (
-                  <JobPreview preview={detail.preview} dryRun />
+                  <JobPreview preview={detail.preview} dryRun decisions={decisionsOf(detail.result)} />
                 ) : null}
                 {detail.state === 'done' && !detail.preview ? (
                   <Alert variant="info">

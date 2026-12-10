@@ -1,6 +1,6 @@
 import { formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
 
-import { BackendError, type JobState, type Mode } from './api';
+import { BackendError, type Decisions, type JobState, type Mode } from './api';
 
 export function formatRelative(ms: number | null | undefined): string {
   return ms == null ? 'never' : formatRelativeTime(ms);
@@ -146,4 +146,48 @@ export function formatSeconds(seconds: number): string {
   const m = Math.round((seconds % 3600) / 60);
   if (h === 0) return `${m} min`;
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+export const formatPercent = (probability: number): string => `${Math.round(probability * 100)}%`;
+
+/** The decisions block of a job's raw result, read defensively since the result is not typed. */
+export function decisionsOf(result: unknown): Decisions | undefined {
+  if (typeof result !== 'object' || result === null) return undefined;
+  const d = (result as { decisions?: unknown }).decisions;
+  if (typeof d !== 'object' || d === null) return undefined;
+  const block = d as Partial<Decisions>;
+  if (typeof block.model !== 'string' || !block.model) return undefined;
+  return {
+    ...block,
+    model: block.model,
+    depth: block.depth === 'fast' ? 'fast' : 'thorough',
+    duration_ms: typeof block.duration_ms === 'number' ? block.duration_ms : 0,
+    threshold: typeof block.threshold === 'number' ? block.threshold : 0,
+  };
+}
+
+const DECIDED_FIELDS: [keyof Decisions, string][] = [
+  ['type', 'type'],
+  ['labels', 'labels'],
+  ['duplicates', 'duplicates'],
+  ['missing', 'missing information'],
+  ['severity', 'severity'],
+];
+
+/**
+ * What the decision model settled, as a sentence start ("Type and labels"). The backend only
+ * puts a field into the block when the model answered all of it, so the keys are the list.
+ */
+export function decidedFields(decisions: Decisions): string {
+  const names = DECIDED_FIELDS.filter(([key]) => decisions[key] !== undefined).map(([, name]) => name);
+  if (names.length === 0) return 'Nothing';
+  const text = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A decision model often answers in milliseconds, which a seconds format would show as "0.0 s". */
+export function decisionTime(ms: number): string {
+  if (ms < 1) return 'under 1 ms';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
 }

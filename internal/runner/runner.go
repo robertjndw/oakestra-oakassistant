@@ -36,8 +36,10 @@ type Config struct {
 	Logger     *slog.Logger
 }
 
-// Run executes one job: fetch the spec, check out the repository, run the
-// agent and deliver the result. It returns nil once a result (also an
+// Run executes one job: fetch the spec, ask the decision model when the
+// job has one, check out the repository, run the agent and deliver the
+// result; a decision model that settles the whole result skips the last
+// three. It returns nil once a result (also an
 // "incomplete" one) was delivered, and an error only when nothing could
 // be delivered, which makes the container exit non-zero.
 func Run(ctx context.Context, c Config) error {
@@ -68,6 +70,30 @@ func Run(ctx context.Context, c Config) error {
 		return incomplete(jobapi.ErrorAgent, "this runner image does not know the feature "+spec.Feature+"; update the runner image")
 	}
 
+	schema := spec.ResultSchema
+	if len(schema) == 0 {
+		schema = kit.Schema()
+	}
+	// The decision model goes first and needs no checkout: when it settles
+	// the whole result, the job is done in seconds.
+	dec := decide(ctx, api, spec, kit, event)
+	if dec != nil && dec.Complete {
+		res, err := dec.result(nil, schema)
+		if err == nil {
+			spec.Repo.CloneToken = ""
+			env := jobapi.ResultEnvelope{Status: jobapi.StatusCompleted, Result: res, Stop: string(agent.StopFinished),
+				Transcript: jobapi.Transcript{DurationMillis: dec.block.DurationMillis}}
+			if err := api.PostResult(ctx, env); err != nil {
+				return fmt.Errorf("deliver result: %w", err)
+			}
+			log.Info("result delivered", "status", env.Status, "by", "decision model")
+			return nil
+		}
+		log.Warn("the decided result does not fit the schema", "err", err)
+		event("The decision model's answers did not make a valid result; the language model decides instead.")
+		dec = nil
+	}
+
 	dir := filepath.Join(c.WorkDir, "repo")
 	start := time.Now()
 	err = Checkout(ctx, spec.Repo, dir)
@@ -90,14 +116,13 @@ func Run(ctx context.Context, c Config) error {
 	if err != nil {
 		return incomplete(jobapi.ErrorAgent, "building the prompt failed: "+err.Error())
 	}
-	schema := spec.ResultSchema
-	if len(schema) == 0 {
-		schema = kit.Schema()
+	if dec != nil {
+		prompt.User += dec.Prompt
 	}
 	client := llm.New(llm.Config{BaseURL: api.LLMBaseURL(), APIKey: api.Token(), Model: spec.Model, HTTPClient: c.HTTPClient})
 	loop := &agent.Loop{
 		Client: client, Model: spec.Model, System: prompt.System, User: prompt.User,
-		Tools: tools, ResultSchema: schema, Logger: log,
+		Tools: tools, ResultSchema: featurekit.AgentSchema(schema), Logger: log,
 		Limits: agent.Limits{
 			MaxSteps: spec.Limits.MaxSteps, ContextTokens: spec.Limits.ContextTokens,
 			MaxCompletionTokens: spec.Limits.MaxCompletionTokens, MaxTotalTokens: spec.Limits.MaxTotalTokens,
@@ -111,6 +136,20 @@ func Run(ctx context.Context, c Config) error {
 	}
 	env := envelope(out)
 	env.Transcript.RunTool = runTool
+	if env.Status == jobapi.StatusCompleted {
+		env.Result = featurekit.StripDecisions(env.Result)
+		if dec != nil {
+			// The decision model wins over the agent for what it decided,
+			// whatever the agent returned for those fields.
+			res, err := dec.result(env.Result, schema)
+			if err != nil {
+				log.Warn("the decided fields do not fit the agent's result", "err", err)
+				event("The decision model's answers could not be merged into the result; it is the language model's alone.")
+			} else {
+				env.Result = res
+			}
+		}
+	}
 	event(fmt.Sprintf("Agent ended: %s after %d steps.", out.Stop, out.Transcript.Steps))
 	if err := api.PostResult(ctx, env); err != nil {
 		return fmt.Errorf("deliver result: %w", err)

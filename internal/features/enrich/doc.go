@@ -39,6 +39,10 @@
 // run renders the comment and the label into the preview and writes
 // nothing.
 //
+// With a decision model, the runner has it pre-answer the severity (a
+// score over low, medium, high and critical) and writes that over the
+// agent's estimate; Publish renders the severity as it comes.
+//
 // Options (repo_features.options), all optional; "" turns a label off:
 //
 //	{"bug_label": "bug", "reproduced_label": "reproduced",

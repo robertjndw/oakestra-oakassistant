@@ -48,6 +48,13 @@ func TestTriageFollowedByEnrichment(t *testing.T) {
 	if ej.ParentJobID != tj.ID || ej.Mode != features.ModeSuggest {
 		t.Errorf("enrichment job: parent %q mode %s", ej.ParentJobID, ej.Mode)
 	}
+	// Without a decision model both jobs say so and the language model
+	// decides everything.
+	for _, j := range []jobs.Job{tj, ej} {
+		if evs := e.events(j.ID); !hasEvent(evs, "No decision model is available; the language model decides.") || j.DecisionModel != "" {
+			t.Errorf("%s: decision model %q, events %q", j.Feature, j.DecisionModel, evs)
+		}
+	}
 
 	got, _ := e.fake.GetIssue(t.Context(), repoA, is.Number)
 	// bob owns the suspected file, so he ranks above alice and is the one

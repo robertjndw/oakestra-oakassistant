@@ -47,7 +47,10 @@ const (
 
 // Verify checks the stored endpoint id with its default model and every
 // feature override. Only a missing endpoint or a database failure is an
-// error; every problem with the endpoint itself is a failed Check.
+// error; every problem with the endpoint itself is a failed Check. A
+// decisions-only endpoint is never asked to chat, so it gets only the
+// endpoint and model checks, for its decision model; VerifyDecision tests
+// that model's answers.
 func (s *EndpointStore) Verify(ctx context.Context, id string) ([]Check, error) {
 	e, sealed, err := s.getSealed(ctx, s.db, id)
 	if err != nil {
@@ -62,6 +65,8 @@ func (s *EndpointStore) Verify(ctx context.Context, id string) ([]Check, error) 
 			skipped(CheckModel), skipped(CheckChat), skipped(CheckToolCalling)}
 	case err != nil:
 		return nil, err
+	case !e.ServesChat():
+		checks = verifyDecisionsOnly(ctx, cfg, e.DecisionModel)
 	default:
 		models := []string{e.DefaultModel}
 		for _, m := range e.FeatureModels {
@@ -169,6 +174,22 @@ func VerifyConfig(ctx context.Context, cfg Config, models []string) []Check {
 	out = append(out, Check{ID: CheckChat, OK: true, Message: "The model answered a short test question."})
 
 	return append(out, c.checkTools(ctx, cfg.Model))
+}
+
+// verifyDecisionsOnly is Verify's endpoint and model checks for an
+// endpoint without a chat model.
+func verifyDecisionsOnly(ctx context.Context, cfg Config, decisionModel string) []Check {
+	cfg.MaxRetries, cfg.Timeout = -1, verifyTimeout
+	listed, err := New(cfg).ListModels(ctx)
+	if err != nil {
+		return []Check{ExplainListError(cfg.BaseURL, err), skipped(CheckModel)}
+	}
+	out := []Check{{ID: CheckEndpoint, OK: true, Message: fmt.Sprintf("The server at %s answered and accepted the API key.", hostOf(cfg.BaseURL))}}
+	if m := missingModel([]string{decisionModel}, listed); m != nil {
+		return append(out, *m)
+	}
+	return append(out, Check{ID: CheckModel, OK: true,
+		Message: "The decision model " + quoteModels([]string{decisionModel}) + " is available on the server. This endpoint serves only decisions, so it is never asked to chat."})
 }
 
 func (c *Client) checkTools(ctx context.Context, model string) Check {

@@ -58,6 +58,28 @@ type resolver struct {
 	model string
 	err   error
 	calls int
+	// judge is the decision model handed out; "" hands out none.
+	judge string
+}
+
+func (r *resolver) ResolveDecision(context.Context) (*llm.DecisionTarget, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.judge == "" {
+		return nil, nil
+	}
+	return &llm.DecisionTarget{Config: llm.Config{BaseURL: r.base, APIKey: secretKey, Model: r.judge}, Model: r.judge,
+		API: llm.DecisionAPISystemOne, EndpointID: "ep1"}, nil
+}
+
+func (r *resolver) DecisionTargetFor(_ context.Context, endpointID, model string) (*llm.DecisionTarget, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.judge == "" || endpointID != "ep1" {
+		return nil, llm.ErrNoDecisionModel
+	}
+	return &llm.DecisionTarget{Config: llm.Config{BaseURL: r.base, APIKey: secretKey}, Model: model,
+		API: llm.DecisionAPISystemOne, EndpointID: "ep1"}, nil
 }
 
 func (r *resolver) Resolve(_ context.Context, endpointID, override, _ string) (llm.Resolved, error) {

@@ -95,6 +95,10 @@ type Job struct {
 
 	LLMEndpointID string
 	Model         string
+	// DecisionModel and DecisionEndpointID are the decision model the job
+	// was given at launch; "" when it had none.
+	DecisionModel      string
+	DecisionEndpointID string
 
 	// Outcome is non-empty once the runner delivered a result envelope.
 	Outcome    string
@@ -126,7 +130,8 @@ const jobCols = `id, repository_id, feature, dedupe_key, number, head_sha, subje
 	event, state, attempt, mode, dry_run, service_name, service_id, service_deleted, deployed_at, token_hash,
 	llm_endpoint_id, model, outcome, error_kind, result, preview, transcript, error,
 	llm_requests, llm_prompt_tokens, llm_completion_tokens, publish_attempts, next_attempt_at,
-	state_since, created_at, started_at, finished_at, updated_at, retry_base, parent_job_id, bootstrap_hash, author, automatic`
+	state_since, created_at, started_at, finished_at, updated_at, retry_base, parent_job_id, bootstrap_hash, author, automatic,
+	decision_model, decision_endpoint_id`
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
@@ -139,7 +144,7 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 		&j.ServiceDeleted, &deployed, &j.TokenHash, &j.LLMEndpointID, &j.Model, &j.Outcome, &j.ErrorKind,
 		&result, &preview, &transcript, &j.Error, &j.LLMRequests, &j.LLMPromptTokens, &j.LLMCompletionTokens,
 		&j.PublishAttempts, &next, &since, &created, &started, &finished, &updated, &j.RetryBase, &j.ParentJobID,
-		&j.BootstrapHash, &j.Author, &j.Automatic)
+		&j.BootstrapHash, &j.Author, &j.Automatic, &j.DecisionModel, &j.DecisionEndpointID)
 	if err != nil {
 		return Job{}, err
 	}

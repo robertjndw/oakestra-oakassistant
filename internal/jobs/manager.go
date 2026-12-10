@@ -35,6 +35,18 @@ type LLMResolver interface {
 	Resolve(ctx context.Context, endpointID, modelOverride, feature string) (llm.Resolved, error)
 }
 
+// DecisionResolver is the optional part of an LLMResolver that hands out
+// the decision model; *llm.EndpointStore implements it. A resolver
+// without it gives no job a decision model.
+type DecisionResolver interface {
+	// ResolveDecision returns the decision model to give a job at launch,
+	// nil when none is available.
+	ResolveDecision(ctx context.Context) (*llm.DecisionTarget, error)
+	// DecisionTargetFor re-resolves a launched job's decision model; an
+	// error matching llm.ErrNoDecisionModel means it is gone.
+	DecisionTargetFor(ctx context.Context, endpointID, model string) (*llm.DecisionTarget, error)
+}
+
 // noLLM is the resolver for a server without LLM endpoint support: every
 // job fails at launch with "no LLM endpoint configured".
 type noLLM struct{}

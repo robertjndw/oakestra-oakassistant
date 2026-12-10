@@ -169,9 +169,10 @@ definition.
 ## First start: the setup checklist
 
 Open **OakAssistant** in the dashboard. Until setup is complete it opens on a checklist of seven
-steps; the checklist stays reachable later under **Setup**. Each step checks itself against the
+steps plus one optional step; the checklist stays reachable later under **Setup**. Each step checks itself against the
 real system, shows "done" only when the check passes, and otherwise says in plain words what is
-wrong and where to fix it. A step stays blocked until the one before it is done. Results are
+wrong and where to fix it. A step stays blocked until the required step before it is done. The
+optional step never counts against "complete" and never blocks the steps after it. Results are
 cached for 20 seconds; the step's check button runs it again at once. Each check runs at most once
 at a time and finishes even when the page that asked for it was closed. Only admins make the page
 check anything: other users see the cached results, or the stored results of the last checks of
@@ -228,11 +229,16 @@ addon started" for the rest.
    result of that last check with its age, and asks for a new check when the address, key or
    models changed since. The result is kept in the database, so a restart does not reset it.
 
-6. **Add a repository.** Choose a repository the App can see and which features to turn on. The
+6. **Add a decision model (optional).** See [Optional: decision model](#optional-decision-model).
+   The step is done when the configured decision model passed its last check, failing when that
+   check failed (jobs then use the language model), and otherwise stays a to-do that you can
+   leave. Like the language model step, only the Check button makes the model decide.
+
+7. **Add a repository.** Choose a repository the App can see and which features to turn on. The
    check mints a token narrowed to that repository, reads it, and runs a first poll; it passes
    when the repository is readable and the poll succeeded.
 
-7. **Try a test run.** Run one feature as a dry run on a pull request or issue. Nothing is posted;
+8. **Try a test run.** Run one feature as a dry run on a pull request or issue. Nothing is posted;
    the job page shows the review or comment it would have written. The step is done once a dry
    run has finished successfully.
 
@@ -267,6 +273,7 @@ demand, also for drafts and for issues that were already handled:
 | --- | --- |
 | `/oak review` | on a pull request |
 | `/oak triage` | on an issue |
+| `/oak triage thorough` | on an issue; that one triage reads the code even when the repository's depth is `fast` |
 | `/oak enrich` | on an issue |
 
 Commands count only from users with write access to the repository, only at the start of a line
@@ -320,7 +327,8 @@ what happened during the run:
 | `issue_triage` | `label_denylist` | `[]` | these labels are never suggested |
 | `issue_triage` | `max_labels` | `3` | at most this many labels, 0 to 10 |
 | `issue_triage` | `assign` | `true` | in `apply` mode, assign the top candidate |
-| `issue_triage` | `min_confidence` | `0.7` | in `apply` mode, apply labels and assignee only from this confidence on (0 to 1) |
+| `issue_triage` | `min_confidence` | `0.7` | in `apply` mode, apply labels and assignee only from this confidence on (0 to 1); a decision model's labels, duplicates and missing items need this probability too |
+| `issue_triage` | `depth` | `"fast"` | `fast`: with a decision model available, it alone makes the triage in seconds; `thorough`: the language model reads the code (see [Optional: decision model](#optional-decision-model)) |
 | `bug_enrichment` | `bug_label` | `"bug"` | label that starts an enrichment; `""` turns the label trigger off |
 | `bug_enrichment` | `reproduced_label` | `"reproduced"` | added in `apply` mode after a reproduced verdict; `""` turns it off |
 | `bug_enrichment` | `cannot_reproduce_label` | `"cannot-reproduce"` | added in `apply` mode after a not reproduced verdict; `""` turns it off |
@@ -473,6 +481,53 @@ rejected key, an unknown model and a model without tool calling apart.
 Review quality depends heavily on the model. Use a dry run to judge it before switching a feature
 on.
 
+### Optional: decision model
+
+A structured decision model (vLLM's [Structured Decisions
+Models](https://docs.vllm.ai/en/latest/models/structured_decisions_models/)) answers fixed
+questions, such as "which issue type", "does this label apply" or "how severe is this bug", with
+a probability for each answer in one forward pass, without tool calling or free text. When one is
+set up and answering, triage and enrichment take these decisions from it; without one, or while
+it does not answer, the language model decides everything. Setup does not need one.
+
+There is at most one decision model for the whole addon. Set it on the endpoint that serves it
+(`decision_model`), either an endpoint you already use for chat or a decisions-only endpoint with
+no chat model (for example a Decision 3.0 or Clef checkpoint). Setting it on one endpoint removes
+it from the others, and a decisions-only endpoint that loses it is deleted, since it has nothing
+left to serve. A decisions-only endpoint cannot be the default and cannot be chosen for a
+repository.
+
+The decision check lists the models (with the Oakestra OpenAI API addon it also confirms the
+model's "Serves" includes Decisions), then sends one small test decision to `/v1/systemone` and,
+when that route does not exist for the model (404, 405 or 501), to `/v1/decisions`. The route that
+answered is remembered for jobs. A model that was never checked counts as available, since jobs
+fall back to the language model when it does not answer; one whose last check failed is not
+offered to jobs until a check passes or its settings change. With the Oakestra OpenAI API addon,
+use the same base URL and key as for chat and a model whose "Serves" includes Decisions.
+
+What it decides, inside the job's runner and only through the server's proxy:
+
+| Feature | Decided by the decision model | Still needs the language model |
+| --- | --- | --- |
+| Issue triage | type (and the confidence from its probability), labels (one yes/no per eligible label, kept from `min_confidence` on, at most `max_labels`), duplicates among the 30 newest open issues, a missing information checklist for bugs | the summary from the code, the suspected area, assignee candidates |
+| Bug enrichment | severity (low, medium, high, critical) | restatement, suspected files and commits, the recipe, a reproduction |
+
+Triage has two depths (option `depth`). **Fast** (the default) lets the decision model make the
+whole triage without a checkout or an agent run: the summary is built from its answers, the area
+and the assignee stay empty, and the comment ends with a pointer to `/oak triage thorough`.
+**Thorough** runs the language model over the code, with the decision model's answers
+handed in as already decided and written over the agent's result afterwards. Enrichment always
+runs the language model; the decided severity replaces its estimate. A repository with more
+eligible labels than fit one request (64 questions in all) has its labels picked by the language
+model, and a Fast triage then runs Thorough.
+
+Every job says in its events what decided: "Decision model judge answered 14 questions in 120 ms.",
+"No decision model is available; the language model decides." or, when it fails during the job
+(an error, a 501, the job's budget, 30 seconds without an answer), "The decision model did not
+answer (...); the language model decides instead." and the job carries on as if there were none,
+so a Fast triage becomes Thorough. The job's result then has no `decisions` block; when there is
+one, it holds the probability of each answer and the job page shows them.
+
 ## Configuration reference
 
 ### Environment
@@ -567,7 +622,10 @@ checks the session token and rebuilds every request from an allowlist (`messages
 `stop`, `seed`; everything else, such as `n` or `stream`, is dropped). It forces the job's model,
 clamps the output tokens to what is left of the job's token budget, enforces the request budget,
 charges an answer that reports no usage a conservative estimate (the clamped output tokens plus an
-estimate of the input), adds the real key and scrubs it from answers.
+estimate of the input), adds the real key and scrubs it from answers. The decision model is reached
+the same way through `/internal/v1/jobs/<id>/decide`: the session token, the same budgets, the
+decision model the job was given at launch forced, only choice, yes/no and score questions (at
+most 64, with bounded sizes), the key added and scrubbed, and only the parsed answers sent back.
 
 **Untrusted repository content.** Issue and pull request text, comments, repository files such
 as `AGENTS.md` or `CONTRIBUTING.md`, labels and CODEOWNERS can be written by anyone who can open
@@ -661,7 +719,9 @@ and a CODEOWNERS file), a scripted OpenAI-compatible model under `/v1` and a con
 requests, pushes commits and comments as any user; see `cmd/oas-fakeforge/doc.go`. To use it by
 hand, create a connection with base URL `http://oas-fakeforge:10040/api/v3` and the App id and key
 from `curl -s http://127.0.0.1:10031/__fake/app`, and an LLM endpoint with base URL
-`http://oas-fakeforge:10040/v1`, that file's `model_api_key` and model `fake-model`.
+`http://oas-fakeforge:10040/v1`, that file's `model_api_key` and model `fake-model`, plus the
+decision model `fake-judge` for Fast triage (`POST /__fake/decisions {"enabled": false}` makes it
+answer 501).
 
 `deploy/smoke.sh` checks this stack in two parts. Without a forge: health, the listener split, the
 job API refusing unknown tokens, features, the setup checklist states, settings validation, a
@@ -670,8 +730,9 @@ echoing a secret, repositories with modes and options, the job routes and the de
 a full run against the fake forge, every job a real `oas-runner` process: the connection and the
 endpoint pass all their checks, the setup checklist is walked to a dry-run review that posts
 nothing, a pull request gets exactly one review per head commit with an inline comment, a
-`/oak review` from a user without write access starts nothing, an issue gets the triage comment
-and the bug enrichment follow-up, triage in apply mode sets the label and one assignee, no job
+`/oak review` from a user without write access starts nothing, an issue gets a Fast triage by the
+decision model (no agent run) and the bug enrichment follow-up, triage in apply mode sets the label
+and one assignee through the language model after the decision model was switched off, no job
 service is left behind, and no key or token shows up in the server log or the job output. Every
 wait is bounded (`SMOKE_TIMEOUT`, 120 seconds by default) and a failure prints the end of the
 server log. The script needs `docker` for the logs and follows `COMPOSE_PROJECT_NAME`, so an

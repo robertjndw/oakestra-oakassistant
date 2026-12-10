@@ -13,6 +13,7 @@ import type {
   Check,
   Connection,
   ConnectionInput,
+  DecisionVerifyResult,
   ErrorBody,
   Feature,
   Job,
@@ -22,6 +23,7 @@ import type {
   LLMEndpointInput,
   Me,
   ProbeModelsInput,
+  ProbeModelsResult,
   Repository,
   RepositoryCreate,
   RepositoryPatch,
@@ -131,8 +133,10 @@ export function createClient(api: AddonApi) {
     deleteLLMEndpoint: (id: string) => del(`/v1/llm-endpoints/${enc(id)}`),
     verifyLLMEndpoint: (id: string) =>
       post<{ checks: Check[] }>(`/v1/llm-endpoints/${enc(id)}/verify`),
+    verifyDecision: (id: string) =>
+      post<DecisionVerifyResult>(`/v1/llm-endpoints/${enc(id)}/verify-decision`),
     probeModels: (input: ProbeModelsInput) =>
-      post<{ models: string[] }>('/v1/llm-endpoints/probe-models', input).then((r) => r.models),
+      post<ProbeModelsResult>('/v1/llm-endpoints/probe-models', input),
 
     jobs: (filter: JobFilter, signal?: AbortSignal) => {
       const params = new URLSearchParams();
@@ -400,6 +404,15 @@ export const useDeleteLLMEndpoint = () =>
 
 export const useVerifyLLMEndpoint = () =>
   useApiMutation((c, id: string) => c.verifyLLMEndpoint(id), { invalidate: ['llm-endpoints'] });
+
+/** Sets or clears (empty string) the decision model of an endpoint; the backend clears it on every other one. */
+export const useSetDecisionModel = () =>
+  useApiMutation((c, v: { id: string; model: string }) => c.updateLLMEndpoint(v.id, { decision_model: v.model }), {
+    invalidate: ['llm-endpoints'],
+  });
+
+export const useVerifyDecision = () =>
+  useApiMutation((c, id: string) => c.verifyDecision(id), { invalidate: ['llm-endpoints'] });
 
 export const useRunJob = () =>
   useApiMutation((c, input: RunJobInput) => c.runJob(input), {

@@ -137,7 +137,11 @@ func Checkout(ctx context.Context, r jobapi.Repo, dir string) error {
 	}
 	auth := authEnv(r)
 	fetch := func(extra ...string) error {
-		args := append([]string{"fetch", "-q", "--no-tags", "--no-recurse-submodules"}, extra...)
+		// Every deepening fetch adds a pack, so enough of them make fetch
+		// start gc in the background, detached and still writing to .git
+		// while the job (or a test's cleanup) goes on. The checkout is thrown
+		// away after the job, so it never needs one.
+		args := append([]string{"fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-auto-gc", "--no-auto-maintenance"}, extra...)
 		_, err := g.run(ctx, auth, append(append(args, "origin"), specs...)...)
 		return err
 	}

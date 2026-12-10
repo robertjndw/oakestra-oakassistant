@@ -131,7 +131,7 @@ export function LLMEndpointForm({
     const mine = ++round.current;
     setProbeError(undefined);
     try {
-      const models = await probe.mutateAsync({
+      const { models } = await probe.mutateAsync({
         base_url: baseUrl.trim(),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : saved ? { endpoint_id: saved.id } : {}),
       });

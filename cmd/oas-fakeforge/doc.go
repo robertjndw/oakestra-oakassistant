@@ -11,7 +11,8 @@
 //	connection   base_url http://oas-fakeforge:10040/api/v3, app_id and
 //	             private_key from GET /__fake/app
 //	LLM endpoint base_url http://oas-fakeforge:10040/v1, api_key
-//	             model_api_key and default_model model from GET /__fake/app
+//	             model_api_key and default_model model from GET /__fake/app;
+//	             decision_model from there as the endpoint's decision model
 //	repository   <owner>/<repo>, demo-org/app by default
 //
 // The App key and the model key are generated at every start and are only
@@ -19,7 +20,9 @@
 //
 // Flags, each also settable as OAS_FAKEFORGE_<FLAG> with dashes turned into
 // underscores (flags win): -listen (":10040"), -owner ("demo-org"), -repo
-// ("app"), -model ("fake-model") and -data-dir (where a fresh scratch directory
+// ("app"), -model ("fake-model"), -decision-model ("fake-judge", answered
+// on /v1/systemone and /v1/decisions; empty serves none, and POST
+// /__fake/decisions {"enabled": false} makes both answer 501) and -data-dir (where a fresh scratch directory
 // for the git repositories is made and removed at exit; the system's
 // temporary directory when empty). All state is in memory or in that
 // scratch directory, so a restart starts over with new keys. It needs git

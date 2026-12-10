@@ -35,12 +35,27 @@ type Options struct {
 	// Assign lets apply mode assign the top candidate (default true).
 	Assign *bool `json:"assign,omitempty"`
 	// MinConfidence is the confidence (0 to 1) the result needs before
-	// apply mode sets labels or an assignee (default 0.7).
+	// apply mode sets labels or an assignee (default 0.7). A decision model
+	// keeps labels, duplicates and missing items at this probability too.
 	MinConfidence *float64 `json:"min_confidence,omitempty"`
+	// Depth is fast (default) or thorough. Fast lets the decision model
+	// make the whole triage when one is available; thorough always runs
+	// the language model over the code.
+	Depth string `json:"depth,omitempty"`
 }
 
 // DefaultOptions is Options with every key at its default.
-const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"min_confidence":0.7}`
+const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"min_confidence":0.7,"depth":"fast"}`
+
+// DefaultDepth is the depth of a repository that sets none.
+const DefaultDepth = featurekit.DepthFast
+
+func (o Options) depth() string {
+	if o.Depth == featurekit.DepthThorough {
+		return featurekit.DepthThorough
+	}
+	return DefaultDepth
+}
 
 func (o Options) maxLabels() int {
 	if o.MaxLabels == nil {
@@ -85,6 +100,10 @@ func lowerSet(names []string) map[string]bool {
 
 // CommandName is the comment command that asks for triage.
 const CommandName = "triage"
+
+// ArgThorough after the command ("/oak triage thorough") runs that one
+// triage Thorough whatever the repository's depth.
+const ArgThorough = "thorough"
 
 // KeyAutomatic is the dedupe key's last part of an issue's automatic
 // triage (opened or reopened).
@@ -145,6 +164,9 @@ func (*Feature) ValidateOptions(raw json.RawMessage) error {
 	if o.MinConfidence != nil && (*o.MinConfidence < 0 || *o.MinConfidence > 1) {
 		return errors.New("min_confidence must be between 0 and 1")
 	}
+	if o.Depth != "" && o.Depth != featurekit.DepthFast && o.Depth != featurekit.DepthThorough {
+		return fmt.Errorf("depth must be %q or %q", featurekit.DepthFast, featurekit.DepthThorough)
+	}
 	return nil
 }
 
@@ -187,6 +209,23 @@ func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repos
 	}
 }
 
+// thoroughCommand reports whether ev is a "/oak triage thorough" comment.
+// The job keeps its triggering event, so the request survives until
+// Prepare without a column of its own; each comment is its own job (the
+// dedupe key is the comment), so a plain and a thorough command never
+// collapse into one.
+func (f *Feature) thoroughCommand(ev forge.Event) bool {
+	if ev.Kind != forge.EventCommentCreated || ev.Comment == nil {
+		return false
+	}
+	cmd, ok := forge.ParseCommand(ev.Comment.Body, f.Trigger)
+	if !ok || cmd.Name != CommandName {
+		return false
+	}
+	word, _, _ := strings.Cut(cmd.Args, " ")
+	return strings.EqualFold(strings.TrimRight(word, ".,:;!?"), ArgThorough)
+}
+
 // ManualTrigger implements features.Feature.
 func (f *Feature) ManualTrigger(ctx context.Context, fg forge.Forge, repo forge.Repository, number int) (features.Trigger, error) {
 	is, err := fg.GetIssue(ctx, repo.Repo, number)
@@ -197,7 +236,7 @@ func (f *Feature) ManualTrigger(ctx context.Context, fg forge.Forge, repo forge.
 }
 
 // Prepare implements features.Feature.
-func (*Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job) (features.Prepared, error) {
+func (f *Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job) (features.Prepared, error) {
 	if job.Subject.Pull {
 		return features.Prepared{}, features.Permanent(errors.New("issue triage runs on issues only"))
 	}
@@ -226,8 +265,12 @@ func (*Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposito
 		return features.Prepared{}, err
 	}
 	opts := features.ParseOptions[Options](job.Options)
+	threshold := opts.minConfidence()
 	in := featurekit.TriageInputs{Labels: []featurekit.LabelInfo{}, Assignable: []string{}, Codeowners: codeowners,
-		MaxLabels: opts.maxLabels()}
+		MaxLabels: opts.maxLabels(), Depth: opts.depth(), MinConfidence: &threshold}
+	if f.thoroughCommand(job.Event) {
+		in.Depth = featurekit.DepthThorough
+	}
 	eligible := opts.eligibleLabels(labels)
 	for _, l := range labels {
 		if _, ok := eligible[strings.ToLower(strings.TrimSpace(l.Name))]; ok {

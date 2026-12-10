@@ -13,6 +13,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -310,6 +311,10 @@ func (a *API) createRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.LLMEndpointID != nil {
 		in.LLMEndpointID = strings.TrimSpace(*b.LLMEndpointID)
+		if err := a.checkChatEndpoint(r.Context(), in.LLMEndpointID); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
 	}
 
 	// Forges treat owner and name case-insensitively but the UNIQUE index
@@ -377,6 +382,10 @@ func (a *API) updateRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.LLMEndpointID.Set {
 		id := strings.TrimSpace(b.LLMEndpointID.Value)
+		if err := a.checkChatEndpoint(r.Context(), id); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
 		p.LLMEndpointID = &id
 	}
 	updated, err := a.opts.Forges.UpdateRepository(r.Context(), cur.ID, p)
@@ -389,6 +398,25 @@ func (a *API) updateRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeRepository(w, r, http.StatusOK, updated)
+}
+
+// checkChatEndpoint refuses an endpoint without a chat model for a
+// repository: its jobs run the agent there, and a decisions-only server
+// cannot chat. An unknown id is left to the store, which reports it.
+func (a *API) checkChatEndpoint(ctx context.Context, id string) error {
+	if id == "" || a.opts.LLM == nil {
+		return nil
+	}
+	e, err := a.opts.LLM.Get(ctx, id)
+	switch {
+	case errors.Is(err, llm.ErrEndpointNotFound):
+		return nil
+	case err != nil:
+		return err
+	case !e.ServesChat():
+		return fieldError("llm_endpoint_id", "names an endpoint that only serves decisions; choose one with a chat model")
+	}
+	return nil
 }
 
 func (a *API) deleteRepository(w http.ResponseWriter, r *http.Request) {
