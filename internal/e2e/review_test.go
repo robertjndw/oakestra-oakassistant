@@ -12,6 +12,8 @@ import (
 func TestPullRequestReviewEndToEnd(t *testing.T) {
 	review := `{"verdict":"request_changes","summary":"b() duplicates a().","findings":[
 		{"path":"main.go","line":3,"severity":"major","title":"Duplicate","body":"b does what a does.","suggestion":"func b() { a() }"},
+		{"path":"main.go","start_line":1,"line":2,"severity":"major","title":"Empty a","body":"a does nothing.","suggestion":"package main\nfunc a() { return }"},
+		{"severity":"minor","title":"Changelog","body":"Add a changelog entry."},
 		{"path":"README.md","line":1,"severity":"nit","title":"Docs","body":"Mention the new functions."}]}`
 	e := newEnv(t, map[string]features.Mode{features.PRReview: features.ModeApply,
 		features.IssueTriage: features.ModeOff, features.BugEnrichment: features.ModeOff},
@@ -35,11 +37,24 @@ func TestPullRequestReviewEndToEnd(t *testing.T) {
 	if rv.HeadSHA != e.head || rv.Verdict != forge.VerdictRequestChanges {
 		t.Errorf("review head %s verdict %s", rv.HeadSHA, rv.Verdict)
 	}
-	if len(rv.Comments) != 1 || rv.Comments[0].Path != "main.go" || rv.Comments[0].Line != 3 ||
-		!strings.Contains(rv.Comments[0].Body, "```suggestion") {
-		t.Errorf("inline comments = %+v", rv.Comments)
+	// Both majors are inline, ordered by line; the range carries a
+	// suggestion block that replaces exactly lines 1-2.
+	if len(rv.Comments) != 2 {
+		t.Fatalf("inline comments = %+v", rv.Comments)
 	}
-	if !strings.Contains(rv.Body, "Mention the new functions.") || !strings.Contains(rv.Body, "oakassistant:pr_review:"+e.head) {
+	if c := rv.Comments[0]; c.Path != "main.go" || c.StartLine != 1 || c.Line != 2 ||
+		!strings.Contains(c.Body, "```suggestion\npackage main\nfunc a() { return }\n```") {
+		t.Errorf("range comment = %+v", c)
+	}
+	if c := rv.Comments[1]; c.Path != "main.go" || c.StartLine != 0 || c.Line != 3 ||
+		!strings.Contains(c.Body, "```suggestion\nfunc b() { a() }\n```") {
+		t.Errorf("line comment = %+v", c)
+	}
+	general, outside := strings.Index(rv.Body, "#### General"), strings.Index(rv.Body, "#### Outside the diff")
+	if general < 0 || outside < general ||
+		!strings.Contains(rv.Body[general:outside], "Add a changelog entry.") ||
+		!strings.Contains(rv.Body[outside:], "`README.md:1`") || !strings.Contains(rv.Body[outside:], "Mention the new functions.") ||
+		!strings.HasSuffix(rv.Body, "<!-- oakassistant:pr_review:"+e.head+" -->") {
 		t.Errorf("body = %s", rv.Body)
 	}
 

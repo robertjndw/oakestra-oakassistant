@@ -52,38 +52,62 @@ func (c *Client) PostReview(ctx context.Context, repo forge.Repo, number int, rv
 			return forge.PostedReview{URL: x.HTMLURL, AlreadyPosted: true}, nil
 		}
 	}
-	// Only a line comment needs the diff; a review without one skips the
-	// file listing.
-	var lines map[string]map[int]bool
-	if slices.ContainsFunc(rv.Comments, func(c forge.ReviewComment) bool { return c.Line > 0 }) {
-		d, err := c.GetPullDiff(ctx, repo, number)
-		if err != nil {
-			return forge.PostedReview{}, err
-		}
-		lines = forge.ChangedLines(d)
-	}
-	inline, folded := forge.SplitReviewComments(rv.Comments, lines)
-	out, err := c.sendReview(ctx, repo, base, rv, event, inline, folded)
+	// The caller checked the lines against the same file listing, so the
+	// review goes out as given; whatever GitHub still refuses is handled
+	// by the retries below instead of a second listing.
+	inline, folded := forge.SplitAnchored(rv.Comments)
+	attempts := [][]forge.ReviewComment{inline}
 	// One inline comment GitHub does not accept (a line it does not count
-	// as part of the diff) fails the whole review, so the second try puts
-	// every comment into the body.
-	if s := statusOf(err); len(inline) > 0 && (s == http.StatusUnprocessableEntity || s == http.StatusBadRequest) {
-		folded = append(inline, folded...)
-		inline = nil
-		out, err = c.sendReview(ctx, repo, base, rv, event, nil, folded)
+	// as part of the diff, a range across hunks) fails the whole review.
+	// Ranges are the likelier culprit, so the second try keeps the
+	// single-line comments and folds the ranges; the last folds everything.
+	if slices.ContainsFunc(inline, forge.ReviewComment.IsRange) {
+		single := slices.DeleteFunc(slices.Clone(inline), forge.ReviewComment.IsRange)
+		attempts = append(attempts, single)
+	}
+	if len(inline) > 0 {
+		attempts = append(attempts, nil)
+	}
+	var posted forge.PostedReview
+	var out ghReview
+	for _, keep := range attempts {
+		posted = forge.PostedReview{Inline: keep, Folded: foldedAfter(inline, keep, folded)}
+		posted.Body = forge.ReviewBody(rv.Body, posted.Folded, rv.Footer)
+		out, err = c.sendReview(ctx, repo, base, rv.HeadSHA, event, posted.Body, keep)
+		if s := statusOf(err); s != http.StatusUnprocessableEntity && s != http.StatusBadRequest {
+			break
+		}
 	}
 	if err != nil {
 		return forge.PostedReview{}, err
 	}
-	return forge.PostedReview{URL: out.HTMLURL, Inline: len(inline), Folded: len(folded)}, nil
+	posted.URL = out.HTMLURL
+	return posted, nil
 }
 
-func (c *Client) sendReview(ctx context.Context, repo forge.Repo, base string, rv forge.Review, event string, inline, folded []forge.ReviewComment) (ghReview, error) {
-	body := map[string]any{"commit_id": rv.HeadSHA, "body": forge.ReviewBody(rv.Body, folded), "event": event}
+// foldedAfter is the list of comments for the body when only keep of the
+// inline comments stay on lines: the ones folded from the start, followed
+// by the inline ones that were dropped, in their original order.
+func foldedAfter(inline, keep, folded []forge.ReviewComment) []forge.ReviewComment {
+	out := slices.Clone(folded)
+	for _, c := range inline {
+		if !slices.Contains(keep, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (c *Client) sendReview(ctx context.Context, repo forge.Repo, base, headSHA, event, text string, inline []forge.ReviewComment) (ghReview, error) {
+	body := map[string]any{"commit_id": headSHA, "body": text, "event": event}
 	if len(inline) > 0 {
 		cs := make([]map[string]any, 0, len(inline))
 		for _, x := range inline {
-			cs = append(cs, map[string]any{"path": x.Path, "line": x.Line, "side": "RIGHT", "body": x.Body})
+			m := map[string]any{"path": x.Path, "line": x.Line, "side": "RIGHT", "body": x.Body}
+			if x.IsRange() {
+				m["start_line"], m["start_side"] = x.StartLine, "RIGHT"
+			}
+			cs = append(cs, m)
 		}
 		body["comments"] = cs
 	}

@@ -26,6 +26,16 @@
 // (Workspace.RunNetwork: loopback only or none), so the model neither
 // reruns the setup nor tries to download.
 //
+// The review prompt's fixed rules (what to report, verifying, severity,
+// finding shape, placement, suggestions, summary) sit in the system prompt,
+// which is never compacted, so they stay short. It has the model diff with
+// git_diff line_numbers=true and cite only numbered lines, because a line
+// outside the diff cannot carry an inline comment. A finding without path
+// is general and one with line 0 is about the whole file; the publisher
+// places both in the review body. ReviewInputs.Instructions, set by the
+// repository's admins, is trusted and goes in unfenced after the agent
+// notes, ranked above the default rules but never above the schema.
+//
 // Adding a feature means a file here with its Kit (registered in kits)
 // and a package under internal/features implementing features.Feature.
 package featurekit

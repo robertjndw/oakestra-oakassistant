@@ -275,9 +275,27 @@ not `off`. The App reacts with "eyes" to show it picked the command up.
 
 Every comment the App writes carries a hidden marker and is edited in place on the next run
 instead of posting a new one. Text from the model has `@mentions` defused (code samples in it
-included), so nobody is notified by it, and logins, labels and file paths are shown as code. A
-review suggestion is quoted verbatim so it can be applied, unless one of its lines could end a
-code block; then it is shown as plain code instead.
+included), so nobody is notified by it, and logins, labels and file paths are shown as code.
+
+**How a review is laid out.** Each finding is placed before anything is rendered:
+
+| Finding | Where it goes |
+| --- | --- |
+| a line on the diff | inline comment on that line |
+| a range within one hunk of the diff | multi-line inline comment on the range |
+| a range across hunks | inline comment on its last line; the suggestion is shown as plain code naming the lines |
+| a file as a whole (`line` 0) | body section "Files" |
+| no file (cross-cutting) | body section "General" |
+| a line not in the diff, or a file without a patch | body section "Outside the diff", shown as `path:line` |
+| below `inline_min_severity`, or over `max_inline_comments` | a collapsed section at the end of the body |
+
+Inline comments are ordered by severity, then path and line; when there are more than
+`max_inline_comments`, the least severe go to the collapsed section. A suggestion becomes an
+applicable suggestion block only on an inline comment whose range the diff accepts, when it was
+not shortened to the length limit (a shortened block would delete code when applied) and when
+none of its lines could end a code block; otherwise it is shown as plain code. If GitHub still
+refuses an inline comment, the review is posted without it and the comment is listed in the body
+under "Could not be placed on a line:". The job's preview shows what was really posted.
 
 Each job's page shows what was posted (or, for a dry run, what would have been), together with
 what happened during the run:
@@ -293,6 +311,11 @@ what happened during the run:
 | --- | --- | --- | --- |
 | `pr_review` | `review_drafts` | `false` | also review draft pull requests |
 | `pr_review` | `request_changes` | `true` | in `apply` mode, the review may request changes when the model's verdict asks for it |
+| `pr_review` | `inline_min_severity` | `"minor"` | least severe finding placed on a line (`critical`, `major`, `minor`, `nit`); less severe ones go to the collapsed section |
+| `pr_review` | `max_inline_comments` | `15` | at most this many inline comments, 0 to 25; 0 puts every finding in the body |
+| `pr_review` | `instructions` | `""` | review guidance for the model (at most 4000 characters), added to the prompt like `agent_notes` |
+| `pr_review` | `comment_template` | `""` | layout of one finding (at most 2000 characters); `""` is the built-in layout, see below |
+| `pr_review` | `summary_template` | `""` | layout of the review body (at most 4000 characters); `""` is the built-in layout, see below |
 | `issue_triage` | `label_allowlist` | `[]` | only these labels may be suggested (exclusive with the denylist) |
 | `issue_triage` | `label_denylist` | `[]` | these labels are never suggested |
 | `issue_triage` | `max_labels` | `3` | at most this many labels, 0 to 10 |
@@ -305,6 +328,41 @@ what happened during the run:
 Labels are only added when the repository already has them, and an issue that already has an
 assignee keeps it. Assignee candidates come from CODEOWNERS first, then from the model's
 suggestion, and must be assignable in the repository.
+
+**Customising the review format.** `comment_template` and `summary_template` are plain text
+with `{{name}}` placeholders; every value is rendered and made safe by the server first, and a
+value is never expanded again. Placeholders for a finding (inline or in the body): `{{severity}}`,
+`{{title}}`, `{{body}}`, `{{suggestion}}` (the suggestion block or plain code block, empty when
+there is none), `{{path}}` (code span) and `{{lines}}` (`line 7` or `lines 3-5`). Placeholders for
+the body: `{{sha}}`, `{{summary}}`, `{{verdict_note}}` (the note when a requested change is posted
+as a comment), `{{stats}}` (one line with the count per severity) and `{{findings}}` (the
+General, Files, Outside the diff and collapsed sections). The defaults are:
+
+```text
+**{{severity}}: {{title}}**
+
+{{body}}
+
+{{suggestion}}
+```
+
+```text
+**OakAssistant review** of {{sha}}
+
+{{summary}}
+
+{{verdict_note}}
+
+{{findings}}
+```
+
+`{{suggestion}}` and `{{findings}}` must stand on a line of their own, and a template that leaves
+one of them out gets it appended, so a template cannot hide what the reviewer found. Lines left
+empty by an empty placeholder disappear. Unknown placeholders, an unclosed `{{` and the App's
+marker text (`<!-- oakassistant:`) are rejected when the options are saved; a stored template
+that is no longer valid falls back to the default with a note on the job. In the body, findings
+are preceded by their location unless the comment template uses `{{path}}`. The hidden marker
+and the size limit are applied after the template.
 
 **Dry runs.** A dry run (the run form in the UI, or `POST /admin/v1/jobs` with
 `{"repository_id", "feature", "number", "dry_run": true}`) runs the whole job and stores the

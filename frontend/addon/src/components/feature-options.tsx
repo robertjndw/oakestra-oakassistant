@@ -1,4 +1,18 @@
-import { Button, Field, FieldDescription, FieldError, FieldLabel, Input, Switch } from '@oakestra/ui';
+import {
+  Button,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Textarea,
+} from '@oakestra/ui';
 import { RotateCcwIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -42,10 +56,16 @@ interface FieldSpec {
   help: string;
   /** Only has an effect while the feature is in Apply mode. */
   applyOnly?: boolean;
-  kind: 'boolean' | 'number' | 'list' | 'text';
+  kind: 'boolean' | 'number' | 'list' | 'text' | 'textarea' | 'select';
   step?: number;
   min?: number;
   max?: number;
+  /** textarea: rows shown, the backend's length limit, and a hint of what empty means. */
+  rows?: number;
+  maxLength?: number;
+  placeholder?: string;
+  /** select only. */
+  options?: { value: string; label: string }[];
 }
 
 const SPECS: Record<string, FieldSpec[]> = {
@@ -57,6 +77,53 @@ const SPECS: Record<string, FieldSpec[]> = {
       applyOnly: true,
       label: 'Allow "Request changes"',
       help: 'Lets the assistant mark a review as "Request changes" when it finds problems. Switched off, it only comments.',
+    },
+    {
+      key: 'inline_min_severity',
+      kind: 'select',
+      label: 'Inline comments from severity',
+      help: 'Findings below this severity are listed in a collapsed section of the review summary instead of on the line.',
+      options: [
+        { value: 'critical', label: 'Critical' },
+        { value: 'major', label: 'Major' },
+        { value: 'minor', label: 'Minor' },
+        { value: 'nit', label: 'Nit' },
+      ],
+    },
+    {
+      key: 'max_inline_comments',
+      kind: 'number',
+      min: 0,
+      max: 25,
+      step: 1,
+      label: 'Maximum inline comments',
+      help: 'Further findings, least severe first, move to the collapsed section.',
+    },
+    {
+      key: 'instructions',
+      kind: 'textarea',
+      rows: 4,
+      maxLength: 4000,
+      label: 'Review instructions',
+      help: 'Free text given to the model for every review of this repository, for example what to focus on or skip, tone, or the language to write in. At most 4000 characters.',
+    },
+    {
+      key: 'comment_template',
+      kind: 'textarea',
+      rows: 5,
+      maxLength: 2000,
+      placeholder: '**{{severity}}: {{title}}**\n\n{{body}}\n\n{{suggestion}}',
+      label: 'Finding template',
+      help: 'Layout of each finding, as an inline comment and in the review summary. Placeholders: {{severity}}, {{title}}, {{body}}, {{suggestion}}, {{path}}, {{lines}}. {{suggestion}} must be on a line of its own. Empty uses the built-in layout. At most 2000 characters.',
+    },
+    {
+      key: 'summary_template',
+      kind: 'textarea',
+      rows: 5,
+      maxLength: 4000,
+      placeholder: '**OakAssistant review** of {{sha}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}',
+      label: 'Review summary template',
+      help: 'Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout. At most 4000 characters.',
     },
   ],
   issue_triage: [
@@ -207,6 +274,30 @@ function OptionField({
         <NumberInput id={id} value={Number(value ?? 0)} spec={spec} disabled={disabled} onValue={(n) => onChange(spec.key, n)} />
       ) : spec.kind === 'list' ? (
         <ListInput id={id} value={Array.isArray(value) ? (value as string[]) : []} disabled={disabled} onValue={(l) => onChange(spec.key, l)} />
+      ) : spec.kind === 'textarea' ? (
+        <Textarea
+          id={id}
+          rows={spec.rows ?? 4}
+          maxLength={spec.maxLength}
+          value={typeof value === 'string' ? value : ''}
+          disabled={disabled}
+          placeholder={spec.placeholder}
+          spellCheck={false}
+          onChange={(e) => onChange(spec.key, e.target.value)}
+        />
+      ) : spec.kind === 'select' ? (
+        <Select value={typeof value === 'string' ? value : ''} onValueChange={(v) => onChange(spec.key, v)} disabled={disabled}>
+          <SelectTrigger id={id} className="oas:w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(spec.options ?? []).map((o) => (
+              <SelectItem key={o.value} value={o.value}>
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       ) : (
         <Input
           id={id}

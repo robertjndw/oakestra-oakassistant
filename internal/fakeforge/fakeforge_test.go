@@ -285,7 +285,7 @@ func TestModelServer(t *testing.T) {
 		Inputs: inputs}), &review)
 	diff, _ := e.gh.GetPullDiff(ctx, repo, pr.Number)
 	lines := forge.ChangedLines(diff)
-	if len(review.Findings) != 2 || !lines[review.Findings[0].Path][review.Findings[0].Line] ||
+	if len(review.Findings) != 2 || lines[review.Findings[0].Path][review.Findings[0].Line] == 0 ||
 		review.Findings[1].Path != "README.md" {
 		t.Errorf("review findings = %+v, changed lines %v", review.Findings, lines)
 	}

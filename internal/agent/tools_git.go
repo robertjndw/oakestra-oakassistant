@@ -5,19 +5,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
 	maxGitOutput = 64 << 10
-	gitTimeout   = time.Minute
-	defaultLog   = 20
-	maxLog       = 100
-	defaultBlame = 200
+	// maxNumberedInput bounds the raw diff kept for numbering. Numbering
+	// needs the hunks from their start, so the raw output cannot be cut in
+	// the middle like plain output; only its head is kept, numbered, and
+	// then capped to maxGitOutput.
+	maxNumberedInput = 1 << 20
+	lineNumberWidth  = 5
+	gitTimeout       = time.Minute
+	defaultLog       = 20
+	maxLog           = 100
+	defaultBlame     = 200
 )
 
 // refPattern admits branch names, tags, shas and the usual revision
@@ -38,6 +46,14 @@ func checkRef(field, ref string) error {
 // configuration are ignored so neither a job container's environment nor a
 // hostile repository setting can change what the command does.
 func runGit(ctx context.Context, root Root, args ...string) (string, error) {
+	out := newHeadTail(maxGitOutput*2/3, maxGitOutput/3)
+	if err := runGitTo(ctx, root, out, args...); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
+
+func runGitTo(ctx context.Context, root Root, out io.Writer, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	full := append([]string{"-c", "safe.directory=" + root.Dir(), "--no-pager"}, args...)
@@ -45,39 +61,120 @@ func runGit(ctx context.Context, root Root, args ...string) (string, error) {
 	cmd.Dir = root.Dir()
 	cmd.Env = append(ScrubEnv(os.Environ(), nil),
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_OPTIONAL_LOCKS=0", "GIT_LITERAL_PATHSPECS=1", "LC_ALL=C")
-	out := newHeadTail(maxGitOutput*2/3, maxGitOutput/3)
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = out, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", fmt.Errorf("git %s: %w", args[0], ctx.Err())
+			return fmt.Errorf("git %s: %w", args[0], ctx.Err())
 		}
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			return "", fmt.Errorf("git %s failed: %s", args[0], preview(stderr.String(), 400))
+			return fmt.Errorf("git %s failed: %s", args[0], preview(stderr.String(), 400))
 		}
-		return "", fmt.Errorf("git %s: %w", args[0], err)
+		return fmt.Errorf("git %s: %w", args[0], err)
 	}
-	return out.String(), nil
+	return nil
+}
+
+// runGitNumbered runs a diff and numbers its new-side lines before the
+// output cap, because the cap drops the middle and the walker could not
+// tell content from headers after the gap.
+func runGitNumbered(ctx context.Context, root Root, args ...string) (string, error) {
+	out := newHeadTail(maxNumberedInput, 0)
+	if err := runGitTo(ctx, root, out, args...); err != nil {
+		return "", err
+	}
+	s := numberDiff(strings.ToValidUTF8(string(out.first), "?"))
+	if out.dropped > 0 {
+		// The kept head may end inside a line; that partial line is
+		// numbered like any other, which is harmless next to the marker.
+		s += fmt.Sprintf("\n[... %d more bytes of the diff omitted; diff fewer paths at a time ...]\n", out.dropped)
+	}
+	return shorten(s, maxGitOutput), nil
+}
+
+var diffHunkRe = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+// numberDiff prefixes every added and context line of a unified diff with
+// its line number in the new version of the file, and removed lines with
+// blanks of the same width, so a model can cite new-side lines without
+// counting. Headers stay as they are. Like forge.DiffLines it tells hunk
+// content from headers by the counts in the hunk header, so an added line
+// that starts with "++" or a removed one that starts with "--" is still
+// content.
+func numberDiff(diff string) string {
+	blank := strings.Repeat(" ", lineNumberWidth+1)
+	var b strings.Builder
+	b.Grow(len(diff) + len(diff)/4)
+	var line, oldLeft, newLeft int
+	lines := strings.Split(diff, "\n")
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		// git writes a context line as a space plus the text, so an empty
+		// line is never content; it is the end of the output.
+		if (oldLeft > 0 || newLeft > 0) && l != "" {
+			switch {
+			case strings.HasPrefix(l, "+"):
+				fmt.Fprintf(&b, "%*d %s", lineNumberWidth, line, l)
+				line++
+				newLeft--
+			case strings.HasPrefix(l, "-"):
+				b.WriteString(blank + l)
+				oldLeft--
+			case strings.HasPrefix(l, `\`): // "\ No newline at end of file"
+				b.WriteString(blank + l)
+			default:
+				fmt.Fprintf(&b, "%*d %s", lineNumberWidth, line, l)
+				line++
+				oldLeft--
+				newLeft--
+			}
+			continue
+		}
+		if m := diffHunkRe.FindStringSubmatch(l); m != nil {
+			oldLeft, newLeft = diffHunkCount(m[1]), diffHunkCount(m[3])
+			line, _ = strconv.Atoi(m[2])
+		} else if strings.HasPrefix(l, `\`) {
+			// The marker after a hunk's last line is aligned with the content.
+			b.WriteString(blank)
+		}
+		b.WriteString(l)
+	}
+	return b.String()
+}
+
+// diffHunkCount reads a hunk length, which a one-line hunk leaves out.
+func diffHunkCount(s string) int {
+	if s == "" {
+		return 1
+	}
+	n, _ := strconv.Atoi(s)
+	return n
 }
 
 type gitDiffArgs struct {
-	Base      string    `json:"base"`
-	Head      string    `json:"head"`
-	Path      string    `json:"path"`
-	StatOnly  flexBool  `json:"stat_only"`
-	MergeBase *flexBool `json:"merge_base"`
+	Base        string    `json:"base"`
+	Head        string    `json:"head"`
+	Path        string    `json:"path"`
+	StatOnly    flexBool  `json:"stat_only"`
+	LineNumbers flexBool  `json:"line_numbers"`
+	MergeBase   *flexBool `json:"merge_base"`
 }
 
 func gitDiffTool(root Root) Tool {
 	return newTool("git_diff",
 		fmt.Sprintf("Show the diff between two refs (branch, tag, sha), optionally limited to one path. By default it compares head "+
 			"with its merge base with base, which is what a pull request changes. stat_only returns just the changed files. "+
-			"Output is capped at %d KiB.", maxGitOutput>>10),
+			"line_numbers puts each added and context line's number in the new version of the file in a %d-character column "+
+			"before the line (removed lines get blanks there, file and hunk headers stay unchanged), for example "+
+			"\"   12 +added\" or \"      -removed\". Output is capped at %d KiB.", lineNumberWidth, maxGitOutput>>10),
 		`{"type":"object","properties":{
 			"base":{"type":"string","description":"Base ref, for example origin/main."},
 			"head":{"type":"string","description":"Head ref, for example HEAD."},
 			"path":{"type":"string","description":"Limit the diff to this path."},
 			"stat_only":{"type":"boolean","description":"Only list changed files with line counts."},
+			"line_numbers":{"type":"boolean","description":"Prefix added and context lines with their line number in the new version of the file."},
 			"merge_base":{"type":"boolean","description":"Diff against the merge base (default true); false compares the two refs directly."}},
 		"required":["base","head"]}`,
 		func(ctx context.Context, a gitDiffArgs) (string, error) {
@@ -103,7 +200,11 @@ func gitDiffTool(root Root) Tool {
 				}
 				args = append(args, "--", rel)
 			}
-			out, err := runGit(ctx, root, args...)
+			run := runGit
+			if a.LineNumbers && !a.StatOnly {
+				run = runGitNumbered
+			}
+			out, err := run(ctx, root, args...)
 			if err != nil {
 				return "", err
 			}

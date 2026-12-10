@@ -1,9 +1,11 @@
 package forge
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestParseRepo(t *testing.T) {
@@ -56,44 +58,99 @@ func TestParseCommand(t *testing.T) {
 }
 
 func TestDiffLines(t *testing.T) {
-	whole := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,3 +1,4 @@\n x\n-y\n+y2\n+++z\n w\n" +
+	whole := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,3 +1,4 @@\n x\n-y\n+y2\n+++z\n w\n@@ -10,2 +11,2 @@\n p\n-q\n+r\n" +
 		"diff --git a/gone.go b/gone.go\n--- a/gone.go\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n" +
 		"diff --git a/n.go b/n.go\n+++ b/n.go\n@@ -0,0 +5 @@\n+new\n"
-	out := map[string]map[int]bool{}
+	out := map[string]map[int]int{}
 	DiffLines(whole, "", out)
-	want := map[string][]int{"a.go": {1, 2, 3, 4}, "n.go": {5}}
-	if len(out) != len(want) {
-		t.Fatalf("files = %v", out)
+	want := map[string]map[int]int{"a.go": {1: 1, 2: 1, 3: 1, 4: 1, 11: 2, 12: 2}, "n.go": {5: 1}}
+	if !reflect.DeepEqual(out, want) {
+		t.Fatalf("lines = %v, want %v", out, want)
 	}
-	for f, lines := range want {
-		if len(out[f]) != len(lines) {
-			t.Errorf("%s lines = %v, want %v", f, out[f], lines)
-		}
-		for _, l := range lines {
-			if !out[f][l] {
-				t.Errorf("%s:%d missing", f, l)
-			}
+}
+
+func TestRangeInHunk(t *testing.T) {
+	lines := ChangedLines(Diff{Files: []FilePatch{{Path: "a.go", Patch: "@@ -1,2 +1,3 @@\n a\n+b\n c\n@@ -9,2 +10,3 @@\n x\n+y\n z"}}})
+	tests := []struct {
+		path       string
+		start, end int
+		want       bool
+	}{
+		{"a.go", 1, 3, true},
+		{"a.go", 10, 12, true},
+		{"a.go", 2, 11, false},
+		{"a.go", 3, 3, false},
+		{"a.go", 3, 1, false},
+		{"a.go", 0, 2, false},
+		{"a.go", 4, 10, false},
+		{"b.go", 1, 3, false},
+	}
+	for _, tt := range tests {
+		if got := RangeInHunk(lines, tt.path, tt.start, tt.end); got != tt.want {
+			t.Errorf("RangeInHunk(%s, %d, %d) = %v, want %v", tt.path, tt.start, tt.end, got, tt.want)
 		}
 	}
 }
 
 func TestSplitReviewComments(t *testing.T) {
-	lines := ChangedLines(Diff{Files: []FilePatch{{Path: "a.go", Patch: "@@ -1,1 +1,2 @@\n x\n+y"}}})
-	inline, folded := SplitReviewComments([]ReviewComment{
-		{Path: "./a.go", Line: 2, Body: " on line "},
-		{Path: "a.go", Line: 9, Body: "off diff"},
-		{Path: "b.go", Body: "file"},
-		{Path: "a.go", Line: 1, Body: "  "},
-	}, lines)
-	if len(inline) != 1 || inline[0].Path != "a.go" || inline[0].Body != "on line" || len(folded) != 2 {
-		t.Fatalf("inline %+v folded %+v", inline, folded)
+	lines := ChangedLines(Diff{Files: []FilePatch{{Path: "a.go", Patch: "@@ -1,1 +1,2 @@\n x\n+y\n@@ -8,1 +9,2 @@\n p\n+q"}}})
+	tests := []struct {
+		name   string
+		in     ReviewComment
+		inline bool
+		start  int
+	}{
+		{"on line", ReviewComment{Path: "./a.go", Line: 2, Body: " on line "}, true, 0},
+		{"off diff", ReviewComment{Path: "a.go", Line: 8, Body: "off diff"}, false, 0},
+		{"whole file", ReviewComment{Path: "b.go", Body: "file"}, false, 0},
+		{"range in hunk", ReviewComment{Path: "a.go", StartLine: 1, Line: 2, Body: "r"}, true, 1},
+		{"range across hunks", ReviewComment{Path: "a.go", StartLine: 2, Line: 9, Body: "r"}, false, 2},
+		{"range start off diff", ReviewComment{Path: "a.go", StartLine: 5, Line: 9, Body: "r"}, false, 5},
+		{"start not before line", ReviewComment{Path: "a.go", StartLine: 2, Line: 2, Body: "r"}, true, 0},
+		{"start after line", ReviewComment{Path: "a.go", StartLine: 7, Line: 2, Body: "r"}, true, 0},
 	}
-	body := ReviewBody("Summary", folded)
-	if !strings.HasPrefix(body, "Summary\n\nOther notes:") || !strings.Contains(body, "`a.go:9`: off diff") || !strings.Contains(body, "`b.go`: file") {
-		t.Fatalf("body = %q", body)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inline, folded := SplitReviewComments([]ReviewComment{tt.in}, lines)
+			got := folded
+			if tt.inline {
+				got = inline
+			}
+			if len(got) != 1 || len(inline)+len(folded) != 1 {
+				t.Fatalf("inline %+v folded %+v", inline, folded)
+			}
+			if c := got[0]; c.StartLine != tt.start || c.Path != CleanPath(tt.in.Path) || c.Body != strings.TrimSpace(tt.in.Body) {
+				t.Errorf("comment = %+v", c)
+			}
+		})
 	}
-	if ReviewBody("  only  ", nil) != "only" {
+	if inline, folded := SplitReviewComments([]ReviewComment{{Path: "a.go", Line: 1, Body: "  "}}, lines); len(inline)+len(folded) != 0 {
+		t.Error("empty comment kept")
+	}
+}
+
+func TestReviewBody(t *testing.T) {
+	folded := []ReviewComment{{Path: "a.go", Line: 9, Body: "off diff"}, {Path: "b.go", Body: "file"},
+		{Path: "a.go", StartLine: 2, Line: 9, Body: "range"}, {Body: "general"}}
+	body := ReviewBody("Summary", folded, " <!-- m --> ")
+	want := "Summary\n\nCould not be placed on a line:\n- `a.go:9`: off diff\n- `b.go`: file\n- `a.go:2-9`: range\n- general\n\n<!-- m -->"
+	if body != want {
+		t.Fatalf("body = %q, want %q", body, want)
+	}
+	if ReviewBody("  only  ", nil, "") != "only" {
 		t.Fatal("body without folded notes changed")
+	}
+	if got := ReviewBody("", nil, "<!-- m -->"); got != "<!-- m -->" {
+		t.Fatalf("footer only = %q", got)
+	}
+
+	long := ReviewBody(strings.Repeat("é", MaxReviewBodyRunes), []ReviewComment{{Path: "a.go", Body: "x"}}, "<!-- m -->")
+	head, ok := strings.CutSuffix(long, "\n\n<!-- m -->")
+	if !ok || utf8.RuneCountInString(head) > MaxReviewBodyRunes || !strings.HasSuffix(head, "[review shortened to fit the forge's size limit]") {
+		t.Fatalf("long body: %d runes, ends %q", utf8.RuneCountInString(head), long[len(long)-80:])
+	}
+	if exact := strings.Repeat("x", MaxReviewBodyRunes); ReviewBody(exact, nil, "") != exact {
+		t.Fatal("body at the limit was shortened")
 	}
 }
 
@@ -110,8 +167,8 @@ func TestReviewBodyPathsStayCode(t *testing.T) {
 		{"<!-- oakassistant:pr_review:abc -->", 0, "- `<\u200b!-- oakassistant:pr_review:abc -->`: x"},
 	}
 	for _, tt := range tests {
-		body := ReviewBody("", []ReviewComment{{Path: tt.path, Line: tt.line, Body: "x"}})
-		if got := strings.TrimPrefix(body, "Other notes:\n"); got != tt.want {
+		body := ReviewBody("", []ReviewComment{{Path: tt.path, Line: tt.line, Body: "x"}}, "")
+		if got := strings.TrimPrefix(body, "Could not be placed on a line:\n"); got != tt.want {
 			t.Errorf("ReviewBody(path %q) = %q, want %q", tt.path, got, tt.want)
 		}
 	}

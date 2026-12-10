@@ -53,7 +53,7 @@ export function JobPreview({ preview, dryRun }: { preview: Preview; dryRun: bool
 
       {preview.comments && preview.comments.length > 0 ? (
         <section aria-label="Comments on lines" className="oas:space-y-2">
-          <h4 className="oas:text-sm oas:font-medium">Comments on single lines</h4>
+          <h4 className="oas:text-sm oas:font-medium">Inline comments</h4>
           <ul className="oas:space-y-2">
             {preview.comments.map((c, i) => (
               <li key={`${c.path}:${c.line}:${i}`} className="oas:rounded-lg oas:border oas:p-3 oas:text-sm">

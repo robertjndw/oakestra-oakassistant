@@ -481,7 +481,8 @@ func TestUpsertCommentCreatesThenEdits(t *testing.T) {
 	}
 }
 
-const patch = "@@ -1,2 +1,3 @@\n a\n+b\n c"
+// patch has two hunks: new lines 1-3 and 10-12.
+const patch = "@@ -1,2 +1,3 @@\n a\n+b\n c\n@@ -9,2 +10,3 @@\n x\n+y\n z"
 
 func TestPostReview(t *testing.T) {
 	g := fakeWithRepo()
@@ -489,15 +490,24 @@ func TestPostReview(t *testing.T) {
 	g.SetFiles("acme/widgets", pr, forgetest.GHFile{Filename: "main.go", Status: "modified", Patch: patch})
 	e := newEnv(t, g)
 	ctx := t.Context()
-	rv := forge.Review{HeadSHA: "h1", Verdict: forge.VerdictComment, Body: "Looks fine.", Comments: []forge.ReviewComment{
+	rv := forge.Review{HeadSHA: "h1", Verdict: forge.VerdictComment, Body: "Looks fine.", Footer: "<!-- m -->", Comments: []forge.ReviewComment{
 		{Path: "./main.go", Line: 2, Body: "nice"},
-		{Path: "main.go", Line: 50, Body: "off the diff"},
+		{Path: "main.go", StartLine: 10, Line: 12, Body: "range"},
+		{Path: "main.go", StartLine: 3, Line: 3, Body: "start not before line"},
 		{Path: "README.md", Body: "whole file"},
 	}}
 
 	got, err := e.c.PostReview(ctx, repo, pr, rv)
-	if err != nil || got.AlreadyPosted || got.Inline != 1 || got.Folded != 2 {
+	if err != nil || got.AlreadyPosted || len(got.Inline) != 3 || len(got.Folded) != 1 {
 		t.Fatalf("PostReview = %+v, %v", got, err)
+	}
+	if got.Inline[2].StartLine != 0 {
+		t.Errorf("a start line not before the line was kept: %+v", got.Inline[2])
+	}
+	for _, req := range g.Requests() {
+		if strings.HasSuffix(req, "/files") || strings.Contains(req, "/files?") {
+			t.Errorf("PostReview listed the files: %s", req)
+		}
 	}
 	again, err := e.c.PostReview(ctx, repo, pr, rv)
 	if err != nil || !again.AlreadyPosted {
@@ -508,11 +518,22 @@ func TestPostReview(t *testing.T) {
 		t.Fatalf("reviews = %d, want 1", len(reviews))
 	}
 	r := reviews[0]
-	if r.Event != "COMMENT" || r.CommitID != "h1" || len(r.Comments) != 1 || r.Comments[0].Line != 2 || r.Comments[0].Side != "RIGHT" {
-		t.Errorf("review = %+v", r)
+	want := []forge.ReviewComment{{Path: "main.go", Line: 2, Body: "nice"}, {Path: "main.go", StartLine: 10, Line: 12, Body: "range"}}
+	if r.Event != "COMMENT" || r.CommitID != "h1" || len(r.Comments) != 3 {
+		t.Fatalf("review = %+v", r)
 	}
-	if !strings.Contains(r.Body, "`main.go:50`: off the diff") || !strings.Contains(r.Body, "`README.md`: whole file") {
-		t.Errorf("body = %q", r.Body)
+	for i, w := range want {
+		c := r.Comments[i]
+		wantStartSide := ""
+		if w.StartLine > 0 {
+			wantStartSide = "RIGHT"
+		}
+		if c.Path != w.Path || c.Line != w.Line || c.StartLine != w.StartLine || c.Side != "RIGHT" || c.StartSide != wantStartSide {
+			t.Errorf("comment %d = %+v, want %+v", i, c, w)
+		}
+	}
+	if r.Body != got.Body || !strings.Contains(r.Body, "`README.md`: whole file") || !strings.HasSuffix(r.Body, "\n\n<!-- m -->") {
+		t.Errorf("body = %q, reported %q", r.Body, got.Body)
 	}
 
 	g.UpdatePull("acme/widgets", pr, func(p *forgetest.GHPull) { p.HeadSHA = "h2" })
@@ -535,20 +556,87 @@ func TestPostReview(t *testing.T) {
 	}
 }
 
-func TestPostReviewFoldsOn422(t *testing.T) {
-	g := fakeWithRepo()
-	g.RejectInline = true
-	pr := g.AddPull("acme/widgets", forgetest.GHPull{Title: "p", User: "dave", HeadSHA: "h1"})
-	g.SetFiles("acme/widgets", pr, forgetest.GHFile{Filename: "main.go", Status: "modified", Patch: patch})
-	e := newEnv(t, g)
-	got, err := e.c.PostReview(t.Context(), repo, pr, forge.Review{HeadSHA: "h1", Verdict: forge.VerdictComment, Body: "b",
-		Comments: []forge.ReviewComment{{Path: "main.go", Line: 2, Body: "inline"}, {Path: "main.go", Line: 99, Body: "other"}}})
-	if err != nil || got.Inline != 0 || got.Folded != 2 {
-		t.Fatalf("PostReview = %+v, %v", got, err)
+// TestPostReviewFallbacks covers the fallbacks after GitHub refuses inline
+// comments: ranges go first, then every comment.
+func TestPostReviewFallbacks(t *testing.T) {
+	tests := []struct {
+		name                    string
+		rejectInline, rejectRng bool
+		comments                []forge.ReviewComment
+		wantInline              []int // lines of the comments left inline
+		wantFolded              []string
+		wantPosts               int
+	}{
+		{
+			name:       "range refused keeps single lines",
+			rejectRng:  true,
+			comments:   []forge.ReviewComment{{Path: "main.go", Line: 2, Body: "one"}, {Path: "main.go", StartLine: 10, Line: 12, Body: "rng"}},
+			wantInline: []int{2},
+			wantFolded: []string{"`main.go:10-12`: rng"},
+			wantPosts:  2,
+		},
+		{
+			name:       "range across hunks refused by GitHub",
+			comments:   []forge.ReviewComment{{Path: "main.go", Line: 2, Body: "one"}, {Path: "main.go", StartLine: 2, Line: 11, Body: "across"}},
+			wantInline: []int{2},
+			wantFolded: []string{"`main.go:2-11`: across"},
+			wantPosts:  2,
+		},
+		{
+			name:         "everything refused",
+			rejectInline: true,
+			comments:     []forge.ReviewComment{{Path: "main.go", Line: 2, Body: "one"}, {Path: "main.go", StartLine: 10, Line: 12, Body: "rng"}},
+			wantFolded:   []string{"`main.go:2`: one", "`main.go:10-12`: rng"},
+			wantPosts:    3,
+		},
+		{
+			name:       "single line off the diff skips the range step",
+			comments:   []forge.ReviewComment{{Path: "main.go", Line: 2, Body: "one"}, {Path: "main.go", Line: 99, Body: "off"}},
+			wantFolded: []string{"`main.go:2`: one", "`main.go:99`: off"},
+			wantPosts:  2,
+		},
 	}
-	rs := g.Reviews("acme/widgets", pr)
-	if len(rs) != 1 || len(rs[0].Comments) != 0 || !strings.Contains(rs[0].Body, "`main.go:2`: inline") {
-		t.Fatalf("reviews = %+v", rs)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := fakeWithRepo()
+			g.RejectInline, g.RejectRanges = tt.rejectInline, tt.rejectRng
+			pr := g.AddPull("acme/widgets", forgetest.GHPull{Title: "p", User: "dave", HeadSHA: "h1"})
+			g.SetFiles("acme/widgets", pr, forgetest.GHFile{Filename: "main.go", Status: "modified", Patch: patch})
+			e := newEnv(t, g)
+			got, err := e.c.PostReview(t.Context(), repo, pr, forge.Review{HeadSHA: "h1", Verdict: forge.VerdictComment, Body: "b",
+				Footer: "<!-- m -->", Comments: tt.comments})
+			if err != nil {
+				t.Fatal(err)
+			}
+			posts := 0
+			for _, req := range g.Requests() {
+				if strings.HasPrefix(req, "POST ") && strings.HasSuffix(req, "/reviews") {
+					posts++
+				}
+			}
+			if posts != tt.wantPosts {
+				t.Errorf("review posts = %d, want %d", posts, tt.wantPosts)
+			}
+			rs := g.Reviews("acme/widgets", pr)
+			if len(rs) != 1 {
+				t.Fatalf("reviews = %+v", rs)
+			}
+			var lines []int
+			for _, c := range rs[0].Comments {
+				lines = append(lines, c.Line)
+			}
+			if !slices.Equal(lines, tt.wantInline) || len(got.Inline) != len(tt.wantInline) || len(got.Folded) != len(tt.wantFolded) {
+				t.Errorf("inline lines %v (reported %+v), want %v; folded %+v", lines, got.Inline, tt.wantInline, got.Folded)
+			}
+			for _, f := range tt.wantFolded {
+				if !strings.Contains(rs[0].Body, f) {
+					t.Errorf("body %q lacks %q", rs[0].Body, f)
+				}
+			}
+			if rs[0].Body != got.Body || !strings.HasSuffix(got.Body, "\n\n<!-- m -->") {
+				t.Errorf("posted body %q, reported %q", rs[0].Body, got.Body)
+			}
+		})
 	}
 }
 
