@@ -191,3 +191,25 @@ export function decisionTime(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(1)} s`;
 }
+
+export type EventSource = 'server' | 'runner';
+
+/**
+ * The server stores every job event with a "server: " or "runner: " prefix. The log shows the
+ * source as a column instead; a message without one is shown whole.
+ */
+export function splitEvent(message: string): { source?: EventSource; text: string } {
+  for (const source of ['server', 'runner'] as const) {
+    if (message.startsWith(`${source}: `)) return { source, text: message.slice(source.length + 2) };
+  }
+  return { text: message };
+}
+
+/** "+1:05" or "+1:02:03": how long after the job was created a log line came in. */
+export function formatOffset(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const s = String(total % 60).padStart(2, '0');
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `+${minutes}:${s}`;
+  return `+${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${s}`;
+}

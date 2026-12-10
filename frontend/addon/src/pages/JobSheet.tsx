@@ -11,16 +11,29 @@ import {
   SheetTitle,
   Skeleton,
 } from '@oakestra/ui';
-import { CircleXIcon, RotateCcwIcon, SquareIcon, ZapIcon } from 'lucide-react';
+import { CircleXIcon, LoaderCircleIcon, RotateCcwIcon, ScrollTextIcon, SquareIcon, ZapIcon } from 'lucide-react';
+import { useState } from 'react';
 
 import { isActiveJob, useCancelJob, useFeatures, useJob, useRepositories, useRetryJob } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
+import { JobLogDialog, toolCallsOf } from '../components/job-log';
 import { JobPreview } from '../components/job-preview';
-import { decidedFields, decisionTime, decisionsOf, formatCount, formatDuration, formatTime, JobStateBadge, MODE_LABELS, safeHref } from '../lib';
+import {
+  decidedFields,
+  decisionTime,
+  decisionsOf,
+  formatCount,
+  formatDuration,
+  formatTime,
+  JobStateBadge,
+  MODE_LABELS,
+  safeHref,
+  splitEvent,
+} from '../lib';
 
 const humanize = (text: string) => text.replaceAll('_', ' ');
 
-/** One job in full: what happened, in order, and what it wrote or would have written. */
+/** One job: how it ended and what it posted or would have posted. The full log is in JobLogDialog. */
 export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: boolean; onClose: () => void }) {
   const query = useJob(jobId);
   const features = useFeatures();
@@ -32,6 +45,10 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
   const href = safeHref(job?.subject.url);
   const feature = features.data?.find((f) => f.id === job?.feature)?.label ?? job?.feature;
   const repository = repositories.data?.find((r) => r.id === job?.repository_id)?.full_name;
+  const [logOpen, setLogOpen] = useState(false);
+  const fast = decisions?.depth === 'fast';
+  const calls = job ? toolCallsOf(job, fast) : [];
+  const latest = job?.events.at(-1);
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
@@ -80,20 +97,28 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                 ) : null}
               </div>
 
-              {admin ? (
-                <div className="oas:flex oas:gap-2">
-                  {isActiveJob(job.state) ? (
-                    <Button type="button" variant="outline" onClick={() => cancel.mutate(job.id)} disabled={cancel.isPending}>
-                      <SquareIcon aria-hidden /> Cancel job
-                    </Button>
-                  ) : null}
-                  {job.state === 'failed' || job.state === 'cancelled' ? (
-                    <Button type="button" variant="outline" onClick={() => retry.mutate(job.id)} disabled={retry.isPending}>
-                      <RotateCcwIcon aria-hidden /> Retry
-                    </Button>
-                  ) : null}
-                </div>
+              {isActiveJob(job.state) && latest ? (
+                <p className="oas:flex oas:items-center oas:gap-1.5 oas:text-sm oas:text-muted-foreground" aria-live="polite">
+                  <LoaderCircleIcon className="oas:size-4 oas:shrink-0 oas:motion-safe:animate-spin" aria-hidden />
+                  <span>{splitEvent(latest.message).text}</span>
+                </p>
               ) : null}
+
+              <div className="oas:flex oas:flex-wrap oas:gap-2">
+                <Button type="button" variant="outline" onClick={() => setLogOpen(true)}>
+                  <ScrollTextIcon aria-hidden /> View log
+                </Button>
+                {admin && isActiveJob(job.state) ? (
+                  <Button type="button" variant="outline" onClick={() => cancel.mutate(job.id)} disabled={cancel.isPending}>
+                    <SquareIcon aria-hidden /> Cancel job
+                  </Button>
+                ) : null}
+                {admin && (job.state === 'failed' || job.state === 'cancelled') ? (
+                  <Button type="button" variant="outline" onClick={() => retry.mutate(job.id)} disabled={retry.isPending}>
+                    <RotateCcwIcon aria-hidden /> Retry
+                  </Button>
+                ) : null}
+              </div>
 
               {job.state === 'failed' || job.state === 'cancelled' ? (
                 <Alert variant="destructive">
@@ -117,26 +142,8 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                 </section>
               ) : null}
 
-              <section className="oas:space-y-3" aria-labelledby="job-events">
-                <h3 id="job-events" className="oas:text-sm oas:font-semibold">
-                  What happened
-                </h3>
-                {job.events.length === 0 ? (
-                  <p className="oas:text-sm oas:text-muted-foreground">Nothing has been recorded yet.</p>
-                ) : (
-                  <ol className="oas:space-y-2 oas:border-l oas:pl-4">
-                    {job.events.map((event) => (
-                      <li key={event.seq} className="oas:text-sm">
-                        <p>{event.message}</p>
-                        <p className="oas:text-xs oas:text-muted-foreground">{formatTime(event.at)}</p>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </section>
-
               {/* A Fast job never ran the agent, so its transcript is all zeros. */}
-              {job.transcript && decisions?.depth !== 'fast' ? (
+              {job.transcript && !fast ? (
                 <section className="oas:space-y-3" aria-labelledby="job-transcript">
                   <h3 id="job-transcript" className="oas:text-sm oas:font-semibold">
                     How the assistant worked
@@ -146,25 +153,12 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                     {formatCount(job.transcript.prompt_tokens + job.transcript.completion_tokens)} tokens, in{' '}
                     {formatDuration(job.transcript.duration_ms)}.
                   </p>
-                  {job.transcript.calls && job.transcript.calls.length > 0 ? (
-                    <details className="oas:text-sm">
-                      <summary className="oas:cursor-pointer oas:font-medium">Show the tool calls</summary>
-                      <ol className="oas:mt-2 oas:space-y-1 oas:font-mono oas:text-xs">
-                        {job.transcript.calls.map((call, i) => (
-                          <li key={`${call.step}-${i}`} className={call.error ? 'oas:text-destructive' : undefined}>
-                            {call.step}. {call.tool}
-                            {call.args ? ` ${call.args}` : ''}
-                            {call.error ? ' (failed)' : ''}
-                          </li>
-                        ))}
-                      </ol>
-                    </details>
-                  ) : null}
                 </section>
               ) : null}
             </>
           ) : null}
         </div>
+        {job && logOpen ? <JobLogDialog job={job} calls={calls} title={feature ?? 'Job'} onClose={() => setLogOpen(false)} /> : null}
       </SheetContent>
     </Sheet>
   );
