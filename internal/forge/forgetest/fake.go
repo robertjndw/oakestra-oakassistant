@@ -51,12 +51,16 @@ type repoState struct {
 	diffs      map[int]forge.Diff
 	labels     []forge.Label
 	assignable []forge.User
+	issueTypes []forge.IssueType
 	perms      map[string]forge.Permission
 	codeowners string
 	reviews    map[int][]PostedReview
 	reactions  []Reaction
-	number     int
-	branch     forge.Branch
+	// labelEvents are label changes on issues, oldest first; Title is
+	// filled in when they are listed.
+	labelEvents []forge.LabelEvent
+	number      int
+	branch      forge.Branch
 }
 
 // PostedReview is a review the Fake received.
@@ -240,6 +244,19 @@ func (f *Fake) EditComment(r forge.Repo, id int64, body string) {
 	panic(fmt.Sprintf("forgetest: no comment %d in %s", id, r))
 }
 
+// SetCommentReactions sets the thumbs reported with comment id.
+func (f *Fake) SetCommentReactions(r forge.Repo, id int64, re forge.Reactions) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.repo(r).comments {
+		if c.ID == id {
+			c.Reactions = re
+			return
+		}
+	}
+	panic(fmt.Sprintf("forgetest: no comment %d in %s", id, r))
+}
+
 // SetDiff sets what GetPullDiff returns for pull request n.
 func (f *Fake) SetDiff(r forge.Repo, n int, d forge.Diff) {
 	f.mu.Lock()
@@ -251,6 +268,58 @@ func (f *Fake) SetDiff(r forge.Repo, n int, d forge.Diff) {
 func (f *Fake) SetLabels(r forge.Repo, labels ...forge.Label) {
 	f.mu.Lock()
 	f.repo(r).labels = labels
+	f.mu.Unlock()
+}
+
+// AddLabelAs adds label to issue n as actor, someone other than the bot,
+// and records the event if the issue did not carry the label yet.
+func (f *Fake) AddLabelAs(r forge.Repo, n int, actor, label string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.labelAs(r, n, actor, label, true)
+}
+
+// RemoveLabelAs removes label from issue n as actor and records the event
+// if the issue carried the label.
+func (f *Fake) RemoveLabelAs(r forge.Repo, n int, actor, label string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.labelAs(r, n, actor, label, false)
+}
+
+func (f *Fake) labelAs(r forge.Repo, n int, actor, label string, add bool) {
+	rs := f.repo(r)
+	is := rs.issues[n]
+	if is == nil {
+		panic(fmt.Sprintf("forgetest: no issue %d in %s", n, r))
+	}
+	i := slices.Index(is.Labels, label)
+	switch {
+	case add && i < 0:
+		is.Labels = append(is.Labels, label)
+	case !add && i >= 0:
+		is.Labels = slices.Delete(is.Labels, i, i+1)
+	default:
+		return
+	}
+	is.UpdatedAt = f.tick()
+	f.recordLabel(rs, forge.IssueSubject(n), actor, label, add)
+}
+
+// recordLabel records a label change made just now. Changes on pull
+// requests are not recorded: ListLabelEvents never reports them.
+func (f *Fake) recordLabel(rs *repoState, s forge.Subject, actor, label string, added bool) {
+	if s.Pull {
+		return
+	}
+	rs.labelEvents = append(rs.labelEvents, forge.LabelEvent{Issue: s.Number, Label: label, Added: added, Actor: actor, At: f.now})
+}
+
+// SetIssueTypes sets the issue types issues of r can be given; none (the
+// default) is a repository whose owner has none.
+func (f *Fake) SetIssueTypes(r forge.Repo, types ...forge.IssueType) {
+	f.mu.Lock()
+	f.repo(r).issueTypes = types
 	f.mu.Unlock()
 }
 
@@ -597,6 +666,20 @@ func (f *Fake) ListAssignableUsers(_ context.Context, r forge.Repo) ([]forge.Use
 	return append([]forge.User{}, rs.assignable...), nil
 }
 
+// ListIssueTypes implements forge.Forge.
+func (f *Fake) ListIssueTypes(_ context.Context, r forge.Repo) ([]forge.IssueType, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListIssueTypes"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	return append([]forge.IssueType{}, rs.issueTypes...), nil
+}
+
 // UserPermission implements forge.Forge.
 func (f *Fake) UserPermission(_ context.Context, r forge.Repo, login string) (forge.Permission, error) {
 	f.mu.Lock()
@@ -670,6 +753,110 @@ func (f *Fake) ListRecentIssues(_ context.Context, r forge.Repo, limit int) ([]f
 		all = all[:limit]
 	}
 	return all, nil
+}
+
+// SearchIssues implements forge.Forge like GitHub's search: issues open or
+// closed whose title or body contains any of words (case-insensitive),
+// ranked by the number of distinct words matched, newest first among
+// equals.
+func (f *Fake) SearchIssues(_ context.Context, r forge.Repo, words []string, limit int) ([]forge.Issue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("SearchIssues"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	var terms []string
+	for _, w := range words {
+		if w = strings.ToLower(strings.TrimSpace(w)); w != "" && !slices.Contains(terms, w) {
+			terms = append(terms, w)
+		}
+	}
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	type hit struct {
+		is    forge.Issue
+		score int
+	}
+	var hits []hit
+	for _, is := range rs.issues {
+		text := strings.ToLower(is.Title + "\n" + is.Body)
+		score := 0
+		for _, t := range terms {
+			if strings.Contains(text, t) {
+				score++
+			}
+		}
+		if score > 0 {
+			hits = append(hits, hit{cloneIssue(*is), score})
+		}
+	}
+	slices.SortFunc(hits, func(a, b hit) int {
+		return cmp.Or(b.score-a.score, b.is.CreatedAt.Compare(a.is.CreatedAt), b.is.Number-a.is.Number)
+	})
+	out := []forge.Issue{}
+	for _, h := range hits {
+		if limit > 0 && len(out) == limit {
+			break
+		}
+		out = append(out, h.is)
+	}
+	return out, nil
+}
+
+// ListLabelEvents implements forge.Forge: label changes on issues, newest
+// first, with each issue's current title.
+func (f *Fake) ListLabelEvents(_ context.Context, r forge.Repo, limit int) ([]forge.LabelEvent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListLabelEvents"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	out := []forge.LabelEvent{}
+	for _, ev := range slices.Backward(rs.labelEvents) {
+		if limit > 0 && len(out) == limit {
+			break
+		}
+		if is := rs.issues[ev.Issue]; is != nil {
+			ev.Title = is.Title
+		}
+		out = append(out, ev)
+	}
+	return out, nil
+}
+
+// IssueLabelEvents implements forge.Forge: one issue's label changes,
+// oldest first, with its current title. A pull request is ErrNotFound.
+func (f *Fake) IssueLabelEvents(_ context.Context, r forge.Repo, n int) ([]forge.LabelEvent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("IssueLabelEvents"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	is := rs.issues[n]
+	if is == nil {
+		return nil, fmt.Errorf("issue %d: %w", n, forge.ErrNotFound)
+	}
+	out := []forge.LabelEvent{}
+	for _, ev := range rs.labelEvents {
+		if ev.Issue == n {
+			ev.Title = is.Title
+			out = append(out, ev)
+		}
+	}
+	return out, nil
 }
 
 // DefaultBranch implements forge.Forge.
@@ -815,12 +1002,17 @@ func (f *Fake) AddLabels(_ context.Context, r forge.Repo, s forge.Subject, label
 	if err != nil {
 		return err
 	}
+	var added []string
 	for _, l := range labels {
 		if !slices.Contains(*cur, l) {
 			*cur = append(*cur, l)
+			added = append(added, l)
 		}
 	}
 	bump()
+	for _, l := range added {
+		f.recordLabel(rs, s, f.self.Login, l, true)
+	}
 	return nil
 }
 
@@ -842,6 +1034,7 @@ func (f *Fake) RemoveLabel(_ context.Context, r forge.Repo, s forge.Subject, lab
 	if i := slices.Index(*cur, label); i >= 0 {
 		*cur = slices.Delete(*cur, i, i+1)
 		bump()
+		f.recordLabel(rs, s, f.self.Login, label, false)
 	}
 	return nil
 }
@@ -863,6 +1056,31 @@ func (f *Fake) SetAssignees(_ context.Context, r forge.Repo, s forge.Subject, lo
 	}
 	*cur = append([]string{}, logins...)
 	bump()
+	return nil
+}
+
+// SetIssueType implements forge.Forge. A name that is not one of the
+// repository's issue types answers ErrInvalid, as GitHub's 422 does.
+func (f *Fake) SetIssueType(_ context.Context, r forge.Repo, n int, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("SetIssueType"); err != nil {
+		return err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return err
+	}
+	is, ok := rs.issues[n]
+	if !ok {
+		return fmt.Errorf("issue %d: %w", n, forge.ErrNotFound)
+	}
+	i := slices.IndexFunc(rs.issueTypes, func(t forge.IssueType) bool { return strings.EqualFold(t.Name, name) })
+	if i < 0 {
+		return fmt.Errorf("issue type %q: %w", name, forge.ErrInvalid)
+	}
+	is.Type = rs.issueTypes[i].Name
+	is.UpdatedAt = f.tick()
 	return nil
 }
 

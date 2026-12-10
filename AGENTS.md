@@ -66,7 +66,8 @@ internal/features/enrich    bug_enrichment: bug label, /oak enrich, triage follo
 internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup),
                       decision questions and how answers fill a result (Decider, decisions block)
 internal/jobapi       job API wire types (Spec, ResultEnvelope, decide request and answers), env names, runner client
-internal/jobs         queue, state machine, Oakestra services, job API handlers, LLM and decide proxy, Sink
+internal/jobs         queue, state machine, Oakestra services, job API handlers, LLM and decide proxy, Sink,
+                      outcome checks of published jobs (OutcomeChecker, OutcomeDelay)
 internal/runner       runner logic: decision model first, checkout without persisting the token, agent loop, Harden
 internal/agent        agent loop, tools (read-only and run), schema check, agenttest fake LLM
                       (agenttest.Demo: scripted answers that make every feature finish)
@@ -240,9 +241,14 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   shortened. Review templates (`comment_template`, `summary_template`) are admin text but may
   not carry the marker opener, only place server-rendered values, keep `{{suggestion}}` and
   `{{findings}}` on lines of their own and cannot drop either. Suggest mode writes only the bot's one upserted comment;
-  labels and assignees are only added, never removed.
+  apply mode may leave issue triage's comment out (its `comment` option) but never edits or deletes an
+  earlier one; labels and assignees are only added, never removed.
 - A job's limits (steps, token and request ceilings, context size, output cap) are computed once at launch
   and stored in `jobs.limits`; a settings change never reaches a running job, an automatic retry keeps
   them and a manual retry recomputes them.
 - Follow-up jobs (`Preview.FollowUps`) are queued only after a real publish, never by a job
   that is itself a follow-up (`parent_job_id`), and never for the same feature.
+- Outcome checks (`features.OutcomeChecker`) only read the forge, run at most once per job that
+  published for real (`published_mode`), `jobs.OutcomeDelay` after the publish and beside the
+  tick (a few per minute, never blocking it); only `jobs` writes the outcome columns, and
+  `GET /admin/v1/repositories/{id}/outcomes/{feature}` reads only the database, never the forge.

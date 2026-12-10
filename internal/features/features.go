@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -73,7 +74,7 @@ var (
 		Description: "Reviews each new head commit of a pull request with inline comments. Never approves. suggest and apply both post the review; only apply may request changes.",
 		Modes:       AllModes()}
 	IssueTriageInfo = Info{ID: IssueTriage, Label: "Issue triage",
-		Description: "Suggests a type, labels from the repository's own, likely duplicates and an assignee for new issues. apply also sets the labels and assignee.",
+		Description: "Suggests a type, labels from the repository's own, likely duplicates and an assignee for new issues. apply also sets the labels, the assignee and the issue type.",
 		Modes:       AllModes()}
 	BugEnrichmentInfo = Info{ID: BugEnrichment, Label: "Bug enrichment",
 		Description: "Comments on bug reports with missing information, suspected files and commits, and, when reproduction is on, a reproduction verdict. apply also sets reproduced or cannot-reproduce labels.",
@@ -130,6 +131,23 @@ type Feature interface {
 	Publish(ctx context.Context, f forge.Forge, repo forge.Repository, job Job, result json.RawMessage, dryRun bool) (Preview, error)
 }
 
+// OutcomeChecker is a Feature whose published results people keep or
+// undo. The jobs package calls CheckOutcome once per published job, a
+// while after it was published (jobs.OutcomeDelay), and stores the answer
+// on the job; SummarizeOutcomes turns the stored answers of one
+// repository into what the admin API shows. Both are optional: a feature
+// that does not implement them gets no outcome.
+type OutcomeChecker interface {
+	// CheckOutcome reads what became of job's published result (preview
+	// is what Publish wrote, result the validated result). It answers a
+	// JSON object of the feature's own shape. forge.ErrNotFound when the
+	// subject is gone; other errors are retried later.
+	CheckOutcome(ctx context.Context, f forge.Forge, repo forge.Repository, job Job, result json.RawMessage, preview Preview) (json.RawMessage, error)
+	// SummarizeOutcomes aggregates outcomes (oldest first), each one
+	// CheckOutcome answered, into a JSON object for the admin API.
+	SummarizeOutcomes(outcomes []json.RawMessage) (json.RawMessage, error)
+}
+
 // Trigger is one job a Feature wants for an event.
 type Trigger struct {
 	Subject forge.Subject
@@ -167,6 +185,9 @@ type Job struct {
 	// Runner is what the runner itself reported about the run; zero
 	// before a result arrived.
 	Runner RunnerReport
+	// PublishedAt is when the result was published; set only for
+	// CheckOutcome, zero everywhere else.
+	PublishedAt time.Time
 }
 
 // RunnerReport is what the runner process, not the model, reported about
@@ -225,10 +246,21 @@ type Preview struct {
 	Labels   []string         `json:"labels,omitempty"`
 	// Assignees replaces the subject's assignees when set.
 	Assignees []string `json:"assignees,omitempty"`
-	// Posted is false on a dry run and when the forge already had it.
+	// IssueType is the issue type set on the subject, by name.
+	IssueType string `json:"issue_type,omitempty"`
+	// Posted is true when the publish wrote anything to the forge: the
+	// comment or review, or labels, assignees or an issue type without
+	// one. It is false on a dry run, when the forge already had it, and
+	// when nothing was written. Package jobs records a published job
+	// (published_mode, outcome checks) only when it is true.
 	Posted        bool   `json:"posted"`
 	AlreadyPosted bool   `json:"already_posted,omitempty"`
 	URL           string `json:"url,omitempty"`
+	// NoComment marks a Body that was rendered but deliberately not
+	// posted because of the repository's options (issue triage's comment
+	// option); Body still shows what it would have said, and the other
+	// changes were made as usual.
+	NoComment bool `json:"no_comment,omitempty"`
 	// Notes say what sanitizing changed (folded comments, cut text,
 	// dropped labels and users).
 	Notes []string `json:"notes,omitempty"`

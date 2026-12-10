@@ -500,8 +500,8 @@ jq -e --arg m "$judge" '.decision_model == $m and .result.decisions.depth == "fa
   fail "issue #$issue was not triaged Fast by the decision model: $(jq -c '{decision_model, decisions: .result.decisions, events: [.events[].message]}' <<<"$body")"
 step "issue #$issue: Fast triage by $judge, comment posted without an agent run"
 wait_for "the bug enrichment comment on issue #$issue" marked "$issue" bug_enrichment
-jq -e '(.labels | length) == 0 and (.assignees | length) == 0' <<<"$body" >/dev/null ||
-  fail "suggest mode changed labels or assignees: $body"
+jq -e '(.labels | length) == 0 and (.assignees | length) == 0 and .type == null' <<<"$body" >/dev/null ||
+  fail "suggest mode changed labels, assignees or the issue type: $body"
 step "issue #$issue: bug enrichment follow-up posted, labels and assignees untouched in suggest mode"
 
 acall PATCH "/repositories/$frepo" '{"features":{"issue_triage":{"mode":"apply"}}}'
@@ -520,9 +520,9 @@ issue2=$(jq -r .number <<<"$body")
 wait_for "labels on issue #$issue2" labelled "$issue2"
 wait_for "the jobs of $full_name to finish" settled
 fcall GET "/issues/$issue2"
-jq -e '(.labels | index("bug")) != null and (.assignees | length) <= 1' <<<"$body" >/dev/null ||
-  fail "apply mode: unexpected labels or assignees: $(jq -c '{labels, assignees}' <<<"$body")"
-step "issue #$issue2 in apply mode: labels $(jq -c .labels <<<"$body"), assignees $(jq -c .assignees <<<"$body")"
+jq -e '(.labels | index("bug")) != null and (.assignees | length) <= 1 and .type == "Bug"' <<<"$body" >/dev/null ||
+  fail "apply mode: unexpected labels, assignees or issue type: $(jq -c '{labels, assignees, type}' <<<"$body")"
+step "issue #$issue2 in apply mode: labels $(jq -c .labels <<<"$body"), assignees $(jq -c .assignees <<<"$body"), type $(jq -c .type <<<"$body")"
 triage_job "$issue2"
 jq -e '(.result.decisions == null) and any(.events[]; .message | contains("The decision model did not answer"))
   and any(.events[]; .message | startswith("runner: Agent started"))' <<<"$body" >/dev/null ||

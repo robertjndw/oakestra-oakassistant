@@ -158,6 +158,9 @@ func TestHappyPathPublishesAndCleansUp(t *testing.T) {
 	if len(j.Preview) == 0 || j.FinishedAt.IsZero() {
 		t.Error("preview or finished_at missing")
 	}
+	if m := publishedMode(h, j.ID); m != "apply" {
+		t.Errorf("published_mode = %q, want apply", m)
+	}
 	evs, _ := h.m.Events(t.Context(), j.ID)
 	if len(evs) < 2 || evs[0].Message != "runner: cloned" {
 		t.Errorf("events = %+v", evs)
@@ -195,6 +198,9 @@ func TestDryRunWritesNothingAndStoresPreview(t *testing.T) {
 	}
 	if !strings.Contains(string(j.Preview), "Looks fine overall.") {
 		t.Errorf("preview = %s", j.Preview)
+	}
+	if m := publishedMode(h, j.ID); m != "" {
+		t.Errorf("published_mode of a dry run = %q", m)
 	}
 	if ok, _ := h.m.SuccessfulDryRun(t.Context()); !ok {
 		t.Error("SuccessfulDryRun = false")

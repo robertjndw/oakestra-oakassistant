@@ -1,5 +1,5 @@
 import { Alert, AlertDescription, AlertTitle, Badge } from '@oakestra/ui';
-import { CircleCheckIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
+import { CircleCheckIcon, MessageSquareOffIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
 
 import type { Decisions, Preview } from '../api';
 import { formatPercent, safeHref } from '../lib';
@@ -57,7 +57,27 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
   const href = safeHref(preview.url);
   return (
     <div className="oas:space-y-4">
-      {dryRun || !preview.posted ? (
+      {dryRun ? (
+        <Alert variant="info">
+          <ShieldCheckIcon aria-hidden />
+          <AlertTitle>Nothing was posted</AlertTitle>
+          <AlertDescription>
+            This is only a preview of what OakAssistant would write. GitHub was not changed.
+            {preview.no_comment ? " The repository's comment setting would leave the comment out." : null}
+          </AlertDescription>
+        </Alert>
+      ) : preview.no_comment ? (
+        <Alert variant={preview.posted ? 'success' : 'info'}>
+          <MessageSquareOffIcon aria-hidden />
+          <AlertTitle>No comment, on purpose</AlertTitle>
+          <AlertDescription>
+            {preview.posted
+              ? "The repository's comment setting left the comment out. The labels, assignee and issue type below were still set on GitHub."
+              : "The repository's comment setting left the comment out, and there was nothing else to change. GitHub was not changed."}{' '}
+            Below is what the comment would have said.
+          </AlertDescription>
+        </Alert>
+      ) : !preview.posted ? (
         <Alert variant="info">
           <ShieldCheckIcon aria-hidden />
           <AlertTitle>Nothing was posted</AlertTitle>
@@ -86,6 +106,7 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
       <section aria-label="Text" className="oas:space-y-2">
         <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-2 oas:text-sm oas:font-medium">
           {preview.kind === 'review' ? 'Review' : 'Comment'}
+          {preview.no_comment ? <Badge variant="outline">Not posted</Badge> : null}
           {preview.verdict ? <Badge variant="outline">{VERDICTS[preview.verdict] ?? preview.verdict}</Badge> : null}
         </div>
         <div className="oas:rounded-lg oas:border oas:bg-muted/30 oas:p-3 oas:text-sm oas:whitespace-pre-wrap">{preview.body}</div>
@@ -125,6 +146,12 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
               {a}
             </Badge>
           ))}
+        </section>
+      ) : null}
+      {preview.issue_type ? (
+        <section aria-label="Issue type set" className="oas:flex oas:flex-wrap oas:items-center oas:gap-2 oas:text-sm">
+          <span className="oas:font-medium">{dryRun ? 'Issue type it would set' : 'Issue type set'}</span>
+          <Badge variant="secondary">{preview.issue_type}</Badge>
         </section>
       ) : null}
       {decisions ? <DecisionProbabilities decisions={decisions} /> : null}

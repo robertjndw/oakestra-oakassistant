@@ -13,8 +13,8 @@ import {
   Switch,
   Textarea,
 } from '@oakestra/ui';
-import { RotateCcwIcon } from 'lucide-react';
-import { useState } from 'react';
+import { PlusIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
+import { useRef, useState } from 'react';
 
 import type { Feature, FeatureOptions, Mode } from '../api';
 
@@ -57,13 +57,15 @@ interface FieldSpec {
   /** Only has an effect while the feature is in Apply mode. */
   applyOnly?: boolean;
   /** `depth` has its own toggle above the collapsed options, so it is not rendered here. */
-  kind: 'boolean' | 'number' | 'list' | 'text' | 'textarea' | 'select' | 'depth';
+  kind: 'boolean' | 'number' | 'list' | 'map' | 'text' | 'textarea' | 'select' | 'depth';
   step?: number;
   min?: number;
   max?: number;
   /** textarea: rows shown, the backend's length limit, and a hint of what empty means. */
   rows?: number;
   maxLength?: number;
+  /** map: the most rows the backend takes. */
+  maxEntries?: number;
   placeholder?: string;
   /** select only. */
   options?: { value: string; label: string }[];
@@ -141,8 +143,43 @@ const SPECS: Record<string, FieldSpec[]> = {
       label: 'Never these labels',
       help: 'Labels the assistant must never choose, separated by commas. Leave empty to forbid none.',
     },
+    {
+      key: 'label_instructions',
+      kind: 'map',
+      maxEntries: 100,
+      maxLength: 500,
+      label: 'Label instructions',
+      help: 'Say when a label applies, for labels whose description is missing or vague. The assistant reads it next to the description. Up to 100 labels, 500 characters each.',
+    },
     { key: 'max_labels', kind: 'number', min: 0, max: 10, step: 1, label: 'Most labels per issue', help: 'A whole number from 0 to 10. 0 means no labels at all.' },
     { key: 'assign', kind: 'boolean', applyOnly: true, label: 'Assign someone', help: 'Lets the assistant assign the person it finds most likely to fit.' },
+    {
+      key: 'issue_type',
+      kind: 'boolean',
+      applyOnly: true,
+      label: 'Set the issue type',
+      help: 'Gives an issue without a type the GitHub issue type that fits, such as Bug or Feature. Repositories whose owner has no issue types are left alone.',
+    },
+    {
+      key: 'needs_info_label',
+      kind: 'text',
+      applyOnly: true,
+      maxLength: 100,
+      label: 'Label for bugs that lack information',
+      help: 'Added to bug reports that lack steps, versions or logs. The label must already exist. It does not count toward the label limit. Leave empty to turn it off.',
+    },
+    {
+      key: 'comment',
+      kind: 'select',
+      applyOnly: true,
+      label: 'Triage comment',
+      help: 'Whether the assistant posts its triage comment. Only when needed posts it for duplicates, missing information or labels it was unsure about, or when it changed nothing. Never only sets labels, the assignee and the type.',
+      options: [
+        { value: 'always', label: 'Always' },
+        { value: 'when_needed', label: 'Only when needed' },
+        { value: 'never', label: 'Never' },
+      ],
+    },
     {
       key: 'min_confidence',
       kind: 'number',
@@ -151,7 +188,7 @@ const SPECS: Record<string, FieldSpec[]> = {
       max: 1,
       step: 0.05,
       label: 'Minimum confidence',
-      help: 'How sure the assistant must be before it assigns someone or sets labels. 0.7 means 70 percent.',
+      help: 'How sure the assistant must be before it assigns someone, sets labels or sets the issue type. A label the decision model chose is set when it is this sure of that label. 0.7 means 70 percent.',
     },
   ],
   bug_enrichment: [
@@ -236,6 +273,66 @@ function ListInput({ id, value, disabled, onValue }: { id: string; value: string
   );
 }
 
+interface Row {
+  id: number;
+  name: string;
+  text: string;
+}
+
+const toMap = (rows: Row[]) => Object.fromEntries(rows.filter((r) => r.name.trim() !== '').map((r) => [r.name.trim(), r.text]));
+
+/**
+ * Rows of label name and instruction. The rows live here because a half-filled row (no name yet)
+ * has no place in the saved object; only rows with a name are reported.
+ */
+function MapInput({ id, label, value, spec, disabled, onValue }: { id: string; label: string; value: Record<string, string>; spec: FieldSpec; disabled?: boolean; onValue: (m: Record<string, string>) => void }) {
+  const next = useRef(0);
+  const [rows, setRows] = useState<Row[]>(() => Object.entries(value).map(([name, text]) => ({ id: next.current++, name, text })));
+  const update = (list: Row[]) => {
+    setRows(list);
+    onValue(toMap(list));
+  };
+  const edit = (rowId: number, patch: Partial<Row>) => update(rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)));
+  const full = rows.length >= (spec.maxEntries ?? Infinity);
+  return (
+    <div id={id} role="group" aria-label={label} className="oas:space-y-3">
+      {rows.map((row, i) => (
+        <div key={row.id} className="oas:flex oas:items-start oas:gap-2">
+          <div className="oas:grid oas:flex-1 oas:gap-2 sm:oas:grid-cols-[12rem_1fr]">
+            <Input
+              aria-label={`Label name ${i + 1}`}
+              value={row.name}
+              maxLength={100}
+              disabled={disabled}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="label"
+              onChange={(e) => edit(row.id, { name: e.target.value })}
+            />
+            <Textarea
+              aria-label={`Instruction for label ${i + 1}`}
+              rows={2}
+              maxLength={spec.maxLength}
+              value={row.text}
+              disabled={disabled}
+              placeholder="when this label applies"
+              onChange={(e) => edit(row.id, { text: e.target.value })}
+            />
+          </div>
+          <Button type="button" variant="ghost" size="icon" aria-label={`Remove label ${i + 1}`} disabled={disabled} onClick={() => update(rows.filter((r) => r.id !== row.id))}>
+            <Trash2Icon aria-hidden />
+          </Button>
+        </div>
+      ))}
+      {disabled ? null : (
+        <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => setRows([...rows, { id: next.current++, name: '', text: '' }])}>
+          <PlusIcon aria-hidden /> Add a label
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function OptionField({
   spec,
   idPrefix,
@@ -276,6 +373,15 @@ function OptionField({
         <NumberInput id={id} value={Number(value ?? 0)} spec={spec} disabled={disabled} onValue={(n) => onChange(spec.key, n)} />
       ) : spec.kind === 'list' ? (
         <ListInput id={id} value={Array.isArray(value) ? (value as string[]) : []} disabled={disabled} onValue={(l) => onChange(spec.key, l)} />
+      ) : spec.kind === 'map' ? (
+        <MapInput
+          id={id}
+          label={spec.label}
+          value={value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : {}}
+          spec={spec}
+          disabled={disabled}
+          onValue={(m) => onChange(spec.key, m)}
+        />
       ) : spec.kind === 'textarea' ? (
         <Textarea
           id={id}
@@ -304,6 +410,7 @@ function OptionField({
         <Input
           id={id}
           value={typeof value === 'string' ? value : ''}
+          maxLength={spec.maxLength}
           disabled={disabled}
           autoComplete="off"
           spellCheck={false}

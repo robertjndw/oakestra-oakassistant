@@ -17,6 +17,7 @@ import {
   PEM,
   repository,
   setupFixture,
+  triageOutcomes,
 } from '../../test/fixtures';
 import addon from '../index';
 import { ConnectionsPage } from './ConnectionsPage';
@@ -1004,6 +1005,53 @@ describe('feature options in the repository sheet', () => {
     });
   });
 
+  it('edits label instructions as rows and sends the map', async () => {
+    const user = userEvent.setup();
+    const { calls: made, triage } = await open(user);
+    await user.click(within(triage).getByRole('button', { name: 'Add a label' }));
+    await user.type(within(triage).getByLabelText('Label name 1'), 'docs');
+    await user.type(within(triage).getByLabelText('Instruction for label 1'), 'Only for README changes');
+    await user.click(within(triage).getByRole('button', { name: 'Add a label' }));
+    await user.type(within(triage).getByLabelText('Label name 2'), 'perf');
+    await user.click(within(triage).getByRole('button', { name: 'Remove label 2' }));
+    expect(within(triage).queryByLabelText('Label name 2')).toBeNull();
+    await user.type(within(triage).getByLabelText('Label for bugs that lack information'), 'needs-info');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/repositories/r1')).toHaveLength(1));
+    const body = calls(made, 'PATCH', '/v1/repositories/r1')[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.issue_triage).toEqual({
+      mode: 'apply',
+      options: { label_instructions: { docs: 'Only for README changes' }, needs_info_label: 'needs-info', min_confidence: 0.9 },
+    });
+  });
+
+  it('sends the triage comment setting when it is off its default', async () => {
+    const user = userEvent.setup();
+    const { calls: made, triage } = await open(user);
+    expect(within(triage).getByText(/Only when needed posts it for duplicates/)).toBeTruthy();
+    await user.click(within(triage).getByRole('combobox', { name: 'Triage comment' }));
+    await user.click(await screen.findByRole('option', { name: 'Only when needed' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/repositories/r1')).toHaveLength(1));
+    const body = calls(made, 'PATCH', '/v1/repositories/r1')[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.issue_triage).toEqual({ mode: 'apply', options: { comment: 'when_needed', min_confidence: 0.9 } });
+  });
+
+  it('shows stored label instructions and stops adding rows at the limit', async () => {
+    const user = userEvent.setup();
+    const many = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`l${i}`, 'x']));
+    const backend = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository({ features: { issue_triage: { mode: 'apply', options: { label_instructions: many } } } })],
+    });
+    render(<RepositoriesPage />, backend.addonFetch);
+    await user.click(await screen.findByRole('button', { name: 'oakestra/oakestra' }));
+    const triage = await screen.findByRole('group', { name: 'Issue triage' });
+    await user.click(within(triage).getByText(/^Options/));
+    expect((within(triage).getByLabelText('Label name 1') as HTMLInputElement).value).toBe('l0');
+    expect((within(triage).getByRole('button', { name: 'Add a label' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('resets to the defaults with null', async () => {
     const user = userEvent.setup();
     const { calls: made, triage } = await open(user);
@@ -1344,5 +1392,96 @@ describe('loading models before saving an endpoint', () => {
       base_url: 'http://10.0.0.1:8095/v1',
       endpoint_id: 'e1',
     });
+  });
+});
+
+describe('triage results in the repository sheet', () => {
+  const triageOn = (mode: 'apply' | 'suggest') =>
+    repository({ features: { pr_review: { mode: 'suggest', options: {} }, issue_triage: { mode, options: {} } } });
+  const open = async (outcomes: (call: RecordedCall) => unknown, repo = triageOn('apply')) => {
+    const backend = createBackend({
+      ...common(),
+      'GET /v1/llm-endpoints': () => [endpoint()],
+      'GET /v1/repositories': () => [repo],
+      'GET /v1/repositories/r1/outcomes/issue_triage': outcomes,
+    });
+    render(<RepositoriesPage />, backend.addonFetch);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'oakestra/oakestra' }));
+    return { ...backend, section: await screen.findByRole('region', { name: 'How triage did' }) };
+  };
+
+  it('shows the headline numbers, the worst labels and Fast against Thorough', async () => {
+    const { section } = await open(() => triageOutcomes());
+    const headlines = await within(section).findByLabelText('Headline numbers');
+    const text = headlines.textContent ?? '';
+    expect(text).toContain('Labels kept75%30 of 40 labels it set');
+    expect(text).toContain('Suggestions adopted40%4 of 10');
+    expect(text).toContain('Labels it missed7');
+    expect(text).toContain('6 up, 1 down');
+    expect(text).toContain('Assignee kept4 of 5');
+    expect(text).toContain('Issue type kept8 of 8');
+    expect(text).toContain('Duplicates confirmed2 of 6');
+    const table = within(section).getByRole('table', { name: 'Labels people corrected most' });
+    expect(within(table).getByText('area/ui')).toBeTruthy();
+    // A label nobody corrected is not a candidate for an instruction.
+    expect(within(table).queryByText('bug')).toBeNull();
+    expect(within(section).getByText(/label instruction in the triage options above/)).toBeTruthy();
+    const depths = within(section).getByLabelText('Labels kept, Fast and Thorough');
+    expect(depths.textContent).toContain('90% kept');
+    expect(depths.textContent).toContain('60% kept');
+  });
+
+  it('leaves out the kept share when triage only suggested', async () => {
+    const summary = triageOutcomes().summary!;
+    const { section } = await open(
+      () =>
+        triageOutcomes({
+          summary: {
+            ...summary,
+            labels: { ...summary.labels, set: 0, kept: 0, removed: 0 },
+            assignee: { set: 0, kept: 0, changed: 0 },
+            issue_type: { set: 0, kept: 0, changed: 0 },
+            by_depth: {},
+          },
+        }),
+      triageOn('suggest'),
+    );
+    const headlines = await within(section).findByLabelText('Headline numbers');
+    expect(headlines.textContent).toContain('Suggestions adopted40%');
+    expect(headlines.textContent).not.toContain('Labels kept');
+    expect(headlines.textContent).not.toContain('Assignee kept');
+    expect(within(section).queryByLabelText('Labels kept, Fast and Thorough')).toBeNull();
+  });
+
+  it('explains the delay and counts the waiting triages while nothing is checked', async () => {
+    const { section } = await open(() => triageOutcomes({ summary: null, pending: 3 }));
+    const empty = await within(section).findByTestId('outcomes-empty');
+    expect(empty.textContent).toContain('Each triage is checked once, 7 days after it was posted');
+    expect(empty.textContent).toContain('3 triages are waiting to be checked.');
+  });
+
+  it('asks for 30 days first and again for 90 when switched', async () => {
+    const user = userEvent.setup();
+    const { section, calls: made } = await open((call) => triageOutcomes({ days: Number(call.query.get('days')) }));
+    await within(section).findByLabelText('Headline numbers');
+    expect(calls(made, 'GET', '/v1/repositories/r1/outcomes/issue_triage')[0]?.query.get('days')).toBe('30');
+    await user.click(within(section).getByRole('radio', { name: '90 days' }));
+    await waitFor(() =>
+      expect(calls(made, 'GET', '/v1/repositories/r1/outcomes/issue_triage').map((c) => c.query.get('days'))).toEqual(['30', '90']),
+    );
+  });
+
+  it('stays out of the way when triage is off and nothing was ever checked', async () => {
+    const backend = createBackend({
+      ...common(),
+      'GET /v1/llm-endpoints': () => [endpoint()],
+      'GET /v1/repositories': () => [repository()],
+      'GET /v1/repositories/r1/outcomes/issue_triage': () => triageOutcomes({ summary: null }),
+    });
+    render(<RepositoriesPage />, backend.addonFetch);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'oakestra/oakestra' }));
+    await screen.findByText('Recent jobs');
+    await waitFor(() => expect(calls(backend.calls, 'GET', '/v1/repositories/r1/outcomes/issue_triage')).toHaveLength(1));
+    expect(screen.queryByText('How triage did')).toBeNull();
   });
 });

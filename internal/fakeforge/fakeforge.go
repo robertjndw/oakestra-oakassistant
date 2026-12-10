@@ -25,9 +25,12 @@ import (
 // client expects of GitHub Enterprise Server, so the clone URL it derives
 // (the web base, without /api/v3) lands on the git handler.
 const (
-	APIPath   = "/api/v3"
-	ModelPath = "/v1"
-	FakePath  = "/__fake"
+	APIPath = "/api/v3"
+	// GraphQLPath serves the one GraphQL query the GitHub client sends
+	// (a repository's issue types).
+	GraphQLPath = "/api/graphql"
+	ModelPath   = "/v1"
+	FakePath    = "/__fake"
 )
 
 // AppID and AppSlug identify the fake's GitHub App.
@@ -36,11 +39,12 @@ const (
 	AppSlug = "oakassistant-demo"
 )
 
-// Seeded people and labels. Triage's scripted answer assigns Codeowner,
-// so it has to be assignable.
+// Seeded people, labels and issue types (GitHub's defaults). Triage's
+// scripted answer assigns Codeowner, so it has to be assignable.
 var (
-	seedLabels = []string{"bug", "enhancement", "documentation", "question", "good first issue"}
-	seedPeople = map[string]string{"alice": "admin", "bob": "write", "carol": "triage"}
+	seedLabels     = []string{"bug", "enhancement", "documentation", "question", "good first issue"}
+	seedIssueTypes = []string{"Task", "Bug", "Feature"}
+	seedPeople     = map[string]string{"alice": "admin", "bob": "write", "carol": "triage"}
 )
 
 // Codeowner owns the Go files in the seeded CODEOWNERS.
@@ -111,6 +115,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	s.gh.AddRepo(full)
 	s.gh.AddInstallation(o.Owner)
 	s.gh.SetLabels(full, seedLabels...)
+	s.gh.SetIssueTypes(full, seedIssueTypes...)
 	for login, role := range seedPeople {
 		s.gh.SetCollaborator(full, login, role)
 	}
@@ -227,6 +232,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", httpx.Healthz("oas-fakeforge"))
 	mux.Handle(APIPath+"/", s.gh)
+	// GraphQL sits beside the REST base, as on GitHub Enterprise Server.
+	mux.Handle("POST "+GraphQLPath, s.gh)
 	mux.Handle(ModelPath+"/", s.llm.Handler())
 	s.controlRoutes(mux)
 	mux.Handle("/", s.http)

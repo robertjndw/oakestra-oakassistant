@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
@@ -124,6 +126,65 @@ func (c *Client) ListLabels(ctx context.Context, repo forge.Repo) ([]forge.Label
 	return out, nil
 }
 
+// issueTypesQuery reads a repository's issue types. The REST listing is
+// per organization (GET /orgs/{org}/issue-types) and needs an
+// organization permission the App does not ask for; the repository's
+// GraphQL view works with the repository token every other read uses, and
+// is empty for a repository a user owns.
+const issueTypesQuery = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { issueTypes(first: 100) { nodes { name description isEnabled } } }
+}`
+
+// ListIssueTypes implements forge.Forge.
+func (c *Client) ListIssueTypes(ctx context.Context, repo forge.Repo) ([]forge.IssueType, error) {
+	var out struct {
+		Data struct {
+			Repository *struct {
+				IssueTypes *struct {
+					Nodes []struct {
+						Name        string `json:"name"`
+						Description string `json:"description"`
+						IsEnabled   bool   `json:"isEnabled"`
+					} `json:"nodes"`
+				} `json:"issueTypes"`
+			} `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	body := map[string]any{"query": issueTypesQuery, "variables": map[string]string{"owner": repo.Owner, "name": repo.Name}}
+	if err := c.repoDo(ctx, repo, permIssuesRead, http.MethodPost, graphqlURL(c.api), body, &out); err != nil {
+		return nil, err
+	}
+	if out.Data.Repository == nil || out.Data.Repository.IssueTypes == nil {
+		// GraphQL answers 200 with errors. A server that predates issue
+		// types does not know the field: that repository has none, and
+		// issue types are never worth failing a job over.
+		if len(out.Errors) > 0 {
+			c.log.Debug("github: issue types unavailable", "repo", repo.String(), "error", truncate(out.Errors[0].Message, maxEchoed))
+		}
+		return []forge.IssueType{}, nil
+	}
+	types := []forge.IssueType{}
+	for _, n := range out.Data.Repository.IssueTypes.Nodes {
+		if n.IsEnabled && strings.TrimSpace(n.Name) != "" {
+			types = append(types, forge.IssueType{Name: n.Name, Description: n.Description})
+		}
+	}
+	return types, nil
+}
+
+// graphqlURL is the GraphQL endpoint next to the REST base:
+// https://api.github.com/graphql, and <host>/api/graphql for GitHub
+// Enterprise Server's <host>/api/v3.
+func graphqlURL(api string) string {
+	if base, ok := strings.CutSuffix(api, "/api/v3"); ok {
+		return base + "/api/graphql"
+	}
+	return api + "/graphql"
+}
+
 // ListAssignableUsers implements forge.Forge.
 func (c *Client) ListAssignableUsers(ctx context.Context, repo forge.Repo) ([]forge.User, error) {
 	us, err := listAll[ghUser](ctx, c, repo, permIssuesRead, repoPath(repo)+"/assignees?per_page=100")
@@ -213,6 +274,158 @@ func (c *Client) ListRecentIssues(ctx context.Context, repo forge.Repo, limit in
 		if !it.isPull() && len(out) < limit {
 			out = append(out, it.issue())
 		}
+	}
+	return out, nil
+}
+
+const (
+	// maxSearchWords: GitHub allows at most five AND, OR and NOT
+	// operators in a search, and n words joined with OR use n-1.
+	maxSearchWords = 6
+	// maxSearchWordLen keeps six words within the 256 characters GitHub
+	// allows a query besides its qualifiers.
+	maxSearchWordLen = 40
+	// maxSearchResults keeps SearchIssues to one small page.
+	maxSearchResults = 30
+)
+
+// searchWords turns free text words into plain search terms. Everything
+// but letters, digits, '-', '_' and '.' separates terms, so no term can
+// carry a qualifier (':'), a phrase (quotes) or a group; a leading '-'
+// would exclude the term, and OR, AND and NOT would be operators.
+func searchWords(words []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range words {
+		if strings.ContainsAny(w, `:"'`) {
+			continue
+		}
+		parts := strings.FieldsFunc(w, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.'
+		})
+		for _, p := range parts {
+			p = strings.Trim(p, "-.")
+			key := strings.ToLower(p)
+			if p == "" || len(p) > maxSearchWordLen || seen[key] || key == "or" || key == "and" || key == "not" {
+				continue
+			}
+			seen[key] = true
+			out = append(out, p)
+			if len(out) == maxSearchWords {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// SearchIssues implements forge.Forge with the issue search, best match
+// first. The search counts against its own, much smaller budget (30 a
+// minute), so its limits are kept apart from the installation's other
+// calls: a spent search budget must not stall polling and publishing.
+func (c *Client) SearchIssues(ctx context.Context, repo forge.Repo, words []string, limit int) ([]forge.Issue, error) {
+	terms := searchWords(words)
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	limit = min(max(limit, 1), maxSearchResults)
+	q := "repo:" + repo.Owner + "/" + repo.Name + " is:issue " + strings.Join(terms, " OR ")
+	v := url.Values{"q": {q}, "per_page": {strconv.Itoa(limit)}}
+	r, err := c.repoRequest(ctx, repo, permIssuesRead, http.MethodGet, "/search/issues?"+v.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	r.scope = searchScope(r.scope)
+	var page struct {
+		Items []ghIssue `json:"items"`
+	}
+	if _, err := c.do(ctx, r, &page); err != nil {
+		return nil, err
+	}
+	out := make([]forge.Issue, 0, len(page.Items))
+	for _, it := range page.Items {
+		if !it.isPull() && len(out) < limit {
+			out = append(out, it.issue())
+		}
+	}
+	return out, nil
+}
+
+// searchScope is the rate limit bookkeeping key of an installation's
+// searches; installation ids are positive and 0 is the App.
+func searchScope(installation int64) int64 { return -installation }
+
+// maxLabelEvents caps ListLabelEvents at one page.
+const maxLabelEvents = 100
+
+type ghIssueEvent struct {
+	Event string  `json:"event"`
+	Actor *ghUser `json:"actor"`
+	Label *struct {
+		Name string `json:"name"`
+	} `json:"label"`
+	Issue *struct {
+		Number      int             `json:"number"`
+		Title       string          `json:"title"`
+		PullRequest json.RawMessage `json:"pull_request"`
+	} `json:"issue"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ListLabelEvents implements forge.Forge from the repository's issue
+// events. The page holds every kind of event, on pull requests too, so it
+// may yield fewer than limit label changes; that is fine for a hint list.
+// A deleted account (no actor) keeps the event with an empty Actor.
+func (c *Client) ListLabelEvents(ctx context.Context, repo forge.Repo, limit int) ([]forge.LabelEvent, error) {
+	limit = min(max(limit, 1), maxLabelEvents)
+	var items []ghIssueEvent
+	if err := c.repoDo(ctx, repo, permIssuesRead, http.MethodGet,
+		repoPath(repo)+"/issues/events?per_page="+strconv.Itoa(limit), nil, &items); err != nil {
+		return nil, err
+	}
+	out := []forge.LabelEvent{}
+	for _, it := range items {
+		if (it.Event != "labeled" && it.Event != "unlabeled") || it.Label == nil || it.Issue == nil {
+			continue
+		}
+		if pr := it.Issue.PullRequest; len(pr) > 0 && string(pr) != "null" {
+			continue
+		}
+		ev := forge.LabelEvent{Issue: it.Issue.Number, Title: clipTitle(it.Issue.Title), Label: it.Label.Name,
+			Added: it.Event == "labeled", At: it.CreatedAt}
+		if it.Actor != nil {
+			ev.Actor = it.Actor.Login
+		}
+		out = append(out, ev)
+	}
+	slices.SortStableFunc(out, func(a, b forge.LabelEvent) int { return b.At.Compare(a.At) })
+	return out, nil
+}
+
+// IssueLabelEvents implements forge.Forge. The per-issue events carry no
+// issue object, so the issue is read first: it supplies the title and
+// answers ErrNotFound for a pull request like GetIssue does. One page of
+// 100 events, oldest first; a busier issue loses its newest changes.
+func (c *Client) IssueLabelEvents(ctx context.Context, repo forge.Repo, number int) ([]forge.LabelEvent, error) {
+	is, err := c.GetIssue(ctx, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	var items []ghIssueEvent
+	if err := c.repoDo(ctx, repo, permIssuesRead, http.MethodGet,
+		repoPath(repo)+"/issues/"+strconv.Itoa(number)+"/events?per_page="+strconv.Itoa(maxLabelEvents), nil, &items); err != nil {
+		return nil, err
+	}
+	out := []forge.LabelEvent{}
+	for _, it := range items {
+		if (it.Event != "labeled" && it.Event != "unlabeled") || it.Label == nil {
+			continue
+		}
+		ev := forge.LabelEvent{Issue: number, Title: is.Title, Label: it.Label.Name, Added: it.Event == "labeled", At: it.CreatedAt}
+		if it.Actor != nil {
+			ev.Actor = it.Actor.Login
+		}
+		out = append(out, ev)
 	}
 	return out, nil
 }

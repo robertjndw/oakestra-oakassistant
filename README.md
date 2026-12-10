@@ -8,7 +8,9 @@ repositories with the help of a language model you choose:
 - **Pull request review**: reviews each new head commit of a pull request, with inline comments
   on changed lines. It comments or requests changes; it never approves.
 - **Issue triage**: suggests a type, labels from the repository's own labels, likely duplicates
-  and an assignee for new issues, and can apply the labels and the assignee.
+  and an assignee for new issues, and can apply the labels and the assignee. It shows the model
+  how people labeled recent issues and which labels they removed after OakAssistant set them,
+  searches open and closed issues for duplicates, and can add a needs-info label to bugs.
 - **Bug enrichment**: answers bug reports with what is missing, the files and commits it
   suspects and a reproduction recipe, and, if you allow it, tries to reproduce the bug.
 
@@ -325,9 +327,13 @@ what happened during the run:
 | `pr_review` | `summary_template` | `""` | layout of the review body (at most 4000 characters); `""` is the built-in layout, see below |
 | `issue_triage` | `label_allowlist` | `[]` | only these labels may be suggested (exclusive with the denylist) |
 | `issue_triage` | `label_denylist` | `[]` | these labels are never suggested |
+| `issue_triage` | `label_instructions` | `{}` | maps a label name to a rule for when it applies (up to 100 labels, 500 characters each); useful when label descriptions are missing or vague |
 | `issue_triage` | `max_labels` | `3` | at most this many labels, 0 to 10 |
 | `issue_triage` | `assign` | `true` | in `apply` mode, assign the top candidate |
-| `issue_triage` | `min_confidence` | `0.7` | in `apply` mode, apply labels and assignee only from this confidence on (0 to 1); a decision model's labels, duplicates and missing items need this probability too |
+| `issue_triage` | `issue_type` | `true` | in `apply` mode, give an issue without a type the forge's issue type that fits the triage type (GitHub: Bug, Feature, or Task for docs and chores; custom types named Enhancement, Documentation, Chore, Question and the like too), at the same confidence as labels |
+| `issue_triage` | `needs_info_label` | `""` | in `apply` mode, an existing label added to bugs with missing information (steps, versions, logs), from `min_confidence` on; does not count toward `max_labels`, ignores the allow and deny lists and is never removed; `""` turns it off |
+| `issue_triage` | `comment` | `"always"` | in `apply` mode, when the triage comment is posted: `always`; `when_needed` only for possible duplicates, missing information, labels held back for low confidence, or when nothing was changed; `never` only sets labels, assignee and type. An earlier triage comment is left as it is. `suggest` mode always comments |
+| `issue_triage` | `min_confidence` | `0.7` | in `apply` mode, apply labels and assignee only from this confidence on (0 to 1); a decision model's labels, duplicates and missing items need this probability too, and a label it decided is set on that probability alone |
 | `issue_triage` | `depth` | `"fast"` | `fast`: with a decision model available, it alone makes the triage in seconds; `thorough`: the language model reads the code (see [Optional: decision model](#optional-decision-model)) |
 | `bug_enrichment` | `bug_label` | `"bug"` | label that starts an enrichment; `""` turns the label trigger off |
 | `bug_enrichment` | `reproduced_label` | `"reproduced"` | added in `apply` mode after a reproduced verdict; `""` turns it off |
@@ -376,6 +382,14 @@ and the size limit are applied after the template.
 `{"repository_id", "feature", "number", "dry_run": true}`) runs the whole job and stores the
 review or comment it would write, without writing anything to GitHub. It also works while the
 feature is `off`, which makes it the safe way to judge a model before switching a feature on.
+
+**Accuracy.** A week after a triage is posted (not a dry run), the server checks once what
+people did with it: labels kept or removed, suggested labels someone added, labels people added
+that triage missed, whether the assignee and issue type stayed, whether the issue was closed as a
+duplicate, and the thumbs on the comment. Only changes by people count, and the check only reads
+GitHub. The repository drawer shows the results per label and for Fast and Thorough, from
+`GET /admin/v1/repositories/<id>/outcomes/issue_triage?days=30` (1 to 365), which reads only the
+database. Triages younger than a week count as pending; deleted issues are left out.
 
 Per repository you can also set a poll interval (15 seconds to 24 hours), an LLM endpoint and a
 model other than the default, notes for the model (`agent_notes`, added to every prompt for the
@@ -509,7 +523,7 @@ What it decides, inside the job's runner and only through the server's proxy:
 
 | Feature | Decided by the decision model | Still needs the language model |
 | --- | --- | --- |
-| Issue triage | type (and the confidence from its probability), labels (one yes/no per eligible label, kept from `min_confidence` on, at most `max_labels`), duplicates among the 30 newest open issues, a missing information checklist for bugs | the summary from the code, the suspected area, assignee candidates |
+| Issue triage | type (and the confidence from its probability), labels (one yes/no per eligible label, kept from `min_confidence` on, at most `max_labels`), duplicates among the 30 newest open issues and a title search over open and closed issues, a missing information checklist for bugs | the summary from the code, the suspected area, assignee candidates |
 | Bug enrichment | severity (low, medium, high, critical) | restatement, suspected files and commits, the recipe, a reproduction |
 
 Triage has two depths (option `depth`). **Fast** (the default) lets the decision model make the

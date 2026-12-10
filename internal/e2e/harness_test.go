@@ -85,11 +85,20 @@ func (r fixedLLM) DecisionTargetFor(_ context.Context, endpointID, model string)
 // envOpt configures newEnv.
 type envOpt func(*envCfg)
 
-type envCfg struct{ judge string }
+type envCfg struct {
+	judge  string
+	decide func(agenttest.DecideRequest) agenttest.DecideTurn
+}
 
 // withJudge gives jobs the decision model judge, served by the fake LLM
 // with agenttest.DemoDecide.
 func withJudge(judge string) envOpt { return func(c *envCfg) { c.judge = judge } }
+
+// withDecide serves the judge's answers with fn instead of
+// agenttest.DemoDecide.
+func withDecide(fn func(agenttest.DecideRequest) agenttest.DecideTurn) envOpt {
+	return func(c *envCfg) { c.decide = fn }
+}
 
 // gitRepo creates a repository whose main branch has main.go with one line
 // and whose feature branch adds two functions to it.
@@ -194,6 +203,9 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 	e.llm.RequireKey = secretKey
 	if cfg.judge != "" {
 		e.llm.Decide = agenttest.DemoDecide("bug")
+		if cfg.decide != nil {
+			e.llm.Decide = cfg.decide
+		}
 	}
 	logger := slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 

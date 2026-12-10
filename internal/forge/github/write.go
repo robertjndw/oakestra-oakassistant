@@ -182,6 +182,22 @@ func (c *Client) SetAssignees(ctx context.Context, repo forge.Repo, s forge.Subj
 	return err
 }
 
+// SetIssueType implements forge.Forge with PATCH /issues/{n} and the
+// type's name. GitHub drops a type change it does not allow without an
+// error, so the answer is checked.
+func (c *Client) SetIssueType(ctx context.Context, repo forge.Repo, number int, name string) error {
+	var out ghIssue
+	err := c.repoDo(ctx, repo, permIssuesWrite, http.MethodPatch,
+		repoPath(repo)+"/issues/"+strconv.Itoa(number), map[string]string{"type": name}, &out)
+	if err != nil {
+		return err
+	}
+	if out.Type == nil || !strings.EqualFold(out.Type.Name, name) {
+		return fmt.Errorf("github: issue #%d kept its type: %w", number, forge.ErrForbidden)
+	}
+	return nil
+}
+
 // AddReaction implements forge.Forge.
 func (c *Client) AddReaction(ctx context.Context, repo forge.Repo, t forge.ReactionTarget, r forge.Reaction) error {
 	path := repoPath(repo) + "/issues/" + strconv.Itoa(t.Subject.Number) + "/reactions"

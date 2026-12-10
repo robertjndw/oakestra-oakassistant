@@ -192,3 +192,61 @@ func TestTriageDryRun(t *testing.T) {
 		t.Errorf("a dry run queued a follow-up: %d jobs", n)
 	}
 }
+
+// TestTriageWithoutComment runs an opened issue through triage in apply
+// mode with the comment option never: the labels and the assignee are
+// set without a comment, the job still counts as published, the
+// enrichment follow-up is still queued, and reopening the issue (nothing
+// carries the triage marker now) yields no second automatic triage.
+func TestTriageWithoutComment(t *testing.T) {
+	e := newEnv(t, map[string]features.Mode{features.PRReview: features.ModeOff,
+		features.IssueTriage: features.ModeApply, features.BugEnrichment: features.ModeSuggest},
+		func(string, string) []agenttest.Turn {
+			return []agenttest.Turn{agenttest.FinishTurn(triageResult), agenttest.FinishTurn(enrichResult)}
+		})
+	if err := e.reg.SetOptions(t.Context(), e.db, e.repo.ID, features.IssueTriage, json.RawMessage(`{"comment":"never"}`)); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.SetLabels(repoA, forge.Label{Name: "bug"})
+	e.fake.SetAssignable(repoA, "alice")
+	is := e.fake.AddIssue(repoA, "erin", "Panic on start", "Running it panics.")
+	e.poll()
+	e.settle()
+
+	tj := e.done(features.IssueTriage)
+	if ej := e.done(features.BugEnrichment); ej.ParentJobID != tj.ID {
+		t.Errorf("enrichment parent = %q", ej.ParentJobID)
+	}
+	var p features.Preview
+	if err := json.Unmarshal(tj.Preview, &p); err != nil {
+		t.Fatal(err)
+	}
+	if !p.Posted || !p.NoComment || p.URL != "" || !strings.Contains(p.Body, "OakAssistant triage") {
+		t.Errorf("preview = %+v", p)
+	}
+	var published string
+	if err := e.db.QueryRowContext(t.Context(), `SELECT published_mode FROM jobs WHERE id = ?`, tj.ID).Scan(&published); err != nil {
+		t.Fatal(err)
+	}
+	if published != string(features.ModeApply) {
+		t.Errorf("published_mode = %q", published)
+	}
+	got, _ := e.fake.GetIssue(t.Context(), repoA, is.Number)
+	if !slices.Equal(got.Labels, []string{"bug"}) || !slices.Equal(got.Assignees, []string{"alice"}) {
+		t.Errorf("issue labels %v assignees %v", got.Labels, got.Assignees)
+	}
+	for _, c := range e.fake.Comments(repoA, forge.IssueSubject(is.Number)) {
+		if forge.HasMarker(c.Body, "oakassistant:issue_triage") {
+			t.Errorf("a triage comment was posted:\n%s", c.Body)
+		}
+	}
+
+	e.fake.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
+	e.poll()
+	e.fake.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.State = forge.StateOpen })
+	e.poll()
+	e.settle()
+	if n := len(e.jobs()); n != 2 {
+		t.Errorf("jobs after a reopen = %d", n)
+	}
+}

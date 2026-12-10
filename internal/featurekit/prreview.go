@@ -330,15 +330,19 @@ func findingPlace(f ReviewFinding) string {
 // fake prompt section. Models read the Unicode line and paragraph
 // separators (U+2028, U+2029, NEL) as line breaks too, so every control,
 // line and paragraph separator character becomes a space.
-func oneLine(s string) string {
+func oneLine(s string) string { return oneLineMax(s, 200) }
+
+// oneLineMax is oneLine with its own cap in runes, for admin text longer
+// than an attacker-chosen name (a label's instructions).
+func oneLineMax(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return ' '
 		}
 		return r
 	}, strings.ToValidUTF8(s, "\uFFFD"))
-	if r := []rune(s); len(r) > 200 {
-		s = string(r[:200])
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n])
 	}
 	return s
 }

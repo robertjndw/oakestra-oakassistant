@@ -182,3 +182,74 @@ func TestThoroughCommandRunsTheAgent(t *testing.T) {
 		t.Errorf("chat requests = %d, want the thorough run's one", n)
 	}
 }
+
+// TestFastTriageAppliesDecidedLabels runs a Fast triage in apply mode whose
+// type the decision model is unsure of (55%, below the 70% threshold) while
+// it is sure the bug label fits. The label is still set, because the
+// type's probability says nothing about the label.
+func TestFastTriageAppliesDecidedLabels(t *testing.T) {
+	demo := agenttest.DemoDecide("bug")
+	unsureType := func(req agenttest.DecideRequest) agenttest.DecideTurn {
+		turn := demo(req)
+		if a, ok := turn.Answers["type"].(map[string]any); ok {
+			probs := map[string]float64{"bug": 0.55, "feature": 0.25, "question": 0.05, "docs": 0.05, "chore": 0.05, "other": 0.05}
+			a["probabilities"], a["confidence"] = probs, 0.55
+		}
+		return turn
+	}
+	e := newEnv(t, map[string]features.Mode{features.PRReview: features.ModeOff,
+		features.IssueTriage: features.ModeApply, features.BugEnrichment: features.ModeOff},
+		func(string, string) []agenttest.Turn { return nil }, withJudge("judge"), withDecide(unsureType))
+	e.fake.SetLabels(repoA, forge.Label{Name: "bug", Description: "Something is broken"}, forge.Label{Name: "docs"})
+	e.fake.SetAssignable(repoA, "alice")
+	e.fake.SetIssueTypes(repoA, forge.IssueType{Name: "Bug"})
+	is := e.fake.AddIssue(repoA, "erin", "Panic on start", "Running it panics.")
+	e.poll()
+	e.settle()
+
+	tj := e.done(features.IssueTriage)
+	var res featurekit.TriageResult
+	if err := json.Unmarshal(tj.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Decisions == nil || res.Decisions.Depth != featurekit.DepthFast || res.Confidence != 0.55 {
+		t.Fatalf("triage result = %+v decisions %+v", res, res.Decisions)
+	}
+	got, _ := e.fake.GetIssue(t.Context(), repoA, is.Number)
+	// The issue type rests on the type's probability, so it stays unset.
+	if !slices.Equal(got.Labels, []string{"bug"}) || len(got.Assignees) != 0 || got.Type != "" {
+		t.Errorf("issue labels %v assignees %v type %q", got.Labels, got.Assignees, got.Type)
+	}
+	if n := len(e.llm.Requests()); n != 0 {
+		t.Errorf("chat requests = %d, want none for a Fast triage", n)
+	}
+}
+
+// TestFastTriageSetsIssueType runs a confident Fast triage in apply mode on
+// a repository with GitHub's default issue types: the issue gets the type
+// Bug next to its label.
+func TestFastTriageSetsIssueType(t *testing.T) {
+	e := newEnv(t, map[string]features.Mode{features.PRReview: features.ModeOff,
+		features.IssueTriage: features.ModeApply, features.BugEnrichment: features.ModeOff},
+		func(string, string) []agenttest.Turn { return nil }, withJudge("judge"))
+	e.fake.SetLabels(repoA, forge.Label{Name: "bug"})
+	e.fake.SetIssueTypes(repoA, forge.IssueType{Name: "Task"}, forge.IssueType{Name: "Bug"}, forge.IssueType{Name: "Feature"})
+	is := e.fake.AddIssue(repoA, "erin", "Panic on start", "Running it panics.")
+	e.poll()
+	e.settle()
+
+	e.done(features.IssueTriage)
+	got, _ := e.fake.GetIssue(t.Context(), repoA, is.Number)
+	if got.Type != "Bug" || !slices.Equal(got.Labels, []string{"bug"}) {
+		t.Errorf("issue type %q labels %v", got.Type, got.Labels)
+	}
+	var body string
+	for _, c := range e.fake.Comments(repoA, forge.IssueSubject(is.Number)) {
+		if forge.HasMarker(c.Body, "oakassistant:issue_triage") {
+			body = c.Body
+		}
+	}
+	if !strings.Contains(body, "issue type set to `Bug`") {
+		t.Errorf("triage comment:\n%s", body)
+	}
+}

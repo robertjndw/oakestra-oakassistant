@@ -28,11 +28,22 @@
 // Publish may ask for follow-up jobs (Preview.FollowUps: a feature and a
 // dedupe key on the same subject). Package jobs queues them after a real
 // publish, never after a dry run, and only when the target feature is
-// implemented and not off. A follow-up job never queues follow-ups of its
+// implemented and not off; a publish that left out its comment
+// (Preview.NoComment) still queues them. A follow-up job never queues follow-ups of its
 // own and a feature cannot follow up on itself, so chains end after one
 // step; the dedupe key makes a follow-up and the target's own trigger for
 // the same subject collapse into one job (triage and the bug label
 // trigger of bug_enrichment both use KeyBugReport).
+//
+// # Outcomes
+//
+// A Feature may also implement OutcomeChecker. Package jobs then calls
+// CheckOutcome once per job that published for real (Preview.Posted: the
+// publish wrote a comment, labels, assignees or an issue type, so a
+// triage that only set labels counts and one that changed nothing does
+// not), a week after the publish (Job.PublishedAt is set for that call only), stores the answer on
+// the job, and the admin API hands a repository's stored answers to
+// SummarizeOutcomes. CheckOutcome only reads the forge.
 //
 // # Issue features and model text
 //

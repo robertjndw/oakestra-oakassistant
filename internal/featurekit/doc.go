@@ -33,6 +33,15 @@
 // turns the answers into result fields, the decisions block (probabilities
 // per answer and the threshold) and, unless they make the whole result
 // (Complete, a Fast triage), a fenced "already decided" prompt section.
+// Triage inputs carry more than the label list: a label's admin
+// Instructions (shown to the agent, and the Yes criterion of its question
+// in place of the description), duplicate candidates that may be closed
+// (RecentIssues: word search matches first, then the newest open issues),
+// Examples (labels maintainers gave other issues) and Corrections (labels
+// the bot set that a maintainer removed). The agent gets the last two as
+// fenced sections; the decision model, which sees only its input text, gets
+// them as a short context block after the issue, capped so the issue keeps
+// its room (triage_decide.go).
 // Labels are asked all or not at all: more than fit the 64 question cap
 // next to the duplicate window go to the agent, and a Fast triage then runs
 // Thorough. Both issue schemas carry the optional decisions property;

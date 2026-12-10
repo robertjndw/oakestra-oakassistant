@@ -32,6 +32,7 @@ import type {
   Setup,
   SetupStep,
   SyncResult,
+  TriageOutcomes,
 } from './types';
 
 export type * from './types';
@@ -150,6 +151,9 @@ export function createClient(api: AddonApi) {
     retryJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/retry`),
     cancelJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/cancel`),
 
+    triageOutcomes: (repositoryId: string, days: number, signal?: AbortSignal) =>
+      get<TriageOutcomes>(`/v1/repositories/${enc(repositoryId)}/outcomes/issue_triage?days=${days}`, signal),
+
     settings: (signal?: AbortSignal) => get<Settings>('/v1/settings', signal),
     saveSettings: (changes: Settings) => patch<Settings>('/v1/settings', changes),
   };
@@ -252,6 +256,18 @@ export const useJobs = (filter: JobFilter = {}) => {
     // Fast while something is running, so a run shows its progress without a manual refresh.
     refetchInterval: (query) =>
       query.state.data?.some((j) => isActiveJob(j.state)) ? ACTIVE_JOB_POLL_MS : POLL_MS,
+  });
+};
+
+/** Outcomes are checked once a day at most, so there is no polling and no refetch on focus. */
+export const useTriageOutcomes = (repositoryId: string, days: number) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('outcomes', repositoryId, 'issue_triage', String(days)),
+    queryFn: ({ signal }) => client.triageOutcomes(repositoryId, days, signal),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
 };
 

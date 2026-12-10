@@ -83,16 +83,42 @@ const (
 
 // Issue is an issue that is not a pull request.
 type Issue struct {
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	State     State     `json:"state"`
-	Author    User      `json:"author"`
-	Labels    []string  `json:"labels"`
-	Assignees []string  `json:"assignees"`
-	URL       string    `json:"url"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Number    int      `json:"number"`
+	Title     string   `json:"title"`
+	Body      string   `json:"body"`
+	State     State    `json:"state"`
+	Author    User     `json:"author"`
+	Labels    []string `json:"labels"`
+	Assignees []string `json:"assignees"`
+	// Type is the name of the issue's type (see IssueType), "" for none.
+	Type string `json:"type,omitempty"`
+	// StateReason says why a closed issue was closed: one of the
+	// StateReason constants, "" when open or when the forge does not say.
+	StateReason string    `json:"state_reason,omitempty"`
+	URL         string    `json:"url"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// LabelEvent is one label added to or removed from an issue.
+type LabelEvent struct {
+	Issue int `json:"issue"`
+	// Title is the issue's title when the event was read.
+	Title string `json:"title"`
+	Label string `json:"label"`
+	// Added is true for a label that was added, false for one removed.
+	Added bool `json:"added"`
+	// Actor is the login that made the change; it is the bot's own login
+	// (Self) for changes the addon made.
+	Actor string    `json:"actor"`
+	At    time.Time `json:"at"`
+}
+
+// IssueType is a kind an issue can be given in a field of its own, apart
+// from its labels (GitHub's issue types, which an organization defines).
+type IssueType struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 // PullRequest is a pull or merge request.
@@ -152,7 +178,23 @@ type Comment struct {
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Reactions counts the thumbs on the comment, where the forge reports
+	// them with the comment; zero otherwise.
+	Reactions Reactions `json:"reactions"`
 }
+
+// Reactions counts a comment's thumbs up and down.
+type Reactions struct {
+	Up   int `json:"up"`
+	Down int `json:"down"`
+}
+
+// Reasons a closed issue was closed (Issue.StateReason).
+const (
+	StateReasonCompleted  = "completed"
+	StateReasonNotPlanned = "not_planned"
+	StateReasonDuplicate  = "duplicate"
+)
 
 // FileStatus says how a file changed in a pull request.
 type FileStatus string

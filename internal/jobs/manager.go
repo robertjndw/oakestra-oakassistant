@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
@@ -99,6 +100,12 @@ type Options struct {
 	// OrphanScan is how often services of the application that no job
 	// owns are looked for (and at the first tick).
 	OrphanScan time.Duration
+	// OutcomeDelay is how long after publishing a job's outcome is
+	// checked; OutcomeDelay when zero.
+	OutcomeDelay time.Duration
+	// OutcomeInterval is how often the outcome step runs beside the tick;
+	// DefaultOutcomeInterval when zero, never when negative.
+	OutcomeInterval time.Duration
 }
 
 // Manager is the job queue and state machine. It is safe for concurrent
@@ -113,6 +120,13 @@ type Manager struct {
 	mu       sync.Mutex
 	lastScan time.Time
 	scanSoon bool
+	// lastOutcome is when the outcome step was last started.
+	lastOutcome time.Time
+
+	// outcomeBusy is set while an outcome step runs; bg tracks it so Run
+	// returns only after it ended.
+	outcomeBusy atomic.Bool
+	bg          sync.WaitGroup
 
 	// schemas holds each feature's compiled result schema by feature id.
 	schemas sync.Map
@@ -141,6 +155,12 @@ func New(o Options) *Manager {
 	}
 	if o.OrphanScan <= 0 {
 		o.OrphanScan = DefaultOrphanScan
+	}
+	if o.OutcomeDelay <= 0 {
+		o.OutcomeDelay = OutcomeDelay
+	}
+	if o.OutcomeInterval == 0 {
+		o.OutcomeInterval = DefaultOutcomeInterval
 	}
 	if o.LLM == nil {
 		o.LLM = noLLM{}
@@ -181,6 +201,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			m.bg.Wait()
 			return nil
 		case <-t.C:
 		case <-m.wakeCh:
@@ -194,10 +215,12 @@ func (m *Manager) Run(ctx context.Context) error {
 
 // Tick takes one step for every job that needs one: claim queued jobs
 // within the concurrency caps, launch, watch, publish, and delete the
-// services of ended jobs. Each step is idempotent, so a crash anywhere is
+// services of ended jobs. It also starts the outcome step (outcome.go)
+// when that is due, which runs on its own. Each step is idempotent, so a crash anywhere is
 // picked up by the next Tick (also after a restart).
 func (m *Manager) Tick(ctx context.Context) error {
 	m.maybeScanOrphans(ctx)
+	m.maybeCheckOutcomes(ctx)
 	jobs, err := workList(ctx, m.o.DB)
 	if err != nil {
 		return err

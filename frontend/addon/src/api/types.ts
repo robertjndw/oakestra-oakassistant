@@ -294,9 +294,12 @@ export interface Preview {
   comments?: PreviewComment[];
   labels?: string[];
   assignees?: string[];
+  issue_type?: string;
   posted: boolean;
   already_posted?: boolean;
   url?: string;
+  /** The body was rendered but left out on purpose by the repository's options; other changes were still made. */
+  no_comment?: boolean;
   notes?: string[];
 }
 
@@ -383,6 +386,49 @@ export interface Setup {
 }
 
 export type Settings = Record<string, string>;
+
+export interface LabelOutcomes {
+  set: number;
+  kept: number;
+  removed: number;
+  suggested: number;
+  adopted: number;
+  ignored: number;
+  missed: number;
+}
+
+export interface LabelOutcome extends LabelOutcomes {
+  name: string;
+}
+
+export interface TriageDepthOutcomes {
+  jobs: number;
+  labels: LabelOutcomes;
+}
+
+/** What people did with the triage of the checked jobs in the window. */
+export interface TriageOutcomeSummary {
+  jobs: number;
+  labels: LabelOutcomes;
+  /** Worst first, at most 20. */
+  per_label: LabelOutcome[];
+  assignee: { set: number; kept: number; changed: number };
+  issue_type: { set: number; kept: number; changed: number };
+  duplicates: { jobs_with_duplicates: number; closed_as_duplicate: number };
+  reactions: { up: number; down: number };
+  by_depth: { fast?: TriageDepthOutcomes; thorough?: TriageDepthOutcomes };
+}
+
+export interface TriageOutcomes {
+  feature: string;
+  days: number;
+  /** Each triage is checked once, this many days after it was posted. */
+  delay_days: number;
+  /** Published triages in the window that have not been checked yet. */
+  pending: number;
+  /** Null while no triage in the window has been checked. */
+  summary: TriageOutcomeSummary | null;
+}
 
 /** The backend's error envelope. */
 export interface ErrorBody {

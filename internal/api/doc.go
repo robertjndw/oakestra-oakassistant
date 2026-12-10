@@ -25,6 +25,13 @@
 //	                                        resets to {}), validated by the feature
 //	DELETE /repositories/{id}               admin; also deletes its feature modes and jobs
 //	POST   /repositories/{id}/verify        admin; {checks: [...]}
+//	GET    /repositories/{id}/outcomes/{feature}?days=30
+//	                                        what became of the feature's published
+//	                                        results (days 1 to 365, by publish time):
+//	                                        {feature, days, delay_days, pending, summary};
+//	                                        summary is the feature's SummarizeOutcomes
+//	                                        answer, null when none; 400 for a feature
+//	                                        without outcomes; reads only the database
 //	GET    /jobs                            list (bare array), newest first, at most 200;
 //	                                        ?repository_id= and ?state= filter
 //	GET    /jobs/{id}                       one job plus outcome, result, preview, transcript

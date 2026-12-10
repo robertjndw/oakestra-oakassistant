@@ -56,7 +56,7 @@ func (issueTriageKit) Questions(spec jobapi.Spec) (DecisionPlan, error) {
 	if err := decodeInputs(spec.Inputs, &in); err != nil {
 		return DecisionPlan{}, err
 	}
-	plan := DecisionPlan{Threshold: in.threshold(), Request: jobapi.DecideRequest{Input: decisionInput(spec)}}
+	plan := DecisionPlan{Threshold: in.threshold(), Request: jobapi.DecideRequest{Input: in.decisionInput(spec)}}
 	plan.Fast = in.Depth == DepthFast
 	qs := []jobapi.DecisionQuestion{{ID: qType, Type: jobapi.QuestionChoice, Instructions: "What kind of issue is this?",
 		Options: typeOptions}}
@@ -72,7 +72,8 @@ func (issueTriageKit) Questions(spec jobapi.Spec) (DecisionPlan, error) {
 	}
 	dups := in.RecentIssues
 	// Labels and duplicates share what is left of the cap. The duplicate
-	// window is cut from its oldest end first; labels are asked all or not
+	// window is cut from its end: search matches come first, so the oldest
+	// open issues go before any match; labels are asked all or not
 	// at all, since half a label list would make the decided labels wrong.
 	if len(labels) > room-min(len(dups), minDupAsked) {
 		plan.Note = fmt.Sprintf("The repository has %d labels triage may choose from, more than the decision model is asked "+
@@ -89,7 +90,11 @@ func (issueTriageKit) Questions(spec jobapi.Spec) (DecisionPlan, error) {
 	for i, l := range labels {
 		q := jobapi.DecisionQuestion{ID: qLabel + strconv.Itoa(i), Type: jobapi.QuestionYesNo,
 			Instructions: fmt.Sprintf("Does the repository label %q fit this issue?", oneLine(l.Name))}
-		if d := strings.TrimSpace(l.Description); d != "" {
+		// The admins' rule is the sharper criterion; the GitHub description
+		// is written for humans browsing labels.
+		if r := strings.TrimSpace(l.Instructions); r != "" {
+			q.Yes = clipBytes(oneLineMax(r, MaxLabelInstructions), jobapi.MaxDecisionCriterion)
+		} else if d := strings.TrimSpace(l.Description); d != "" {
 			q.Yes = clipBytes(oneLine(d), jobapi.MaxDecisionCriterion)
 		}
 		qs = append(qs, q)
@@ -100,13 +105,59 @@ func (issueTriageKit) Questions(spec jobapi.Spec) (DecisionPlan, error) {
 	}
 	plan.dups = dups
 	for _, d := range dups {
+		what := fmt.Sprintf("issue #%d, titled %q", d.Number, oneLine(d.Title))
+		if d.Closed {
+			what = fmt.Sprintf("closed issue #%d, titled %q", d.Number, oneLine(d.Title))
+		}
 		qs = append(qs, jobapi.DecisionQuestion{ID: qDuplicate + strconv.Itoa(d.Number), Type: jobapi.QuestionYesNo,
-			Instructions: clipBytes(fmt.Sprintf("Does this issue report the same problem as issue #%d, titled %q?", d.Number, oneLine(d.Title)),
-				jobapi.MaxDecisionInstructions),
-			Yes: "both describe the same problem", No: "they are about different problems, even if in the same area"})
+			Instructions: clipBytes("Does this issue report the same problem as "+what+"?", jobapi.MaxDecisionInstructions),
+			Yes:          "both describe the same problem", No: "they are about different problems, even if in the same area"})
 	}
 	plan.Request.Questions = qs
 	return plan, nil
+}
+
+// maxDecisionHistory caps the label history appended to the decision
+// input, so the issue text keeps the room.
+const maxDecisionHistory = 6 << 10
+
+const historyHeader = "\n\n---\nContext from other issues of this repository (not part of this issue):\n"
+
+// decisionInput is the issue followed by what maintainers did with other
+// issues. The decision model sees nothing but this text and the questions,
+// so the history has to travel in it; the issue stays first and is never
+// cut for it.
+func (in TriageInputs) decisionInput(spec jobapi.Spec) string {
+	base := decisionInput(spec)
+	examples, corrections := in.exampleLines()
+	if len(examples) == 0 && len(corrections) == 0 {
+		return base
+	}
+	budget := min(maxDecisionHistory, jobapi.MaxDecisionInput-len(base))
+	var b strings.Builder
+	b.WriteString(historyHeader)
+	add := func(heading string, lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		head := "\n" + heading + "\n"
+		if b.Len()+len(head) > budget {
+			return
+		}
+		b.WriteString(head)
+		for _, ln := range lines {
+			if b.Len()+len(ln)+1 > budget {
+				return
+			}
+			b.WriteString(ln + "\n")
+		}
+	}
+	add("Labels maintainers gave other issues:", examples)
+	add("Labels maintainers removed after the bot set them (do not repeat):", corrections)
+	if b.Len() == len(historyHeader) {
+		return base
+	}
+	return base + b.String()
 }
 
 func (in TriageInputs) threshold() float64 {

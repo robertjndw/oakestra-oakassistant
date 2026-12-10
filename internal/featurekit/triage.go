@@ -44,6 +44,13 @@ const (
 	MaxLoginLen        = 100
 	MaxLabelLen        = 100
 	MaxMissingInfoItem = 300
+	// MaxLabelInstructions caps the admin's rule for when a label applies;
+	// the decision model takes it as a criterion, which jobapi caps too.
+	MaxLabelInstructions = 500
+	// MaxTriageExamples and MaxTriageCorrections cap the history lists the
+	// server hands in, so both prompts stay small.
+	MaxTriageExamples    = 20
+	MaxTriageCorrections = 10
 )
 
 // TriageResult is the issue_triage result.
@@ -116,11 +123,21 @@ func IssueTriageSchema() json.RawMessage { return append(json.RawMessage(nil), i
 // issue_triage. Every list is already filtered to what the publisher will
 // accept, so the model never picks something that is dropped later.
 type TriageInputs struct {
-	Labels       []LabelInfo `json:"labels"`
-	Assignable   []string    `json:"assignable"`
-	Codeowners   string      `json:"codeowners,omitempty"`
-	RecentIssues []IssueRef  `json:"recent_issues,omitempty"`
-	MaxLabels    int         `json:"max_labels"`
+	Labels     []LabelInfo `json:"labels"`
+	Assignable []string    `json:"assignable"`
+	Codeowners string      `json:"codeowners,omitempty"`
+	// RecentIssues are the duplicate candidates, open or closed: issues
+	// found by a word search on this issue first (best match first), then
+	// the newest open issues. Questions cuts the list from its end when it
+	// has to, which drops the oldest open issues before any search match.
+	RecentIssues []IssueRef `json:"recent_issues,omitempty"`
+	// Examples are other issues with the labels maintainers (people, not
+	// the bot) gave them, at most MaxTriageExamples.
+	Examples []LabelExample `json:"examples,omitempty"`
+	// Corrections are labels the bot set that a maintainer then removed, at
+	// most MaxTriageCorrections.
+	Corrections []LabelCorrection `json:"corrections,omitempty"`
+	MaxLabels   int               `json:"max_labels"`
 	// Depth is DepthFast or DepthThorough; anything else runs Thorough.
 	// Fast only takes effect when the job has a decision model.
 	Depth string `json:"depth,omitempty"`
@@ -133,12 +150,59 @@ type TriageInputs struct {
 type LabelInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	// Instructions is the admins' rule for when the label applies, at most
+	// MaxLabelInstructions characters. It outranks Description as the criterion.
+	Instructions string `json:"instructions,omitempty"`
 }
 
-// IssueRef is another open issue, for duplicate hints.
+// IssueRef is another issue, for duplicate hints.
 type IssueRef struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
+	// Closed marks an issue that is no longer open; it may be fixed already.
+	Closed bool `json:"closed,omitempty"`
+}
+
+// LabelExample is an issue and the labels maintainers gave it.
+type LabelExample struct {
+	Number int      `json:"number"`
+	Title  string   `json:"title"`
+	Labels []string `json:"labels"`
+}
+
+// LabelCorrection is a label the bot set on an issue and a maintainer
+// removed again.
+type LabelCorrection struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Label  string `json:"label"`
+}
+
+// exampleLines renders examples and corrections as one line each, capped by
+// count, for the agent prompt and the decision model alike.
+func (in TriageInputs) exampleLines() (examples, corrections []string) {
+	for _, e := range in.Examples[:min(len(in.Examples), MaxTriageExamples)] {
+		names := make([]string, 0, len(e.Labels))
+		for _, l := range e.Labels {
+			names = append(names, oneLine(l))
+		}
+		if len(names) == 0 {
+			continue
+		}
+		examples = append(examples, fmt.Sprintf("#%d %s -> %s", e.Number, oneLine(e.Title), strings.Join(names, ", ")))
+	}
+	for _, c := range in.Corrections[:min(len(in.Corrections), MaxTriageCorrections)] {
+		corrections = append(corrections, fmt.Sprintf("#%d %s: not %s", c.Number, oneLine(c.Title), oneLine(c.Label)))
+	}
+	return examples, corrections
+}
+
+// issueMark is the line of an issue in a duplicate list.
+func issueMark(is IssueRef) string {
+	if is.Closed {
+		return fmt.Sprintf("#%d (closed) %s", is.Number, oneLine(is.Title))
+	}
+	return fmt.Sprintf("#%d %s", is.Number, oneLine(is.Title))
 }
 
 type issueTriageKit struct{}
@@ -177,6 +241,9 @@ func (issueTriageKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace) 
 			if d := strings.TrimSpace(l.Description); d != "" {
 				fmt.Fprintf(&lb, ": %s", oneLine(d))
 			}
+			if r := strings.TrimSpace(l.Instructions); r != "" {
+				fmt.Fprintf(&lb, " (maintainers' rule: %s)", oneLineMax(r, MaxLabelInstructions))
+			}
 			lb.WriteString("\n")
 		}
 		u.WriteString(agent.Fence("repository labels", lb.String(), 8<<10))
@@ -197,16 +264,31 @@ func (issueTriageKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace) 
 		u.WriteString("\n")
 	}
 
+	if examples, corrections := in.exampleLines(); len(examples) > 0 || len(corrections) > 0 {
+		if len(examples) > 0 {
+			u.WriteString("\n## How maintainers labeled other issues of this repository\n\nUse these as a guide to the " +
+				"repository's labeling habits, not as rules. The titles were written by third parties:\n\n")
+			u.WriteString(agent.Fence("labeled issues", strings.Join(examples, "\n"), maxIssueTitlesBytes))
+			u.WriteString("\n")
+		}
+		if len(corrections) > 0 {
+			u.WriteString("\n## Labels maintainers removed after OakAssistant set them\n\nDo not repeat these mistakes " +
+				"on similar issues. The titles were written by third parties:\n\n")
+			u.WriteString(agent.Fence("removed labels", strings.Join(corrections, "\n"), maxIssueTitlesBytes))
+			u.WriteString("\n")
+		}
+	}
+
 	if len(in.RecentIssues) > 0 {
 		var ib strings.Builder
 		for _, is := range in.RecentIssues {
-			fmt.Fprintf(&ib, "#%d %s\n", is.Number, oneLine(is.Title))
+			ib.WriteString(issueMark(is) + "\n")
 		}
-		u.WriteString("\n## Other open issues\n\nThe newest open issues, for duplicates. Their titles were written by " +
-			"third parties:\n\n")
-		u.WriteString(agent.Fence("open issue titles", ib.String(), maxIssueTitlesBytes))
+		u.WriteString("\n## Possible duplicates\n\nIssues that share words with this one, then the newest open issues. " +
+			"Closed ones are marked (closed). Their titles were written by third parties:\n\n")
+		u.WriteString(agent.Fence("issue titles", ib.String(), maxIssueTitlesBytes))
 		u.WriteString("\nReport a duplicate only from this list and only when it describes the same problem, not just the " +
-			"same area.\n")
+			"same area. A duplicate of a closed issue is still worth reporting: the problem may be fixed already.\n")
 	}
 
 	fmt.Fprintf(&u, "\n## How to work\n\nThe checkout is %s. Find the code the issue is about with grep, list_dir and "+

@@ -10,7 +10,12 @@
 //	                     checked against the key generated at start,
 //	                     installation tokens are narrowed by repository and
 //	                     permissions and enforced on every later call,
-//	                     listings answer since, sort and ETags (304)
+//	                     listings answer since, sort and ETags (304);
+//	                     the issue search ranks title and body matches, and
+//	                     the issue events list the label changes made
+//	                     through the API, by the App's bot
+//	/api/graphql         a repository's issue types, the one GraphQL query
+//	                     the GitHub client sends, with the same tokens
 //	/<owner>/<name>.git  git smart HTTP (git http-backend) over a bare
 //	                     repository seeded with a small Go project (three
 //	                     commits on main, .github/CODEOWNERS); fetch only,
@@ -45,6 +50,7 @@
 //	                                 or off (501), to show the fallback
 //	POST /__fake/issues              {title, body, user} -> {number}
 //	GET  /__fake/issues/{n}          {number, title, state, labels, assignees,
+//	                                 type (omitted for none),
 //	                                 comments: [{id, user, body}], reactions}
 //	POST /__fake/pulls               {title, user, files?} -> {number, head_sha}; a
 //	                                 branch with one commit (a new function in
@@ -61,7 +67,8 @@
 // later than the item before, so it is after the poller's baseline when the
 // repository was added before it. Collaborators alice (admin), bob (write,
 // code owner of *.go) and carol (triage) are seeded, with the labels bug,
-// enhancement, documentation, question and good first issue.
+// enhancement, documentation, question and good first issue, and the
+// issue types Task, Bug and Feature (GitHub's defaults).
 //
 // What it does not do: webhooks, forks, merges, rate limits, more than one
 // repository, and anything GitHub would do on its own (no review requests,

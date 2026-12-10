@@ -51,6 +51,10 @@ type Forge interface {
 	GetPullDiff(ctx context.Context, repo Repo, number int) (Diff, error)
 	ListLabels(ctx context.Context, repo Repo) ([]Label, error)
 	ListAssignableUsers(ctx context.Context, repo Repo) ([]User, error)
+	// ListIssueTypes returns the issue types an issue of repo can be
+	// given, enabled ones only. It is empty, not an error, where the forge
+	// or the repository's owner has none.
+	ListIssueTypes(ctx context.Context, repo Repo) ([]IssueType, error)
 	// UserPermission is login's access level on repo; PermissionNone for
 	// users without access.
 	UserPermission(ctx context.Context, repo Repo, login string) (Permission, error)
@@ -65,6 +69,21 @@ type Forge interface {
 	// requests), newest first, from a single request: it is a cheap hint
 	// list (triage's duplicate candidates), not a complete listing.
 	ListRecentIssues(ctx context.Context, repo Repo, limit int) ([]Issue, error)
+	// SearchIssues returns up to limit issues, open or closed (never pull
+	// requests), that match any of words, best match first, from a single
+	// request. Like ListRecentIssues it is a hint list (triage's duplicate
+	// candidates beyond the newest open issues), not a complete search.
+	// Empty words return nothing.
+	SearchIssues(ctx context.Context, repo Repo, words []string, limit int) ([]Issue, error)
+	// ListLabelEvents returns the newest label changes on the repository's
+	// issues (never on pull requests), newest first, up to limit, from a
+	// single request: a hint of how people label, for triage's examples
+	// and corrections, not a complete history.
+	ListLabelEvents(ctx context.Context, repo Repo, limit int) ([]LabelEvent, error)
+	// IssueLabelEvents returns the label changes of one issue, oldest
+	// first, up to the implementation's page cap (at least 100). A pull
+	// request or unknown number is ErrNotFound.
+	IssueLabelEvents(ctx context.Context, repo Repo, number int) ([]LabelEvent, error)
 	// DefaultBranch returns the default branch and the commit at its head,
 	// so issue jobs can pin the code they look at.
 	DefaultBranch(ctx context.Context, repo Repo) (Branch, error)
@@ -84,6 +103,10 @@ type Forge interface {
 	RemoveLabel(ctx context.Context, repo Repo, s Subject, label string) error
 	// SetAssignees replaces the assignees.
 	SetAssignees(ctx context.Context, repo Repo, s Subject, logins []string) error
+	// SetIssueType gives issue number the type name, one of
+	// ListIssueTypes. A forge that refuses or ignores it answers an error
+	// wrapping ErrInvalid or ErrForbidden.
+	SetIssueType(ctx context.Context, repo Repo, number int, name string) error
 	AddReaction(ctx context.Context, repo Repo, t ReactionTarget, r Reaction) error
 }
 
