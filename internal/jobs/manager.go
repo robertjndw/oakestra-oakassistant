@@ -116,6 +116,10 @@ type Manager struct {
 
 	// schemas holds each feature's compiled result schema by feature id.
 	schemas sync.Map
+
+	// windows caches the context window of each LLM endpoint's model for
+	// the proxy's output cap.
+	windows windowCache
 }
 
 // New returns a Manager.

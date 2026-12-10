@@ -620,12 +620,16 @@ the job loudly before anything is published, unless the forged result was publis
 checks the session token and rebuilds every request from an allowlist (`messages`, `tools`,
 `tool_choice`, `temperature`, `top_p`, `response_format`, `max_tokens`, `max_completion_tokens`,
 `stop`, `seed`; everything else, such as `n` or `stream`, is dropped). It forces the job's model,
-clamps the output tokens to what is left of the job's token budget, enforces the request budget,
-charges an answer that reports no usage a conservative estimate (the clamped output tokens plus an
-estimate of the input), adds the real key and scrubs it from answers. The decision model is reached
-the same way through `/internal/v1/jobs/<id>/decide`: the session token, the same budgets, the
-decision model the job was given at launch forced, only choice, yes/no and score questions (at
-most 64, with bounded sizes), the key added and scrubbed, and only the parsed answers sent back.
+clamps the output tokens to what is left of the job's token budget and of the model's context
+window, enforces the request budget, charges an answer that reports no usage a conservative estimate
+(the clamped output tokens plus an estimate of the input), adds the real key and scrubs it from
+answers. The context window comes from the endpoint's `/models` (vLLM's `max_model_len`, for
+example) or, behind a gateway that lists only model ids, from the engine's error when the cap is too
+large; the request is then retried once with a smaller cap. Windows are cached per endpoint for five
+minutes. The decision model is reached the same way through `/internal/v1/jobs/<id>/decide`: the
+session token, the same budgets, the decision model the job was given at launch forced, only choice,
+yes/no and score questions (at most 64, with bounded sizes), the key added and scrubbed, and only
+the parsed answers sent back.
 
 **Untrusted repository content.** Issue and pull request text, comments, repository files such
 as `AGENTS.md` or `CONTRIBUTING.md`, labels and CODEOWNERS can be written by anyone who can open

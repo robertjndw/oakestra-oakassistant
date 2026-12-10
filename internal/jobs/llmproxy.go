@@ -44,8 +44,9 @@ func inputEstimate(body []byte) int64 { return int64(len(body))/3 + 1 }
 // real API key, the resolved model and the job's budget enforced. The
 // upstream request is rebuilt from proxyFields, its output tokens are
 // clamped to what is left of the budget, and an answer without usage is
-// charged a conservative estimate. The key exists only in the outgoing
-// request; it is scrubbed from whatever comes back.
+// charged a conservative estimate. When the model's context window is
+// known, the cap also leaves room for the prompt in it. The key exists
+// only in the outgoing request; it is scrubbed from whatever comes back.
 func (m *Manager) proxyChat(w http.ResponseWriter, r *http.Request, j Job) {
 	ctx := r.Context()
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxProxyRequest))
@@ -74,23 +75,17 @@ func (m *Manager) proxyChat(w http.ResponseWriter, r *http.Request, j Job) {
 	}
 	req["model"], _ = json.Marshal(target.Model)
 	rt := m.runtime(ctx)
-	limit := max(1, rt.tokenBudget-j.LLMPromptTokens-j.LLMCompletionTokens)
-	clamped := false
-	for _, k := range []string{"max_tokens", "max_completion_tokens"} {
-		raw, ok := req[k]
-		if !ok {
-			continue
+	budget := max(1, rt.tokenBudget-j.LLMPromptTokens-j.LLMCompletionTokens)
+	// The default budget (400000) is larger than many models' context
+	// window, and vLLM rejects max_tokens that does not fit next to the
+	// prompt, so the budget alone is not a usable cap.
+	limitFor := func(window int64) int64 {
+		if c := outputCap(window, body); c > 0 {
+			return min(budget, c)
 		}
-		var n int64
-		if json.Unmarshal(raw, &n) != nil || n <= 0 || n > limit {
-			n = limit
-		}
-		req[k], _ = json.Marshal(n)
-		limit, clamped = n, true
+		return budget
 	}
-	if !clamped {
-		req["max_tokens"], _ = json.Marshal(limit)
-	}
+	limit := clampOutput(req, limitFor(m.contextWindow(ctx, target)))
 	out, err := json.Marshal(req)
 	if err != nil {
 		openAIError(w, http.StatusBadRequest, "invalid_request_error", "the request could not be re-encoded")
@@ -102,6 +97,22 @@ func (m *Manager) proxyChat(w http.ResponseWriter, r *http.Request, j Job) {
 	status, resp, ok := m.forward(ctx, w, target, http.MethodPost, "/chat/completions", out)
 	if !ok {
 		return
+	}
+	// Behind a gateway, /models often has no window, but vLLM names it when
+	// it rejects the cap. Remember it and retry once. The retry does not
+	// count as another request because the rejected one used no tokens.
+	if status == http.StatusBadRequest {
+		if window := windowFromError(resp); window > 0 && limitFor(window) < limit {
+			m.windows.put(windowKey(target), window, m.now())
+			limit = clampOutput(req, limitFor(window))
+			if out, err = json.Marshal(req); err != nil {
+				openAIError(w, http.StatusBadRequest, "invalid_request_error", "the request could not be re-encoded")
+				return
+			}
+			if status, resp, ok = m.forward(ctx, w, target, http.MethodPost, "/chat/completions", out); !ok {
+				return
+			}
+		}
 	}
 	if status >= 200 && status < 300 {
 		var usage struct {
@@ -183,17 +194,67 @@ func (m *Manager) takeRequest(ctx context.Context, w http.ResponseWriter, j Job,
 	return true
 }
 
+// clampOutput sets the request's output cap: max_tokens and
+// max_completion_tokens are lowered to limit where they ask for more (or
+// are not a positive number), and max_tokens is set to limit when the
+// request has neither. It returns the cap the request ends up with.
+func clampOutput(req map[string]json.RawMessage, limit int64) int64 {
+	clamped := false
+	for _, k := range []string{"max_tokens", "max_completion_tokens"} {
+		raw, ok := req[k]
+		if !ok {
+			continue
+		}
+		var n int64
+		if json.Unmarshal(raw, &n) != nil || n <= 0 || n > limit {
+			n = limit
+		}
+		req[k], _ = json.Marshal(n)
+		limit, clamped = n, true
+	}
+	if !clamped {
+		req["max_tokens"], _ = json.Marshal(limit)
+	}
+	return limit
+}
+
+// errBadURL and errUnreadable tell forward which error to answer with.
+var (
+	errBadURL     = errors.New("invalid LLM endpoint URL")
+	errUnreadable = errors.New("unreadable LLM endpoint answer")
+)
+
 // forward sends one request upstream and returns the scrubbed answer. ok
 // is false when it already wrote an error.
 func (m *Manager) forward(ctx context.Context, w http.ResponseWriter, cfg llm.Config, method, path string, body []byte) (status int, answer []byte, ok bool) {
+	status, answer, err := m.do(ctx, cfg, method, path, body)
+	switch {
+	case err == nil:
+		return status, answer, true
+	case errors.Is(err, errBadURL):
+		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint URL is invalid")
+	case errors.Is(err, errUnreadable):
+		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint's answer could not be read")
+	case ctx.Err() != nil:
+	default:
+		// The transport error names the URL, which is not secret, but it
+		// is not the runner's business either.
+		m.log.Warn("jobs: LLM endpoint unreachable", "err", err)
+		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint could not be reached")
+	}
+	return 0, nil, false
+}
+
+// do sends one request upstream with the endpoint's key and headers and
+// returns the scrubbed answer.
+func (m *Manager) do(ctx context.Context, cfg llm.Config, method, path string, body []byte) (int, []byte, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(cfg.BaseURL, "/")+path, rd)
 	if err != nil {
-		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint URL is invalid")
-		return 0, nil, false
+		return 0, nil, errBadURL
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -207,23 +268,15 @@ func (m *Manager) forward(ctx context.Context, w http.ResponseWriter, cfg llm.Co
 	}
 	resp, err := m.o.LLMClient.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return 0, nil, false
-		}
-		// The transport error names the URL, which is not secret, but it
-		// is not the runner's business either.
-		m.log.Warn("jobs: LLM endpoint unreachable", "err", err)
-		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint could not be reached")
-		return 0, nil, false
+		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyResponse))
 	if err != nil {
-		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint's answer could not be read")
-		return 0, nil, false
+		return 0, nil, errUnreadable
 	}
 	// Some gateways echo the key they rejected.
-	return resp.StatusCode, []byte(llm.Redact(string(raw), cfg.APIKey)), true
+	return resp.StatusCode, []byte(llm.Redact(string(raw), cfg.APIKey)), nil
 }
 
 // maxDecideRequest caps a decide request body: the input and 64 short

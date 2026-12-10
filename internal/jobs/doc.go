@@ -54,10 +54,11 @@
 // proxy resolves the job's endpoint, rebuilds the request from an
 // allowlist of fields (proxyFields), injects the real API key, forces the
 // job's model, clamps max_tokens or max_completion_tokens to the rest of
-// the job's token budget and enforces the per-job request and token
-// budgets (settings job_request_budget and job_token_budget); an answer
-// without usage is charged the clamped output tokens plus an estimate of
-// the input. The key is scrubbed from upstream responses and never
+// the job's token budget and of the model's context window
+// (contextwindow.go), and enforces the per-job request and token budgets
+// (settings job_request_budget and job_token_budget); an answer without
+// usage is charged the clamped output tokens plus an estimate of the
+// input. The key is scrubbed from upstream responses and never
 // logged.
 //
 // # Decision model
