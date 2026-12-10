@@ -402,6 +402,34 @@ func (c *Client) ListLabelEvents(ctx context.Context, repo forge.Repo, limit int
 	return out, nil
 }
 
+// IssueLabelEvents implements forge.Forge. The per-issue events carry no
+// issue object, so the issue is read first: it supplies the title and
+// answers ErrNotFound for a pull request like GetIssue does. One page of
+// 100 events, oldest first; a busier issue loses its newest changes.
+func (c *Client) IssueLabelEvents(ctx context.Context, repo forge.Repo, number int) ([]forge.LabelEvent, error) {
+	is, err := c.GetIssue(ctx, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	var items []ghIssueEvent
+	if err := c.repoDo(ctx, repo, permIssuesRead, http.MethodGet,
+		repoPath(repo)+"/issues/"+strconv.Itoa(number)+"/events?per_page="+strconv.Itoa(maxLabelEvents), nil, &items); err != nil {
+		return nil, err
+	}
+	out := []forge.LabelEvent{}
+	for _, it := range items {
+		if (it.Event != "labeled" && it.Event != "unlabeled") || it.Label == nil {
+			continue
+		}
+		ev := forge.LabelEvent{Issue: number, Title: is.Title, Label: it.Label.Name, Added: it.Event == "labeled", At: it.CreatedAt}
+		if it.Actor != nil {
+			ev.Actor = it.Actor.Login
+		}
+		out = append(out, ev)
+	}
+	return out, nil
+}
+
 // DefaultBranch implements forge.Forge: the repository names its default
 // branch, the branch names its head commit.
 func (c *Client) DefaultBranch(ctx context.Context, repo forge.Repo) (forge.Branch, error) {

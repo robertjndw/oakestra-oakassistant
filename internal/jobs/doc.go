@@ -104,6 +104,29 @@
 // the repository; a target that is off or unknown is skipped with an
 // event on the parent job.
 //
+// published_mode records the mode a result was published in, empty when
+// nothing was posted for real (a dry run, or a result the forge already
+// had); with it a done job's finished_at is its publish time.
+//
+// # Outcomes
+//
+// A feature that implements features.OutcomeChecker (issue triage) gets
+// each published job checked once, OutcomeDelay (7 days) after it was
+// published: CheckOutcome reads the forge, and its answer is stored on the
+// job (outcome_check, outcome_checked_at) in a guarded update; a subject
+// that is gone (forge.ErrNotFound) stores {"gone":true}. Only published
+// jobs (published_mode set) up to 60 days old are checked. Tick starts the
+// step every OutcomeInterval (a minute) and it runs beside the tick, so a
+// slow forge never holds up job work; one run checks at most three jobs,
+// oldest first, each bounded by a timeout, because each check is several
+// forge reads on the installation's rate limit. Other errors back off
+// (outcome_check_tries, outcome_check_next_at; 15 minutes, doubled) and
+// after five failed tries the job is left without an outcome; a rate
+// limit postpones the job to the forge's reset without using up a try and
+// stops the run from asking that connection again. Failures are logged,
+// never recorded as job events. Outcomes reads a repository's window for
+// the admin API from the database only.
+//
 // # Issue jobs
 //
 // Issue features pin the checkout to the default branch head (a SHA in

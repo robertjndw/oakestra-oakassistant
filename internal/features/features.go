@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -116,6 +117,23 @@ type Feature interface {
 	Publish(ctx context.Context, f forge.Forge, repo forge.Repository, job Job, result json.RawMessage, dryRun bool) (Preview, error)
 }
 
+// OutcomeChecker is a Feature whose published results people keep or
+// undo. The jobs package calls CheckOutcome once per published job, a
+// while after it was published (jobs.OutcomeDelay), and stores the answer
+// on the job; SummarizeOutcomes turns the stored answers of one
+// repository into what the admin API shows. Both are optional: a feature
+// that does not implement them gets no outcome.
+type OutcomeChecker interface {
+	// CheckOutcome reads what became of job's published result (preview
+	// is what Publish wrote, result the validated result). It answers a
+	// JSON object of the feature's own shape. forge.ErrNotFound when the
+	// subject is gone; other errors are retried later.
+	CheckOutcome(ctx context.Context, f forge.Forge, repo forge.Repository, job Job, result json.RawMessage, preview Preview) (json.RawMessage, error)
+	// SummarizeOutcomes aggregates outcomes (oldest first), each one
+	// CheckOutcome answered, into a JSON object for the admin API.
+	SummarizeOutcomes(outcomes []json.RawMessage) (json.RawMessage, error)
+}
+
 // Trigger is one job a Feature wants for an event.
 type Trigger struct {
 	Subject forge.Subject
@@ -153,6 +171,9 @@ type Job struct {
 	// Runner is what the runner itself reported about the run; zero
 	// before a result arrived.
 	Runner RunnerReport
+	// PublishedAt is when the result was published; set only for
+	// CheckOutcome, zero everywhere else.
+	PublishedAt time.Time
 }
 
 // RunnerReport is what the runner process, not the model, reported about

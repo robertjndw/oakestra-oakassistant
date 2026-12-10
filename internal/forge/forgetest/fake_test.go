@@ -98,3 +98,42 @@ func TestFakeLabelEvents(t *testing.T) {
 		t.Fatalf("limit 2 = %+v, %v", two, err)
 	}
 }
+
+func TestIssueLabelEventsAndOutcomeFields(t *testing.T) {
+	f := New("oak[bot]")
+	r := forge.Repo{Owner: "acme", Name: "widgets"}
+	f.AddRepo(r)
+	ctx := t.Context()
+	n := f.AddIssue(r, "dave", "it breaks", "").Number
+	other := f.AddIssue(r, "dave", "other", "").Number
+	pr := f.AddPull(r, forge.PullRequest{Title: "p"}).Number
+	f.AddLabelAs(r, n, "erin", "bug")
+	f.AddLabelAs(r, other, "erin", "docs")
+	f.RemoveLabelAs(r, n, "erin", "bug")
+
+	evs, err := f.IssueLabelEvents(ctx, r, n)
+	if err != nil || len(evs) != 2 || !evs[0].Added || evs[1].Added || evs[0].Title != "it breaks" || evs[1].At.Before(evs[0].At) {
+		t.Fatalf("IssueLabelEvents = %+v, %v", evs, err)
+	}
+	for _, num := range []int{pr, 999} {
+		if _, err := f.IssueLabelEvents(ctx, r, num); !errors.Is(err, forge.ErrNotFound) {
+			t.Errorf("#%d: err = %v", num, err)
+		}
+	}
+	f.FailNext("IssueLabelEvents", forge.ErrUnauthorized)
+	if _, err := f.IssueLabelEvents(ctx, r, n); err == nil {
+		t.Error("FailNext did not fail the call")
+	}
+
+	f.UpdateIssue(r, n, func(is *forge.Issue) { is.State, is.StateReason = forge.StateClosed, forge.StateReasonDuplicate })
+	is, err := f.GetIssue(ctx, r, n)
+	if err != nil || is.StateReason != forge.StateReasonDuplicate {
+		t.Fatalf("GetIssue = %+v, %v", is, err)
+	}
+	c := f.AddComment(r, forge.IssueSubject(n), "oak[bot]", "hi")
+	f.SetCommentReactions(r, c.ID, forge.Reactions{Up: 2, Down: 1})
+	cs, err := f.ListSubjectComments(ctx, r, forge.IssueSubject(n))
+	if err != nil || len(cs) != 1 || cs[0].Reactions != (forge.Reactions{Up: 2, Down: 1}) {
+		t.Fatalf("comments = %+v, %v", cs, err)
+	}
+}

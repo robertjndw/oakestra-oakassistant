@@ -185,7 +185,11 @@ func (m *Manager) stepPublishing(ctx context.Context, j Job) {
 			return
 		}
 	}
-	if m.setState(ctx, j, StateDone, `preview = ?, error = ''`, string(raw)) {
+	published := ""
+	if !j.DryRun && preview.Posted {
+		published = string(mode)
+	}
+	if m.setState(ctx, j, StateDone, `preview = ?, error = '', published_mode = ?`, string(raw), published) {
 		what := "Published."
 		switch {
 		case j.DryRun:

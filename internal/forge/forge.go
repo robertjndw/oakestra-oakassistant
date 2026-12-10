@@ -80,6 +80,10 @@ type Forge interface {
 	// single request: a hint of how people label, for triage's examples
 	// and corrections, not a complete history.
 	ListLabelEvents(ctx context.Context, repo Repo, limit int) ([]LabelEvent, error)
+	// IssueLabelEvents returns the label changes of one issue, oldest
+	// first, up to the implementation's page cap (at least 100). A pull
+	// request or unknown number is ErrNotFound.
+	IssueLabelEvents(ctx context.Context, repo Repo, number int) ([]LabelEvent, error)
 	// DefaultBranch returns the default branch and the commit at its head,
 	// so issue jobs can pin the code they look at.
 	DefaultBranch(ctx context.Context, repo Repo) (Branch, error)

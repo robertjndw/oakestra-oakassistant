@@ -382,6 +382,14 @@ and the size limit are applied after the template.
 review or comment it would write, without writing anything to GitHub. It also works while the
 feature is `off`, which makes it the safe way to judge a model before switching a feature on.
 
+**Accuracy.** A week after a triage is posted (not a dry run), the server checks once what
+people did with it: labels kept or removed, suggested labels someone added, labels people added
+that triage missed, whether the assignee and issue type stayed, whether the issue was closed as a
+duplicate, and the thumbs on the comment. Only changes by people count, and the check only reads
+GitHub. The repository drawer shows the results per label and for Fast and Thorough, from
+`GET /admin/v1/repositories/<id>/outcomes/issue_triage?days=30` (1 to 365), which reads only the
+database. Triages younger than a week count as pending; deleted issues are left out.
+
 Per repository you can also set a poll interval (15 seconds to 24 hours), an LLM endpoint and a
 model other than the default, notes for the model (`agent_notes`, added to every prompt for the
 repository), and a cluster or cluster and node the repository's jobs must run on.

@@ -16,7 +16,7 @@
 //	ListChangedIssues, GetIssue, ListLabels,
 //	ListAssignableUsers, ListIssueTypes,
 //	ListRecentIssues, SearchIssues,
-//	ListLabelEvents                     issues:read
+//	ListLabelEvents, IssueLabelEvents   issues:read
 //	ListChangedPulls, ListOpenPulls,
 //	GetPull, GetPullDiff                pull_requests:read
 //	ListComments                        issues:read + pull_requests:read
@@ -118,7 +118,14 @@
 // request. ListLabelEvents reads GET /repos/{o}/{r}/issues/events (up to
 // 100), keeps labeled and unlabeled events on issues, not pull requests,
 // and returns them newest first; the bot's own changes carry its login
-// "<slug>[bot]", which Self also returns.
+// "<slug>[bot]", which Self also returns. IssueLabelEvents reads the issue
+// first (a pull request is ErrNotFound, and the issue gives the title, as
+// the per-issue events carry none), then GET /repos/{o}/{r}/issues/{n}/events
+// (up to 100) and keeps labeled and unlabeled events, oldest first.
+//
+// Issues map state_reason when it is completed, not_planned or duplicate
+// (reopened and null are ""), and comments map the "+1" and "-1" counts of
+// their reactions object into Comment.Reactions.
 //
 // Issue types are an organization's. ListIssueTypes reads the enabled ones
 // through GraphQL (repository.issueTypes, POST <api>/graphql, or

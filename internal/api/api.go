@@ -53,7 +53,8 @@ type Options struct {
 	// SetupCacheTTL is how long setup verifications are reused;
 	// DefaultSetupCacheTTL when zero.
 	SetupCacheTTL time.Duration
-	// Now is the clock of the setup cache; time.Now when nil.
+	// Now is the clock of the setup cache and the outcome window;
+	// time.Now when nil.
 	Now func() time.Time
 
 	// Features is the feature registry; features.Builtin() when nil.
@@ -122,6 +123,7 @@ func (a *API) Handler() http.Handler {
 	write("PATCH "+Prefix+"/repositories/{id}", a.updateRepository)
 	write("DELETE "+Prefix+"/repositories/{id}", a.deleteRepository)
 	write("POST "+Prefix+"/repositories/{id}/verify", a.verifyRepository)
+	mux.HandleFunc("GET "+Prefix+"/repositories/{id}/outcomes/{feature}", a.repositoryOutcomes)
 
 	a.llmRoutes(mux, write)
 	mux.HandleFunc("GET "+Prefix+"/settings", a.getSettings)

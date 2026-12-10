@@ -102,9 +102,12 @@ type GHIssue struct {
 	Labels    []string
 	Assignees []string
 	// Type is the issue type's name, "" for none.
-	Type      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Type string
+	// StateReason is served as state_reason ("completed", "not_planned",
+	// "duplicate", "reopened"); empty is null.
+	StateReason string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // GHPull is a pull request in the fake. Its labels and assignees live on
@@ -130,10 +133,13 @@ type GHPull struct {
 
 // GHComment is a conversation comment in the fake.
 type GHComment struct {
-	ID        int64
-	Number    int
-	User      string
-	Body      string
+	ID     int64
+	Number int
+	User   string
+	Body   string
+	// Up and Down are the "+1" and "-1" counts of the comment's reactions.
+	Up        int
+	Down      int
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -359,6 +365,33 @@ func (g *GitHub) addComment(r *ghRepo, n int, user, body string) *GHComment {
 	c := &GHComment{ID: g.next, Number: n, User: user, Body: body, CreatedAt: now, UpdatedAt: now}
 	r.comments = append(r.comments, c)
 	return c
+}
+
+// CloseIssue closes issue n with a state_reason ("" for none), as closing
+// it on GitHub does, and bumps its updated_at.
+func (g *GitHub) CloseIssue(full string, n int, reason string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	is := g.repo(full).issues[n]
+	if is == nil {
+		panic(fmt.Sprintf("forgetest: no issue %d in %s", n, full))
+	}
+	is.State, is.StateReason = "closed", reason
+	is.UpdatedAt = g.tick()
+}
+
+// SetCommentReactions sets the thumbs up and down counts reported with
+// comment id.
+func (g *GitHub) SetCommentReactions(full string, id int64, up, down int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, c := range g.repo(full).comments {
+		if c.ID == id {
+			c.Up, c.Down = up, down
+			return
+		}
+	}
+	panic(fmt.Sprintf("forgetest: no comment %d in %s", id, full))
 }
 
 // SetFiles sets the changed files of pull request n.
@@ -877,6 +910,10 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 		if g.need(c, "issues", "read") {
 			g.listLabelEvents(c, r)
 		}
+	case len(p) == 3 && p[0] == "issues" && p[2] == "events" && num(1) > 0 && m == http.MethodGet:
+		if g.need(c, "issues", "read") {
+			g.issueLabelEvents(c, r, num(1))
+		}
 	case len(p) == 2 && p[0] == "issues" && p[1] == "comments" && m == http.MethodGet:
 		if g.need(c, "issues", "read") {
 			g.listComments(c, r, 0)
@@ -976,7 +1013,10 @@ func (g *GitHub) issueJSON(r *ghRepo, is *GHIssue) map[string]any {
 	kind := "issues"
 	out := map[string]any{"number": is.Number, "title": is.Title, "body": is.Body, "state": is.State,
 		"user": map[string]string{"login": is.User, "type": "User"}, "labels": labels, "assignees": assignees,
-		"created_at": is.CreatedAt, "updated_at": is.UpdatedAt, "type": nil}
+		"created_at": is.CreatedAt, "updated_at": is.UpdatedAt, "type": nil, "state_reason": nil}
+	if is.StateReason != "" {
+		out["state_reason"] = is.StateReason
+	}
 	if is.Type != "" {
 		out["type"] = map[string]any{"name": is.Type}
 	}
@@ -1022,7 +1062,8 @@ func (g *GitHub) commentJSON(r *ghRepo, c *GHComment) map[string]any {
 	return map[string]any{"id": c.ID, "body": c.Body, "user": map[string]string{"login": c.User, "type": userType(c.User)},
 		"html_url":   fmt.Sprintf("https://github.test/%s/%s/%s/%d#issuecomment-%d", r.owner, r.name, kind, c.Number, c.ID),
 		"issue_url":  fmt.Sprintf("https://api.github.test/repos/%s/%s/issues/%d", r.owner, r.name, c.Number),
-		"created_at": c.CreatedAt, "updated_at": c.UpdatedAt}
+		"created_at": c.CreatedAt, "updated_at": c.UpdatedAt,
+		"reactions": map[string]int{"total_count": c.Up + c.Down, "+1": c.Up, "-1": c.Down}}
 }
 
 func userType(login string) string {
@@ -1079,6 +1120,30 @@ func (g *GitHub) listLabelEvents(c *ghCtx, r *ghRepo) {
 		items = append(items, map[string]any{"id": ev.id, "event": kind,
 			"actor": map[string]string{"login": ev.actor, "type": userType(ev.actor)},
 			"label": map[string]string{"name": ev.label, "color": "ededed"}, "issue": issue, "created_at": ev.at})
+	}
+	g.paginate(c.w, c.r, items)
+}
+
+// issueLabelEvents serves one issue's label events, oldest first. Like
+// GitHub's, they carry no issue object, and a pull request's are served
+// too.
+func (g *GitHub) issueLabelEvents(c *ghCtx, r *ghRepo, n int) {
+	if r.issues[n] == nil {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	items := []any{}
+	for _, ev := range r.labelEvents {
+		if ev.number != n {
+			continue
+		}
+		kind := "unlabeled"
+		if ev.added {
+			kind = "labeled"
+		}
+		items = append(items, map[string]any{"id": ev.id, "event": kind,
+			"actor": map[string]string{"login": ev.actor, "type": userType(ev.actor)},
+			"label": map[string]string{"name": ev.label, "color": "ededed"}, "created_at": ev.at})
 	}
 	g.paginate(c.w, c.r, items)
 }

@@ -91,10 +91,13 @@ type Issue struct {
 	Labels    []string `json:"labels"`
 	Assignees []string `json:"assignees"`
 	// Type is the name of the issue's type (see IssueType), "" for none.
-	Type      string    `json:"type,omitempty"`
-	URL       string    `json:"url"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Type string `json:"type,omitempty"`
+	// StateReason says why a closed issue was closed: one of the
+	// StateReason constants, "" when open or when the forge does not say.
+	StateReason string    `json:"state_reason,omitempty"`
+	URL         string    `json:"url"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // LabelEvent is one label added to or removed from an issue.
@@ -175,7 +178,23 @@ type Comment struct {
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Reactions counts the thumbs on the comment, where the forge reports
+	// them with the comment; zero otherwise.
+	Reactions Reactions `json:"reactions"`
 }
+
+// Reactions counts a comment's thumbs up and down.
+type Reactions struct {
+	Up   int `json:"up"`
+	Down int `json:"down"`
+}
+
+// Reasons a closed issue was closed (Issue.StateReason).
+const (
+	StateReasonCompleted  = "completed"
+	StateReasonNotPlanned = "not_planned"
+	StateReasonDuplicate  = "duplicate"
+)
 
 // FileStatus says how a file changed in a pull request.
 type FileStatus string

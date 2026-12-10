@@ -7,6 +7,7 @@ import type {
   Repository,
   Setup,
   SetupStep,
+  TriageOutcomes,
 } from '../src/api';
 
 export const adminMe = () => ({ username: 'admin', admin: true });
@@ -158,5 +159,31 @@ export const job = (over: Partial<Job> = {}): Job => ({
 export const jobDetail = (over: Partial<JobDetail> = {}): JobDetail => ({
   ...job(),
   events: [{ seq: 1, at: Date.now() - 590_000, message: 'The job was queued.' }],
+  ...over,
+});
+
+const labelCounts = { set: 0, kept: 0, removed: 0, suggested: 0, adopted: 0, ignored: 0, missed: 0 };
+
+export const triageOutcomes = (over: Partial<TriageOutcomes> = {}): TriageOutcomes => ({
+  feature: 'issue_triage',
+  days: 30,
+  delay_days: 7,
+  pending: 0,
+  summary: {
+    jobs: 12,
+    labels: { ...labelCounts, set: 40, kept: 30, removed: 10, suggested: 10, adopted: 4, ignored: 6, missed: 7 },
+    per_label: [
+      { ...labelCounts, name: 'area/ui', set: 10, kept: 6, removed: 4, missed: 3 },
+      { ...labelCounts, name: 'bug', set: 10, kept: 10 },
+    ],
+    assignee: { set: 5, kept: 4, changed: 1 },
+    issue_type: { set: 8, kept: 8, changed: 0 },
+    duplicates: { jobs_with_duplicates: 6, closed_as_duplicate: 2 },
+    reactions: { up: 6, down: 1 },
+    by_depth: {
+      fast: { jobs: 8, labels: { ...labelCounts, set: 20, kept: 18, removed: 2, missed: 3 } },
+      thorough: { jobs: 4, labels: { ...labelCounts, set: 20, kept: 12, removed: 8, missed: 4 } },
+    },
+  },
   ...over,
 });

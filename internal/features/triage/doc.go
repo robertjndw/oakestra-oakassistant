@@ -80,6 +80,32 @@
 // follow-up (features.FollowUp with features.KeyBugReport), which the
 // jobs package queues when enrichment is not off on the repository.
 //
+// Outcome: the jobs package calls CheckOutcome once per published triage,
+// a week later (jobs.OutcomeDelay). It only reads the forge: the issue, its
+// label changes (IssueLabelEvents, the first 100), the label list and the
+// comments. A label change counts as a person acting on the triage when
+// its actor is neither empty nor the bot (Self) and it came after the
+// publish (features.Job.PublishedAt). The labels the comment named are the
+// result's labels the repository still has plus the ones Publish set
+// (preview.Labels, which holds the needs_info_label too). A label Publish
+// set is kept (still on) or removed; one it only suggested (suggest mode,
+// or held back for low confidence) is adopted (a person added it and it
+// is still on) or ignored (off now); a suggested label that was on the
+// issue before the triage and still is says nothing about the suggestion
+// and is left out. missed are labels a person added after the triage that
+// it did not name, that are still on and that it could have chosen
+// (the allow or deny list in force at the check). The assignee and the issue type
+// Publish set are kept or changed ("" when it set none); duplicates counts
+// the result's duplicates; closed_as_duplicate is a closed issue with
+// state reason duplicate; reactions are the thumbs on the bot's comment
+// under Marker; depth is fast when the decisions block says so, thorough
+// otherwise; mode is the mode the job published in. SummarizeOutcomes adds
+// the outcomes up for the admin API, leaving gone issues out: label
+// totals (set is kept plus removed, suggested is adopted plus ignored),
+// per label worst first (removed plus missed plus ignored, then name, at
+// most 20), assignee, issue type, duplicates, reactions and the label
+// totals per depth; it answers null when no outcome counts.
+//
 // Options (repo_features.options), all optional:
 //
 //	{"label_allowlist": [], "label_denylist": [], "max_labels": 3,

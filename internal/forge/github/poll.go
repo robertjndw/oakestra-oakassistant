@@ -59,6 +59,7 @@ type ghIssue struct {
 	Title       string          `json:"title"`
 	Body        string          `json:"body"`
 	State       string          `json:"state"`
+	StateReason string          `json:"state_reason"`
 	User        ghUser          `json:"user"`
 	Labels      []ghLabel       `json:"labels"`
 	Assignees   []ghUser        `json:"assignees"`
@@ -82,6 +83,12 @@ func (i ghIssue) issue() forge.Issue {
 		Labels: labelNames(i.Labels), Assignees: logins(i.Assignees), URL: i.HTMLURL, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt}
 	if i.Type != nil {
 		is.Type = i.Type.Name
+	}
+	// GitHub also sends "reopened" (and null); neither says why a closed
+	// issue was closed.
+	switch i.StateReason {
+	case forge.StateReasonCompleted, forge.StateReasonNotPlanned, forge.StateReasonDuplicate:
+		is.StateReason = i.StateReason
 	}
 	return is
 }
@@ -136,6 +143,10 @@ type ghComment struct {
 	IssueURL  string    `json:"issue_url"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	Reactions struct {
+		Up   int `json:"+1"`
+		Down int `json:"-1"`
+	} `json:"reactions"`
 }
 
 var issueNumberRe = regexp.MustCompile(`/issues/(\d+)$`)
@@ -151,7 +162,7 @@ func (c ghComment) comment(s forge.Subject) forge.Comment {
 		s.Pull = strings.Contains(c.HTMLURL, "/pull/")
 	}
 	return forge.Comment{ID: c.ID, Subject: s, Author: c.User.user(), Body: forge.ClipText(c.Body, forge.MaxTextBytes), URL: c.HTMLURL,
-		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, Reactions: forge.Reactions{Up: c.Reactions.Up, Down: c.Reactions.Down}}
 }
 
 // clipTitle bounds a title; GitHub allows 256 characters, and anything

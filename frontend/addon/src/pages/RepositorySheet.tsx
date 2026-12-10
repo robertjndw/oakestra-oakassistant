@@ -48,6 +48,7 @@ import { CheckList } from '../components/checks';
 import { ModePicker, type ModeMap, modesOfRepository, modesToPayload } from '../components/mode-picker';
 import { asDepth, DepthPicker, SeverityLine } from '../components/depth-picker';
 import { effectiveOptions, FeatureOptionsForm, optionsPatch } from '../components/feature-options';
+import { TriageOutcomesSection } from '../components/triage-outcomes';
 import { RunJobForm } from '../components/run-job-form';
 import { errorFor, formatRelative, formLevelError, JobStateBadge } from '../lib';
 
@@ -363,6 +364,7 @@ export function RepositorySheet({
             {verify.data ? <CheckList checks={verify.data.checks} /> : null}
           </section>
 
+          <TriageOutcomesSection repositoryId={repository.id} triageOn={(repository.features.issue_triage?.mode ?? 'off') !== 'off'} />
           <Separator />
           <section className="oas:space-y-3" aria-labelledby="repo-jobs">
             <div className="oas:flex oas:items-center oas:justify-between">

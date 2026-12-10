@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
@@ -22,6 +23,9 @@ type JobService interface {
 	Trigger(ctx context.Context, req jobs.ManualRequest) (jobs.Job, bool, error)
 	Retry(ctx context.Context, id string) (jobs.Job, error)
 	Cancel(ctx context.Context, id, reason string) (jobs.Job, error)
+	// Outcomes reads the checked outcomes of a repository's feature jobs
+	// published since a time; it never calls the forge.
+	Outcomes(ctx context.Context, repoID, feature string, since time.Time) (jobs.OutcomeWindow, error)
 }
 
 func (a *API) jobRoutes(mux *http.ServeMux, write func(string, http.HandlerFunc)) {

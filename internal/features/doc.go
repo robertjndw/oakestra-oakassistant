@@ -32,6 +32,14 @@
 // the same subject collapse into one job (triage and the bug label
 // trigger of bug_enrichment both use KeyBugReport).
 //
+// # Outcomes
+//
+// A Feature may also implement OutcomeChecker. Package jobs then calls
+// CheckOutcome once per job that published for real, a week after the
+// publish (Job.PublishedAt is set for that call only), stores the answer on
+// the job, and the admin API hands a repository's stored answers to
+// SummarizeOutcomes. CheckOutcome only reads the forge.
+//
 // # Issue features and model text
 //
 // issues.go holds what issue_triage and bug_enrichment share: reading an

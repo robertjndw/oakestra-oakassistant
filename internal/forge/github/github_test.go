@@ -1217,3 +1217,97 @@ func TestListLabelEvents(t *testing.T) {
 		t.Errorf("requests = %v", g.Requests())
 	}
 }
+
+func TestIssueLabelEvents(t *testing.T) {
+	g := fakeWithRepo()
+	n := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "it breaks", User: "dave"})
+	other := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "other", User: "dave"})
+	pr := g.AddPull("acme/widgets", forgetest.GHPull{Title: "a pull", User: "dave", HeadSHA: "h"})
+	e := newEnv(t, g)
+	ctx := t.Context()
+
+	g.AddLabelAs("acme/widgets", n, "erin", "bug")
+	g.AddLabelAs("acme/widgets", other, "erin", "docs")
+	g.AddLabelAs("acme/widgets", n, "erin", "area/ui")
+	g.RemoveLabelAs("acme/widgets", n, "frank", "bug")
+	g.AddLabelAs("acme/widgets", pr, "erin", "docs")
+
+	evs, err := e.c.IssueLabelEvents(ctx, repo, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type ev struct {
+		label, actor string
+		added        bool
+	}
+	var got []ev
+	for _, x := range evs {
+		if x.Issue != n || x.Title != "it breaks" || x.At.IsZero() {
+			t.Errorf("event = %+v", x)
+		}
+		got = append(got, ev{x.Label, x.Actor, x.Added})
+	}
+	want := []ev{{"bug", "erin", true}, {"area/ui", "erin", true}, {"bug", "frank", false}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("IssueLabelEvents = %+v, want %+v", got, want)
+	}
+	for _, num := range []int{pr, 999} {
+		if _, err := e.c.IssueLabelEvents(ctx, repo, num); !errors.Is(err, forge.ErrNotFound) {
+			t.Errorf("#%d: err = %v, want ErrNotFound", num, err)
+		}
+	}
+	if !slices.Contains(g.Requests(), "GET /repos/acme/widgets/issues/1/events") {
+		t.Errorf("requests = %v", g.Requests())
+	}
+}
+
+func TestStateReasonAndReactions(t *testing.T) {
+	g := fakeWithRepo()
+	e := newEnv(t, g)
+	ctx := t.Context()
+	tests := []struct {
+		reason, want string
+	}{
+		{"", ""},
+		{"completed", forge.StateReasonCompleted},
+		{"not_planned", forge.StateReasonNotPlanned},
+		{"duplicate", forge.StateReasonDuplicate},
+		{"reopened", ""},
+		{"something_new", ""},
+	}
+	for _, tt := range tests {
+		n := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "t", User: "dave"})
+		g.CloseIssue("acme/widgets", n, tt.reason)
+		is, err := e.c.GetIssue(ctx, repo, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if is.StateReason != tt.want {
+			t.Errorf("state_reason %q = %q, want %q", tt.reason, is.StateReason, tt.want)
+		}
+	}
+
+	n := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "t", User: "dave"})
+	id := g.AddComment("acme/widgets", n, "dave", "hello")
+	plain := g.AddComment("acme/widgets", n, "dave", "no thumbs")
+	g.SetCommentReactions("acme/widgets", id, 3, 1)
+	cs, err := e.c.ListSubjectComments(ctx, repo, forge.IssueSubject(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]forge.Reactions{id: {Up: 3, Down: 1}, plain: {}}
+	for _, c := range cs {
+		if c.Reactions != want[c.ID] {
+			t.Errorf("comment %d reactions = %+v, want %+v", c.ID, c.Reactions, want[c.ID])
+		}
+	}
+	page, err := e.c.ListComments(ctx, repo, forge.PollQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range page.Items {
+		if c.ID == id && c.Reactions != (forge.Reactions{Up: 3, Down: 1}) {
+			t.Errorf("polled reactions = %+v", c.Reactions)
+		}
+	}
+}

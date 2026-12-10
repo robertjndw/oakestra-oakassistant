@@ -160,7 +160,10 @@ type Feature struct {
 // New returns the feature.
 func New() *Feature { return &Feature{} }
 
-var _ features.Feature = (*Feature)(nil)
+var (
+	_ features.Feature        = (*Feature)(nil)
+	_ features.OutcomeChecker = (*Feature)(nil)
+)
 
 // Marker is the hidden key of the triage comment on an issue.
 const Marker = "oakassistant:" + featurekit.IssueTriageID

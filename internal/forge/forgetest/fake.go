@@ -244,6 +244,19 @@ func (f *Fake) EditComment(r forge.Repo, id int64, body string) {
 	panic(fmt.Sprintf("forgetest: no comment %d in %s", id, r))
 }
 
+// SetCommentReactions sets the thumbs reported with comment id.
+func (f *Fake) SetCommentReactions(r forge.Repo, id int64, re forge.Reactions) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.repo(r).comments {
+		if c.ID == id {
+			c.Reactions = re
+			return
+		}
+	}
+	panic(fmt.Sprintf("forgetest: no comment %d in %s", id, r))
+}
+
 // SetDiff sets what GetPullDiff returns for pull request n.
 func (f *Fake) SetDiff(r forge.Repo, n int, d forge.Diff) {
 	f.mu.Lock()
@@ -816,6 +829,32 @@ func (f *Fake) ListLabelEvents(_ context.Context, r forge.Repo, limit int) ([]fo
 			ev.Title = is.Title
 		}
 		out = append(out, ev)
+	}
+	return out, nil
+}
+
+// IssueLabelEvents implements forge.Forge: one issue's label changes,
+// oldest first, with its current title. A pull request is ErrNotFound.
+func (f *Fake) IssueLabelEvents(_ context.Context, r forge.Repo, n int) ([]forge.LabelEvent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("IssueLabelEvents"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	is := rs.issues[n]
+	if is == nil {
+		return nil, fmt.Errorf("issue %d: %w", n, forge.ErrNotFound)
+	}
+	out := []forge.LabelEvent{}
+	for _, ev := range rs.labelEvents {
+		if ev.Issue == n {
+			ev.Title = is.Title
+			out = append(out, ev)
+		}
 	}
 	return out, nil
 }
