@@ -1,6 +1,6 @@
 import { formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
 
-import { BackendError, type Decisions, type JobState, type Mode } from './api';
+import { BackendError, type Decisions, type Job, type JobState, type Mode, type Preview } from './api';
 
 export function formatRelative(ms: number | null | undefined): string {
   return ms == null ? 'never' : formatRelativeTime(ms);
@@ -190,4 +190,49 @@ export function decisionTime(ms: number): string {
   if (ms < 1) return 'under 1 ms';
   if (ms < 1000) return `${Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(1)} s`;
+}
+
+export type EventSource = 'server' | 'runner';
+
+/**
+ * The server stores every job event with a "server: " or "runner: " prefix. The log shows the
+ * source as a column instead; a message without one is shown whole.
+ */
+export function splitEvent(message: string): { source?: EventSource; text: string } {
+  for (const source of ['server', 'runner'] as const) {
+    if (message.startsWith(`${source}: `)) return { source, text: message.slice(source.length + 2) };
+  }
+  return { text: message };
+}
+
+/** "+1:05" or "+1:02:03": how long after the job was created a log line came in. */
+export function formatOffset(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const s = String(total % 60).padStart(2, '0');
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `+${minutes}:${s}`;
+  return `+${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${s}`;
+}
+
+export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+/** What a job wrote, in one line: "Review, 3 inline comments, posted". */
+export function previewSummary(preview: Preview, dryRun: boolean): string {
+  const parts = [preview.kind === 'review' ? 'Review' : 'Comment'];
+  if (preview.comments?.length) parts.push(plural(preview.comments.length, 'inline comment'));
+  if (preview.labels?.length) parts.push(plural(preview.labels.length, 'label'));
+  if (preview.assignees?.length) parts.push(plural(preview.assignees.length, 'assignee'));
+  if (preview.posted && !dryRun) parts.push('posted');
+  else if (preview.already_posted) parts.push('already on GitHub from an earlier run');
+  else parts.push(dryRun ? 'not posted (dry run)' : 'not posted');
+  return parts.join(', ');
+}
+
+/** Run time, or time so far. The wait for a slot is listed apart since a long one means the concurrency limits are too low. */
+export function jobDuration(job: Pick<Job, 'created_at' | 'started_at' | 'finished_at'>, now: number): string | undefined {
+  const { created_at: created, started_at: started, finished_at: finished } = job;
+  if (!started) return finished ? undefined : `Waiting for ${formatDuration(now - created)}`;
+  const waited = started - created >= 1000 ? `, after waiting ${formatDuration(started - created)}` : '';
+  if (!finished) return `Running for ${formatDuration(now - started)}${waited}`;
+  return `${formatDuration(finished - started)}${waited}`;
 }

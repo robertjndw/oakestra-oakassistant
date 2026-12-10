@@ -382,9 +382,61 @@ describe('JobsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
     expect(await screen.findByText('This job failed')).toBeTruthy();
     expect(screen.getAllByText('The model did not answer in time.').length).toBeGreaterThan(0);
-    expect(screen.getByText('The job was queued.')).toBeTruthy();
+    expect(screen.queryByText('The job was queued.')).toBeNull();
     await user.click(screen.getByRole('button', { name: /Retry/ }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/jobs/j1/retry')).toHaveLength(1));
+  });
+
+  it('keeps the log out of the sheet and opens it, with its sources and tool calls, in a dialog', async () => {
+    const created = Date.now() - 600_000;
+    const detail = jobDetail({
+      created_at: created,
+      state: 'running',
+      finished_at: undefined,
+      events: [
+        { seq: 1, at: created, message: 'server: Queued.' },
+        { seq: 2, at: created + 65_000, message: 'runner: Agent started with model m.' },
+      ],
+      transcript: {
+        steps: 2,
+        tool_calls: 2,
+        prompt_tokens: 10,
+        completion_tokens: 5,
+        duration_ms: 3000,
+        calls: [
+          { step: 1, tool: 'read_file', args: 'main.go' },
+          { step: 2, tool: 'grep', args: 'TODO', error: true },
+        ],
+      },
+    });
+    const { addonFetch } = createBackend({
+      ...common(),
+      'GET /v1/jobs': () => [job({ state: 'running' })],
+      'GET /v1/repositories': () => [repository()],
+      'GET /v1/jobs/j1': () => detail,
+    });
+    const user = userEvent.setup();
+    render(<JobsPage />, addonFetch);
+    await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
+    const sheet = await screen.findByRole('dialog');
+    // A running job shows only its latest event in the sheet.
+    expect(await within(sheet).findByText('Agent started with model m.')).toBeTruthy();
+    expect(within(sheet).queryByText('Queued.')).toBeNull();
+    expect(within(sheet).queryByText('read_file')).toBeNull();
+    const facts = within(sheet).getByRole('region', { name: 'Overview' });
+    expect(within(facts).getByText(/^Running for/)).toBeTruthy();
+    expect(within(facts).getByText((_, el) => el?.tagName === 'DD' && el.textContent === '2 steps, 2 tool calls, 1 failed')).toBeTruthy();
+    expect(within(facts).getByRole('button', { name: 'Copy job id' })).toBeTruthy();
+
+    await user.click(within(sheet).getByRole('button', { name: 'View log' }));
+    const log = await screen.findByRole('dialog', { name: 'Log' });
+    const events = within(within(log).getByRole('region', { name: 'Events' })).getAllByRole('listitem');
+    expect(events.map((e) => e.textContent)).toEqual(['+0:00serverQueued.', '+1:05runnerAgent started with model m.']);
+    expect(within(log).getByRole('button', { name: 'Copy log' })).toBeTruthy();
+
+    await user.click(within(log).getByRole('tab', { name: 'Tool calls (2)' }));
+    const toolCalls = within(within(log).getByRole('region', { name: 'Tool calls' })).getAllByRole('listitem');
+    expect(toolCalls.map((c) => c.textContent)).toEqual(['1.read_filemain.go', '2.grepTODO (failed)']);
   });
 });
 
@@ -680,7 +732,7 @@ describe('decisions in a job', () => {
     expect(await screen.findByTitle('Decision model')).toBeTruthy();
     await user.click(await screen.findByRole('button', { name: 'Issue triage' }));
     const sheet = await screen.findByRole('dialog');
-    expect(await within(sheet).findByText((_, el) => el?.tagName === 'SPAN' && /Decided by judge \(decision model\) in 800 ms/.test(el.textContent ?? ''))).toBeTruthy();
+    expect(await within(sheet).findByText((_, el) => el?.tagName === 'SPAN' && /^judge decided everything in 800 ms$/.test(el.textContent ?? ''))).toBeTruthy();
     const labels = within(within(sheet).getByRole('list', { name: 'Labels' })).getAllByRole('listitem');
     expect(labels.map((l) => l.textContent)).toEqual(['bug91%', 'docsLeft out (61%, below 70%)']);
     expect(within(within(sheet).getByRole('list', { name: 'Issue type' })).getAllByRole('listitem')[0]?.textContent).toBe('bug94%');
