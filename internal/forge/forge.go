@@ -51,6 +51,10 @@ type Forge interface {
 	GetPullDiff(ctx context.Context, repo Repo, number int) (Diff, error)
 	ListLabels(ctx context.Context, repo Repo) ([]Label, error)
 	ListAssignableUsers(ctx context.Context, repo Repo) ([]User, error)
+	// ListIssueTypes returns the issue types an issue of repo can be
+	// given, enabled ones only. It is empty, not an error, where the forge
+	// or the repository's owner has none.
+	ListIssueTypes(ctx context.Context, repo Repo) ([]IssueType, error)
 	// UserPermission is login's access level on repo; PermissionNone for
 	// users without access.
 	UserPermission(ctx context.Context, repo Repo, login string) (Permission, error)
@@ -84,6 +88,10 @@ type Forge interface {
 	RemoveLabel(ctx context.Context, repo Repo, s Subject, label string) error
 	// SetAssignees replaces the assignees.
 	SetAssignees(ctx context.Context, repo Repo, s Subject, logins []string) error
+	// SetIssueType gives issue number the type name, one of
+	// ListIssueTypes. A forge that refuses or ignores it answers an error
+	// wrapping ErrInvalid or ErrForbidden.
+	SetIssueType(ctx context.Context, repo Repo, number int, name string) error
 	AddReaction(ctx context.Context, repo Repo, t ReactionTarget, r Reaction) error
 }
 

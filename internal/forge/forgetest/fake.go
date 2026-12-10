@@ -51,6 +51,7 @@ type repoState struct {
 	diffs      map[int]forge.Diff
 	labels     []forge.Label
 	assignable []forge.User
+	issueTypes []forge.IssueType
 	perms      map[string]forge.Permission
 	codeowners string
 	reviews    map[int][]PostedReview
@@ -251,6 +252,14 @@ func (f *Fake) SetDiff(r forge.Repo, n int, d forge.Diff) {
 func (f *Fake) SetLabels(r forge.Repo, labels ...forge.Label) {
 	f.mu.Lock()
 	f.repo(r).labels = labels
+	f.mu.Unlock()
+}
+
+// SetIssueTypes sets the issue types issues of r can be given; none (the
+// default) is a repository whose owner has none.
+func (f *Fake) SetIssueTypes(r forge.Repo, types ...forge.IssueType) {
+	f.mu.Lock()
+	f.repo(r).issueTypes = types
 	f.mu.Unlock()
 }
 
@@ -597,6 +606,20 @@ func (f *Fake) ListAssignableUsers(_ context.Context, r forge.Repo) ([]forge.Use
 	return append([]forge.User{}, rs.assignable...), nil
 }
 
+// ListIssueTypes implements forge.Forge.
+func (f *Fake) ListIssueTypes(_ context.Context, r forge.Repo) ([]forge.IssueType, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListIssueTypes"); err != nil {
+		return nil, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, err
+	}
+	return append([]forge.IssueType{}, rs.issueTypes...), nil
+}
+
 // UserPermission implements forge.Forge.
 func (f *Fake) UserPermission(_ context.Context, r forge.Repo, login string) (forge.Permission, error) {
 	f.mu.Lock()
@@ -863,6 +886,31 @@ func (f *Fake) SetAssignees(_ context.Context, r forge.Repo, s forge.Subject, lo
 	}
 	*cur = append([]string{}, logins...)
 	bump()
+	return nil
+}
+
+// SetIssueType implements forge.Forge. A name that is not one of the
+// repository's issue types answers ErrInvalid, as GitHub's 422 does.
+func (f *Fake) SetIssueType(_ context.Context, r forge.Repo, n int, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("SetIssueType"); err != nil {
+		return err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return err
+	}
+	is, ok := rs.issues[n]
+	if !ok {
+		return fmt.Errorf("issue %d: %w", n, forge.ErrNotFound)
+	}
+	i := slices.IndexFunc(rs.issueTypes, func(t forge.IssueType) bool { return strings.EqualFold(t.Name, name) })
+	if i < 0 {
+		return fmt.Errorf("issue type %q: %w", name, forge.ErrInvalid)
+	}
+	is.Type = rs.issueTypes[i].Name
+	is.UpdatedAt = f.tick()
 	return nil
 }
 

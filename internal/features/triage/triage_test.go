@@ -394,6 +394,8 @@ func TestValidateOptions(t *testing.T) {
 		{`{"max_labels":-1}`, false},
 		{`{"min_confidence":1.5}`, false},
 		{`{"assign":"yes"}`, false},
+		{`{"issue_type":false}`, true},
+		{`{"issue_type":"Bug"}`, false},
 		{`{"label_denylist":[""]}`, false},
 		{`{"label_denylist":["a\nb"]}`, false},
 		{`{"labels":["bug"]}`, false},
@@ -527,5 +529,129 @@ func TestPublishFastTriage(t *testing.T) {
 	raw, _ = json.Marshal(res)
 	if p, _ := tr.Publish(t.Context(), f, repo, job(is, features.ModeApply, `{}`), raw, true); !strings.Contains(p.Body, "`/bot triage thorough`") {
 		t.Errorf("the footer ignores the trigger: %s", p.Body)
+	}
+}
+
+// TestPublishApplyDecidedLabels covers apply mode when the decision model
+// chose the labels: a type probability below min_confidence must not hold
+// back labels that each passed it, but it still keeps the assignee off and
+// keeps labels the model rated below the threshold.
+func TestPublishApplyDecidedLabels(t *testing.T) {
+	tests := []struct {
+		name       string
+		decided    map[string]float64
+		confidence float64
+		wantLabels []string
+		wantAssign []string
+		body       string
+	}{
+		{"type below threshold", map[string]float64{"bug": 0.91, "docs": 0.2}, 0.55, []string{"bug"}, nil,
+			"set only the labels the decision model rated at least that likely"},
+		{"label below threshold", map[string]float64{"bug": 0.6}, 0.55, nil, nil, "set no labels and assigned nobody"},
+		{"no decisions", nil, 0.55, nil, nil, "set no labels and assigned nobody"},
+		{"confident", map[string]float64{"bug": 0.91}, 0.9, []string{"bug"}, []string{"alice"}, "**Labels:** `bug`"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, repo, is := publishSetup(t)
+			res := featurekit.TriageResult{Type: featurekit.TypeBug, Confidence: tt.confidence, Summary: "s",
+				Labels: []string{"bug"}, Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{},
+				AssigneeCandidates: []featurekit.AssigneeCandidate{{Login: "alice", Reason: featurekit.ReasonOther}},
+				MissingInformation: []string{}}
+			if tt.decided != nil {
+				res.Decisions = &featurekit.Decisions{Model: "judge", Depth: featurekit.DepthFast, Threshold: 0.7, Labels: tt.decided}
+			}
+			raw, _ := json.Marshal(res)
+			p, err := New().Publish(t.Context(), f, repo, job(is, features.ModeApply, `{}`), raw, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := f.GetIssue(t.Context(), repoA, is.Number)
+			if !slices.Equal(got.Labels, nonNil(tt.wantLabels)) || !slices.Equal(p.Labels, tt.wantLabels) {
+				t.Errorf("labels = %v (preview %v), want %v", got.Labels, p.Labels, tt.wantLabels)
+			}
+			if !slices.Equal(got.Assignees, nonNil(tt.wantAssign)) {
+				t.Errorf("assignees = %v, want %v", got.Assignees, tt.wantAssign)
+			}
+			if !strings.Contains(p.Body, tt.body) {
+				t.Errorf("body lacks %q:\n%s", tt.body, p.Body)
+			}
+		})
+	}
+}
+
+func TestPublishIssueType(t *testing.T) {
+	std := []forge.IssueType{{Name: "Task"}, {Name: "Bug"}, {Name: "Feature"}}
+	tests := []struct {
+		name       string
+		mode       features.Mode
+		opts       string
+		types      []forge.IssueType
+		typ        string
+		confidence float64
+		existing   string
+		want       string
+		note       string
+	}{
+		{"bug", features.ModeApply, `{}`, std, featurekit.TypeBug, 0.9, "", "Bug", ""},
+		{"chore is a task", features.ModeApply, `{}`, std, featurekit.TypeChore, 0.9, "", "Task", ""},
+		{"custom names", features.ModeApply, `{}`, []forge.IssueType{{Name: "enhancement"}}, featurekit.TypeFeature, 0.9, "", "enhancement", ""},
+		{"nothing fits", features.ModeApply, `{}`, std, featurekit.TypeQuestion, 0.9, "", "", `triage type "question"`},
+		{"no types", features.ModeApply, `{}`, nil, featurekit.TypeBug, 0.9, "", "", ""},
+		{"kept", features.ModeApply, `{}`, std, featurekit.TypeBug, 0.9, "Feature", "Feature", `type "Feature" already`},
+		{"same already", features.ModeApply, `{}`, std, featurekit.TypeBug, 0.9, "Bug", "Bug", ""},
+		{"below threshold", features.ModeApply, `{}`, std, featurekit.TypeBug, 0.5, "", "", ""},
+		{"option off", features.ModeApply, `{"issue_type":false}`, std, featurekit.TypeBug, 0.9, "", "", ""},
+		{"suggest", features.ModeSuggest, `{}`, std, featurekit.TypeBug, 0.9, "", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, repo, is := publishSetup(t)
+			f.SetIssueTypes(repoA, tt.types...)
+			if tt.existing != "" {
+				f.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.Type = tt.existing })
+			}
+			var res featurekit.TriageResult
+			_ = json.Unmarshal([]byte(result(tt.confidence)), &res)
+			res.Type = tt.typ
+			raw, _ := json.Marshal(res)
+			p, err := New().Publish(t.Context(), f, repo, job(is, tt.mode, tt.opts), raw, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := f.GetIssue(t.Context(), repoA, is.Number)
+			if got.Type != tt.want {
+				t.Errorf("issue type = %q, want %q", got.Type, tt.want)
+			}
+			set := tt.want != "" && tt.existing == ""
+			if (p.IssueType != "") != set || (set && !strings.Contains(p.Body, "issue type set to `"+tt.want+"`")) {
+				t.Errorf("preview type %q, body:\n%s", p.IssueType, p.Body)
+			}
+			if tt.note != "" && !strings.Contains(strings.Join(p.Notes, "\n"), tt.note) {
+				t.Errorf("notes %q lack %q", p.Notes, tt.note)
+			}
+			if tt.mode == features.ModeSuggest || tt.opts != `{}` {
+				if n := f.Calls("ListIssueTypes"); n != 0 {
+					t.Errorf("ListIssueTypes called %d times", n)
+				}
+			}
+		})
+	}
+}
+
+// TestPublishIssueTypeRefused: when the forge refuses the type, the job
+// notes it, the comment does not mention it, and labels are still set.
+func TestPublishIssueTypeRefused(t *testing.T) {
+	f, repo, is := publishSetup(t)
+	f.SetIssueTypes(repoA, forge.IssueType{Name: "Bug"})
+	f.FailNext("SetIssueType", forge.ErrForbidden)
+	p, err := New().Publish(t.Context(), f, repo, job(is, features.ModeApply, `{}`), json.RawMessage(result(0.9)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := f.GetIssue(t.Context(), repoA, is.Number)
+	if got.Type != "" || p.IssueType != "" || strings.Contains(p.Body, "issue type set") || len(got.Labels) == 0 ||
+		!strings.Contains(strings.Join(p.Notes, "\n"), `did not accept the issue type "Bug"`) {
+		t.Errorf("issue %+v preview %+v", got, p)
 	}
 }

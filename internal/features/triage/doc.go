@@ -47,7 +47,15 @@
 // suggest posts or updates that comment and changes nothing else. apply
 // also adds the labels and assigns the top candidate, but only when the
 // confidence reaches min_confidence, the option assign is on, and the
-// issue has no assignee yet; labels are only added, never removed. A dry
+// issue has no assignee yet; labels are only added, never removed. Labels
+// the decision model decided (rated at or above min_confidence in the
+// decisions block) are added even when the confidence is lower, because
+// that confidence is only the type's probability.
+// With the option issue_type on (the default) and the confidence reached,
+// apply also gives an issue that has no type yet the forge's issue type
+// that fits the triage type (PickIssueType: Bug, Feature, Question, and
+// Documentation or Chore before Task); an issue with a type keeps it, and
+// a type the forge refuses is noted and left out of the comment. A dry
 // run renders the comment, the labels and the assignee into the preview
 // and writes nothing. A result of type bug asks for a bug_enrichment
 // follow-up (features.FollowUp with features.KeyBugReport), which the
@@ -56,7 +64,7 @@
 // Options (repo_features.options), all optional:
 //
 //	{"label_allowlist": [], "label_denylist": [], "max_labels": 3,
-//	 "assign": true, "min_confidence": 0.7, "depth": "fast"}
+//	 "assign": true, "issue_type": true, "min_confidence": 0.7, "depth": "fast"}
 //
 // label_allowlist and label_denylist are exclusive; max_labels is 0 to
 // 10; min_confidence is 0 to 1; depth is fast or thorough.

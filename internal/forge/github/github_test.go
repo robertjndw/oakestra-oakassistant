@@ -999,3 +999,58 @@ func TestBodiesAreClipped(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueTypes(t *testing.T) {
+	for _, basePath := range []string{"", "/api/v3"} {
+		t.Run("base"+basePath, func(t *testing.T) {
+			g := fakeWithRepo()
+			g.BasePath = basePath
+			e := newEnv(t, g)
+			e.url += basePath
+			e.c = e.client(t, g.PrivateKeyPEM(), nil)
+			ctx := t.Context()
+			n := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "t", User: "erin"})
+
+			// A user-owned repository (no types) lists none, without error.
+			if types, err := e.c.ListIssueTypes(ctx, repo); err != nil || len(types) != 0 {
+				t.Fatalf("no types: %v, %v", types, err)
+			}
+			g.SetIssueTypes("acme/widgets", "Task", "Bug")
+			types, err := e.c.ListIssueTypes(ctx, repo)
+			if err != nil || !slices.Equal(types, []forge.IssueType{{Name: "Task"}, {Name: "Bug"}}) {
+				t.Fatalf("types = %v, %v", types, err)
+			}
+			if err := e.c.SetIssueType(ctx, repo, n, "bug"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := e.c.GetIssue(ctx, repo, n); err != nil || got.Type != "Bug" {
+				t.Fatalf("issue = %+v, %v", got, err)
+			}
+			if err := e.c.SetIssueType(ctx, repo, n, "Epic"); !errors.Is(err, forge.ErrInvalid) {
+				t.Errorf("unknown type: %v", err)
+			}
+			// Both calls use the repository token: issues:read to list,
+			// issues:write to set.
+			var perms []map[string]string
+			for _, r := range g.TokenRequests() {
+				perms = append(perms, r.Permissions)
+			}
+			if !slices.ContainsFunc(perms, func(p map[string]string) bool { return maps.Equal(p, map[string]string{"issues": "read"}) }) ||
+				!slices.ContainsFunc(perms, func(p map[string]string) bool { return maps.Equal(p, map[string]string{"issues": "write"}) }) {
+				t.Errorf("token permissions = %v", perms)
+			}
+		})
+	}
+}
+
+func TestGraphQLURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://api.github.com":        "https://api.github.com/graphql",
+		"https://ghe.example/api/v3":    "https://ghe.example/api/graphql",
+		"http://127.0.0.1:10040/api/v3": "http://127.0.0.1:10040/api/graphql",
+	} {
+		if got := graphqlURL(in); got != want {
+			t.Errorf("graphqlURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

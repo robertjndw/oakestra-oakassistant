@@ -59,7 +59,7 @@ var (
 		Description: "Reviews each new head commit of a pull request with inline comments. Never approves. suggest and apply both post the review; only apply may request changes.",
 		Modes:       AllModes()}
 	IssueTriageInfo = Info{ID: IssueTriage, Label: "Issue triage",
-		Description: "Suggests a type, labels from the repository's own, likely duplicates and an assignee for new issues. apply also sets the labels and assignee.",
+		Description: "Suggests a type, labels from the repository's own, likely duplicates and an assignee for new issues. apply also sets the labels, the assignee and the issue type.",
 		Modes:       AllModes()}
 	BugEnrichmentInfo = Info{ID: BugEnrichment, Label: "Bug enrichment",
 		Description: "Comments on bug reports with missing information, suspected files and commits, and, when reproduction is on, a reproduction verdict. apply also sets reproduced or cannot-reproduce labels.",
@@ -211,6 +211,8 @@ type Preview struct {
 	Labels   []string         `json:"labels,omitempty"`
 	// Assignees replaces the subject's assignees when set.
 	Assignees []string `json:"assignees,omitempty"`
+	// IssueType is the issue type set on the subject, by name.
+	IssueType string `json:"issue_type,omitempty"`
 	// Posted is false on a dry run and when the forge already had it.
 	Posted        bool   `json:"posted"`
 	AlreadyPosted bool   `json:"already_posted,omitempty"`

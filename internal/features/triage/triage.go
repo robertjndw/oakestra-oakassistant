@@ -36,8 +36,12 @@ type Options struct {
 	Assign *bool `json:"assign,omitempty"`
 	// MinConfidence is the confidence (0 to 1) the result needs before
 	// apply mode sets labels or an assignee (default 0.7). A decision model
-	// keeps labels, duplicates and missing items at this probability too.
+	// keeps labels, duplicates and missing items at this probability too,
+	// and apply mode sets a label it decided on that probability alone.
 	MinConfidence *float64 `json:"min_confidence,omitempty"`
+	// IssueType lets apply mode give the issue the forge's issue type that
+	// matches the triage type (default true), when it has none yet.
+	IssueType *bool `json:"issue_type,omitempty"`
 	// Depth is fast (default) or thorough. Fast lets the decision model
 	// make the whole triage when one is available; thorough always runs
 	// the language model over the code.
@@ -45,7 +49,7 @@ type Options struct {
 }
 
 // DefaultOptions is Options with every key at its default.
-const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"min_confidence":0.7,"depth":"fast"}`
+const DefaultOptions = `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"issue_type":true,"min_confidence":0.7,"depth":"fast"}`
 
 // DefaultDepth is the depth of a repository that sets none.
 const DefaultDepth = featurekit.DepthFast
@@ -65,6 +69,8 @@ func (o Options) maxLabels() int {
 }
 
 func (o Options) assign() bool { return o.Assign == nil || *o.Assign }
+
+func (o Options) issueType() bool { return o.IssueType == nil || *o.IssueType }
 
 func (o Options) minConfidence() float64 {
 	if o.MinConfidence == nil {

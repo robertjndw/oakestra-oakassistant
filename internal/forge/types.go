@@ -83,16 +83,25 @@ const (
 
 // Issue is an issue that is not a pull request.
 type Issue struct {
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	State     State     `json:"state"`
-	Author    User      `json:"author"`
-	Labels    []string  `json:"labels"`
-	Assignees []string  `json:"assignees"`
+	Number    int      `json:"number"`
+	Title     string   `json:"title"`
+	Body      string   `json:"body"`
+	State     State    `json:"state"`
+	Author    User     `json:"author"`
+	Labels    []string `json:"labels"`
+	Assignees []string `json:"assignees"`
+	// Type is the name of the issue's type (see IssueType), "" for none.
+	Type      string    `json:"type,omitempty"`
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// IssueType is a kind an issue can be given in a field of its own, apart
+// from its labels (GitHub's issue types, which an organization defines).
+type IssueType struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 // PullRequest is a pull or merge request.

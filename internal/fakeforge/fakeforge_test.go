@@ -107,6 +107,10 @@ func TestGitHubClientAndCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	allOK(t, "connection", checks)
+	// GraphQL is served beside the /api/v3 base, where the client looks.
+	if types, err := e.gh.ListIssueTypes(ctx, repo); err != nil || len(types) != len(seedIssueTypes) {
+		t.Errorf("issue types = %v, %v", types, err)
+	}
 	if checks, err = e.gh.VerifyRepository(ctx, repo); err != nil {
 		t.Fatal(err)
 	}

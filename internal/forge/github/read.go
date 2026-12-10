@@ -124,6 +124,65 @@ func (c *Client) ListLabels(ctx context.Context, repo forge.Repo) ([]forge.Label
 	return out, nil
 }
 
+// issueTypesQuery reads a repository's issue types. The REST listing is
+// per organization (GET /orgs/{org}/issue-types) and needs an
+// organization permission the App does not ask for; the repository's
+// GraphQL view works with the repository token every other read uses, and
+// is empty for a repository a user owns.
+const issueTypesQuery = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { issueTypes(first: 100) { nodes { name description isEnabled } } }
+}`
+
+// ListIssueTypes implements forge.Forge.
+func (c *Client) ListIssueTypes(ctx context.Context, repo forge.Repo) ([]forge.IssueType, error) {
+	var out struct {
+		Data struct {
+			Repository *struct {
+				IssueTypes *struct {
+					Nodes []struct {
+						Name        string `json:"name"`
+						Description string `json:"description"`
+						IsEnabled   bool   `json:"isEnabled"`
+					} `json:"nodes"`
+				} `json:"issueTypes"`
+			} `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	body := map[string]any{"query": issueTypesQuery, "variables": map[string]string{"owner": repo.Owner, "name": repo.Name}}
+	if err := c.repoDo(ctx, repo, permIssuesRead, http.MethodPost, graphqlURL(c.api), body, &out); err != nil {
+		return nil, err
+	}
+	if out.Data.Repository == nil || out.Data.Repository.IssueTypes == nil {
+		// GraphQL answers 200 with errors. A server that predates issue
+		// types does not know the field: that repository has none, and
+		// issue types are never worth failing a job over.
+		if len(out.Errors) > 0 {
+			c.log.Debug("github: issue types unavailable", "repo", repo.String(), "error", truncate(out.Errors[0].Message, maxEchoed))
+		}
+		return []forge.IssueType{}, nil
+	}
+	types := []forge.IssueType{}
+	for _, n := range out.Data.Repository.IssueTypes.Nodes {
+		if n.IsEnabled && strings.TrimSpace(n.Name) != "" {
+			types = append(types, forge.IssueType{Name: n.Name, Description: n.Description})
+		}
+	}
+	return types, nil
+}
+
+// graphqlURL is the GraphQL endpoint next to the REST base:
+// https://api.github.com/graphql, and <host>/api/graphql for GitHub
+// Enterprise Server's <host>/api/v3.
+func graphqlURL(api string) string {
+	if base, ok := strings.CutSuffix(api, "/api/v3"); ok {
+		return base + "/api/graphql"
+	}
+	return api + "/graphql"
+}
+
 // ListAssignableUsers implements forge.Forge.
 func (c *Client) ListAssignableUsers(ctx context.Context, repo forge.Repo) ([]forge.User, error) {
 	us, err := listAll[ghUser](ctx, c, repo, permIssuesRead, repoPath(repo)+"/assignees?per_page=100")

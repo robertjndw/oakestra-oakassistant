@@ -100,6 +100,8 @@ type GHIssue struct {
 	User      string
 	Labels    []string
 	Assignees []string
+	// Type is the issue type's name, "" for none.
+	Type      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -173,6 +175,7 @@ type ghRepo struct {
 	reviews     map[int][]GHReview
 	files       map[int][]GHFile
 	labels      []string
+	issueTypes  []string
 	collabs     map[string]string
 	contents    map[string]string
 	reactions   []string
@@ -387,6 +390,14 @@ func (g *GitHub) SetLabels(full string, names ...string) {
 	g.mu.Unlock()
 }
 
+// SetIssueTypes sets the enabled issue types of the repository's owner,
+// served through GraphQL; none (the default) is a user-owned repository.
+func (g *GitHub) SetIssueTypes(full string, names ...string) {
+	g.mu.Lock()
+	g.repo(full).issueTypes = names
+	g.mu.Unlock()
+}
+
 // Issue returns issue (or pull request) n as it is now.
 func (g *GitHub) Issue(full string, n int) GHIssue {
 	g.mu.Lock()
@@ -495,6 +506,11 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	path, ok := strings.CutPrefix(r.URL.Path, g.BasePath)
+	// GitHub Enterprise Server serves GraphQL at /api/graphql, beside
+	// rather than below its REST base /api/v3.
+	if gql := strings.TrimSuffix(g.BasePath, "/v3") + graphqlPath; r.URL.Path == gql {
+		path, ok = graphqlPath, true
+	}
 	if !ok {
 		g.fail(w, http.StatusNotFound, "Not Found")
 		return
@@ -536,11 +552,52 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := &ghCtx{w: w, r: r, path: path, grant: grant}
+	if path == graphqlPath {
+		g.graphql(c)
+		return
+	}
 	if path == "/installation/repositories" {
 		g.installationRepos(c)
 		return
 	}
 	g.serveRepo(c)
+}
+
+const graphqlPath = "/graphql"
+
+// graphql answers the one query the github package sends: a repository's
+// issue types. Anything else is a GraphQL error, as GitHub answers it.
+func (g *GitHub) graphql(c *ghCtx) {
+	var body struct {
+		Query     string            `json:"query"`
+		Variables map[string]string `json:"variables"`
+	}
+	if c.r.Method != http.MethodPost || json.NewDecoder(c.r.Body).Decode(&body) != nil {
+		g.fail(c.w, http.StatusBadRequest, "Problems parsing JSON")
+		return
+	}
+	gqlErr := func(msg string) {
+		g.json(c.w, c.r, map[string]any{"data": nil, "errors": []map[string]string{{"message": msg}}})
+	}
+	if !strings.Contains(body.Query, "issueTypes") {
+		gqlErr("unsupported query")
+		return
+	}
+	r, ok := g.repos[strings.ToLower(body.Variables["owner"]+"/"+body.Variables["name"])]
+	if !ok || !c.grant.canSee(r) {
+		gqlErr("Could not resolve to a Repository")
+		return
+	}
+	if !covers(c.grant.perms["issues"], "read") {
+		gqlErr("Resource not accessible by integration")
+		return
+	}
+	nodes := []map[string]any{}
+	for _, n := range r.issueTypes {
+		nodes = append(nodes, map[string]any{"name": n, "description": nil, "isEnabled": true})
+	}
+	g.json(c.w, c.r, map[string]any{"data": map[string]any{"repository": map[string]any{
+		"issueTypes": map[string]any{"nodes": nodes}}}})
 }
 
 func (g *GitHub) checkJWT(r *http.Request) bool {
@@ -856,7 +913,10 @@ func (g *GitHub) issueJSON(r *ghRepo, is *GHIssue) map[string]any {
 	kind := "issues"
 	out := map[string]any{"number": is.Number, "title": is.Title, "body": is.Body, "state": is.State,
 		"user": map[string]string{"login": is.User, "type": "User"}, "labels": labels, "assignees": assignees,
-		"created_at": is.CreatedAt, "updated_at": is.UpdatedAt}
+		"created_at": is.CreatedAt, "updated_at": is.UpdatedAt, "type": nil}
+	if is.Type != "" {
+		out["type"] = map[string]any{"name": is.Type}
+	}
 	if _, ok := r.pulls[is.Number]; ok {
 		kind = "pull"
 		out["pull_request"] = map[string]string{"url": "x"}
@@ -1031,8 +1091,17 @@ func (g *GitHub) patchIssue(c *ghCtx, r *ghRepo, n int) {
 	}
 	var body struct {
 		Assignees *[]string `json:"assignees"`
+		Type      *string   `json:"type"`
 	}
 	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	if body.Type != nil {
+		i := slices.IndexFunc(r.issueTypes, func(t string) bool { return strings.EqualFold(t, *body.Type) })
+		if i < 0 {
+			g.fail(c.w, http.StatusUnprocessableEntity, "Validation Failed")
+			return
+		}
+		is.Type = r.issueTypes[i]
+	}
 	if body.Assignees != nil {
 		is.Assignees = *body.Assignees
 	}

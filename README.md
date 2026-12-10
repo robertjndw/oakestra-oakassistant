@@ -327,7 +327,8 @@ what happened during the run:
 | `issue_triage` | `label_denylist` | `[]` | these labels are never suggested |
 | `issue_triage` | `max_labels` | `3` | at most this many labels, 0 to 10 |
 | `issue_triage` | `assign` | `true` | in `apply` mode, assign the top candidate |
-| `issue_triage` | `min_confidence` | `0.7` | in `apply` mode, apply labels and assignee only from this confidence on (0 to 1); a decision model's labels, duplicates and missing items need this probability too |
+| `issue_triage` | `issue_type` | `true` | in `apply` mode, give an issue without a type the forge's issue type that fits the triage type (GitHub: Bug, Feature, or Task for docs and chores; custom types named Enhancement, Documentation, Chore, Question and the like too), at the same confidence as labels |
+| `issue_triage` | `min_confidence` | `0.7` | in `apply` mode, apply labels and assignee only from this confidence on (0 to 1); a decision model's labels, duplicates and missing items need this probability too, and a label it decided is set on that probability alone |
 | `issue_triage` | `depth` | `"fast"` | `fast`: with a decision model available, it alone makes the triage in seconds; `thorough`: the language model reads the code (see [Optional: decision model](#optional-decision-model)) |
 | `bug_enrichment` | `bug_label` | `"bug"` | label that starts an enrichment; `""` turns the label trigger off |
 | `bug_enrichment` | `reproduced_label` | `"reproduced"` | added in `apply` mode after a reproduced verdict; `""` turns it off |

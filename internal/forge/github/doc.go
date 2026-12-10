@@ -14,7 +14,7 @@
 // kind of call:
 //
 //	ListChangedIssues, GetIssue, ListLabels,
-//	ListAssignableUsers                 issues:read
+//	ListAssignableUsers, ListIssueTypes issues:read
 //	ListChangedPulls, ListOpenPulls,
 //	GetPull, GetPullDiff                pull_requests:read
 //	ListComments                        issues:read + pull_requests:read
@@ -25,6 +25,7 @@
 //	UpsertComment, AddLabels,
 //	RemoveLabel, SetAssignees,
 //	AddReaction                         issues:write, or pull_requests:write on a pull request
+//	SetIssueType                        issues:write
 //	Discover                            metadata:read, not narrowed to a repository
 //
 // Tokens are cached per installation, repository and permission set and
@@ -99,6 +100,15 @@
 // /issues/comments/{id}) or posts a new one. RemoveLabel treats 404 as
 // done. SetAssignees replaces the list with PATCH /issues/{n}.
 //
+// Issue types are an organization's. ListIssueTypes reads the enabled ones
+// through GraphQL (repository.issueTypes, POST <api>/graphql, or
+// <host>/api/graphql beside GitHub Enterprise Server's /api/v3) with the
+// repository's issues:read token, since the REST listing needs an
+// organization permission; a GraphQL error, such as a server that predates
+// issue types, is an empty list. SetIssueType sends the type's name with
+// PATCH /issues/{n} and checks the answer, because GitHub drops a type
+// change it does not allow without an error; that is ErrForbidden.
+//
 // # Self-checks
 //
 // VerifyConnection checks GET /app with the JWT (credentials), the App's
@@ -121,7 +131,10 @@
 // metadata:read and its role_name field; GET /installation/repositories
 // and its {"repositories": [...]} envelope; the issues comment listing's
 // since, sort and direction parameters; the raw media type for contents;
-// the CODEOWNERS search order; that an App's bot cannot be requested as a
+// the CODEOWNERS search order; Repository.issueTypes answering to an
+// installation token with issues:read, PATCH /issues/{n} taking the issue
+// type's name in "type" with issues:write, and the issue's "type" object
+// carrying it in "name"; that an App's bot cannot be requested as a
 // reviewer (so Capabilities.ReviewRequests is false); and the App
 // registration URL parameters (name, description, url, public,
 // webhook_active and <permission>=<level>). The JWT claims, Link

@@ -275,6 +275,7 @@ export interface Preview {
   comments?: PreviewComment[];
   labels?: string[];
   assignees?: string[];
+  issue_type?: string;
   posted: boolean;
   already_posted?: boolean;
   url?: string;

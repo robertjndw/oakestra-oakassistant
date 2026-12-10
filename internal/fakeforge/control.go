@@ -188,6 +188,7 @@ type subjectJSON struct {
 	HeadSHA   string        `json:"head_sha,omitempty"`
 	Labels    []string      `json:"labels"`
 	Assignees []string      `json:"assignees"`
+	Type      string        `json:"type,omitempty"`
 	Comments  []commentJSON `json:"comments"`
 	Reviews   []reviewJSON  `json:"reviews,omitempty"`
 	Reactions []string      `json:"reactions"`
@@ -204,7 +205,7 @@ func (s *Server) getSubject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := subjectJSON{Number: n, Title: is.Title, State: is.State, Labels: nonNil(is.Labels),
-		Assignees: nonNil(is.Assignees), Comments: []commentJSON{}, Reactions: []string{}}
+		Assignees: nonNil(is.Assignees), Type: is.Type, Comments: []commentJSON{}, Reactions: []string{}}
 	for _, c := range s.gh.Comments(full, n) {
 		out.Comments = append(out.Comments, commentJSON{ID: c.ID, User: c.User, Body: c.Body})
 	}

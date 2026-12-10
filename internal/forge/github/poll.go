@@ -62,6 +62,7 @@ type ghIssue struct {
 	User        ghUser          `json:"user"`
 	Labels      []ghLabel       `json:"labels"`
 	Assignees   []ghUser        `json:"assignees"`
+	Type        *ghIssueType    `json:"type"`
 	HTMLURL     string          `json:"html_url"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
@@ -72,9 +73,17 @@ type ghIssue struct {
 // pull_request object.
 func (i ghIssue) isPull() bool { return len(i.PullRequest) > 0 && string(i.PullRequest) != "null" }
 
+type ghIssueType struct {
+	Name string `json:"name"`
+}
+
 func (i ghIssue) issue() forge.Issue {
-	return forge.Issue{Number: i.Number, Title: clipTitle(i.Title), Body: forge.ClipText(i.Body, forge.MaxTextBytes), State: state(i.State), Author: i.User.user(),
+	is := forge.Issue{Number: i.Number, Title: clipTitle(i.Title), Body: forge.ClipText(i.Body, forge.MaxTextBytes), State: state(i.State), Author: i.User.user(),
 		Labels: labelNames(i.Labels), Assignees: logins(i.Assignees), URL: i.HTMLURL, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt}
+	if i.Type != nil {
+		is.Type = i.Type.Name
+	}
+	return is
 }
 
 func state(s string) forge.State {

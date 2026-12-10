@@ -3,6 +3,7 @@ package triage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,8 +33,12 @@ type plan struct {
 	apply     bool
 	confident bool
 	setLabels []string
-	assign    string
-	threshold float64
+	// heldLabels counts labels apply mode left off the issue because the
+	// confidence was below the threshold.
+	heldLabels int
+	assign     string
+	issueType  string
+	threshold  float64
 	// trigger starts comment commands, for the fast triage's footer.
 	trigger string
 }
@@ -55,8 +60,21 @@ func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	if p.trigger == "" {
 		p.trigger = forge.DefaultTrigger
 	}
+	s := forge.IssueSubject(job.Subject.Number)
+	// Set the type before rendering so a refused type does not show up in
+	// the comment. Setting it again on a retry is harmless.
+	if p.issueType != "" && !dryRun {
+		err := fg.SetIssueType(ctx, repo.Repo, s.Number, p.issueType)
+		switch {
+		case errors.Is(err, forge.ErrInvalid) || errors.Is(err, forge.ErrForbidden):
+			p.notes = append(p.notes, fmt.Sprintf("The forge did not accept the issue type %q, so it was not set.", p.issueType))
+			p.issueType = ""
+		case err != nil:
+			return features.Preview{}, err
+		}
+	}
 	body := render(p)
-	preview := features.Preview{Kind: "comment", Body: body, Notes: p.notes, Labels: p.setLabels}
+	preview := features.Preview{Kind: "comment", Body: body, Notes: p.notes, Labels: p.setLabels, IssueType: p.issueType}
 	if p.assign != "" {
 		preview.Assignees = []string{p.assign}
 	}
@@ -67,7 +85,6 @@ func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	if dryRun {
 		return preview, nil
 	}
-	s := forge.IssueSubject(job.Subject.Number)
 	c, err := fg.UpsertComment(ctx, repo.Repo, s, Marker, body)
 	if err != nil {
 		return features.Preview{}, err
@@ -177,15 +194,27 @@ func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job feature
 	if !p.apply {
 		return p, nil
 	}
-	if !p.confident {
-		p.notes = append(p.notes, fmt.Sprintf("Confidence %s is below the threshold of %s; nothing was set.",
-			features.Percent(res.Confidence), features.Percent(p.threshold)))
-		return p, nil
-	}
+	// Each decided label already passed the threshold on its own. The
+	// result's confidence is only the type's probability and says nothing
+	// about a label.
+	decided := decidedLabels(res, p.threshold)
 	for _, l := range p.labels {
-		if !features.HasLabel(is.Labels, l) {
+		switch {
+		case features.HasLabel(is.Labels, l):
+		case p.confident || decided[strings.ToLower(l)]:
 			p.setLabels = append(p.setLabels, l)
+		default:
+			p.heldLabels++
 		}
+	}
+	if !p.confident {
+		what := "nothing was set"
+		if len(p.setLabels) > 0 {
+			what = "only the labels the decision model rated at least that likely were set, and nobody was assigned"
+		}
+		p.notes = append(p.notes, fmt.Sprintf("Confidence %s is below the threshold of %s; %s.",
+			features.Percent(res.Confidence), features.Percent(p.threshold), what))
+		return p, nil
 	}
 	switch {
 	case !opts.assign() || len(p.candidates) == 0:
@@ -195,7 +224,71 @@ func buildPlan(ctx context.Context, fg forge.Forge, repo forge.Repo, job feature
 	default:
 		p.assign = p.candidates[0].Login
 	}
+	if opts.issueType() {
+		types, err := fg.ListIssueTypes(ctx, repo)
+		if err != nil {
+			return p, err
+		}
+		p.planIssueType(is, res.Type, types)
+	}
 	return p, nil
+}
+
+// issueTypeNames are the issue type names that fit each triage type, best
+// first: GitHub's defaults (Bug, Feature, Task) and common custom ones.
+// A question only gets a type called Question, "other" never gets one.
+var issueTypeNames = map[string][]string{
+	featurekit.TypeBug:      {"Bug"},
+	featurekit.TypeFeature:  {"Feature", "Enhancement", "Feature request"},
+	featurekit.TypeQuestion: {"Question"},
+	featurekit.TypeDocs:     {"Documentation", "Docs", "Task"},
+	featurekit.TypeChore:    {"Chore", "Maintenance", "Task"},
+}
+
+// PickIssueType returns the name of the issue type in types that fits the
+// triage type typ, "" when none does.
+func PickIssueType(typ string, types []forge.IssueType) string {
+	for _, want := range issueTypeNames[typ] {
+		for _, t := range types {
+			if strings.EqualFold(strings.TrimSpace(t.Name), want) {
+				return t.Name
+			}
+		}
+	}
+	return ""
+}
+
+// planIssueType picks the issue type to set. An issue that has one keeps
+// it: like an assignee, a type someone chose is never overridden.
+func (p *plan) planIssueType(is forge.Issue, typ string, types []forge.IssueType) {
+	if len(types) == 0 {
+		return
+	}
+	name := PickIssueType(typ, types)
+	switch {
+	case name == "":
+		p.notes = append(p.notes, fmt.Sprintf("No issue type of this repository fits the triage type %q, so none was set.", typ))
+	case is.Type == "":
+		p.issueType = name
+	case !strings.EqualFold(is.Type, name):
+		p.notes = append(p.notes, fmt.Sprintf("The issue has the type %q already, so it was kept.", is.Type))
+	}
+}
+
+// decidedLabels is the labels the decision model rated at least threshold
+// likely, keyed by lower-cased name. Only the runner writes the decisions
+// block (the agent's is stripped), so its ratings are the model's own.
+func decidedLabels(res featurekit.TriageResult, threshold float64) map[string]bool {
+	out := map[string]bool{}
+	if res.Decisions == nil {
+		return out
+	}
+	for name, p := range res.Decisions.Labels {
+		if p >= threshold {
+			out[strings.ToLower(strings.TrimSpace(name))] = true
+		}
+	}
+	return out
 }
 
 // Rank orders assignee candidates deterministically: candidates the model
@@ -283,7 +376,11 @@ func render(p plan) string {
 	if t == "" {
 		t = "Other"
 	}
-	fmt.Fprintf(&b, "**Type:** %s (confidence %s)\n", t, features.Percent(p.res.Confidence))
+	fmt.Fprintf(&b, "**Type:** %s (confidence %s)", t, features.Percent(p.res.Confidence))
+	if p.issueType != "" {
+		fmt.Fprintf(&b, ", issue type set to %s", features.Code(p.issueType))
+	}
+	b.WriteString("\n")
 	// A Fast summary only recaps the type, labels and duplicates listed
 	// right here, so the comment leaves it out.
 	if d := p.res.Decisions; d == nil || d.Depth != featurekit.DepthFast {
@@ -293,7 +390,7 @@ func render(p plan) string {
 
 	if len(p.labels) > 0 {
 		head := "Suggested labels"
-		if p.apply && p.confident {
+		if p.apply && p.heldLabels == 0 {
 			head = "Labels"
 		}
 		fmt.Fprintf(&b, "\n**%s:** %s\n", head, codes(p.labels))
@@ -335,6 +432,9 @@ func render(p plan) string {
 			features.Code(p.trigger+" "+CommandName+" "+ArgThorough))
 	}
 	switch {
+	case p.apply && !p.confident && len(p.setLabels) > 0:
+		fmt.Fprintf(&b, "\n<sub>The confidence is below this repository's threshold of %s, so OakAssistant set only the labels "+
+			"the decision model rated at least that likely and assigned nobody.</sub>\n", features.Percent(p.threshold))
 	case p.apply && !p.confident:
 		fmt.Fprintf(&b, "\n<sub>The confidence is below this repository's threshold of %s, so OakAssistant set no labels "+
 			"and assigned nobody.</sub>\n", features.Percent(p.threshold))

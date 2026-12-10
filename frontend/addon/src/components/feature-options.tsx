@@ -144,6 +144,13 @@ const SPECS: Record<string, FieldSpec[]> = {
     { key: 'max_labels', kind: 'number', min: 0, max: 10, step: 1, label: 'Most labels per issue', help: 'A whole number from 0 to 10. 0 means no labels at all.' },
     { key: 'assign', kind: 'boolean', applyOnly: true, label: 'Assign someone', help: 'Lets the assistant assign the person it finds most likely to fit.' },
     {
+      key: 'issue_type',
+      kind: 'boolean',
+      applyOnly: true,
+      label: 'Set the issue type',
+      help: 'Gives an issue without a type the GitHub issue type that fits, such as Bug or Feature. Repositories whose owner has no issue types are left alone.',
+    },
+    {
       key: 'min_confidence',
       kind: 'number',
       applyOnly: true,
@@ -151,7 +158,7 @@ const SPECS: Record<string, FieldSpec[]> = {
       max: 1,
       step: 0.05,
       label: 'Minimum confidence',
-      help: 'How sure the assistant must be before it assigns someone or sets labels. 0.7 means 70 percent.',
+      help: 'How sure the assistant must be before it assigns someone, sets labels or sets the issue type. A label the decision model chose is set when it is this sure of that label. 0.7 means 70 percent.',
     },
   ],
   bug_enrichment: [

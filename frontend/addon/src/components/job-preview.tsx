@@ -127,6 +127,12 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
           ))}
         </section>
       ) : null}
+      {preview.issue_type ? (
+        <section aria-label="Issue type set" className="oas:flex oas:flex-wrap oas:items-center oas:gap-2 oas:text-sm">
+          <span className="oas:font-medium">{dryRun ? 'Issue type it would set' : 'Issue type set'}</span>
+          <Badge variant="secondary">{preview.issue_type}</Badge>
+        </section>
+      ) : null}
       {decisions ? <DecisionProbabilities decisions={decisions} /> : null}
       {preview.notes && preview.notes.length > 0 ? (
         <ul className="oas:list-disc oas:space-y-1 oas:pl-5 oas:text-sm oas:text-muted-foreground" aria-label="Notes">
