@@ -332,4 +332,85 @@ func TestGitOutputCap(t *testing.T) {
 	if len(out) > maxGitOutput+100 || !strings.Contains(out, "bytes omitted") {
 		t.Fatalf("output is %d bytes, want it capped near %d", len(out), maxGitOutput)
 	}
+	out, err = call(t, gitDiffTool(r), `{"base":"HEAD~1","head":"HEAD","line_numbers":true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > maxGitOutput+100 || !strings.Contains(out, "bytes omitted") {
+		t.Fatalf("numbered output is %d bytes, want it capped near %d", len(out), maxGitOutput)
+	}
+	// The tail survives the cap with the numbers counted from the start.
+	if !strings.Contains(out, " 6000 +line of text") {
+		t.Fatalf("numbered tail is wrong:\n%s", out[len(out)-200:])
+	}
+}
+
+func TestNumberDiff(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "two hunks",
+			in: "diff --git a/a.go b/a.go\nindex 1..2 100644\n--- a/a.go\n+++ b/a.go\n" +
+				"@@ -1,3 +1,3 @@ func A()\n one\n-two\n+TWO\n three\n" +
+				"@@ -10,2 +10,3 @@\n ten\n+new\n eleven\n",
+			want: "diff --git a/a.go b/a.go\nindex 1..2 100644\n--- a/a.go\n+++ b/a.go\n" +
+				"@@ -1,3 +1,3 @@ func A()\n    1  one\n      -two\n    2 +TWO\n    3  three\n" +
+				"@@ -10,2 +10,3 @@\n   10  ten\n   11 +new\n   12  eleven\n",
+		},
+		{
+			name: "removed only hunk",
+			in:   "--- a/a.go\n+++ b/a.go\n@@ -4,3 +4,1 @@\n-x\n-y\n keep\n",
+			want: "--- a/a.go\n+++ b/a.go\n@@ -4,3 +4,1 @@\n      -x\n      -y\n    4  keep\n",
+		},
+		{
+			name: "content that looks like headers",
+			in:   "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n--- old\n+++ new\n",
+			want: "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n      --- old\n    1 +++ new\n",
+		},
+		{
+			name: "one line hunks without counts",
+			in:   "--- a/a.go\n+++ b/a.go\n@@ -7 +7 @@\n-old\n+new\n\\ No newline at end of file\n",
+			want: "--- a/a.go\n+++ b/a.go\n@@ -7 +7 @@\n      -old\n    7 +new\n      \\ No newline at end of file\n",
+		},
+		{
+			name: "new file and second file",
+			in: "diff --git a/n.go b/n.go\nnew file mode 100644\n--- /dev/null\n+++ b/n.go\n@@ -0,0 +1,2 @@\n+a\n+b\n" +
+				"diff --git a/m.go b/m.go\n--- a/m.go\n+++ b/m.go\n@@ -100,1 +100,2 @@\n x\n+y\n",
+			want: "diff --git a/n.go b/n.go\nnew file mode 100644\n--- /dev/null\n+++ b/n.go\n@@ -0,0 +1,2 @@\n    1 +a\n    2 +b\n" +
+				"diff --git a/m.go b/m.go\n--- a/m.go\n+++ b/m.go\n@@ -100,1 +100,2 @@\n  100  x\n  101 +y\n",
+		},
+		{
+			name: "wide line numbers",
+			in:   "@@ -123456,1 +123456,1 @@\n-a\n+b\n",
+			want: "@@ -123456,1 +123456,1 @@\n      -a\n123456 +b\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := numberDiff(tt.in); got != tt.want {
+				t.Errorf("numberDiff =\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGitDiffLineNumbers(t *testing.T) {
+	dir := gitRepo(t)
+	r, _ := NewRoot(dir)
+	out, err := call(t, gitDiffTool(r), `{"base":"HEAD~1","head":"HEAD","line_numbers":true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"+++ b/a.txt\n", "    1  one\n", "      -two\n", "    2 +TWO\n", "    3  three"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("numbered diff lacks %q:\n%s", want, out)
+		}
+	}
+	out, err = call(t, gitDiffTool(r), `{"base":"HEAD~1","head":"HEAD","line_numbers":true,"stat_only":true}`)
+	if err != nil || !strings.Contains(out, "a.txt") || strings.Contains(out, "    1 ") {
+		t.Errorf("stat_only with line_numbers = %q, %v", out, err)
+	}
 }

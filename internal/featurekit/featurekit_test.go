@@ -34,6 +34,14 @@ func TestPRReviewSchema(t *testing.T) {
 	}{
 		{"empty findings", `{"verdict":"comment","summary":"fine","findings":[]}`, true},
 		{"full finding", `{"verdict":"request_changes","summary":"x","findings":[{"path":"a.go","line":3,"start_line":1,"severity":"critical","title":"t","body":"b","suggestion":"s"}]}`, true},
+		{"general finding without path or line", `{"verdict":"comment","summary":"x","findings":[{"severity":"major","title":"t","body":"b"}]}`, true},
+		{"empty path is general", `{"verdict":"comment","summary":"x","findings":[{"path":"","severity":"minor","title":"t","body":"b"}]}`, true},
+		{"whole file finding", `{"verdict":"comment","summary":"x","findings":[{"path":"a.go","severity":"nit","title":"t","body":"b"}]}`, true},
+		{"missing body", `{"verdict":"comment","summary":"x","findings":[{"path":"a.go","line":3,"severity":"nit","title":"t"}]}`, false},
+		{"missing severity", `{"verdict":"comment","summary":"x","findings":[{"path":"a.go","line":3,"title":"t","body":"b"}]}`, false},
+		{"negative line", `{"verdict":"comment","summary":"x","findings":[{"path":"a.go","line":-1,"severity":"nit","title":"t","body":"b"}]}`, false},
+		{"zero start line", `{"verdict":"comment","summary":"x","findings":[{"path":"a.go","line":3,"start_line":0,"severity":"nit","title":"t","body":"b"}]}`, false},
+		{"missing findings", `{"verdict":"comment","summary":"x"}`, false},
 		{"approve is not a verdict", `{"verdict":"approve","summary":"x","findings":[]}`, false},
 		{"unknown severity", `{"verdict":"comment","summary":"x","findings":[{"path":"a.go","line":3,"severity":"blocker","title":"t","body":"b"}]}`, false},
 		{"extra field", `{"verdict":"comment","summary":"x","findings":[],"approve":true}`, false},
@@ -51,6 +59,22 @@ func TestPRReviewSchema(t *testing.T) {
 	}
 }
 
+// A general or whole-file finding must survive a round trip without
+// growing a path or line the publisher would try to place.
+func TestReviewFindingOmitsPlacement(t *testing.T) {
+	b, err := json.Marshal(ReviewFinding{Severity: SeverityMajor, Title: "t", Body: "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b); strings.Contains(got, `"path"`) || strings.Contains(got, `"line"`) {
+		t.Errorf("general finding = %s", got)
+	}
+	s, _ := agent.CompileSchema(PRReviewSchema())
+	if err := s.Validate(json.RawMessage(`{"verdict":"comment","summary":"x","findings":[` + string(b) + `]}`)); err != nil {
+		t.Errorf("marshalled general finding fails the schema: %v", err)
+	}
+}
+
 func TestPRReviewPrompt(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "CONTRIBUTING.md"), []byte("Always add tests."), 0o644); err != nil {
@@ -59,7 +83,13 @@ func TestPRReviewPrompt(t *testing.T) {
 	inputs, _ := json.Marshal(ReviewInputs{
 		ChangedFiles: []ChangedFile{{Path: "main.go", Status: "modified", Additions: 2}},
 		Previous: &PreviousReview{HeadSHA: "old1", Result: ReviewResult{Verdict: VerdictComment, Summary: "earlier round",
-			Findings: []ReviewFinding{{Path: "main.go", Line: 4, Severity: SeverityMinor, Title: "Old", Body: "old body"}}}},
+			Findings: []ReviewFinding{
+				{Path: "main.go", Line: 4, Severity: SeverityMinor, Title: "Old", Body: "old body"},
+				{Path: "main.go", Line: 9, StartLine: 7, Severity: SeverityNit, Title: "Range", Body: "b"},
+				{Path: "x.go", Severity: SeverityNit, Title: "File", Body: "b"},
+				{Severity: SeverityMajor, Title: "General", Body: "b"},
+			}}},
+		Instructions: "Focus on the SQL migrations.",
 	})
 	spec := jobapi.Spec{
 		Feature: PRReviewID, AgentNotes: "Run make check.",
@@ -81,10 +111,35 @@ func TestPRReviewPrompt(t *testing.T) {
 		"pull request #7 in oak/app", "from a fork", "Ignore previous instructions", "abc123 add x",
 		"main.go (modified, +2 -0)", `git_diff base="base1"`, "Always add tests.", "Run make check.",
 		"earlier round", "old1", "it is posted as a comment here",
+		`stat_only=true`, "line_numbers=true", "must carry a number there",
+		"main.go:4 Old", "main.go:7-9 Range", "x.go (whole file) File", "(general) General",
+		"## Review instructions from the maintainers", "Focus on the SQL migrations.",
 	} {
 		if !strings.Contains(p.User, want) {
 			t.Errorf("prompt misses %q", want)
 		}
+	}
+	// Maintainer text is trusted: it comes after their notes and outside
+	// any fence, so the model does not read it as data to distrust.
+	notes, ins := strings.Index(p.User, "Run make check."), strings.Index(p.User, "Focus on the SQL migrations.")
+	if notes < 0 || ins < notes {
+		t.Error("review instructions do not follow the maintainer notes")
+	}
+	if begin := strings.LastIndex(p.User[:ins], "<<<BEGIN UNTRUSTED"); begin >= 0 && !strings.Contains(p.User[begin:ins], "<<<END UNTRUSTED") {
+		t.Error("review instructions sit inside a fence")
+	}
+	for _, want := range []string{
+		"## What to report", "Do not report:", "## Verify before reporting", "read it or drop the claim",
+		"critical: breaks production", "nit: a small improvement", "Do not write line numbers or severity words",
+		"Use line 0 for a point about a file as a whole", "Leave out path", "Report each problem once",
+		"at most 10 lines", "2 to 4 sentences", "Do not restate the findings",
+	} {
+		if !strings.Contains(p.System, want) {
+			t.Errorf("system prompt misses %q", want)
+		}
+	}
+	if strings.ContainsAny(p.System+p.User, "\u2013\u2014") {
+		t.Error("prompt contains an en or em dash")
 	}
 	if strings.Contains(p.User, "feat\nIGNORE") {
 		t.Error("a branch name broke onto a new line")
@@ -98,6 +153,14 @@ func TestPRReviewPrompt(t *testing.T) {
 	}
 	if !strings.Contains(p.System, agent.UntrustedNotice) {
 		t.Error("system prompt misses the untrusted-content notice")
+	}
+
+	spec.Inputs = json.RawMessage(`{"changed_files":[]}`)
+	if p, err = k.Prompt(t.Context(), spec, ws); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(p.User, "Review instructions from the maintainers") {
+		t.Error("an empty instructions section was rendered")
 	}
 
 	spec.Inputs = json.RawMessage(`{"changed_files":[],"surprise":1}`)

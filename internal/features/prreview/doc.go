@@ -19,21 +19,51 @@
 // the job history, and only the read-only tool set; fork pull requests are
 // never given the run tool.
 //
+// Prepare also passes the trimmed instructions option to the prompt
+// (featurekit.ReviewInputs.Instructions), as trusted text like the agent
+// notes.
+//
 // Publish validates the result again, caps it (noting every cut in the
-// preview), turns findings into inline comments on changed lines and folds
-// the others into the review body (forge.SplitReviewComments, paths as
-// code spans), and posts
-// one review per head SHA, never an approval. The verdict is
+// preview) and places each finding before rendering it (place), with one
+// diff fetch: a line on the diff gets an inline comment, a range inside
+// one hunk a multi-line one; a range across hunks is demoted to its last
+// line. A finding without a path goes to the body section "General", one
+// with line 0 to "Files", one on a line off the diff (or a file without a
+// patch) to "Outside the diff". Inline candidates below the option
+// inline_min_severity, or beyond max_inline_comments (the least severe
+// first), go to a collapsed <details> section at the end of the body.
+// Inline comments are ordered by severity, then path and line. The review
+// carries the marker as forge.Review.Footer, so it stays last whatever
+// ReviewBody clips. A dry run previews the planned review; a real one
+// stores what forge.PostedReview reports as posted, naming any comment the
+// forge folded. One review per head SHA, never an approval. The verdict is
 // REQUEST_CHANGES only in apply mode with the option request_changes (on
-// by default) and a forge that supports it; suggest always comments. A dry
-// run renders the same review into the preview and writes nothing.
+// by default) and a forge that supports it; suggest always comments.
 //
 // The summary and every finding's title and body go through
-// features.SafeText. A suggestion is code that may be applied, so it is
-// quoted verbatim (only the bot's own marker is broken), but only when no
-// line of it could close a code fence the body before it left open;
-// otherwise it is shown as a defused code block and named in the notes.
+// features.SafeText and paths are code spans with marker openers broken.
+// A suggestion is code that may be applied, so it is quoted verbatim
+// (only the bot's own marker is broken), but only when no line of it
+// could close a code fence the text before it left open; otherwise it is
+// a defused code block, named in the notes. It is a suggestion block only
+// on an inline comment with a valid range and when it was not clipped,
+// because a block replaces exactly the commented lines; otherwise it is a
+// plain code block naming the lines. Model text inside the collapsed
+// section is Markdown like anywhere else: a stray "</details>" only ends
+// the collapse early.
+//
+// Layout (template.go): the options comment_template and summary_template
+// are plain text with {{name}} placeholders (CommentPlaceholders,
+// SummaryPlaceholders), filled in one pass with blocks the server already
+// made safe, so a value is never expanded again. Validation rejects
+// unknown placeholders, an unclosed "{{", the bot's marker opener and a
+// block placeholder ({{suggestion}}, {{findings}}) sharing its line,
+// because verbatim code is only code when its fence starts a line; a
+// template without one of them gets it appended. A stored template that
+// no longer validates falls back to the default with a note.
 //
 // Options (repo_features.options): {"review_drafts": false,
-// "request_changes": true}.
+// "request_changes": true, "inline_min_severity": "minor",
+// "max_inline_comments": 15, "instructions": "", "comment_template": "",
+// "summary_template": ""}; an absent key means its default.
 package prreview

@@ -709,8 +709,8 @@ func (f *Fake) CloneCredentials(_ context.Context, r forge.Repo, readOnly bool) 
 }
 
 // PostReview implements forge.Forge with the same rules as the real
-// implementations: one review per head SHA, and comments off the diff
-// folded into the body.
+// implementations: one review per head SHA, and comments off the diff (or
+// ranges across hunks) folded into the body, before the footer.
 func (f *Fake) PostReview(_ context.Context, r forge.Repo, n int, rv forge.Review) (forge.PostedReview, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -734,11 +734,12 @@ func (f *Fake) PostReview(_ context.Context, r forge.Repo, n int, rv forge.Revie
 		}
 	}
 	inline, folded := forge.SplitReviewComments(rv.Comments, forge.ChangedLines(rs.diffs[n]))
+	body := forge.ReviewBody(rv.Body, folded, rv.Footer)
 	f.next++
 	f.tick()
 	rs.reviews[n] = append(rs.reviews[n], PostedReview{ID: f.next, Author: f.self.Login, HeadSHA: rv.HeadSHA,
-		Verdict: rv.Verdict, Body: forge.ReviewBody(rv.Body, folded), Comments: inline})
-	return forge.PostedReview{URL: url, Inline: len(inline), Folded: len(folded)}, nil
+		Verdict: rv.Verdict, Body: body, Comments: inline})
+	return forge.PostedReview{URL: url, Body: body, Inline: inline, Folded: folded}, nil
 }
 
 // UpsertComment implements forge.Forge.

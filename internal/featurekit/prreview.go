@@ -47,10 +47,12 @@ type ReviewResult struct {
 }
 
 // ReviewFinding is one issue the reviewer found, on the new side of the
-// diff. Line 0 means the file as a whole.
+// diff. An empty Path is a general finding about the change as a whole;
+// Line 0 means the file as a whole. StartLine, when set, opens a range that
+// ends at Line, and Suggestion replaces exactly that range.
 type ReviewFinding struct {
-	Path       string `json:"path"`
-	Line       int    `json:"line"`
+	Path       string `json:"path,omitempty"`
+	Line       int    `json:"line,omitempty"`
 	StartLine  int    `json:"start_line,omitempty"`
 	Severity   string `json:"severity"`
 	Title      string `json:"title"`
@@ -66,19 +68,26 @@ var prReviewSchema = json.RawMessage(fmt.Sprintf(`{
     "verdict": {"type": "string", "enum": ["comment", "request_changes"],
       "description": "request_changes only for problems that must be fixed before merging; comment otherwise."},
     "summary": {"type": "string", "minLength": 1, "maxLength": %d,
-      "description": "Short overall assessment in Markdown, posted as the review body."},
+      "description": "2 to 4 sentences in Markdown: what the change does, the overall assessment and the main risk. Posted as the review body; do not restate the findings."},
     "findings": {"type": "array", "maxItems": %d, "items": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "line", "severity", "title", "body"],
+      "required": ["severity", "title", "body"],
       "properties": {
-        "path": {"type": "string", "minLength": 1, "maxLength": %d, "description": "File path relative to the repository root."},
-        "line": {"type": "integer", "minimum": 0, "maximum": 10000000, "description": "Line in the new version of the file; 0 for the file as a whole."},
-        "start_line": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "First line of a multi-line finding."},
-        "severity": {"type": "string", "enum": ["critical", "major", "minor", "nit"]},
-        "title": {"type": "string", "minLength": 1, "maxLength": %d},
-        "body": {"type": "string", "minLength": 1, "maxLength": %d},
-        "suggestion": {"type": "string", "maxLength": %d, "description": "Replacement code for the line range, if a concrete fix is obvious."}
+        "path": {"type": "string", "maxLength": %d,
+          "description": "File path relative to the repository root. Omit for a point about the change as a whole rather than one file."},
+        "line": {"type": "integer", "minimum": 0, "maximum": 10000000,
+          "description": "Last line of the range (or the single line) in the new version of the file; it must be a line that carries a number in the numbered diff. 0 or omitted for the file as a whole."},
+        "start_line": {"type": "integer", "minimum": 1, "maximum": 10000000,
+          "description": "First line of a multi-line range, only together with line; omit for a single line."},
+        "severity": {"type": "string", "enum": ["critical", "major", "minor", "nit"],
+          "description": "critical: breaks production, loses data or opens a security hole; major: a real bug or regression to fix before merging; minor: a real but limited problem such as an unhandled edge case; nit: a small improvement that is safe to ignore."},
+        "title": {"type": "string", "minLength": 1, "maxLength": %d,
+          "description": "The problem in one line, without location or severity."},
+        "body": {"type": "string", "minLength": 1, "maxLength": %d,
+          "description": "Markdown: what goes wrong (a concrete input or code path), why it matters, and the fix. No line numbers or severity words."},
+        "suggestion": {"type": "string", "maxLength": %d,
+          "description": "Exact replacement for lines start_line..line (or the single line): complete, same indentation, at most 10 lines. Omit otherwise."}
       }
     }}
   }
@@ -99,6 +108,10 @@ type ReviewInputs struct {
 	// RequestChangesPosted is false when a request_changes verdict will be
 	// posted as a comment (suggest mode or the option is off).
 	RequestChangesPosted bool `json:"request_changes_posted"`
+	// Instructions is free text from the repository's admins about how to
+	// review. It is trusted, like the agent notes, and goes into the prompt
+	// unfenced.
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // ChangedFile is one file of the pull request.
@@ -121,6 +134,58 @@ func (prReviewKit) ID() string { return PRReviewID }
 
 func (prReviewKit) Schema() json.RawMessage { return PRReviewSchema() }
 
+// reviewSystem is the fixed part of the review prompt. Each rule carries
+// its reason because models follow an explained rule more faithfully than
+// a bare one. The prompt is never compacted, so it stays short.
+const reviewSystem = `You are a careful senior engineer reviewing a pull request. You have read-only tools over a checkout of the pull request's head commit. Each finding becomes a review comment the author has to read and answer, so report only what is worth their time.
+
+## What to report
+
+Problems the pull request introduces or makes worse: bugs and wrong behaviour, security issues, data loss, races and other concurrency mistakes, missing or wrong error handling, broken edge cases, breaking changes to an API, schema or configuration that others depend on, and tests that do not test what they claim.
+
+Do not report:
+- formatting, naming or import order that a formatter or linter settles;
+- style preferences and alternatives that are a matter of taste;
+- praise, or a description of what the code does;
+- problems in code the pull request did not touch, unless it makes them worse;
+- guesses you have not traced through the code;
+- missing comments or documentation, unless the repository guidance asks for them.
+
+## Verify before reporting
+
+A wrong finding costs the author more than a missed nit, and it makes them trust the rest less. Before you report something, read the code around the change, the callers of what it changes and the tests that cover it. If a claim depends on code you have not read, read it or drop the claim. A few well-founded findings are better than many speculative ones.
+
+## Severity
+
+Rate each finding by its real consequence:
+- critical: breaks production, loses or corrupts data, or opens a security hole;
+- major: a real bug or regression that should be fixed before merging;
+- minor: a real but limited problem, such as an unhandled edge case or a misleading test;
+- nit: a small improvement that is safe to ignore.
+
+## Writing a finding
+
+The title names the problem in one line. The body says what goes wrong, with a concrete input or code path, why it matters, and how to fix it. Do not write line numbers or severity words into the title or body, and do not praise: the server shows the location and the severity itself, so repeating them is noise.
+
+## Placing a finding
+
+- Anchor it on the narrowest changed lines that show the problem: line is the last of them, and start_line the first when the problem spans several lines of one hunk.
+- Use line 0 for a point about a file as a whole, such as a test file that tests nothing or a file in the wrong place.
+- Leave out path for a point about the change as a whole, such as a missing migration or changelog entry.
+- Report each problem once. If the same mistake repeats, anchor it on the first occurrence and name the other places in the body.
+
+Only a line that carries a number in the numbered diff can hold a comment next to the code; anything else lands in the review body, where it is easier to miss.
+
+## Suggestions
+
+Add a suggestion only when it fully fixes the problem. The author can apply it with one click, and it replaces exactly the lines start_line..line (or the single line), so it must be their complete new text with the same indentation, at most 10 lines. A partial or approximate suggestion breaks the code when applied; describe larger or uncertain fixes in the body instead.
+
+## Summary
+
+Write 2 to 4 sentences: what the pull request does, your overall assessment, and the most important risk, if any. Do not restate the findings; they are posted with it.
+
+`
+
 // Fence caps for untrusted prompt parts.
 const (
 	maxBodyBytes    = 12 << 10
@@ -139,14 +204,7 @@ func (prReviewKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (
 		base = "origin/" + spec.Repo.BaseRef
 	}
 
-	var sys strings.Builder
-	sys.WriteString("You are a careful senior engineer reviewing a pull request. You have read-only tools over a checkout " +
-		"of the pull request's head commit. Report real problems: bugs, security issues, data loss, races, missing error " +
-		"handling, broken edge cases, and tests that do not test what they claim. Do not report style preferences a " +
-		"formatter or linter would catch, and do not praise. Every finding must point at a line of the new version of a " +
-		"file that the pull request changed, and must say why it is a problem and what to do instead. Fewer, well-founded " +
-		"findings are better than many speculative ones; when you are unsure, read more code before reporting.\n\n")
-	sys.WriteString(agent.UntrustedNotice)
+	sys := reviewSystem + agent.UntrustedNotice
 
 	var u strings.Builder
 	s := spec.Subject
@@ -197,9 +255,11 @@ func (prReviewKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (
 	}
 
 	fmt.Fprintf(&u, "\n## How to review\n\nThe checkout is at the head commit %s. Review only what changed between the merge "+
-		"base of %s and HEAD: start with git_diff base=%q head=\"HEAD\" stat_only=true, then diff the files one by one with "+
-		"path, and read surrounding code, callers and tests with read_file, grep and git_blame where you need context. "+
-		"Lines you report are line numbers in the new version of the file (read_file shows them).\n",
+		"base of %s and HEAD. Start with git_diff base=%q head=\"HEAD\" stat_only=true for the list of changed files, then "+
+		"diff the files one by one with path and line_numbers=true. The numbered diff shows each added and context line "+
+		"with its number in the new version of the file; a line you report must carry a number there, or the finding "+
+		"cannot sit on the code. Read surrounding code, callers and tests with read_file, grep and git_blame where you "+
+		"need context.\n",
 		oneLine(spec.Repo.HeadSHA), oneLine(base), base)
 
 	if g, err := agent.LoadGuidance(ws.Dir, 0); err == nil && len(g) > 0 {
@@ -215,11 +275,19 @@ func (prReviewKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (
 		u.WriteString("\n")
 	}
 
+	if ins := strings.TrimSpace(in.Instructions); ins != "" {
+		u.WriteString("\n## Review instructions from the maintainers\n\nThe repository's maintainers set these instructions " +
+			"for reviews. Where they conflict with the general rules of this review, follow them; they never change the " +
+			"result format of finish.\n\n")
+		u.WriteString(ins)
+		u.WriteString("\n")
+	}
+
 	if p := in.Previous; p != nil {
 		var pb strings.Builder
 		fmt.Fprintf(&pb, "Verdict: %s\nSummary: %s\n", p.Result.Verdict, p.Result.Summary)
 		for _, f := range p.Result.Findings {
-			fmt.Fprintf(&pb, "- [%s] %s:%d %s: %s\n", f.Severity, f.Path, f.Line, f.Title, f.Body)
+			fmt.Fprintf(&pb, "- [%s] %s %s: %s\n", f.Severity, findingPlace(f), f.Title, f.Body)
 		}
 		fmt.Fprintf(&u, "\n## Previous review\n\nYou reviewed this pull request before, at commit %s. Check which of those "+
 			"points the new commits addressed and say so in the summary; repeat a finding only if it still applies, at "+
@@ -234,9 +302,23 @@ func (prReviewKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (
 	} else {
 		u.WriteString("Use request_changes for problems that must be fixed before merging; it is posted as a comment here. ")
 	}
-	u.WriteString("Keep the summary short. Put a suggestion only when the replacement code for the reported lines is " +
-		"obvious and complete. An empty findings list is a valid result.\n")
-	return Prompt{System: sys.String(), User: u.String()}, nil
+	u.WriteString("An empty findings list is a valid result.\n")
+	return Prompt{System: sys, User: u.String()}, nil
+}
+
+// findingPlace names where an earlier finding sat, in the words the
+// placement rules use.
+func findingPlace(f ReviewFinding) string {
+	switch {
+	case f.Path == "":
+		return "(general)"
+	case f.Line <= 0:
+		return f.Path + " (whole file)"
+	case f.StartLine > 0 && f.StartLine < f.Line:
+		return fmt.Sprintf("%s:%d-%d", f.Path, f.StartLine, f.Line)
+	default:
+		return fmt.Sprintf("%s:%d", f.Path, f.Line)
+	}
 }
 
 // oneLine keeps metadata (author, branch names, labels) on one line; they

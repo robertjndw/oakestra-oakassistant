@@ -849,6 +849,36 @@ describe('feature options in the repository sheet', () => {
     expect(body.features.pr_review).toEqual({ mode: 'suggest' });
   });
 
+  it('sends review instructions and severity only while they differ from the defaults', async () => {
+    const user = userEvent.setup();
+    const { calls: made, review } = await open(user);
+    await user.click(within(review).getByText(/^Options/));
+    await user.type(within(review).getByLabelText('Review instructions'), 'Answer in German');
+    await user.click(within(review).getByRole('combobox', { name: 'Inline comments from severity' }));
+    await user.click(await screen.findByRole('option', { name: 'Major' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/repositories/r1')).toHaveLength(1));
+    const body = calls(made, 'PATCH', '/v1/repositories/r1')[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.pr_review).toEqual({ mode: 'suggest', options: { instructions: 'Answer in German', inline_min_severity: 'major' } });
+  });
+
+  it('stops sending review instructions and severity once they are back at the defaults', async () => {
+    const user = userEvent.setup();
+    const { calls: made, review } = await open(user, {
+      'GET /v1/repositories': () => [
+        repository({ features: { pr_review: { mode: 'suggest', options: { instructions: 'Be brief', inline_min_severity: 'major' } } } }),
+      ],
+    });
+    await user.click(within(review).getByText(/^Options/));
+    await user.clear(within(review).getByLabelText('Review instructions'));
+    await user.click(within(review).getByRole('combobox', { name: 'Inline comments from severity' }));
+    await user.click(await screen.findByRole('option', { name: 'Minor' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/repositories/r1')).toHaveLength(1));
+    const body = calls(made, 'PATCH', '/v1/repositories/r1')[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.pr_review).toEqual({ mode: 'suggest', options: null });
+  });
+
   it('shows a 422 at the options form of that feature', async () => {
     const user = userEvent.setup();
     const { triage, review } = await open(user, {

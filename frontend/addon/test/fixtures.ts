@@ -18,7 +18,15 @@ export const features = (): Feature[] => [
     label: 'Pull request review',
     description: 'Reviews each new head commit of a pull request.',
     modes: ['off', 'suggest', 'apply'],
-    default_options: { review_drafts: false, request_changes: true },
+    default_options: {
+      review_drafts: false,
+      request_changes: true,
+      inline_min_severity: 'minor',
+      max_inline_comments: 15,
+      instructions: '',
+      comment_template: '',
+      summary_template: '',
+    },
   },
   {
     id: 'issue_triage',

@@ -18,8 +18,9 @@
 //
 // PostReview, UpsertComment and the label calls follow the same rules as
 // the real implementations (one review per head SHA, comments off the
-// diff folded into the body, markers found and edited in place), using the
-// shared helpers in package forge.
+// diff or ranges across hunks folded into the body before the footer,
+// markers found and edited in place), using the shared helpers in package
+// forge.
 //
 // Driver(f) wraps a Fake as a forge.Driver so code that goes through
 // forge.Factory can run against it. Setting Fake.AppSlug before the Factory
@@ -32,4 +33,8 @@
 // the real clock, with bounded request logs, mounted below BasePath).
 // TokenCan lets a git server in front of it check installation tokens the
 // way GitHub does for git over HTTP.
+// Like GitHub, it answers 422 to a review whose comment is not on a
+// new-side line of the patches given to SetFiles or whose range crosses a
+// hunk (a pull request without SetFiles is not checked); RejectInline and
+// RejectRanges force that answer for any inline or multi-line comment.
 package forgetest

@@ -4,12 +4,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ChangedLines returns, per file, the new-side lines of a diff that an
-// inline review comment can point at: added and context lines.
-func ChangedLines(d Diff) map[string]map[int]bool {
-	out := map[string]map[int]bool{}
+// inline review comment can point at (added and context lines), each with
+// the 1-based index of the hunk it belongs to in its file.
+func ChangedLines(d Diff) map[string]map[int]int {
+	out := map[string]map[int]int{}
 	for _, f := range d.Files {
 		DiffLines(f.Patch, f.Path, out)
 	}
@@ -24,20 +27,22 @@ func CleanPath(p string) string {
 var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 // DiffLines adds the added and context lines of a unified diff to out, by
-// new-side line number. A whole diff names its files in "+++ b/<path>"
-// headers; a per-file patch has none and belongs to path. The hunk
-// headers' line counts tell content from headers, so an added line that
-// starts with "++" is not mistaken for a file header.
-func DiffLines(diff, path string, out map[string]map[int]bool) {
-	var line, oldLeft, newLeft int
+// new-side line number, with the 1-based index of their hunk within the
+// file, so a range can be checked against hunk boundaries (a forge only
+// accepts a multi-line comment inside one hunk). A whole diff names its
+// files in "+++ b/<path>" headers; a per-file patch has none and belongs
+// to path. The hunk headers' line counts tell content from headers, so an
+// added line that starts with "++" is not mistaken for a file header.
+func DiffLines(diff, path string, out map[string]map[int]int) {
+	var line, oldLeft, newLeft, hunk int
 	add := func() {
 		if path == "" {
 			return
 		}
 		if out[path] == nil {
-			out[path] = map[int]bool{}
+			out[path] = map[int]int{}
 		}
-		out[path][line] = true
+		out[path][line] = hunk
 	}
 	for l := range strings.SplitSeq(diff, "\n") {
 		l = strings.TrimSuffix(l, "\r")
@@ -61,11 +66,12 @@ func DiffLines(diff, path string, out map[string]map[int]bool) {
 		if m := hunkRe.FindStringSubmatch(l); m != nil {
 			oldLeft, newLeft = hunkCount(m[1]), hunkCount(m[3])
 			line, _ = strconv.Atoi(m[2])
+			hunk++
 			continue
 		}
 		switch {
 		case strings.HasPrefix(l, "diff --git "):
-			path = ""
+			path, hunk = "", 0
 		case strings.HasPrefix(l, "+++ "):
 			p := strings.TrimPrefix(l, "+++ ")
 			if p == "/dev/null" {
@@ -73,6 +79,7 @@ func DiffLines(diff, path string, out map[string]map[int]bool) {
 			} else {
 				path = strings.TrimPrefix(p, "b/")
 			}
+			hunk = 0
 		}
 	}
 }
@@ -86,17 +93,48 @@ func hunkCount(s string) int {
 	return n
 }
 
-// SplitReviewComments separates the comments that can sit on a changed
-// line from the ones that must go into the body. Comments with an empty
-// body are dropped.
-func SplitReviewComments(comments []ReviewComment, lines map[string]map[int]bool) (inline, folded []ReviewComment) {
+// RangeInHunk reports whether lines start to end of path are both on the
+// new side of the diff and in the same hunk, which is what a forge needs
+// to accept a multi-line comment. It is false for start >= end.
+func RangeInHunk(lines map[string]map[int]int, path string, start, end int) bool {
+	if start <= 0 || start >= end {
+		return false
+	}
+	a, ok1 := lines[path][start]
+	b, ok2 := lines[path][end]
+	return ok1 && ok2 && a == b
+}
+
+// IsRange reports whether c spans several lines.
+func (c ReviewComment) IsRange() bool { return c.StartLine > 0 && c.StartLine < c.Line }
+
+// normalizeComment cleans the path and body and drops a StartLine that
+// does not start a range before Line.
+func normalizeComment(c ReviewComment) ReviewComment {
+	c.Path = CleanPath(c.Path)
+	c.Body = strings.TrimSpace(c.Body)
+	if !c.IsRange() {
+		c.StartLine = 0
+	}
+	return c
+}
+
+// SplitReviewComments separates the comments that can sit on the diff from
+// the ones that must go into the body. A comment is inline when its line
+// is on the new side of the diff and, for a range, when the whole range is
+// in one hunk. A range that is not is folded whole rather than shortened
+// to its last line: its body may carry a suggestion that replaces exactly
+// the range, which on a single line would replace the wrong code. Choosing
+// a different anchor is up to the caller. Comments with an empty body are
+// dropped.
+func SplitReviewComments(comments []ReviewComment, lines map[string]map[int]int) (inline, folded []ReviewComment) {
 	for _, c := range comments {
-		c.Path = CleanPath(c.Path)
-		c.Body = strings.TrimSpace(c.Body)
+		c = normalizeComment(c)
 		if c.Body == "" {
 			continue
 		}
-		if c.Line > 0 && lines[c.Path][c.Line] {
+		_, onDiff := lines[c.Path][c.Line]
+		if c.Line > 0 && onDiff && (!c.IsRange() || RangeInHunk(lines, c.Path, c.StartLine, c.Line)) {
 			inline = append(inline, c)
 		} else {
 			folded = append(folded, c)
@@ -105,23 +143,55 @@ func SplitReviewComments(comments []ReviewComment, lines map[string]map[int]bool
 	return inline, folded
 }
 
+// SplitAnchored is SplitReviewComments for a forge that leaves the diff
+// check to the caller and to its own API: every comment with a line stays
+// inline, the others are folded.
+func SplitAnchored(comments []ReviewComment) (inline, folded []ReviewComment) {
+	for _, c := range comments {
+		c = normalizeComment(c)
+		if c.Body == "" {
+			continue
+		}
+		if c.Line > 0 {
+			inline = append(inline, c)
+		} else {
+			folded = append(folded, c)
+		}
+	}
+	return inline, folded
+}
+
+// MaxReviewBodyRunes caps a review body, footer excluded. GitHub refuses
+// bodies over 65536 characters; the rest is room for the footer.
+const MaxReviewBodyRunes = 60000
+
+// reviewShortened ends a body that was clipped to MaxReviewBodyRunes.
+const reviewShortened = "\n\n[review shortened to fit the forge's size limit]"
+
+// foldedHeader introduces the folded comments in a review body.
+const foldedHeader = "Could not be placed on a line:"
+
 // ReviewBody is the review text with the folded comments appended as a
 // list, so nothing the reviewer said is lost when a line cannot take it.
-// body and the comment bodies must already be safe Markdown; the paths
-// come from the model unchecked, so they are rendered as code spans they
-// cannot leave.
-func ReviewBody(body string, folded []ReviewComment) string {
+// The result is clipped to MaxReviewBodyRunes and the footer (typically
+// the bot's marker) follows after a blank line, so the footer is always
+// last and survives the cut. body and the comment bodies must already be
+// safe Markdown; the paths come from the model unchecked, so they are
+// rendered as code spans they cannot leave.
+func ReviewBody(body string, folded []ReviewComment, footer string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(body))
 	if len(folded) > 0 {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString("Other notes:")
+		b.WriteString(foldedHeader)
 		for _, c := range folded {
 			switch {
 			case c.Path == "":
 				b.WriteString("\n- " + c.Body)
+			case c.IsRange():
+				b.WriteString("\n- " + codeSpan(c.Path+":"+strconv.Itoa(c.StartLine)+"-"+strconv.Itoa(c.Line)) + ": " + c.Body)
 			case c.Line > 0:
 				b.WriteString("\n- " + codeSpan(c.Path+":"+strconv.Itoa(c.Line)) + ": " + c.Body)
 			default:
@@ -129,7 +199,30 @@ func ReviewBody(body string, folded []ReviewComment) string {
 			}
 		}
 	}
-	return b.String()
+	out := clipReviewBody(b.String())
+	if footer = strings.TrimSpace(footer); footer != "" {
+		if out != "" {
+			out += "\n\n"
+		}
+		out += footer
+	}
+	return out
+}
+
+// clipReviewBody keeps s within MaxReviewBodyRunes, notice included.
+func clipReviewBody(s string) string {
+	if utf8.RuneCountInString(s) <= MaxReviewBodyRunes {
+		return s
+	}
+	keep := MaxReviewBodyRunes - utf8.RuneCountInString(reviewShortened)
+	n := 0
+	for i := range s {
+		if n == keep {
+			return strings.TrimRightFunc(s[:i], unicode.IsSpace) + reviewShortened
+		}
+		n++
+	}
+	return s
 }
 
 // codeSpan renders s as an inline code span on one line, delimited by a

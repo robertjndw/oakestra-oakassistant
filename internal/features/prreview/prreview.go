@@ -3,7 +3,10 @@ package prreview
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
@@ -17,9 +20,47 @@ type Options struct {
 	ReviewDrafts bool `json:"review_drafts"`
 	// RequestChanges lets apply mode post REQUEST_CHANGES; nil means true.
 	RequestChanges *bool `json:"request_changes"`
+	// InlineMinSeverity is the least severe finding still placed on a
+	// line; less severe ones go to a collapsed section of the body. Empty
+	// means minor.
+	InlineMinSeverity string `json:"inline_min_severity"`
+	// MaxInlineComments caps the comments placed on lines, the most severe
+	// kept; nil means DefaultMaxInlineComments and 0 puts every finding in
+	// the body.
+	MaxInlineComments *int `json:"max_inline_comments"`
+	// Instructions is the admins' review guidance for the prompt.
+	Instructions string `json:"instructions"`
+	// CommentTemplate and SummaryTemplate lay out a finding and the review
+	// body (template.go); empty means the built-in layout.
+	CommentTemplate string `json:"comment_template"`
+	SummaryTemplate string `json:"summary_template"`
 }
 
+// Option defaults.
+const (
+	DefaultInlineMinSeverity = featurekit.SeverityMinor
+	DefaultMaxInlineComments = 15
+)
+
 func (o Options) requestChanges() bool { return o.RequestChanges == nil || *o.RequestChanges }
+
+// inlineMinRank is the severity rank of inline_min_severity; an unknown
+// stored value counts as the default.
+func (o Options) inlineMinRank() int {
+	if r, ok := severityRank[o.InlineMinSeverity]; ok {
+		return r
+	}
+	return severityRank[DefaultInlineMinSeverity]
+}
+
+// maxInline is max_inline_comments, kept within the bounds validation
+// enforces in case an older stored value is outside them.
+func (o Options) maxInline() int {
+	if o.MaxInlineComments == nil {
+		return DefaultMaxInlineComments
+	}
+	return min(max(*o.MaxInlineComments, 0), featurekit.MaxFindings)
+}
 
 // CommandName is the comment command that asks for a review.
 const CommandName = "review"
@@ -38,14 +79,31 @@ var _ features.Feature = (*Feature)(nil)
 // Info implements features.Feature.
 func (*Feature) Info() features.Info {
 	info := features.PRReviewInfo
-	info.DefaultOptions = json.RawMessage(`{"review_drafts":false,"request_changes":true}`)
+	info.DefaultOptions = json.RawMessage(`{"review_drafts":false,"request_changes":true,` +
+		`"inline_min_severity":"minor","max_inline_comments":15,` +
+		`"instructions":"","comment_template":"","summary_template":""}`)
 	return info
 }
 
 // ValidateOptions implements features.Feature.
 func (*Feature) ValidateOptions(raw json.RawMessage) error {
 	var o Options
-	return features.DecodeOptions(raw, &o)
+	if err := features.DecodeOptions(raw, &o); err != nil {
+		return err
+	}
+	if _, ok := severityRank[o.InlineMinSeverity]; o.InlineMinSeverity != "" && !ok {
+		return errors.New("inline_min_severity must be one of critical, major, minor or nit")
+	}
+	if o.MaxInlineComments != nil && (*o.MaxInlineComments < 0 || *o.MaxInlineComments > featurekit.MaxFindings) {
+		return fmt.Errorf("max_inline_comments must be between 0 and %d", featurekit.MaxFindings)
+	}
+	if utf8.RuneCountInString(o.Instructions) > MaxInstructions {
+		return fmt.Errorf("instructions may be at most %d characters", MaxInstructions)
+	}
+	if err := validateTemplate("comment_template", o.CommentTemplate, CommentPlaceholders, MaxCommentTemplate); err != nil {
+		return err
+	}
+	return validateTemplate("summary_template", o.SummaryTemplate, SummaryPlaceholders, MaxSummaryTemplate)
 }
 
 // ResultSchema implements features.Feature.
@@ -139,10 +197,12 @@ func (*Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposito
 	if err != nil {
 		return features.Prepared{}, err
 	}
+	opts := features.ParseOptions[Options](job.Options)
 	in := featurekit.ReviewInputs{
 		ChangedFiles:         make([]featurekit.ChangedFile, 0, len(diff.Files)),
 		FilesTruncated:       diff.Truncated,
-		RequestChangesPosted: verdictAllowed(job.Mode, features.ParseOptions[Options](job.Options), fg.Capabilities()),
+		RequestChangesPosted: verdictAllowed(job.Mode, opts, fg.Capabilities()),
+		Instructions:         features.ClipText(strings.TrimSpace(opts.Instructions), MaxInstructions),
 	}
 	for _, fp := range diff.Files {
 		in.ChangedFiles = append(in.ChangedFiles, featurekit.ChangedFile{Path: fp.Path, Status: string(fp.Status),

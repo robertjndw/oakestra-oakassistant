@@ -29,9 +29,16 @@
 // Writes are idempotent where it matters: PostReview skips a head SHA the
 // bot already reviewed and never approves; UpsertComment finds the bot's
 // own comment by a hidden marker (MarkerText) and edits it.
-// ChangedLines, SplitReviewComments and ReviewBody are shared by
-// implementations so inline comments that do not sit on a changed line are
-// folded into the review body the same way everywhere.
+// ChangedLines, SplitReviewComments, RangeInHunk and ReviewBody are shared
+// by implementations and features so inline comments are checked and
+// folded the same way everywhere. ChangedLines records each new-side line
+// with its hunk, because a forge takes a multi-line comment (StartLine
+// before Line) only inside one hunk; a comment on a line off the diff, or
+// a range across hunks, is folded whole into the body rather than moved
+// to its last line, since a suggestion in it replaces exactly the range.
+// ReviewBody appends the folded notes, clips to MaxReviewBodyRunes and
+// then adds the review's Footer, so the bot's marker is always last.
+// PostedReview reports the body and the comment lists as really posted.
 //
 // Issue features read through narrow methods: ListSubjectComments (one
 // issue's comments), ListRecentIssues (open issues, newest first, for
