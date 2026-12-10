@@ -1,0 +1,326 @@
+package fakeforge
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/agent"
+	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge/github"
+	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
+	"github.com/robertjndw/oakestra-oakassistant/internal/runner"
+)
+
+var repo = forge.Repo{Owner: "acme", Name: "calc"}
+
+type env struct {
+	t   *testing.T
+	srv *Server
+	url string
+	gh  *github.Client
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	srv, err := New(t.Context(), Options{Owner: repo.Owner, Name: repo.Name, Model: "demo-model", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	gh, err := github.New(forge.Connection{ID: "c1", BaseURL: ts.URL + APIPath, AppID: strconv.Itoa(AppID)},
+		srv.PrivateKeyPEM(), forge.Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &env{t: t, srv: srv, url: ts.URL, gh: gh}
+}
+
+// control calls the control API and decodes its answer into out.
+func (e *env) control(method, path string, body, out any, want int) {
+	e.t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequestWithContext(e.t.Context(), method, e.url+FakePath+path, r)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != want {
+		e.t.Fatalf("%s %s: HTTP %d, want %d: %s", method, path, resp.StatusCode, want, raw)
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+func allOK(t *testing.T, what string, checks []forge.Check) {
+	t.Helper()
+	for _, c := range checks {
+		if !c.OK {
+			t.Errorf("%s: check %s failed: %s", what, c.ID, c.Message)
+		}
+	}
+}
+
+// TestGitHubClientAndCheckout drives the fake with the real GitHub client
+// and the runner's checkout: the App signs in, the repository is readable
+// with narrowed tokens, a pull request opened through the control API
+// shows up with its files, and its head is fetched over HTTP with the
+// clone credentials the client mints.
+func TestGitHubClientAndCheckout(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	checks, err := e.gh.VerifyConnection(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allOK(t, "connection", checks)
+	if checks, err = e.gh.VerifyRepository(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	allOK(t, "repository", checks)
+	d, err := e.gh.Discover(ctx)
+	if err != nil || len(d.Repositories) != 1 || d.Repositories[0].Repo != repo {
+		t.Fatalf("discover = %+v, %v", d, err)
+	}
+	owners, err := e.gh.Codeowners(ctx, repo)
+	if err != nil || !strings.Contains(owners, "*.go @"+Codeowner) {
+		t.Errorf("codeowners = %q, %v", owners, err)
+	}
+	br, err := e.gh.DefaultBranch(ctx, repo)
+	if err != nil || br.Name != "main" || len(br.SHA) != 40 {
+		t.Fatalf("default branch = %+v, %v", br, err)
+	}
+
+	var opened struct {
+		Number  int    `json:"number"`
+		HeadSHA string `json:"head_sha"`
+	}
+	e.control(http.MethodPost, "/pulls", map[string]string{"title": "Add a function", "user": "erin"}, &opened, http.StatusCreated)
+	pr, err := e.gh.GetPull(ctx, repo, opened.Number)
+	if err != nil || pr.HeadSHA != opened.HeadSHA || pr.BaseSHA != br.SHA || pr.IsFork || pr.BaseRef != "main" {
+		t.Fatalf("pull = %+v, %v", pr, err)
+	}
+	diff, err := e.gh.GetPullDiff(ctx, repo, opened.Number)
+	if err != nil || len(diff.Files) != 1 || diff.Files[0].Path != "calc.go" || diff.Files[0].Additions != 5 ||
+		!strings.HasPrefix(diff.Files[0].Patch, "@@ ") {
+		t.Fatalf("diff = %+v, %v", diff, err)
+	}
+
+	creds, err := e.gh.CloneCredentials(ctx, repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds.URL != e.url+"/acme/calc.git" {
+		t.Errorf("clone URL %s", creds.URL)
+	}
+	dir := filepath.Join(t.TempDir(), "repo")
+	spec := jobapi.Repo{FullName: repo.FullName(), CloneURL: creds.URL, CloneUsername: creds.Username, CloneToken: creds.Token,
+		HeadSHA: pr.HeadSHA, BaseSHA: pr.BaseSHA, BaseRef: "main"}
+	if err := runner.Checkout(ctx, spec, dir); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join(dir, "calc.go"))
+	if err != nil || !strings.Contains(string(src), "func Times1(") {
+		t.Fatalf("checkout calc.go = %q, %v", src, err)
+	}
+
+	bad := spec
+	bad.CloneToken = "ghs_wrong"
+	if err := runner.Checkout(ctx, bad, filepath.Join(t.TempDir(), "bad")); err == nil {
+		t.Error("a clone with a wrong token worked")
+	}
+	// A token without contents read is refused too, as on GitHub.
+	noContents := e.mintToken(t, perms{"issues": "read"})
+	bad.CloneToken = noContents
+	if err := runner.Checkout(ctx, bad, filepath.Join(t.TempDir(), "bad2")); err == nil {
+		t.Error("a clone with an issues-only token worked")
+	}
+
+	var pushed struct {
+		HeadSHA string `json:"head_sha"`
+	}
+	e.control(http.MethodPost, "/pulls/"+strconv.Itoa(opened.Number)+"/commits", nil, &pushed, http.StatusCreated)
+	pr, err = e.gh.GetPull(ctx, repo, opened.Number)
+	if err != nil || pr.HeadSHA != pushed.HeadSHA || pushed.HeadSHA == opened.HeadSHA {
+		t.Fatalf("pull after push = %+v, %v", pr, err)
+	}
+	spec.HeadSHA = pr.HeadSHA
+	dir2 := filepath.Join(t.TempDir(), "repo2")
+	if err := runner.Checkout(ctx, spec, dir2); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type perms map[string]string
+
+// mintToken mints an installation token narrowed to the repository and
+// p, signing the App JWT itself so the narrowing is exactly p.
+func (e *env) mintToken(t *testing.T, p perms) string {
+	t.Helper()
+	block, _ := pem.Decode(e.srv.PrivateKeyPEM())
+	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := base64.RawURLEncoding
+	now := time.Now()
+	claims, _ := json.Marshal(map[string]any{"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(5 * time.Minute).Unix(), "iss": strconv.Itoa(AppID)})
+	signing := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`)) + "." + enc.EncodeToString(claims)
+	sum := sha256.Sum256([]byte(signing))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"repositories": []string{repo.Name}, "permissions": p})
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, e.url+APIPath+"/app/installations/1/access_tokens", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+signing+"."+enc.EncodeToString(sig))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Token == "" {
+		t.Fatalf("mint: HTTP %d, %v", resp.StatusCode, err)
+	}
+	return out.Token
+}
+
+// TestModelServer runs the endpoint self-checks and each feature's agent
+// loop against the scripted model, over a real checkout.
+func TestModelServer(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	cfg := llm.Config{BaseURL: e.url + ModelPath, APIKey: e.srv.ModelKey(), Model: "demo-model"}
+	for _, c := range llm.VerifyConfig(ctx, cfg, nil) {
+		if !c.OK {
+			t.Errorf("model check %s: %s", c.ID, c.Message)
+		}
+	}
+	wrong := cfg
+	wrong.APIKey = "sk-wrong"
+	if c := llm.VerifyConfig(ctx, wrong, nil); c[0].OK {
+		t.Error("a wrong model key was accepted")
+	}
+
+	var opened struct {
+		Number int `json:"number"`
+	}
+	e.control(http.MethodPost, "/pulls", map[string]string{"title": "Add a function", "user": "erin"}, &opened, http.StatusCreated)
+	pr, err := e.gh.GetPull(ctx, repo, opened.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := e.gh.CloneCredentials(ctx, repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "repo")
+	if err := runner.Checkout(ctx, jobapi.Repo{CloneURL: creds.URL, CloneToken: creds.Token, HeadSHA: pr.HeadSHA,
+		BaseSHA: pr.BaseSHA, BaseRef: "main"}, dir); err != nil {
+		t.Fatal(err)
+	}
+	inputs, _ := json.Marshal(featurekit.ReviewInputs{ChangedFiles: []featurekit.ChangedFile{{Path: "calc.go", Status: "modified", Additions: 5}}})
+
+	runFeature := func(feature string, spec jobapi.Spec) json.RawMessage {
+		t.Helper()
+		kit, _ := featurekit.Lookup(feature)
+		spec.Feature = feature
+		p, err := kit.Prompt(ctx, spec, featurekit.Workspace{Dir: dir, Git: runner.Git(dir)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools, err := agent.ReadOnlyTools(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loop := &agent.Loop{Client: llm.New(cfg), Model: cfg.Model, System: p.System, User: p.User, Tools: tools,
+			ResultSchema: kit.Schema()}
+		out, err := loop.Run(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Stop != agent.StopFinished || out.Transcript.ToolCalls < 1 {
+			t.Fatalf("%s: stop %s (%s) after %d tool calls", feature, out.Stop, out.Detail, out.Transcript.ToolCalls)
+		}
+		return out.Result
+	}
+
+	var review featurekit.ReviewResult
+	_ = json.Unmarshal(runFeature(featurekit.PRReviewID, jobapi.Spec{Repo: jobapi.Repo{HeadSHA: pr.HeadSHA, BaseSHA: pr.BaseSHA,
+		BaseRef: "main", HeadRef: pr.HeadRef}, Subject: jobapi.Subject{Kind: jobapi.SubjectPull, Number: pr.Number, Title: pr.Title},
+		Inputs: inputs}), &review)
+	diff, _ := e.gh.GetPullDiff(ctx, repo, pr.Number)
+	lines := forge.ChangedLines(diff)
+	if len(review.Findings) != 2 || !lines[review.Findings[0].Path][review.Findings[0].Line] ||
+		review.Findings[1].Path != "README.md" {
+		t.Errorf("review findings = %+v, changed lines %v", review.Findings, lines)
+	}
+
+	issue := jobapi.Spec{Repo: jobapi.Repo{DefaultRef: "main"}, Subject: jobapi.Subject{Kind: jobapi.SubjectIssue, Number: 2, Title: "Add is wrong"}}
+	var triage featurekit.TriageResult
+	_ = json.Unmarshal(runFeature(featurekit.IssueTriageID, issue), &triage)
+	if triage.Type != featurekit.TypeBug || len(triage.AssigneeCandidates) != 1 || triage.AssigneeCandidates[0].Login != Codeowner {
+		t.Errorf("triage = %+v", triage)
+	}
+	runFeature(featurekit.BugEnrichmentID, issue)
+}
+
+func TestGitRefusesPushAndStrangers(t *testing.T) {
+	e := newEnv(t)
+	for _, c := range []struct {
+		path, auth string
+		want       int
+	}{
+		{"/acme/calc.git/info/refs?service=git-upload-pack", "", http.StatusUnauthorized},
+		{"/acme/calc.git/info/refs?service=git-upload-pack", "Basic eC1hY2Nlc3MtdG9rZW46bm9wZQ==", http.StatusNotFound},
+		{"/acme/calc.git/info/refs?service=git-receive-pack", "", http.StatusForbidden},
+		{"/acme/other.git/info/refs?service=git-upload-pack", "", http.StatusUnauthorized},
+	} {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e.url+c.path, http.NoBody)
+		if c.auth != "" {
+			req.Header.Set("Authorization", c.auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != c.want {
+			t.Errorf("%s with %q: HTTP %d, want %d", c.path, c.auth, resp.StatusCode, c.want)
+		}
+	}
+}

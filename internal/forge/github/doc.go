@@ -1,0 +1,125 @@
+// Package github implements forge.Forge for GitHub.com and GitHub
+// Enterprise Server through a GitHub App with its webhook switched off.
+// Driver plugs it into forge.NewFactory; AppRegistrationURL builds the
+// pre-filled App registration page for the setup checklist.
+//
+// # Authentication
+//
+// The App signs an RS256 JWT (iat backdated 60s, exp 9m, iss the App id)
+// with its private key, by hand with crypto/rsa, and reuses it for 8
+// minutes. PKCS#1 and PKCS#8 PEM keys are accepted. Every repository call
+// uses an installation token minted with
+// POST /app/installations/{id}/access_tokens and narrowed to one
+// repository ({"repositories": [name]}) and to the permissions of that
+// kind of call:
+//
+//	ListChangedIssues, GetIssue, ListLabels,
+//	ListAssignableUsers                 issues:read
+//	ListChangedPulls, ListOpenPulls,
+//	GetPull, GetPullDiff                pull_requests:read
+//	ListComments                        issues:read + pull_requests:read
+//	UserPermission                      metadata:read
+//	Codeowners, CloneCredentials(ro)    contents:read
+//	CloneCredentials(rw)                contents:write
+//	PostReview                          pull_requests:read (list), pull_requests:write (post)
+//	UpsertComment, AddLabels,
+//	RemoveLabel, SetAssignees,
+//	AddReaction                         issues:write, or pull_requests:write on a pull request
+//	Discover                            metadata:read, not narrowed to a repository
+//
+// Tokens are cached per installation, repository and permission set and
+// retired five minutes before expires_at. Installation ids come from the
+// connection row (account login, case-insensitive); an unknown owner
+// triggers GET /app/installations at most once a minute, and the result
+// is saved through forge.Settings.SaveInstallations. An owner without an
+// installation yields forge.ErrNotInstalled.
+//
+// Self is GET /app with the JWT: the App acts as "<slug>[bot]". Whenever
+// /app is fetched (Self, VerifyConnection, and Discover while the slug is
+// unknown) a slug that differs from the stored one is saved through
+// forge.Settings.SaveAppSlug. The Driver's InstallURL is
+// <web base>/apps/<slug>/installations/new, with the web base derived from
+// the API base like the registration link and clone URLs. Validate errors
+// start with the field they are about (private_key, app_id, base_url), as
+// the admin API's own validation messages do. A 403 that says the App or
+// installation is suspended unwraps to forge.ErrSuspended (also an
+// ErrForbidden).
+//
+// # Requests and rate limits
+//
+// One round trip at a time per Client (GitHub asks integrations not to
+// send concurrent requests), with Accept application/vnd.github+json,
+// X-GitHub-Api-Version 2022-11-28 and User-Agent oakassistant. The client
+// never sleeps. X-RateLimit-Remaining 0 blocks the installation (or the
+// App JWT) until X-RateLimit-Reset; a 403 or 429 with Retry-After is a
+// secondary limit; a 403 or 429 mentioning a secondary rate limit without
+// Retry-After waits a minute. While blocked, calls fail fast with
+// *forge.RateLimitError without a request. 401, 403, 404 and 422 unwrap to
+// forge.ErrUnauthorized, ErrForbidden, ErrNotFound and ErrInvalid; echoed
+// messages are cut to 200 bytes, and no error carries a token, JWT or key.
+//
+// # Polling
+//
+//	issues    GET /repos/{o}/{r}/issues?state=all&sort=updated&direction=asc&since=...
+//	          (pull requests, marked by a pull_request object, are dropped)
+//	comments  GET /repos/{o}/{r}/issues/comments?sort=updated&direction=asc&since=...
+//	          (the subject number comes from issue_url, "/pull/" in html_url marks a pull request)
+//	pulls     GET /repos/{o}/{r}/pulls?state=all&sort=updated&direction=desc,
+//	          read until the first one older than since, returned oldest first
+//
+// The first page carries If-None-Match; a 304 is Page.NotModified. Pages
+// are 100 items and Link rel="next" is followed only to the API's own
+// origin, up to 10 pages for polling and lists (30 for pull request
+// files). A polling call that hits the cap sets Page.Truncated; ListLabels,
+// ListAssignableUsers and the review and comment lookups fail instead of
+// returning a list that looks complete.
+//
+// An answer over the response cap (16 MiB) is an error, never a cut body.
+// A list page over it is fetched again from the same position with
+// smaller per_page values (powers of two, down to one); an item too large
+// on its own is skipped, logged and counted in Page.Skipped, so one huge
+// comment never wedges a poll. Titles are clipped to 1 KiB and issue,
+// pull request and comment bodies to forge.MaxTextBytes as they are
+// mapped, before they reach stored events, specs or prompts.
+//
+// # Writes
+//
+// PostReview lists the pull request's reviews and does nothing when the
+// bot already reviewed the head SHA. It fetches the files only when a
+// comment names a line, places comments on changed new-side lines
+// (line plus side RIGHT) and folds the rest into the body; when GitHub
+// still answers 422 or 400 it retries once with everything folded. Events
+// are COMMENT or REQUEST_CHANGES; APPROVE is never sent. UpsertComment
+// edits the bot's own comment carrying the marker (PATCH
+// /issues/comments/{id}) or posts a new one. RemoveLabel treats 404 as
+// done. SetAssignees replaces the list with PATCH /issues/{n}.
+//
+// # Self-checks
+//
+// VerifyConnection checks GET /app with the JWT (credentials), the App's
+// granted permissions against issues:write, pull_requests:write,
+// contents:read and metadata:read (naming each missing one), and that at
+// least one installation exists. VerifyRepository checks that a token
+// narrowed to the repository can be minted (GitHub answers 422 for a
+// repository the installation was not given) and that GET /repos/{o}/{r}
+// works with it. Messages say where in GitHub to fix things and never
+// repeat GitHub's error text.
+//
+// # Facts taken from memory, not from reference code
+//
+// These GitHub behaviours were not covered by the code this package was
+// adapted from and should be checked against a real GitHub when in doubt:
+// the "repositories" (names) and "permissions" fields of the token
+// request and the 422 for an inaccessible repository; issue comments,
+// labels, assignees and reactions on pull requests being allowed with
+// pull_requests:write alone; collaborators/{user}/permission needing only
+// metadata:read and its role_name field; GET /installation/repositories
+// and its {"repositories": [...]} envelope; the issues comment listing's
+// since, sort and direction parameters; the raw media type for contents;
+// the CODEOWNERS search order; that an App's bot cannot be requested as a
+// reviewer (so Capabilities.ReviewRequests is false); and the App
+// registration URL parameters (name, description, url, public,
+// webhook_active and <permission>=<level>). The JWT claims, Link
+// pagination, review posting and the 422 fallback follow the reference
+// implementations.
+package github

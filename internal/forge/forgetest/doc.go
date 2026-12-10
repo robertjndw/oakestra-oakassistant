@@ -1,0 +1,35 @@
+// Package forgetest holds test doubles for the forge layer.
+//
+// Fake is an in-memory forge.Forge for the poller, the admin API and the
+// later job and publisher phases. Tests add repositories, issues, pull
+// requests and comments, push new head SHAs, edit comments, and then
+// inspect what was posted: reviews (Reviews), comments (Comments), labels
+// and assignees (GetIssue, GetPull) and reactions (Reactions). Every
+// change advances the Fake's own clock by one second (starting at Epoch),
+// so updated_at values are distinct and ordered without sleeping.
+//
+// Polling behaves like a forge with ETags: a page's ETag is a hash of
+// what it would return, and a query that repeats it gets NotModified
+// (counted by NotModified). MaxItems caps pages and sets Truncated.
+// FailNext injects an error into the next call of one method,
+// RateLimitUntil makes every call fail with *forge.RateLimitError until
+// the Fake's clock passes a time, and FailCheck makes a self-check of
+// VerifyConnection or VerifyRepository fail.
+//
+// PostReview, UpsertComment and the label calls follow the same rules as
+// the real implementations (one review per head SHA, comments off the
+// diff folded into the body, markers found and edited in place), using the
+// shared helpers in package forge.
+//
+// Driver(f) wraps a Fake as a forge.Driver so code that goes through
+// forge.Factory can run against it. Setting Fake.AppSlug before the Factory
+// builds the Forge makes Self, Discover and VerifyConnection report that
+// slug through Settings.SaveAppSlug, like the GitHub driver does.
+//
+// GitHub is a fake of the GitHub REST API subset the github package uses,
+// for that package's tests (NewGitHub, on a test clock that SetNow moves)
+// and for the long-running fake of cmd/oas-fakeforge (NewLiveGitHub, on
+// the real clock, with bounded request logs, mounted below BasePath).
+// TokenCan lets a git server in front of it check installation tokens the
+// way GitHub does for git over HTTP.
+package forgetest

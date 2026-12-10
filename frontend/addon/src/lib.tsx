@@ -1,0 +1,149 @@
+import { formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
+
+import { BackendError, type JobState, type Mode } from './api';
+
+export function formatRelative(ms: number | null | undefined): string {
+  return ms == null ? 'never' : formatRelativeTime(ms);
+}
+
+export function formatTime(ms: number | null | undefined): string {
+  return ms == null ? 'never' : formatDateTime(new Date(ms));
+}
+
+/** "2 min 5 s". Milliseconds in, the two most significant units out. */
+export function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ${seconds % 60} s`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+export const formatCount = (n: number): string => (n < 1000 ? String(n) : compact.format(n));
+
+export const MODE_LABELS: Record<Mode, string> = {
+  off: 'Off',
+  suggest: 'Suggest',
+  apply: 'Apply',
+};
+
+/** One line per mode, in words a maintainer who never read the docs understands. */
+export const MODE_HELP: Record<Mode, string> = {
+  off: 'Does nothing for this repository.',
+  suggest: 'Posts its findings as a comment or review. Changes nothing else.',
+  apply: 'Posts its findings and also makes the changes it suggests, such as setting labels or an assignee.',
+};
+
+export const JOB_STATE_LABELS: Record<JobState, string> = {
+  queued: 'Waiting',
+  launching: 'Starting',
+  running: 'Running',
+  publishing: 'Posting the result',
+  done: 'Done',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+const JOB_STATE_TONES: Record<JobState, StatusTone> = {
+  queued: 'neutral',
+  launching: 'info',
+  running: 'info',
+  publishing: 'info',
+  done: 'success',
+  failed: 'destructive',
+  cancelled: 'neutral',
+};
+
+export function JobStateBadge({ state }: { state: JobState }) {
+  const active = state === 'launching' || state === 'running' || state === 'publishing';
+  return (
+    <StatusBadge tone={JOB_STATE_TONES[state] ?? 'neutral'} pulse={active}>
+      {JOB_STATE_LABELS[state] ?? state}
+    </StatusBadge>
+  );
+}
+
+/**
+ * Validation answers read "field: message" (and the field may be nested, `features.pr_review`).
+ * The part before the colon is the form field the text is about; returns undefined for any other
+ * error so those stay with the form as a whole.
+ */
+export function fieldOf(error: unknown): { field: string; message: string } | undefined {
+  if (!(error instanceof BackendError) || error.status !== 422) return undefined;
+  const match = /^([a-z][a-z0-9_.]*): (.+)$/s.exec(error.message);
+  return match ? { field: match[1] as string, message: match[2] as string } : undefined;
+}
+
+/** The error's message when it concerns `field`, else nothing. */
+export function errorFor(error: unknown, ...fields: string[]): string | undefined {
+  const f = fieldOf(error);
+  return f && fields.includes(f.field) ? f.message : undefined;
+}
+
+/** The error text unless it is a message already shown at a field. */
+export function formLevelError(error: unknown, ...fields: string[]): unknown {
+  return error && !errorFor(error, ...fields) ? error : undefined;
+}
+
+/**
+ * The web address of a forge's settings pages, derived from the API address: GitHub.com's API
+ * lives on its own host, Enterprise Server serves it below /api/v3 on the same host.
+ */
+export function forgeWebUrl(apiBaseUrl: string): string {
+  try {
+    const url = new URL(apiBaseUrl);
+    if (url.hostname === 'api.github.com') return 'https://github.com';
+    return `${url.origin}`;
+  } catch {
+    return 'https://github.com';
+  }
+}
+
+/** Settings page of the user's GitHub Apps, the closest page to "Install App" without the App's slug. */
+export const githubAppsUrl = (apiBaseUrl: string): string => `${forgeWebUrl(apiBaseUrl)}/settings/apps`;
+
+export function readFileText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('The file could not be read.'));
+    reader.readAsText(file);
+  });
+}
+
+/** Links come from the forge; only web addresses are used as a link target. */
+export const safeHref = (url: string | undefined): string | undefined =>
+  url && /^https?:\/\//i.test(url) ? url : undefined;
+
+const GO_UNITS: Record<string, number> = { ns: 1e-9, us: 1e-6, 'µs': 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
+
+/**
+ * Seconds in a Go duration such as "90s", "1h30m" or "10m0s", the form the backend stores the
+ * duration settings in. Null for anything Go would not parse either.
+ */
+export function parseGoDuration(text: string): number | null {
+  const s = text.trim();
+  if (s === '0') return 0;
+  const parts = [...s.matchAll(/(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)/g)];
+  if (parts.length === 0 || parts.map((p) => p[0]).join('') !== s) return null;
+  return parts.reduce((sum, p) => sum + Number(p[1]) * (GO_UNITS[p[2] ?? ''] ?? 0), 0);
+}
+
+/** The shortest Go duration for whole seconds: 90 is "1m30s", 3600 is "1h". */
+export function goDuration(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.round(seconds % 60);
+  const text = `${h ? `${h}h` : ''}${m ? `${m}m` : ''}${s ? `${s}s` : ''}`;
+  return text || '0s';
+}
+
+/** "15 s", "2 min", "1 h 30 min", for a person reading a setting. */
+export function formatSeconds(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}

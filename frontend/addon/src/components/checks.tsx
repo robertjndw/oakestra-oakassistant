@@ -1,0 +1,93 @@
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@oakestra/ui';
+import { CircleCheckIcon, CircleXIcon, LoaderCircleIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import type { Check } from '../api';
+import { BackendErrorAlert } from './backend-error';
+
+/**
+ * The lines of a verification: one per check with a pass or fail icon, its message and, for a
+ * failing one, how to fix it. The backend's texts are shown as they are.
+ */
+export function CheckList({ checks, className }: { checks: Check[]; className?: string }) {
+  if (checks.length === 0) return null;
+  return (
+    <ul className={cn('oas:space-y-2', className)} aria-label="Checks">
+      {checks.map((check) => (
+        <li key={check.id} className="oas:flex oas:gap-2 oas:text-sm" data-check={check.id}>
+          {check.ok ? (
+            <CircleCheckIcon className="oas:mt-0.5 oas:size-4 oas:shrink-0 oas:text-success" aria-hidden />
+          ) : (
+            <CircleXIcon className="oas:mt-0.5 oas:size-4 oas:shrink-0 oas:text-destructive" aria-hidden />
+          )}
+          <div className="oas:min-w-0">
+            <p>
+              <span className="oas:sr-only">{check.ok ? 'Passed: ' : 'Failed: '}</span>
+              {check.message}
+            </p>
+            {!check.ok && check.hint ? (
+              <p className="oas:text-muted-foreground">
+                <span className="oas:font-medium oas:text-foreground">How to fix: </span>
+                {check.hint}
+              </p>
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A spinner line announced to screen readers while something runs. */
+export function PendingStatus({ children }: { children: ReactNode }) {
+  return (
+    <p className="oas:flex oas:items-center oas:gap-2 oas:text-sm" role="status">
+      <LoaderCircleIcon className="oas:size-4 oas:animate-spin" aria-hidden /> {children}
+    </p>
+  );
+}
+
+/** The dialog of a row's Check button: progress, then the checks or why they could not run. */
+export function CheckDialog({
+  name,
+  description,
+  pendingText,
+  pending,
+  error,
+  checks,
+  onClose,
+}: {
+  name: string;
+  description: ReactNode;
+  pendingText: string;
+  pending: boolean;
+  error: unknown;
+  checks?: Check[];
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Check {name}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {pending ? <PendingStatus>{pendingText}</PendingStatus> : null}
+        <BackendErrorAlert title="The check could not be run" error={error} />
+        {checks ? <CheckList checks={checks} /> : null}
+        <DialogFooter>
+          <Button onClick={onClose}>Close</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

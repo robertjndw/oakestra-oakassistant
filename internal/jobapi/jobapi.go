@@ -1,0 +1,216 @@
+package jobapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Environment of a job service. Nothing else is put there.
+const (
+	EnvPublicURL = "OAS_PUBLIC_URL"
+	EnvJobID     = "OAS_JOB_ID"
+	EnvJobToken  = "OAS_JOB_TOKEN"
+)
+
+// PathPrefix is where the job API is mounted on the public listener.
+const PathPrefix = "/internal/v1/jobs/"
+
+// Routes below PathPrefix + "{id}".
+const (
+	RouteSpec   = "/spec"
+	RouteResult = "/result"
+	RouteEvents = "/events"
+	// RouteLLM is the base of the OpenAI-compatible proxy; the runner's
+	// llm.Client uses PathPrefix + id + RouteLLM as its base URL.
+	RouteLLM = "/llm/v1"
+)
+
+// Size caps the server enforces.
+const (
+	MaxResultBytes = 1 << 20
+	MaxEventBytes  = 1 << 10
+	MaxEvents      = 200
+)
+
+// JobURL is the base URL of one job's routes.
+func JobURL(publicURL, jobID string) string {
+	return strings.TrimRight(publicURL, "/") + PathPrefix + url.PathEscape(jobID)
+}
+
+// Tool sets a spec can ask for. The runner maps them onto agent tools.
+const (
+	// ToolSetReadOnly: read_file, list_dir, grep, git_diff, git_log,
+	// git_blame.
+	ToolSetReadOnly = "read_only"
+	// ToolSetRun adds the run tool, for reproduction jobs. The runner only
+	// offers it when it can run commands as a separate user.
+	ToolSetRun = "read_only_run"
+)
+
+// Subject kinds.
+const (
+	SubjectPull  = "pull"
+	SubjectIssue = "issue"
+)
+
+// Spec is everything a runner needs for one job. CloneToken is a
+// short-lived read-only token minted when the spec was requested.
+// SessionToken replaces the start token from the environment for every
+// later call; the server answers GET spec only once per start token.
+type Spec struct {
+	JobID        string `json:"job_id"`
+	SessionToken string `json:"session_token,omitempty"`
+	Feature      string `json:"feature"`
+	// Mode is off, suggest or apply; prompts may mention what will happen
+	// with the result.
+	Mode   string `json:"mode"`
+	DryRun bool   `json:"dry_run,omitempty"`
+	// Model is the resolved model; the proxy enforces it whatever the
+	// runner sends.
+	Model    string    `json:"model"`
+	Repo     Repo      `json:"repo"`
+	Subject  Subject   `json:"subject"`
+	Comments []Comment `json:"comments,omitempty"`
+	// Inputs are feature specific prompt inputs prepared by the server
+	// (featurekit decodes them).
+	Inputs       json.RawMessage `json:"inputs,omitempty"`
+	ToolSet      string          `json:"tool_set"`
+	ResultSchema json.RawMessage `json:"result_schema"`
+	Limits       Limits          `json:"limits"`
+	// AgentNotes are the repository's notes from the admin, trusted.
+	AgentNotes   string        `json:"agent_notes,omitempty"`
+	Reproduction *Reproduction `json:"reproduction,omitempty"`
+}
+
+// Repo says what to clone and which commits matter.
+type Repo struct {
+	FullName string `json:"full_name"`
+	// CloneURL is an HTTPS URL without credentials.
+	CloneURL      string `json:"clone_url"`
+	CloneUsername string `json:"clone_username,omitempty"`
+	CloneToken    string `json:"clone_token,omitempty"`
+	// HeadSHA is checked out. BaseRef (a branch name) and BaseSHA are
+	// fetched as well so a merge-base diff works.
+	HeadSHA string `json:"head_sha,omitempty"`
+	HeadRef string `json:"head_ref,omitempty"`
+	BaseSHA string `json:"base_sha,omitempty"`
+	BaseRef string `json:"base_ref,omitempty"`
+	// DefaultRef is fetched when there is no head (issues).
+	DefaultRef string `json:"default_ref,omitempty"`
+}
+
+// String hides the clone token, so a logged spec does not leak it.
+func (r Repo) String() string {
+	tok := ""
+	if r.CloneToken != "" {
+		tok = "[redacted]"
+	}
+	return fmt.Sprintf("{%s %s head=%s base=%s token=%s}", r.FullName, r.CloneURL, r.HeadSHA, r.BaseRef, tok)
+}
+
+// Subject is the issue or pull request the job is about. Title, Body and
+// every other text field are untrusted.
+type Subject struct {
+	Kind   string   `json:"kind"`
+	Number int      `json:"number"`
+	Title  string   `json:"title"`
+	Body   string   `json:"body,omitempty"`
+	Author string   `json:"author,omitempty"`
+	URL    string   `json:"url,omitempty"`
+	Draft  bool     `json:"draft,omitempty"`
+	Fork   bool     `json:"fork,omitempty"`
+	Labels []string `json:"labels,omitempty"`
+}
+
+// Comment is a conversation comment on the subject, untrusted.
+type Comment struct {
+	Author    string    `json:"author"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Limits bound the agent run. Zero values take the agent defaults.
+type Limits struct {
+	MaxSteps            int   `json:"max_steps,omitempty"`
+	ContextTokens       int   `json:"context_tokens,omitempty"`
+	MaxCompletionTokens int   `json:"max_completion_tokens,omitempty"`
+	MaxTotalTokens      int64 `json:"max_total_tokens,omitempty"`
+	WallClockSeconds    int   `json:"wall_clock_seconds,omitempty"`
+	// RunTimeoutSeconds bounds one run command, RunBudgetSeconds all run
+	// commands of the job together. RunMemoryMB is the resident memory all
+	// processes of the run tool may use at once before the runner's
+	// watchdog kills the command; zero (an older server) takes the
+	// runner's default.
+	RunTimeoutSeconds int `json:"run_timeout_seconds,omitempty"`
+	RunBudgetSeconds  int `json:"run_budget_seconds,omitempty"`
+	RunMemoryMB       int `json:"run_memory_mb,omitempty"`
+}
+
+// Reproduction is set when the repository enabled reproduction.
+type Reproduction struct {
+	SetupCommand string `json:"setup_command,omitempty"`
+	TestCommand  string `json:"test_command,omitempty"`
+}
+
+// Result statuses.
+const (
+	// StatusCompleted: Result holds the feature's result.
+	StatusCompleted = "completed"
+	// StatusIncomplete: the run ended without a result (Stop, Detail and
+	// ErrorKind say why). It is still a delivered result.
+	StatusIncomplete = "incomplete"
+)
+
+// Error kinds of an incomplete result. The server retries only
+// ErrorTransient and ErrorWorkspace.
+const (
+	ErrorAuth          = "auth"
+	ErrorQuota         = "quota"
+	ErrorModel         = "model_not_found"
+	ErrorContext       = "context_length"
+	ErrorTransient     = "transient"
+	ErrorWorkspace     = "workspace"
+	ErrorInvalidResult = "invalid_result"
+	ErrorAgent         = "agent"
+)
+
+// ResultEnvelope is the body of POST result.
+type ResultEnvelope struct {
+	Status string          `json:"status"`
+	Result json.RawMessage `json:"result,omitempty"`
+	// Stop is the agent's stop reason.
+	Stop       string     `json:"stop,omitempty"`
+	Detail     string     `json:"detail,omitempty"`
+	ErrorKind  string     `json:"error_kind,omitempty"`
+	Transcript Transcript `json:"transcript"`
+}
+
+// Transcript summarises the agent run without message bodies.
+type Transcript struct {
+	Steps            int    `json:"steps"`
+	ToolCalls        int    `json:"tool_calls"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	DurationMillis   int64  `json:"duration_ms"`
+	Calls            []Call `json:"calls,omitempty"`
+	// RunTool is set by the runner, not the model: the run tool was
+	// offered because the spec asked for it and the runner's privilege
+	// separation was active.
+	RunTool bool `json:"run_tool,omitempty"`
+}
+
+// Call is one tool call of the transcript.
+type Call struct {
+	Step  int    `json:"step"`
+	Tool  string `json:"tool"`
+	Args  string `json:"args,omitempty"`
+	Error bool   `json:"error,omitempty"`
+}
+
+// Event is the body of POST events.
+type Event struct {
+	Message string `json:"message"`
+}

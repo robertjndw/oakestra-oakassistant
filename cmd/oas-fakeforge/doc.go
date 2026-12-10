@@ -1,0 +1,27 @@
+// Command oas-fakeforge serves internal/fakeforge on one listener: a fake
+// GitHub REST API under /api/v3, git smart HTTP for its seeded repository
+// at /<owner>/<repo>.git, a scripted OpenAI-compatible model server under
+// /v1 and an unauthenticated control API under /__fake. Together with
+// oas-fakeoak in exec mode it lets the server run pull request reviews,
+// issue triage and bug enrichment end to end through real runner
+// processes, without GitHub or a model; deploy/smoke.sh does exactly that.
+//
+// Wiring the server to it (service name oas-fakeforge, port 10040):
+//
+//	connection   base_url http://oas-fakeforge:10040/api/v3, app_id and
+//	             private_key from GET /__fake/app
+//	LLM endpoint base_url http://oas-fakeforge:10040/v1, api_key
+//	             model_api_key and default_model model from GET /__fake/app
+//	repository   <owner>/<repo>, demo-org/app by default
+//
+// The App key and the model key are generated at every start and are only
+// handed out by GET /__fake/app, so publish the port on loopback only.
+//
+// Flags, each also settable as OAS_FAKEFORGE_<FLAG> with dashes turned into
+// underscores (flags win): -listen (":10040"), -owner ("demo-org"), -repo
+// ("app"), -model ("fake-model") and -data-dir (where a fresh scratch directory
+// for the git repositories is made and removed at exit; the system's
+// temporary directory when empty). All state is in memory or in that
+// scratch directory, so a restart starts over with new keys. It needs git
+// with http-backend on PATH.
+package main

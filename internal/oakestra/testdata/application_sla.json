@@ -1,0 +1,12 @@
+{
+  "sla_version": "v2.0",
+  "customerID": "oas",
+  "applications": [
+    {
+      "application_name": "oakassistant",
+      "application_namespace": "oas",
+      "application_desc": "OakAssistant repository maintenance jobs",
+      "microservices": []
+    }
+  ]
+}

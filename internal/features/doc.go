@@ -1,0 +1,47 @@
+// Package features owns the repo_features table and the feature registry.
+//
+// A Feature is the server side of one thing the addon does (pr_review,
+// issue_triage, bug_enrichment): which jobs an event creates (Triggers,
+// ManualTrigger), what the runner's spec contains (Prepare), the result
+// schema, and how a result reaches the forge (Publish, also as a dry run
+// that only renders a Preview). The runner side of each feature (prompt
+// assembly, result type and schema) lives in package featurekit, which
+// the runner binary can import; implementations here reuse its schema.
+//
+// Registry is the ordered set the UI renders at GET /admin/v1/features
+// and the admin API validates modes and options against. Builtin lists the three known
+// features as Planned placeholders (listed, modes storable, no jobs) and
+// lets cmd replace them with implementations, so the ids, which
+// repo_features and jobs rows refer to, never change.
+//
+// A repository without a row for a feature uses DefaultMode (suggest), as
+// the schema's column default says. Rows for ids that are no longer known
+// are ignored rather than deleted, so a downgrade does not lose settings.
+// Options are a per repository JSON object the feature interprets and
+// validates (ValidateOptions; Info.DefaultOptions documents the defaults
+// for the UI). An absent key means its default, so {} is always valid.
+//
+// # Follow-ups
+//
+// Publish may ask for follow-up jobs (Preview.FollowUps: a feature and a
+// dedupe key on the same subject). Package jobs queues them after a real
+// publish, never after a dry run, and only when the target feature is
+// implemented and not off. A follow-up job never queues follow-ups of its
+// own and a feature cannot follow up on itself, so chains end after one
+// step; the dedupe key makes a follow-up and the target's own trigger for
+// the same subject collapse into one job (triage and the bug label
+// trigger of bug_enrichment both use KeyBugReport).
+//
+// # Issue features and model text
+//
+// issues.go holds what issue_triage and bug_enrichment share: reading an
+// issue with its comments (the bot's own excluded) and the default
+// branch head, which pins the checkout as a SHA; eligibility (open, not a
+// pull request, not the bot's own); and the /oak command check (write
+// access, an open issue). text.go defuses model text before it reaches a
+// comment: SafeText breaks every @mention, code included, and @ written as
+// an HTML character reference, so nobody is notified,
+// NoMarkers breaks HTML comment openers so model text can never carry
+// another feature's upsert marker, Code renders logins and labels as code
+// spans.
+package features

@@ -1,0 +1,449 @@
+package features
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+)
+
+// Mode is how a feature acts on a repository.
+type Mode string
+
+// Modes. The values are stored in repo_features.mode and sent by the API.
+const (
+	ModeOff     Mode = "off"
+	ModeSuggest Mode = "suggest"
+	ModeApply   Mode = "apply"
+)
+
+// DefaultMode applies when a repository has no row for a feature.
+const DefaultMode = ModeSuggest
+
+// Valid reports whether m is a known mode.
+func (m Mode) Valid() bool { return m == ModeOff || m == ModeSuggest || m == ModeApply }
+
+// Feature ids. They are stored in repo_features and jobs, so they never
+// change.
+const (
+	PRReview      = featurekit.PRReviewID
+	IssueTriage   = "issue_triage"
+	BugEnrichment = "bug_enrichment"
+)
+
+// Info describes a feature for the UI.
+type Info struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Description string `json:"description"`
+	Modes       []Mode `json:"modes"`
+	// DefaultOptions is the options object with every key at its default,
+	// so the UI can show what an empty options object means.
+	DefaultOptions json.RawMessage `json:"default_options,omitempty"`
+}
+
+// AllModes is what every built-in feature supports.
+func AllModes() []Mode { return []Mode{ModeOff, ModeSuggest, ModeApply} }
+
+// Infos of the built-in features. Implementations return these from Info,
+// and Builtin lists them as planned until they are implemented.
+var (
+	PRReviewInfo = Info{ID: PRReview, Label: "Pull request review",
+		Description: "Reviews each new head commit of a pull request with inline comments. Never approves. suggest and apply both post the review; only apply may request changes.",
+		Modes:       AllModes()}
+	IssueTriageInfo = Info{ID: IssueTriage, Label: "Issue triage",
+		Description: "Suggests a type, labels from the repository's own, likely duplicates and an assignee for new issues. apply also sets the labels and assignee.",
+		Modes:       AllModes()}
+	BugEnrichmentInfo = Info{ID: BugEnrichment, Label: "Bug enrichment",
+		Description: "Comments on bug reports with missing information, suspected files and commits, and, when reproduction is on, a reproduction verdict. apply also sets reproduced or cannot-reproduce labels.",
+		Modes:       AllModes()}
+)
+
+// Feature is one thing the addon does for a repository. The server side
+// lives here and in the feature's package; the runner side (prompt, tool
+// set) lives in package featurekit, which the runner can import.
+//
+// The jobs package drives a Feature: Triggers when the poller reports an
+// event, ManualTrigger for the admin API, Prepare when the runner asks for
+// its spec, Publish after the runner delivered a result that passed
+// ResultSchema.
+type Feature interface {
+	Info() Info
+
+	// Triggers says which jobs ev creates on repo; mode is never off
+	// (the caller skips those) and options are the repository's feature
+	// options (JSON object, possibly empty). It may call the forge (the
+	// bot's own login, a commenter's permission) and react to a command
+	// comment. An error is logged by the caller and the event is dropped
+	// for this feature, so return one only for a forge failure.
+	Triggers(ctx context.Context, f forge.Forge, repo forge.Repository, ev forge.Event, mode Mode, options json.RawMessage) ([]Trigger, error)
+
+	// ManualTrigger is the job for an explicit request from the admin API
+	// on issue or pull request number. Filters a person would not expect
+	// (drafts, the bot's own pull requests) do not apply. forge.ErrNotFound
+	// when the number does not exist or does not fit the feature.
+	ManualTrigger(ctx context.Context, f forge.Forge, repo forge.Repository, number int) (Trigger, error)
+
+	// Prepare runs on the server when the runner asks for its spec: it
+	// fetches the subject and builds the prompt inputs. A *SkipError ends
+	// the job as cancelled (for example a closed pull request).
+	Prepare(ctx context.Context, f forge.Forge, repo forge.Repository, job Job) (Prepared, error)
+
+	// ResultSchema is the JSON Schema the result must match, the same one
+	// the runner's kit uses (featurekit).
+	ResultSchema() json.RawMessage
+
+	// ValidateOptions checks a repository's options object for this
+	// feature before the admin API stores it. Unknown keys and values out
+	// of range are errors whose text is shown to the admin. Triggers,
+	// Prepare and Publish still parse stored options leniently, so options
+	// written by an older version never stop a feature.
+	ValidateOptions(options json.RawMessage) error
+
+	// Publish validates and sanitizes result (already checked against
+	// ResultSchema) and writes it to the forge, or with dryRun only
+	// renders what it would write. The Preview is stored on the job either
+	// way. Wrap errors that retrying cannot fix with Permanent. Preview's
+	// FollowUps ask for jobs of other features on the same subject; the
+	// jobs package queues them after a real publish (see FollowUp).
+	Publish(ctx context.Context, f forge.Forge, repo forge.Repository, job Job, result json.RawMessage, dryRun bool) (Preview, error)
+}
+
+// Trigger is one job a Feature wants for an event.
+type Trigger struct {
+	Subject forge.Subject
+	// HeadSHA pins the job to a commit; "" for issue jobs.
+	HeadSHA string
+	// Key is the last part of the dedupe key: the head SHA for reviews,
+	// the event's TriggerID for features that run once per change.
+	Key string
+	// Title and URL are shown in the job list.
+	Title, URL string
+	// Manual marks an explicit request (a comment command, the admin API).
+	// It may rerun a failed or cancelled job with the same key; automatic
+	// triggers never touch an existing job.
+	Manual bool
+}
+
+// Job is a feature's view of one job row.
+type Job struct {
+	ID      string
+	Feature string
+	// Mode is the mode in effect: the repository's current mode when
+	// publishing for real, the job's stored mode on a dry run.
+	Mode    Mode
+	Options json.RawMessage
+	Subject forge.Subject
+	HeadSHA string
+	// Event is the triggering event; zero for manual jobs.
+	Event  forge.Event
+	DryRun bool
+	// Previous is the last published result of this feature on the same
+	// subject, if any.
+	Previous *PreviousRun
+	// ParentJobID is set when the job is a follow-up of another job.
+	ParentJobID string
+	// Runner is what the runner itself reported about the run; zero
+	// before a result arrived.
+	Runner RunnerReport
+}
+
+// RunnerReport is what the runner process, not the model, reported about
+// a run. The model's result can claim anything; this cannot be steered by
+// repository content, so a publisher trusts it over the result.
+type RunnerReport struct {
+	// RunTool is true when the run tool was offered: the spec asked for
+	// it and the runner's privilege separation was active.
+	RunTool bool
+	// RunCalls counts the run tool calls the model made.
+	RunCalls int
+}
+
+// FollowUp asks for a job of another feature on the same subject once a
+// result was published, for example issue_triage asking for
+// bug_enrichment when it classified a bug. The jobs package queues it
+// through the normal dedupe path as an automatic trigger, only when the
+// target feature is not off on the repository, never for the feature that
+// asked, and never from a job that is itself a follow-up, so a chain can
+// not grow past one step or loop.
+type FollowUp struct {
+	Feature string `json:"feature"`
+	// Key is the last part of the target job's dedupe key. Use the key the
+	// target feature's own automatic trigger uses for the same situation,
+	// so both paths yield one job.
+	Key string `json:"key"`
+	// Reason is shown in the preview and the job's events.
+	Reason string `json:"reason"`
+}
+
+// PreviousRun is an earlier published job on the same subject.
+type PreviousRun struct {
+	JobID   string
+	HeadSHA string
+	Result  json.RawMessage
+}
+
+// Prepared is what Prepare contributes to the runner's spec. The jobs
+// package adds the clone URL and token, the model, limits and the schema.
+type Prepared struct {
+	Subject  jobapi.Subject
+	Comments []jobapi.Comment
+	// Refs: HeadSHA, HeadRef, BaseSHA, BaseRef, DefaultRef.
+	Refs    jobapi.Repo
+	Inputs  json.RawMessage
+	ToolSet string
+}
+
+// Preview is what the publisher wrote, or would write on a dry run.
+type Preview struct {
+	// Kind is "review" or "comment".
+	Kind     string           `json:"kind"`
+	Verdict  string           `json:"verdict,omitempty"`
+	Body     string           `json:"body"`
+	Comments []PreviewComment `json:"comments,omitempty"`
+	Labels   []string         `json:"labels,omitempty"`
+	// Assignees replaces the subject's assignees when set.
+	Assignees []string `json:"assignees,omitempty"`
+	// Posted is false on a dry run and when the forge already had it.
+	Posted        bool   `json:"posted"`
+	AlreadyPosted bool   `json:"already_posted,omitempty"`
+	URL           string `json:"url,omitempty"`
+	// Notes say what sanitizing changed (folded comments, cut text,
+	// dropped labels and users).
+	Notes []string `json:"notes,omitempty"`
+	// FollowUps are jobs of other features this result asks for; on a dry
+	// run they are only shown.
+	FollowUps []FollowUp `json:"follow_ups,omitempty"`
+}
+
+// PreviewComment is an inline comment of a review preview.
+type PreviewComment struct {
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	StartLine int    `json:"start_line,omitempty"`
+	Body      string `json:"body"`
+}
+
+// SkipError ends a job as cancelled with a plain-language reason.
+type SkipError struct{ Reason string }
+
+func (e *SkipError) Error() string { return e.Reason }
+
+// Skip returns a *SkipError.
+func Skip(format string, args ...any) error { return &SkipError{Reason: fmt.Sprintf(format, args...)} }
+
+// PermanentError marks a failure that a retry cannot fix.
+type PermanentError struct{ Err error }
+
+func (e *PermanentError) Error() string { return e.Err.Error() }
+
+func (e *PermanentError) Unwrap() error { return e.Err }
+
+// Permanent wraps err as a *PermanentError.
+func Permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &PermanentError{Err: err}
+}
+
+// ErrNotImplemented is returned by planned features.
+var ErrNotImplemented = errors.New("features: not implemented yet")
+
+// Registry is the ordered set of features. The UI renders its List, the
+// admin API validates modes against it, and the jobs package looks up the
+// implementation of a job's feature.
+type Registry struct {
+	order []Feature
+	byID  map[string]Feature
+}
+
+// NewRegistry builds a registry. Later features replace earlier ones with
+// the same id, so Builtin's planned entries can be overridden by the real
+// implementation while keeping their position.
+func NewRegistry(fs ...Feature) *Registry {
+	r := &Registry{byID: map[string]Feature{}}
+	for _, f := range fs {
+		id := f.Info().ID
+		if _, ok := r.byID[id]; ok {
+			i := slices.IndexFunc(r.order, func(o Feature) bool { return o.Info().ID == id })
+			r.order[i] = f
+		} else {
+			r.order = append(r.order, f)
+		}
+		r.byID[id] = f
+	}
+	return r
+}
+
+// Builtin is the registry of the known features with planned placeholders
+// for each, followed by impls (which replace the placeholders).
+func Builtin(impls ...Feature) *Registry {
+	all := []Feature{Planned(PRReviewInfo), Planned(IssueTriageInfo), Planned(BugEnrichmentInfo)}
+	return NewRegistry(append(all, impls...)...)
+}
+
+// List returns the features in display order.
+func (r *Registry) List() []Info {
+	out := make([]Info, 0, len(r.order))
+	for _, f := range r.order {
+		info := f.Info()
+		info.Modes = slices.Clone(info.Modes)
+		info.DefaultOptions = slices.Clone(info.DefaultOptions)
+		out = append(out, info)
+	}
+	return out
+}
+
+// Lookup returns the feature with id.
+func (r *Registry) Lookup(id string) (Feature, bool) {
+	f, ok := r.byID[id]
+	return f, ok
+}
+
+// Implemented reports whether id has a real implementation.
+func (r *Registry) Implemented(id string) bool {
+	f, ok := r.byID[id]
+	if !ok {
+		return false
+	}
+	_, planned := f.(planned)
+	return !planned
+}
+
+// ValidateMode checks that feature id exists and supports m.
+func (r *Registry) ValidateMode(id string, m Mode) error {
+	f, ok := r.byID[id]
+	if !ok {
+		return fmt.Errorf("unknown feature %q", id)
+	}
+	if slices.Contains(f.Info().Modes, m) {
+		return nil
+	}
+	return fmt.Errorf("feature %q does not support mode %q", id, m)
+}
+
+// Planned is a placeholder for a feature that is listed but not built: it
+// accepts modes so the UI can store them, and creates no jobs.
+func Planned(info Info) Feature { return planned{info: info} }
+
+type planned struct{ info Info }
+
+func (p planned) Info() Info { return p.info }
+
+func (planned) Triggers(context.Context, forge.Forge, forge.Repository, forge.Event, Mode, json.RawMessage) ([]Trigger, error) {
+	return nil, nil
+}
+
+func (planned) ManualTrigger(context.Context, forge.Forge, forge.Repository, int) (Trigger, error) {
+	return Trigger{}, ErrNotImplemented
+}
+
+func (planned) Prepare(context.Context, forge.Forge, forge.Repository, Job) (Prepared, error) {
+	return Prepared{}, Permanent(ErrNotImplemented)
+}
+
+func (planned) ResultSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+
+// ValidateOptions of a planned feature accepts any object: nothing reads
+// it yet, and the implementation validates once it exists.
+func (planned) ValidateOptions(raw json.RawMessage) error { return requireObject(raw) }
+
+func (planned) Publish(context.Context, forge.Forge, forge.Repository, Job, json.RawMessage, bool) (Preview, error) {
+	return Preview{}, Permanent(ErrNotImplemented)
+}
+
+// ValidateOptions checks options of feature id; see Feature.ValidateOptions.
+func (r *Registry) ValidateOptions(id string, options json.RawMessage) error {
+	f, ok := r.byID[id]
+	if !ok {
+		return fmt.Errorf("unknown feature %q", id)
+	}
+	if err := requireObject(options); err != nil {
+		return err
+	}
+	return f.ValidateOptions(options)
+}
+
+func requireObject(raw json.RawMessage) error {
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &probe); err != nil || probe == nil {
+		return errors.New("options must be a JSON object")
+	}
+	return nil
+}
+
+// ParseOptions decodes stored options for use. They were validated when
+// written; an older shape or a typo must not stop a feature, so anything
+// that does not decode falls back to the defaults (the zero T).
+func ParseOptions[T any](raw json.RawMessage) T {
+	var o T
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &o)
+	}
+	return o
+}
+
+// DecodeResult decodes a job result strictly. The result schema forbids
+// extra fields, so one here means the result did not come through the
+// validated path. what names the result in errors ("the review result").
+func DecodeResult[T any](raw json.RawMessage, what string) (T, error) {
+	var r T
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return r, fmt.Errorf("%s cannot be read: %w", what, err)
+	}
+	if dec.More() {
+		return r, fmt.Errorf("%s has data after the JSON object", what)
+	}
+	return r, nil
+}
+
+// DecodeOptions decodes raw into v strictly (unknown keys are errors), for
+// ValidateOptions implementations. An empty raw leaves v alone; anything
+// else must be one JSON object.
+func DecodeOptions(raw json.RawMessage, v any) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	if err := requireObject(raw); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		var syn *json.SyntaxError
+		var typ *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &typ) && typ.Field != "":
+			return fmt.Errorf("%s must be a %s", typ.Field, jsonKind(typ.Type.Kind().String()))
+		case errors.As(err, &syn):
+			return errors.New("options are not valid JSON")
+		}
+		// encoding/json names the unknown field in its message.
+		return errors.New(strings.TrimPrefix(err.Error(), "json: "))
+	}
+	return nil
+}
+
+func jsonKind(goKind string) string {
+	switch goKind {
+	case "bool":
+		return "boolean"
+	case "string":
+		return "string"
+	case "slice", "array":
+		return "list"
+	case "float64", "float32", "int", "int64":
+		return "number"
+	}
+	return "value of another type"
+}

@@ -1,0 +1,136 @@
+# Demo stack next to the dashboard's dev stack: a fake Oakestra with two simulated nodes, the
+# backend, the addon UI, and a one-shot that registers the addon at the dashboard's mock addons
+# manager. No real Oakestra, GitHub or model server: oas-fakeforge stands in for GitHub and the
+# model (connection base URL http://oas-fakeforge:10040/api/v3, LLM endpoint
+# http://oas-fakeforge:10040/v1, App id, key and model key from
+# curl -s http://127.0.0.1:10031/__fake/app). For a stack without the dashboard (and for
+# deploy/smoke.sh) use compose.standalone.yaml.
+#
+# 1. In a dashboard-v2 checkout:   docker compose -f compose.dev.yml up -d --build
+# 2. Here:                         docker compose up -d --build        (or: make up)
+# 3. Open http://localhost:8080, log in as Admin / Admin, open "OakAssistant".
+#
+# Every service joins the dashboard's network, so service names double as DNS names there; they
+# are prefixed to stay clear of the dashboard's own. The dashboard's nginx reaches the UI as
+# addonui-oakassistant (the name the addons engine gives a UI service), and the UI reaches the
+# backend as root_oas, the name the addons engine gives the "oas" service on a real Oakestra.
+#
+# The fake Oakestra runs in exec mode: each job's oas-runner starts as a subprocess inside the
+# oas-fakeoak container and reaches the server at OAS_PUBLIC_URL (http://oas-server:8080).
+name: oakestra-oakassistant
+
+services:
+  oas-fakeoak:
+    build:
+      context: .
+      target: fakeoak-exec
+    image: oas-fakeoak-exec:${OAS_IMAGE_TAG:-dev}
+    environment:
+      OAS_FAKEOAK_LISTEN: ":10000"
+      OAS_FAKEOAK_NODES: "2"
+      OAS_FAKEOAK_USER: oas
+      OAS_FAKEOAK_PASSWORD: oas-demo
+      OAS_FAKEOAK_PUBLIC_URL: http://oas-fakeoak:10000
+      OAS_FAKEOAK_EXEC: "true"
+    ports:
+      # Loopback only: the fake has an unauthenticated control API under /__fake.
+      - "127.0.0.1:${OAS_FAKEOAK_PORT:-10030}:10000"
+    restart: unless-stopped
+
+  oas-fakeforge:
+    build:
+      context: .
+      target: fakeforge
+    image: oas-fakeforge:${OAS_IMAGE_TAG:-dev}
+    environment:
+      OAS_FAKEFORGE_LISTEN: ":10040"
+      OAS_FAKEFORGE_OWNER: demo-org
+      OAS_FAKEFORGE_REPO: app
+      OAS_FAKEFORGE_MODEL: fake-model
+    ports:
+      # Loopback only: GET /__fake/app hands out the App's private key and the model key.
+      - "127.0.0.1:${OAS_FAKEFORGE_PORT:-10031}:10040"
+    restart: unless-stopped
+
+  oas-server:
+    build:
+      context: .
+      target: server
+      args:
+        VERSION: ${VERSION:-dev}
+    image: oas-server:${OAS_IMAGE_TAG:-dev}
+    depends_on:
+      oas-fakeoak:
+        condition: service_started
+    networks:
+      default:
+        aliases: [root_oas]
+    environment:
+      OAS_OAKESTRA_API: http://oas-fakeoak:10000
+      # The fake's cluster IP has nothing listening on it; its abstractor lives under /cluster/.
+      OAS_CLUSTER_ABSTRACTOR_OVERRIDES: cluster1=http://oas-fakeoak:10000/cluster/cluster1
+      OAS_OAKESTRA_USER: oas
+      OAS_OAKESTRA_PASSWORD: oas-demo
+      # A public example key so the demo starts with one command. Never reuse it.
+      OAS_SECRET_KEY: ${OAS_SECRET_KEY:-b2FrYXNzaXN0YW50LWRlbW8ta2V5LW5vdC1zZWNyZXQ=}
+      OAS_PUBLIC_URL: http://oas-server:8080
+      # Dashboard tokens come from the mock system manager, which answers /user/<name> like the
+      # real one, so the admin API checks them the same way it would in production.
+      OAS_AUTH_URL: http://mock-system-manager:10000/api
+      OAS_ADMIN_AUTH: introspect
+    volumes:
+      - oas_data:/data
+    ports:
+      - "${OAS_PORT:-8098}:8080"
+      # The admin API is published on loopback only, for debugging and pnpm dev. The UI reaches
+      # it over the network as root_oas:8081.
+      - "127.0.0.1:${OAS_ADMIN_PORT:-8099}:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  addonui-oakassistant:
+    build:
+      context: ./frontend/addon
+      additional_contexts:
+        dashboard: ${DASHBOARD_DIR:-../dashboard-v2}
+      args:
+        ADDON_NAME: oakassistant
+    image: oas-addon-ui:${OAS_IMAGE_TAG:-dev}
+    environment:
+      API_UPSTREAM: http://root_oas:8081
+    restart: unless-stopped
+
+  # One-shot: marks oakassistant as an installed, active UI addon at the mock addons manager,
+  # then exits. Safe to run again. deploy/register-addon.py does the full marketplace flow with
+  # the real manifest instead.
+  oas-register:
+    image: curlimages/curl:8.17.0
+    depends_on:
+      # The UI must be resolvable before the shell sees the addon and loads it.
+      addonui-oakassistant:
+        condition: service_started
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          if curl -fsS -X PUT http://mock-addons-manager:11101/__test/addons/oakassistant \
+               -H 'Content-Type: application/json' \
+               -d '{"enabled":true,"version":"0.1.0","sdk":"^0.1.0"}'; then
+            echo; echo "oakassistant registered"; exit 0
+          fi
+          echo "mock addons manager not ready, retrying ($$i)"; sleep 2
+        done
+        echo "giving up: mock-addons-manager:11101 did not answer"; exit 1
+    restart: "no"
+
+volumes:
+  oas_data:
+
+networks:
+  default:
+    name: ${DASHBOARD_NETWORK:-oakestra-dashboard-dev_default}
+    external: true

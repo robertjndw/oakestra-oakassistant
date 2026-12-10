@@ -1,0 +1,134 @@
+import type {
+  Connection,
+  Feature,
+  Job,
+  JobDetail,
+  LLMEndpoint,
+  Repository,
+  Setup,
+  SetupStep,
+} from '../src/api';
+
+export const adminMe = () => ({ username: 'admin', admin: true });
+export const memberMe = () => ({ username: 'member', admin: false });
+
+export const features = (): Feature[] => [
+  {
+    id: 'pr_review',
+    label: 'Pull request review',
+    description: 'Reviews each new head commit of a pull request.',
+    modes: ['off', 'suggest', 'apply'],
+    default_options: { review_drafts: false, request_changes: true },
+  },
+  {
+    id: 'issue_triage',
+    label: 'Issue triage',
+    description: 'Suggests labels and an assignee for new issues.',
+    modes: ['off', 'suggest', 'apply'],
+    default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, min_confidence: 0.7 },
+  },
+];
+
+export const PEM = '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA PRIVATE KEY-----\n';
+
+const STEP_TITLES: [string, string][] = [
+  ['oakestra', 'Connect to Oakestra'],
+  ['public_url', 'Make the addon reachable from your worker nodes'],
+  ['github_app', 'Create the GitHub App'],
+  ['github_install', 'Install the App on your repositories'],
+  ['llm_endpoint', 'Connect a language model'],
+  ['repository', 'Add a repository'],
+  ['test_run', 'Try a test run'],
+];
+
+/** The backend's seven steps; `status` maps a step id to its status, the rest is blocked. */
+export function setupFixture(
+  status: Partial<Record<string, SetupStep['status']>>,
+  overrides: Partial<Record<string, Partial<SetupStep>>> = {},
+): Setup {
+  const steps = STEP_TITLES.map(([id, title]): SetupStep => {
+    const s = status[id] ?? 'blocked';
+    return {
+      id,
+      title,
+      description: `Description of ${title}.`,
+      status: s,
+      message: s === 'blocked' ? 'Finish the previous step first.' : s === 'done' ? `${title} works.` : '',
+      hint: '',
+      checks: [],
+      ...overrides[id],
+    };
+  });
+  return { complete: steps.every((s) => s.status === 'done'), steps };
+}
+
+export const connection = (over: Partial<Connection> = {}): Connection => ({
+  id: 'c1',
+  kind: 'github',
+  name: 'GitHub App',
+  base_url: 'https://api.github.com',
+  app_id: '12345',
+  has_private_key: true,
+  installations: { oakestra: 1 },
+  app_slug: '',
+  install_url: '',
+  created_at: Date.now() - 3_600_000,
+  updated_at: Date.now() - 3_600_000,
+  ...over,
+});
+
+export const repository = (over: Partial<Repository> = {}): Repository => ({
+  id: 'r1',
+  connection_id: 'c1',
+  full_name: 'oakestra/oakestra',
+  owner: 'oakestra',
+  name: 'oakestra',
+  enabled: true,
+  features: { pr_review: { mode: 'suggest', options: {} }, issue_triage: { mode: 'off', options: {} } },
+  reproduction_enabled: false,
+  setup_command: '',
+  test_command: '',
+  agent_notes: '',
+  placement_cluster: '',
+  placement_node: '',
+  model: '',
+  last_polled_at: Date.now() - 120_000,
+  created_at: Date.now() - 86_400_000,
+  updated_at: Date.now() - 86_400_000,
+  ...over,
+});
+
+export const endpoint = (over: Partial<LLMEndpoint> = {}): LLMEndpoint => ({
+  id: 'e1',
+  name: 'Oakestra OpenAI API',
+  base_url: 'http://10.0.0.1:8095/v1',
+  default_model: 'qwen-7b',
+  feature_models: {},
+  is_default: true,
+  has_api_key: true,
+  created_at: Date.now(),
+  updated_at: Date.now(),
+  ...over,
+});
+
+export const job = (over: Partial<Job> = {}): Job => ({
+  id: 'j1',
+  repository_id: 'r1',
+  feature: 'pr_review',
+  subject: { kind: 'pull', number: 42, title: 'Fix the scheduler', url: 'https://github.com/oakestra/oakestra/pull/42' },
+  state: 'done',
+  created_at: Date.now() - 600_000,
+  started_at: Date.now() - 590_000,
+  finished_at: Date.now() - 500_000,
+  dry_run: false,
+  mode: 'suggest',
+  attempt: 1,
+  llm_usage: { requests: 5, prompt_tokens: 4000, completion_tokens: 800 },
+  ...over,
+});
+
+export const jobDetail = (over: Partial<JobDetail> = {}): JobDetail => ({
+  ...job(),
+  events: [{ seq: 1, at: Date.now() - 590_000, message: 'The job was queued.' }],
+  ...over,
+});

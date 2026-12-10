@@ -1,0 +1,337 @@
+package jobs
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/features"
+	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+)
+
+// Handler serves the job API for runner containers under
+// jobapi.PathPrefix. Mount it on the public listener. GET spec takes the
+// start token from the service definition, once, and answers with a
+// session token; every other route takes only that session token. Both
+// are valid only while the job is launching or running and until its
+// result was accepted.
+func (m *Manager) Handler() http.Handler {
+	mux := http.NewServeMux()
+	p := jobapi.PathPrefix + "{id}"
+	mux.HandleFunc("GET "+p+jobapi.RouteSpec, m.authedStart(m.serveSpec))
+	mux.HandleFunc("POST "+p+jobapi.RouteResult, m.authed(m.serveResult))
+	mux.HandleFunc("POST "+p+jobapi.RouteEvents, m.authed(m.serveEvent))
+	mux.HandleFunc("POST "+p+jobapi.RouteLLM+"/chat/completions", m.authed(m.proxyChat))
+	mux.HandleFunc("GET "+p+jobapi.RouteLLM+"/models", m.authed(m.proxyModels))
+	mux.HandleFunc(jobapi.PathPrefix, func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteError(w, r, httpx.NotFound("no route %s %s", r.Method, r.URL.Path))
+	})
+	return mux
+}
+
+type jobHandler func(w http.ResponseWriter, r *http.Request, j Job)
+
+// errBadToken is the one answer for every token problem, so a caller
+// cannot tell an unknown job from a wrong or expired token.
+var errBadToken = httpx.Unauthorized("invalid or expired job token")
+
+// tokenReuseMessage is the job's error and event when the start token is
+// presented a second time.
+const tokenReuseMessage = "The job's start token was used twice; the job was stopped as a precaution. " +
+	"Someone who can read the job's Oakestra service definition may have tried to act as the runner. Retry the job to run it again."
+
+// lookup reads the job of the request and the hash of its bearer token.
+// ok is false when it already answered.
+func (m *Manager) lookup(w http.ResponseWriter, r *http.Request) (j Job, got string, ok bool) {
+	tok, ok := httpx.BearerToken(r)
+	if !ok {
+		httpx.WriteError(w, r, errBadToken)
+		return Job{}, "", false
+	}
+	got = hashToken(tok)
+	j, err := getJob(r.Context(), m.o.DB, r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) {
+		httpx.WriteError(w, r, errBadToken)
+		return Job{}, "", false
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return Job{}, "", false
+	}
+	return j, got, true
+}
+
+func tokenIs(got, stored string) bool {
+	return stored != "" && subtle.ConstantTimeCompare([]byte(got), []byte(stored)) == 1
+}
+
+// authed admits the session token handed out by GET spec.
+func (m *Manager) authed(h jobHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		j, got, ok := m.lookup(w, r)
+		if !ok {
+			return
+		}
+		// Before the exchange token_hash is the start token's, which must
+		// not reach anything but GET spec.
+		if j.BootstrapHash == "" || !tokenIs(got, j.TokenHash) || (j.State != StateLaunching && j.State != StateRunning) {
+			httpx.WriteError(w, r, errBadToken)
+			return
+		}
+		h(w, r, j)
+	}
+}
+
+// authedStart admits the start token once and swaps it for a session
+// token in one guarded update, so of two concurrent callers only one gets
+// a session. A second use of the start token stops the job: either the
+// runner or whoever else read the service definition holds a session it
+// should not, and neither the result nor the runner report can be trusted.
+func (m *Manager) authedStart(h func(w http.ResponseWriter, r *http.Request, j Job, session string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		j, got, ok := m.lookup(w, r)
+		if !ok {
+			return
+		}
+		live := j.State == StateLaunching || j.State == StateRunning || j.State == StatePublishing
+		if live && tokenIs(got, j.BootstrapHash) {
+			m.startTokenReused(r.Context(), j)
+			httpx.WriteError(w, r, httpx.Conflict("the job's start token was used already; the job was stopped"))
+			return
+		}
+		if j.BootstrapHash != "" || !tokenIs(got, j.TokenHash) || (j.State != StateLaunching && j.State != StateRunning) {
+			httpx.WriteError(w, r, errBadToken)
+			return
+		}
+		session, hash := newToken()
+		res, err := m.o.DB.ExecContext(r.Context(), `UPDATE jobs SET token_hash = ?, bootstrap_hash = token_hash, updated_at = ?
+			WHERE id = ? AND token_hash = ? AND bootstrap_hash = '' AND state IN ('launching', 'running')`,
+			hash, store.Millis(m.now()), j.ID, got)
+		if err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			// Someone else swapped it between our read and this update.
+			m.startTokenReused(r.Context(), j)
+			httpx.WriteError(w, r, httpx.Conflict("the job's start token was used already; the job was stopped"))
+			return
+		}
+		j.TokenHash, j.BootstrapHash = hash, got
+		h(w, r, j, session)
+	}
+}
+
+// startTokenReused fails the job for good. It is not retried: a retry
+// would launch a new service whose definition the same reader can see.
+func (m *Manager) startTokenReused(ctx context.Context, j Job) {
+	m.log.WarnContext(ctx, "jobs: start token used twice; stopping the job", "job", j.ID)
+	now := store.Millis(m.now())
+	res, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET state = 'failed', error = ?, error_kind = ?, token_hash = '',
+		finished_at = ?, state_since = ?, updated_at = ?
+		WHERE id = ? AND state IN ('launching', 'running', 'publishing')`,
+		tokenReuseMessage, jobapi.ErrorAuth, now, now, now, j.ID)
+	if err != nil {
+		m.log.WarnContext(ctx, "jobs: cannot stop the job", "job", j.ID, "err", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		m.note(ctx, j.ID, tokenReuseMessage)
+		m.wake()
+	}
+}
+
+func (m *Manager) serveSpec(w http.ResponseWriter, r *http.Request, j Job, session string) {
+	ctx := r.Context()
+	spec, err := m.buildSpec(ctx, j)
+	if err != nil {
+		if skip, ok := errors.AsType[*features.SkipError](err); ok {
+			m.setState(ctx, j, StateCancelled, `error = ?`, skip.Reason)
+			httpx.WriteError(w, r, httpx.InvalidState("the job was cancelled: %s", skip.Reason))
+			return
+		}
+		m.log.WarnContext(ctx, "jobs: cannot build job spec", "job", j.ID, "err", err)
+		m.note(ctx, j.ID, "Preparing the job spec failed; the runner will exit and the job is retried.")
+		httpx.WriteError(w, r, httpx.Unavailable("the job spec could not be prepared; try again later"))
+		return
+	}
+	if j.State == StateLaunching {
+		m.setState(ctx, j, StateRunning, "")
+	}
+	spec.SessionToken = session
+	httpx.WriteJSON(w, http.StatusOK, spec)
+}
+
+// runMemoryMB is the memory the run tool's commands may use out of the
+// job's memory setting. Oakestra gives the container no cgroup limit, so
+// the setting is only a promise to the scheduler; the runner's watchdog
+// enforces this share of it. The rest is headroom for what is not the
+// command's: the runner process and its agent loop, the git checkout and
+// the kernel's page cache of the sandbox's files, so a command that stays
+// within the cap leaves the job within its setting. On tiny settings a
+// fixed headroom would leave nothing, so at least half is kept.
+func runMemoryMB(jobMB int) int {
+	const headroomMB = 256
+	return max(jobMB/2, jobMB-headroomMB)
+}
+
+// maxRunCommand caps one run command of a reproduction job.
+const maxRunCommand = 10 * time.Minute
+
+// buildSpec assembles the runner's spec: the feature's prepared inputs, a
+// freshly minted read-only clone token, the resolved model and the limits.
+func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
+	f, ok := m.o.Features.Lookup(j.Feature)
+	if !ok {
+		return jobapi.Spec{}, fmt.Errorf("unknown feature %q", j.Feature)
+	}
+	repo, err := m.o.Repos.GetRepository(ctx, j.RepositoryID)
+	if err != nil {
+		return jobapi.Spec{}, err
+	}
+	mode, opts, err := m.o.Features.Setting(ctx, m.o.DB, repo.ID, j.Feature)
+	if err != nil {
+		return jobapi.Spec{}, err
+	}
+	if j.DryRun || mode == features.ModeOff {
+		mode = j.Mode
+	}
+	fg, err := m.o.Forges.ForConnection(ctx, repo.ConnectionID)
+	if err != nil {
+		return jobapi.Spec{}, err
+	}
+	fj, err := m.featureJob(ctx, j, mode, opts)
+	if err != nil {
+		return jobapi.Spec{}, err
+	}
+	prep, err := f.Prepare(ctx, fg, repo, fj)
+	if err != nil {
+		m.o.Forges.Observe(repo.ConnectionID, err)
+		return jobapi.Spec{}, err
+	}
+	creds, err := fg.CloneCredentials(ctx, repo.Repo, true)
+	m.o.Forges.Observe(repo.ConnectionID, err)
+	if err != nil {
+		return jobapi.Spec{}, err
+	}
+	rt := m.runtime(ctx)
+	spec := jobapi.Spec{
+		JobID: j.ID, Feature: j.Feature, Mode: string(mode), DryRun: j.DryRun, Model: j.Model,
+		Subject: prep.Subject, Comments: prep.Comments, Inputs: prep.Inputs, ToolSet: prep.ToolSet,
+		ResultSchema: f.ResultSchema(), AgentNotes: repo.AgentNotes,
+		Limits: jobapi.Limits{
+			MaxTotalTokens: rt.tokenBudget,
+			// The agent stops a minute before the server's timeout, so the
+			// runner still has time to deliver an incomplete result.
+			WallClockSeconds: int(max(time.Minute, rt.jobTimeout-time.Minute) / time.Second),
+		},
+	}
+	spec.Repo = prep.Refs
+	spec.Repo.FullName = repo.Repo.FullName()
+	spec.Repo.CloneURL, spec.Repo.CloneUsername, spec.Repo.CloneToken = creds.URL, creds.Username, creds.Token
+	if spec.ToolSet == "" {
+		spec.ToolSet = jobapi.ToolSetReadOnly
+	}
+	if spec.ToolSet == jobapi.ToolSetRun && repo.Reproduce && prep.Subject.Kind == jobapi.SubjectIssue {
+		spec.Reproduction = &jobapi.Reproduction{SetupCommand: repo.SetupCommand, TestCommand: repo.TestCommand}
+		// Commands share half the job's time, so the agent always has time
+		// left to read code and write its result after a slow build.
+		budget := max(time.Minute, rt.jobTimeout/2)
+		spec.Limits.RunBudgetSeconds = int(budget / time.Second)
+		spec.Limits.RunTimeoutSeconds = int(min(budget, maxRunCommand) / time.Second)
+		spec.Limits.RunMemoryMB = runMemoryMB(rt.memoryMB)
+	} else {
+		spec.ToolSet = jobapi.ToolSetReadOnly
+	}
+	if _, ok := featurekit.Lookup(j.Feature); !ok {
+		return jobapi.Spec{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
+	}
+	return spec, nil
+}
+
+func (m *Manager) serveResult(w http.ResponseWriter, r *http.Request, j Job) {
+	ctx := r.Context()
+	var env jobapi.ResultEnvelope
+	r.Body = http.MaxBytesReader(w, r.Body, jobapi.MaxResultBytes)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&env); err != nil {
+		httpx.WriteError(w, r, httpx.BadRequest("the result is not valid JSON or larger than %d bytes", jobapi.MaxResultBytes))
+		return
+	}
+	if env.Status != jobapi.StatusCompleted && env.Status != jobapi.StatusIncomplete {
+		httpx.WriteError(w, r, httpx.Unprocessable("status must be %q or %q", jobapi.StatusCompleted, jobapi.StatusIncomplete))
+		return
+	}
+	transcript, _ := json.Marshal(env.Transcript)
+	if env.Status == jobapi.StatusCompleted {
+		f, ok := m.o.Features.Lookup(j.Feature)
+		if !ok {
+			httpx.WriteError(w, r, httpx.Unprocessable("unknown feature"))
+			return
+		}
+		if err := m.validateResult(j.Feature, f.ResultSchema(), env.Result); err != nil {
+			msg := "The runner's result does not match the feature's schema: " + truncate(err.Error(), 600)
+			m.setState(ctx, j, StateFailed, `error = ?, outcome = ?, error_kind = ?, transcript = ?`,
+				msg, jobapi.StatusCompleted, jobapi.ErrorInvalidResult, string(transcript))
+			httpx.WriteError(w, r, httpx.Unprocessable("%s", msg))
+			return
+		}
+	} else {
+		env.Result = nil
+	}
+	outcome := env.Status
+	if env.Status == jobapi.StatusIncomplete && env.Stop != "" {
+		outcome = truncate(env.Stop, 64)
+	}
+	// Accepted once: the guard on outcome and the cleared token make a
+	// second post fail, whoever sends it.
+	now := store.Millis(m.now())
+	res, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET outcome = ?, error_kind = ?, result = ?, transcript = ?,
+		token_hash = '', updated_at = ? WHERE id = ? AND outcome = '' AND state IN ('launching', 'running')`,
+		outcome, truncate(env.ErrorKind, 32), nullJSON(env.Result), string(transcript), now, j.ID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		httpx.WriteError(w, r, httpx.Conflict("a result was delivered already"))
+		return
+	}
+	if env.Status == jobapi.StatusIncomplete && strings.TrimSpace(env.Detail) != "" {
+		_, _ = addEvent(ctx, m.o.DB, j.ID, "runner: "+truncate(env.Detail, jobapi.MaxEventBytes), m.now(), jobapi.MaxEvents+50)
+	}
+	m.wake()
+	httpx.NoContent(w)
+}
+
+func (m *Manager) serveEvent(w http.ResponseWriter, r *http.Request, j Job) {
+	var ev jobapi.Event
+	r.Body = http.MaxBytesReader(w, r.Body, 4*jobapi.MaxEventBytes)
+	if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
+		httpx.WriteError(w, r, httpx.BadRequest("an event is {\"message\": \"...\"} of at most %d bytes", jobapi.MaxEventBytes))
+		return
+	}
+	msg := strings.TrimSpace(ev.Message)
+	if msg == "" {
+		httpx.WriteError(w, r, httpx.Unprocessable("message is empty"))
+		return
+	}
+	ok, err := addEvent(r.Context(), m.o.DB, j.ID, "runner: "+truncate(msg, jobapi.MaxEventBytes), m.now(), jobapi.MaxEvents)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if !ok {
+		httpx.WriteError(w, r, httpx.Errorf(http.StatusTooManyRequests, httpx.CodeConflict, "the job has %d events already", jobapi.MaxEvents))
+		return
+	}
+	httpx.NoContent(w)
+}

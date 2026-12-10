@@ -1,0 +1,1195 @@
+package forgetest
+
+import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// GitHub is a fake of the GitHub REST API subset the github package uses,
+// to serve with httptest. It checks App JWT signatures against its own
+// key, mints installation tokens and enforces their repository and
+// permission narrowing on every call, answers conditional requests with
+// 304, paginates with Link headers, and can inject rate limit answers.
+type GitHub struct {
+	mu sync.Mutex
+
+	// AppID, Slug and Name identify the App; Permissions are what it was
+	// granted. Change them before serving requests.
+	AppID       int64
+	Slug        string
+	Name        string
+	Permissions map[string]string
+	// TokenTTL is the lifetime of minted tokens (default one hour).
+	TokenTTL time.Duration
+	// PageSize caps per_page, so tests paginate with few items.
+	PageSize int
+	// RejectInline answers 422 to reviews that carry inline comments.
+	RejectInline bool
+	// BasePath is where the API is mounted, for example "/api/v3" as on
+	// GitHub Enterprise Server; ServeHTTP strips it and answers 404 to
+	// anything outside it.
+	BasePath string
+
+	// clock is the real clock of a live fake (NewLiveGitHub); nil means
+	// the test clock in now. In a live fake, now is the last timestamp
+	// handed out instead.
+	clock func() time.Time
+
+	key     *rsa.PrivateKey
+	now     time.Time
+	next    int64
+	inst    []*ghInstall
+	repos   map[string]*ghRepo
+	tokens  map[string]*tokenGrant
+	tokReqs []TokenRequest
+	reqs    []string
+	limits  []limitAnswer
+	exhaust *time.Time
+}
+
+type ghInstall struct {
+	id      int64
+	account string
+	repos   []string // lower-case full names; nil means all of the account's
+}
+
+type tokenGrant struct {
+	inst    *ghInstall
+	repos   []string
+	perms   map[string]string
+	expires time.Time
+}
+
+// TokenRequest is one installation token mint the fake received.
+type TokenRequest struct {
+	Installation int64
+	Repositories []string
+	Permissions  map[string]string
+}
+
+type limitAnswer struct {
+	secondary bool
+	wait      time.Duration
+}
+
+// GHIssue is an issue (or the issue side of a pull request) in the fake.
+type GHIssue struct {
+	Number    int
+	Title     string
+	Body      string
+	State     string
+	User      string
+	Labels    []string
+	Assignees []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// GHPull is a pull request in the fake. Its labels and assignees live on
+// the issue with the same number.
+type GHPull struct {
+	Number  int
+	Title   string
+	User    string
+	State   string
+	HeadSHA string
+	BaseSHA string
+	// HeadRef and BaseRef are branch names, "feature" and "main" when
+	// empty.
+	HeadRef   string
+	BaseRef   string
+	Fork      bool
+	Draft     bool
+	Merged    bool
+	Reviewers []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// GHComment is a conversation comment in the fake.
+type GHComment struct {
+	ID        int64
+	Number    int
+	User      string
+	Body      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// GHReview is a review the fake received.
+type GHReview struct {
+	ID       int64
+	User     string
+	CommitID string
+	Event    string
+	Body     string
+	Comments []GHReviewComment
+}
+
+// GHReviewComment is an inline comment of a GHReview.
+type GHReviewComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Side string `json:"side"`
+	Body string `json:"body"`
+}
+
+// GHFile is one changed file of a pull request.
+type GHFile struct {
+	Filename  string `json:"filename"`
+	Status    string `json:"status"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Patch     string `json:"patch,omitempty"`
+}
+
+type ghRepo struct {
+	owner, name string
+	private     bool
+	issues      map[int]*GHIssue
+	pulls       map[int]*GHPull
+	comments    []*GHComment
+	reviews     map[int][]GHReview
+	files       map[int][]GHFile
+	labels      []string
+	collabs     map[string]string
+	contents    map[string]string
+	reactions   []string
+	number      int
+	// branches maps branch names to head commits; defaultBranch is "main"
+	// when empty.
+	branches      map[string]string
+	defaultBranch string
+}
+
+// NewGitHub returns a fake App "oak" (id 42) with the permissions the
+// addon needs and a fresh RSA key.
+func NewGitHub() *GitHub {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return &GitHub{AppID: 42, Slug: "oak", TokenTTL: time.Hour, key: key, now: Epoch,
+		Permissions: map[string]string{"issues": "write", "pull_requests": "write", "contents": "read", "metadata": "read"},
+		repos:       map[string]*ghRepo{}, tokens: map[string]*tokenGrant{}}
+}
+
+// NewLiveGitHub is NewGitHub on the real clock, for a fake that serves
+// a long-running process (cmd/oas-fakeforge) rather than a test. Items get
+// whole-second timestamps, rounded up and strictly increasing, so an item
+// created right after a poll is never stamped before it.
+func NewLiveGitHub() *GitHub {
+	g := NewGitHub()
+	g.clock = time.Now
+	g.now = time.Time{}
+	return g
+}
+
+// maxRecorded bounds the request and token logs of a live fake, which
+// would otherwise grow for as long as the process runs.
+const maxRecorded = 1000
+
+// PrivateKeyPEM is the App's private key as GitHub hands it out.
+func (g *GitHub) PrivateKeyPEM() []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(g.key)})
+}
+
+// PublicKey verifies the App JWTs the client signs.
+func (g *GitHub) PublicKey() *rsa.PublicKey { return &g.key.PublicKey }
+
+// SetNow sets the fake's clock, which token expiry and new items use.
+// A live fake ignores it.
+func (g *GitHub) SetNow(t time.Time) {
+	g.mu.Lock()
+	if g.clock == nil {
+		g.now = t
+	}
+	g.mu.Unlock()
+}
+
+// current is the time token expiry and JWTs are checked against.
+func (g *GitHub) current() time.Time {
+	if g.clock != nil {
+		return g.clock()
+	}
+	return g.now
+}
+
+// tick returns the timestamp of a new change.
+func (g *GitHub) tick() time.Time {
+	if g.clock == nil {
+		g.now = g.now.Add(time.Second)
+		return g.now
+	}
+	t := g.clock().UTC()
+	if r := t.Truncate(time.Second); r.Before(t) {
+		t = r.Add(time.Second)
+	}
+	if !t.After(g.now) {
+		t = g.now.Add(time.Second)
+	}
+	g.now = t
+	return t
+}
+
+// AddRepo creates repository "owner/name".
+func (g *GitHub) AddRepo(full string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.repo(full)
+}
+
+func (g *GitHub) repo(full string) *ghRepo {
+	key := strings.ToLower(full)
+	r, ok := g.repos[key]
+	if !ok {
+		owner, name, _ := strings.Cut(full, "/")
+		r = &ghRepo{owner: owner, name: name, issues: map[int]*GHIssue{}, pulls: map[int]*GHPull{},
+			reviews: map[int][]GHReview{}, files: map[int][]GHFile{}, collabs: map[string]string{}, contents: map[string]string{},
+			branches: map[string]string{}}
+		g.repos[key] = r
+	}
+	return r
+}
+
+// AddInstallation installs the App on account, limited to repos (full
+// names) or on all of the account's repositories when none are given.
+func (g *GitHub) AddInstallation(account string, repos ...string) int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.next++
+	in := &ghInstall{id: g.next, account: account}
+	for _, r := range repos {
+		in.repos = append(in.repos, strings.ToLower(r))
+	}
+	g.inst = append(g.inst, in)
+	return in.id
+}
+
+// AddIssue adds an issue and returns its number. Zero fields get defaults.
+func (g *GitHub) AddIssue(full string, is GHIssue) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r := g.repo(full)
+	r.number++
+	now := g.tick()
+	is.Number = r.number
+	if is.State == "" {
+		is.State = "open"
+	}
+	if is.CreatedAt.IsZero() {
+		is.CreatedAt = now
+	}
+	if is.UpdatedAt.IsZero() {
+		is.UpdatedAt = is.CreatedAt
+	}
+	r.issues[is.Number] = &is
+	return is.Number
+}
+
+// AddPull adds a pull request (and its issue side) and returns its number.
+func (g *GitHub) AddPull(full string, p GHPull) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r := g.repo(full)
+	r.number++
+	now := g.tick()
+	p.Number = r.number
+	if p.State == "" {
+		p.State = "open"
+	}
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
+	if p.UpdatedAt.IsZero() {
+		p.UpdatedAt = p.CreatedAt
+	}
+	r.pulls[p.Number] = &p
+	r.issues[p.Number] = &GHIssue{Number: p.Number, Title: p.Title, State: p.State, User: p.User,
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+	return p.Number
+}
+
+// AddComment adds a comment on issue or pull request n.
+func (g *GitHub) AddComment(full string, n int, user, body string) int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.addComment(g.repo(full), n, user, body).ID
+}
+
+func (g *GitHub) addComment(r *ghRepo, n int, user, body string) *GHComment {
+	g.next++
+	now := g.tick()
+	c := &GHComment{ID: g.next, Number: n, User: user, Body: body, CreatedAt: now, UpdatedAt: now}
+	r.comments = append(r.comments, c)
+	return c
+}
+
+// SetFiles sets the changed files of pull request n.
+func (g *GitHub) SetFiles(full string, n int, files ...GHFile) {
+	g.mu.Lock()
+	g.repo(full).files[n] = files
+	g.mu.Unlock()
+}
+
+// SetCollaborator gives login a role (admin, maintain, write, triage,
+// read) on the repository.
+func (g *GitHub) SetCollaborator(full, login, role string) {
+	g.mu.Lock()
+	g.repo(full).collabs[strings.ToLower(login)] = role
+	g.mu.Unlock()
+}
+
+// SetContent sets a file of the default branch.
+func (g *GitHub) SetContent(full, path, content string) {
+	g.mu.Lock()
+	g.repo(full).contents[path] = content
+	g.mu.Unlock()
+}
+
+// SetBranch sets branch name to sha; with isDefault it becomes the
+// repository's default branch.
+func (g *GitHub) SetBranch(full, name, sha string, isDefault bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r := g.repo(full)
+	r.branches[name] = sha
+	if isDefault {
+		r.defaultBranch = name
+	}
+}
+
+// SetLabels sets the repository's labels.
+func (g *GitHub) SetLabels(full string, names ...string) {
+	g.mu.Lock()
+	g.repo(full).labels = names
+	g.mu.Unlock()
+}
+
+// Issue returns issue (or pull request) n as it is now.
+func (g *GitHub) Issue(full string, n int) GHIssue {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if is := g.repo(full).issues[n]; is != nil {
+		return *is
+	}
+	return GHIssue{}
+}
+
+// Pull returns pull request n as it is now.
+func (g *GitHub) Pull(full string, n int) GHPull {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if p := g.repo(full).pulls[n]; p != nil {
+		return *p
+	}
+	return GHPull{}
+}
+
+// UpdatePull changes pull request n through fn and bumps updated_at.
+func (g *GitHub) UpdatePull(full string, n int, fn func(*GHPull)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.repo(full).pulls[n]
+	fn(p)
+	p.UpdatedAt = g.tick()
+	g.repo(full).issues[n].UpdatedAt = p.UpdatedAt
+}
+
+// Comments returns the comments on n.
+func (g *GitHub) Comments(full string, n int) []GHComment {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []GHComment
+	for _, c := range g.repo(full).comments {
+		if c.Number == n {
+			out = append(out, *c)
+		}
+	}
+	return out
+}
+
+// Reviews returns the reviews posted on pull request n.
+func (g *GitHub) Reviews(full string, n int) []GHReview {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.repo(full).reviews[n])
+}
+
+// Reactions returns "target:content" for every reaction in the repository.
+func (g *GitHub) Reactions(full string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.repo(full).reactions)
+}
+
+// TokenRequests returns every token mint so far.
+func (g *GitHub) TokenRequests() []TokenRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.tokReqs)
+}
+
+// Requests returns "METHOD /path" for every request so far.
+func (g *GitHub) Requests() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.reqs)
+}
+
+// RateLimitNext answers the next request with a rate limit: the primary
+// limit (403, no budget left, reset after wait) or a secondary limit (403
+// with Retry-After of wait).
+func (g *GitHub) RateLimitNext(secondary bool, wait time.Duration) {
+	g.mu.Lock()
+	g.limits = append(g.limits, limitAnswer{secondary: secondary, wait: wait})
+	g.mu.Unlock()
+}
+
+// ExhaustNext lets the next request succeed but report that the budget is
+// used up until reset, as GitHub does with the last request of the hour.
+func (g *GitHub) ExhaustNext(reset time.Time) {
+	g.mu.Lock()
+	g.exhaust = &reset
+	g.mu.Unlock()
+}
+
+// ---- HTTP ----
+
+type ghCtx struct {
+	w     http.ResponseWriter
+	r     *http.Request
+	path  string // below BasePath
+	grant *tokenGrant
+}
+
+func (g *GitHub) fail(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"message": msg})
+}
+
+// ServeHTTP implements http.Handler.
+func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	path, ok := strings.CutPrefix(r.URL.Path, g.BasePath)
+	if !ok {
+		g.fail(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	g.reqs = append(g.reqs, r.Method+" "+path)
+	if g.clock != nil && len(g.reqs) > maxRecorded {
+		g.reqs = slices.Clone(g.reqs[len(g.reqs)-maxRecorded/2:])
+	}
+	if len(g.limits) > 0 {
+		l := g.limits[0]
+		g.limits = g.limits[1:]
+		if l.secondary {
+			w.Header().Set("Retry-After", strconv.Itoa(int(l.wait.Seconds())))
+			g.fail(w, http.StatusForbidden, "You have exceeded a secondary rate limit.")
+			return
+		}
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(g.current().Add(l.wait).Unix(), 10))
+		g.fail(w, http.StatusForbidden, "API rate limit exceeded.")
+		return
+	}
+	if g.exhaust != nil {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(g.exhaust.Unix(), 10))
+		g.exhaust = nil
+	}
+	if strings.HasPrefix(path, "/app") {
+		if !g.checkJWT(r) {
+			g.fail(w, http.StatusUnauthorized, "A JSON web token could not be decoded")
+			return
+		}
+		g.serveApp(w, r, path)
+		return
+	}
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	grant, ok := g.tokens[tok]
+	if !ok || !g.current().Before(grant.expires) {
+		g.fail(w, http.StatusUnauthorized, "Bad credentials")
+		return
+	}
+	c := &ghCtx{w: w, r: r, path: path, grant: grant}
+	if path == "/installation/repositories" {
+		g.installationRepos(c)
+		return
+	}
+	g.serveRepo(c)
+}
+
+func (g *GitHub) checkJWT(r *http.Request) bool {
+	parts := strings.Split(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
+	if len(parts) != 3 {
+		return false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if rsa.VerifyPKCS1v15(&g.key.PublicKey, crypto.SHA256, sum[:], sig) != nil {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return false
+	}
+	var cl struct {
+		Iss string `json:"iss"`
+		Exp int64  `json:"exp"`
+		Iat int64  `json:"iat"`
+	}
+	if json.Unmarshal(raw, &cl) != nil {
+		return false
+	}
+	return cl.Iss == strconv.FormatInt(g.AppID, 10) && cl.Exp > g.current().Unix() && cl.Exp-cl.Iat <= 600
+}
+
+func (g *GitHub) serveApp(w http.ResponseWriter, r *http.Request, path string) {
+	switch {
+	case r.Method == http.MethodGet && path == "/app":
+		g.json(w, r, map[string]any{"id": g.AppID, "slug": g.Slug, "name": cmpOr(g.Name, "OakAssistant test"), "permissions": g.Permissions})
+	case r.Method == http.MethodGet && path == "/app/installations":
+		items := make([]any, 0, len(g.inst))
+		for _, in := range g.inst {
+			items = append(items, map[string]any{"id": in.id, "account": map[string]string{"login": in.account}})
+		}
+		g.paginate(w, r, items)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/app/installations/") && strings.HasSuffix(path, "/access_tokens"):
+		g.mint(w, r, path)
+	default:
+		g.fail(w, http.StatusNotFound, "Not Found")
+	}
+}
+
+func (g *GitHub) mint(w http.ResponseWriter, r *http.Request, path string) {
+	id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(path, "/app/installations/"), "/access_tokens"), 10, 64)
+	var in *ghInstall
+	for _, x := range g.inst {
+		if x.id == id {
+			in = x
+		}
+	}
+	if in == nil {
+		g.fail(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	var body struct {
+		Repositories []string          `json:"repositories"`
+		Permissions  map[string]string `json:"permissions"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		g.fail(w, http.StatusBadRequest, "Problems parsing JSON")
+		return
+	}
+	g.tokReqs = append(g.tokReqs, TokenRequest{Installation: id, Repositories: body.Repositories, Permissions: maps.Clone(body.Permissions)})
+	if g.clock != nil && len(g.tokReqs) > maxRecorded {
+		g.tokReqs = slices.Clone(g.tokReqs[len(g.tokReqs)-maxRecorded/2:])
+	}
+	for p, lvl := range body.Permissions {
+		if !covers(g.Permissions[p], lvl) {
+			g.fail(w, http.StatusUnprocessableEntity, "The permissions requested are not granted to this installation.")
+			return
+		}
+	}
+	var repos []string
+	for _, name := range body.Repositories {
+		full := strings.ToLower(in.account + "/" + name)
+		if _, ok := g.repos[full]; !ok || (in.repos != nil && !slices.Contains(in.repos, full)) {
+			g.fail(w, http.StatusUnprocessableEntity, "There is at least one repository that does not exist or is not accessible to the parent installation.")
+			return
+		}
+		repos = append(repos, full)
+	}
+	g.next++
+	tok := fmt.Sprintf("ghs_fake%d", g.next)
+	perms := maps.Clone(body.Permissions)
+	if perms == nil {
+		perms = maps.Clone(g.Permissions)
+	}
+	perms["metadata"] = "read"
+	now := g.current()
+	exp := now.Add(g.TokenTTL)
+	for k, t := range g.tokens {
+		if !now.Before(t.expires) {
+			delete(g.tokens, k)
+		}
+	}
+	g.tokens[tok] = &tokenGrant{inst: in, repos: repos, perms: perms, expires: exp}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{"token": tok, "expires_at": exp.UTC().Format(time.RFC3339)})
+}
+
+func covers(have, want string) bool {
+	rank := map[string]int{"read": 1, "write": 2, "admin": 3}
+	return rank[have] >= rank[want] && rank[want] > 0
+}
+
+// TokenCan reports whether an unexpired installation token reaches
+// repository full with at least level of perm, as GitHub decides it for
+// git over HTTP.
+func (g *GitHub) TokenCan(token, full, perm, level string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	grant, ok := g.tokens[token]
+	if !ok || !g.current().Before(grant.expires) {
+		return false
+	}
+	r, ok := g.repos[strings.ToLower(full)]
+	return ok && grant.canSee(r) && covers(grant.perms[perm], level)
+}
+
+// canSee reports whether the token reaches the repository.
+func (gr *tokenGrant) canSee(r *ghRepo) bool {
+	full := strings.ToLower(r.owner + "/" + r.name)
+	if !strings.EqualFold(r.owner, gr.inst.account) {
+		return false
+	}
+	if gr.inst.repos != nil && !slices.Contains(gr.inst.repos, full) {
+		return false
+	}
+	return gr.repos == nil || slices.Contains(gr.repos, full)
+}
+
+func (g *GitHub) installationRepos(c *ghCtx) {
+	var items []any
+	for _, key := range slices.Sorted(maps.Keys(g.repos)) {
+		r := g.repos[key]
+		if c.grant.canSee(r) {
+			items = append(items, map[string]any{"name": r.name, "private": r.private, "owner": map[string]string{"login": r.owner}})
+		}
+	}
+	page, link := g.slice(c.r, items)
+	if link != "" {
+		c.w.Header().Set("Link", link)
+	}
+	g.json(c.w, c.r, map[string]any{"total_count": len(items), "repositories": page})
+}
+
+// need checks the token's permission; it writes the 403 itself.
+func (g *GitHub) need(c *ghCtx, perm, level string) bool {
+	if covers(c.grant.perms[perm], level) {
+		return true
+	}
+	g.fail(c.w, http.StatusForbidden, "Resource not accessible by integration")
+	return false
+}
+
+// needSubject is need for routes shared by issues and pull requests,
+// which GitHub accepts with either permission.
+func (g *GitHub) needSubject(c *ghCtx, r *ghRepo, n int, level string) bool {
+	if _, isPull := r.pulls[n]; isPull && covers(c.grant.perms["pull_requests"], level) {
+		return true
+	}
+	return g.need(c, "issues", level)
+}
+
+func (g *GitHub) serveRepo(c *ghCtx) {
+	rest, ok := strings.CutPrefix(c.path, "/repos/")
+	if !ok {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) < 2 {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	r, ok := g.repos[strings.ToLower(parts[0]+"/"+parts[1])]
+	if !ok || !c.grant.canSee(r) {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	p := parts[2:]
+	m := c.r.Method
+	num := func(i int) int {
+		if i >= len(p) {
+			return 0
+		}
+		n, _ := strconv.Atoi(p[i])
+		return n
+	}
+	switch {
+	case len(p) == 0 && m == http.MethodGet:
+		if g.need(c, "metadata", "read") {
+			g.json(c.w, c.r, map[string]any{"full_name": r.owner + "/" + r.name, "private": r.private,
+				"default_branch": cmpOr(r.defaultBranch, "main")})
+		}
+	case len(p) >= 2 && p[0] == "branches" && m == http.MethodGet:
+		if !g.need(c, "contents", "read") {
+			return
+		}
+		name := strings.Join(p[1:], "/")
+		sha, ok := r.branches[name]
+		if !ok {
+			g.fail(c.w, http.StatusNotFound, "Branch not found")
+			return
+		}
+		g.json(c.w, c.r, map[string]any{"name": name, "commit": map[string]string{"sha": sha}})
+	case len(p) == 1 && p[0] == "issues" && m == http.MethodGet:
+		if g.need(c, "issues", "read") {
+			g.listIssues(c, r)
+		}
+	case len(p) == 2 && p[0] == "issues" && p[1] == "comments" && m == http.MethodGet:
+		if g.need(c, "issues", "read") {
+			g.listComments(c, r, 0)
+		}
+	case len(p) == 3 && p[0] == "issues" && p[1] == "comments" && m == http.MethodPatch:
+		g.editComment(c, r, int64(num(2)))
+	case len(p) == 4 && p[0] == "issues" && p[1] == "comments" && p[3] == "reactions" && m == http.MethodPost:
+		g.react(c, r, "comment-"+p[2], 0)
+	case len(p) == 2 && p[0] == "issues" && m == http.MethodGet:
+		if is := r.issues[num(1)]; is == nil {
+			g.fail(c.w, http.StatusNotFound, "Not Found")
+		} else if g.needSubject(c, r, is.Number, "read") {
+			g.json(c.w, c.r, g.issueJSON(r, is))
+		}
+	case len(p) == 2 && p[0] == "issues" && m == http.MethodPatch:
+		g.patchIssue(c, r, num(1))
+	case len(p) == 3 && p[0] == "issues" && p[2] == "comments":
+		g.issueComments(c, r, num(1))
+	case len(p) == 3 && p[0] == "issues" && p[2] == "labels" && m == http.MethodPost:
+		g.addLabels(c, r, num(1))
+	case len(p) == 4 && p[0] == "issues" && p[2] == "labels" && m == http.MethodDelete:
+		g.removeLabel(c, r, num(1), p[3])
+	case len(p) == 3 && p[0] == "issues" && p[2] == "reactions" && m == http.MethodPost:
+		g.react(c, r, "issue-"+p[1], num(1))
+	case len(p) == 1 && p[0] == "pulls" && m == http.MethodGet:
+		if g.need(c, "pull_requests", "read") {
+			g.listPulls(c, r)
+		}
+	case len(p) == 2 && p[0] == "pulls" && m == http.MethodGet:
+		if pr := r.pulls[num(1)]; pr == nil {
+			g.fail(c.w, http.StatusNotFound, "Not Found")
+		} else if g.need(c, "pull_requests", "read") {
+			g.json(c.w, c.r, g.pullJSON(r, pr))
+		}
+	case len(p) == 3 && p[0] == "pulls" && p[2] == "files" && m == http.MethodGet:
+		if g.need(c, "pull_requests", "read") {
+			items := []any{}
+			for _, f := range r.files[num(1)] {
+				items = append(items, f)
+			}
+			g.paginate(c.w, c.r, items)
+		}
+	case len(p) == 3 && p[0] == "pulls" && p[2] == "reviews":
+		g.reviews(c, r, num(1))
+	case len(p) == 1 && p[0] == "labels" && m == http.MethodGet:
+		if g.need(c, "issues", "read") {
+			items := []any{}
+			for _, l := range r.labels {
+				items = append(items, map[string]string{"name": l, "color": "ededed"})
+			}
+			g.paginate(c.w, c.r, items)
+		}
+	case len(p) == 1 && p[0] == "assignees" && m == http.MethodGet:
+		if g.need(c, "issues", "read") {
+			items := []any{}
+			for _, l := range slices.Sorted(maps.Keys(r.collabs)) {
+				items = append(items, map[string]string{"login": l, "type": "User"})
+			}
+			g.paginate(c.w, c.r, items)
+		}
+	case len(p) == 3 && p[0] == "collaborators" && p[2] == "permission" && m == http.MethodGet:
+		if !g.need(c, "metadata", "read") {
+			return
+		}
+		role, ok := r.collabs[strings.ToLower(p[1])]
+		if !ok {
+			g.fail(c.w, http.StatusNotFound, "Not Found")
+			return
+		}
+		legacy := map[string]string{"admin": "admin", "maintain": "write", "write": "write", "triage": "read", "read": "read"}[role]
+		g.json(c.w, c.r, map[string]string{"permission": legacy, "role_name": role})
+	case len(p) >= 2 && p[0] == "contents" && m == http.MethodGet:
+		if !g.need(c, "contents", "read") {
+			return
+		}
+		content, ok := r.contents[strings.Join(p[1:], "/")]
+		if !ok {
+			g.fail(c.w, http.StatusNotFound, "Not Found")
+			return
+		}
+		c.w.Header().Set("Content-Type", "application/vnd.github.raw")
+		_, _ = c.w.Write([]byte(content))
+	default:
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+	}
+}
+
+func (g *GitHub) issueJSON(r *ghRepo, is *GHIssue) map[string]any {
+	labels := []map[string]string{}
+	for _, l := range is.Labels {
+		labels = append(labels, map[string]string{"name": l})
+	}
+	assignees := []map[string]string{}
+	for _, a := range is.Assignees {
+		assignees = append(assignees, map[string]string{"login": a})
+	}
+	kind := "issues"
+	out := map[string]any{"number": is.Number, "title": is.Title, "body": is.Body, "state": is.State,
+		"user": map[string]string{"login": is.User, "type": "User"}, "labels": labels, "assignees": assignees,
+		"created_at": is.CreatedAt, "updated_at": is.UpdatedAt}
+	if _, ok := r.pulls[is.Number]; ok {
+		kind = "pull"
+		out["pull_request"] = map[string]string{"url": "x"}
+	}
+	out["html_url"] = fmt.Sprintf("https://github.test/%s/%s/%s/%d", r.owner, r.name, kind, is.Number)
+	return out
+}
+
+func (g *GitHub) pullJSON(r *ghRepo, p *GHPull) map[string]any {
+	base := map[string]any{"ref": cmpOr(p.BaseRef, "main"), "sha": p.BaseSHA, "repo": map[string]string{"full_name": r.owner + "/" + r.name}}
+	headRepo := r.owner + "/" + r.name
+	if p.Fork {
+		headRepo = "someone/" + r.name
+	}
+	reviewers := []map[string]string{}
+	for _, l := range p.Reviewers {
+		reviewers = append(reviewers, map[string]string{"login": l})
+	}
+	var merged any
+	if p.Merged {
+		merged = p.UpdatedAt
+	}
+	labels := []map[string]string{}
+	for _, l := range r.issues[p.Number].Labels {
+		labels = append(labels, map[string]string{"name": l})
+	}
+	return map[string]any{"number": p.Number, "title": p.Title, "state": p.State, "draft": p.Draft, "merged_at": merged,
+		"user": map[string]string{"login": p.User, "type": "User"}, "labels": labels,
+		"head": map[string]any{"ref": cmpOr(p.HeadRef, "feature"), "sha": p.HeadSHA, "repo": map[string]string{"full_name": headRepo}},
+		"base": base, "requested_reviewers": reviewers,
+		"html_url":   fmt.Sprintf("https://github.test/%s/%s/pull/%d", r.owner, r.name, p.Number),
+		"created_at": p.CreatedAt, "updated_at": p.UpdatedAt}
+}
+
+func (g *GitHub) commentJSON(r *ghRepo, c *GHComment) map[string]any {
+	kind := "issues"
+	if _, ok := r.pulls[c.Number]; ok {
+		kind = "pull"
+	}
+	return map[string]any{"id": c.ID, "body": c.Body, "user": map[string]string{"login": c.User, "type": userType(c.User)},
+		"html_url":   fmt.Sprintf("https://github.test/%s/%s/%s/%d#issuecomment-%d", r.owner, r.name, kind, c.Number, c.ID),
+		"issue_url":  fmt.Sprintf("https://api.github.test/repos/%s/%s/issues/%d", r.owner, r.name, c.Number),
+		"created_at": c.CreatedAt, "updated_at": c.UpdatedAt}
+}
+
+func userType(login string) string {
+	if strings.HasSuffix(login, "[bot]") {
+		return "Bot"
+	}
+	return "User"
+}
+
+func since(r *http.Request) time.Time {
+	t, _ := time.Parse(time.RFC3339, r.URL.Query().Get("since"))
+	return t
+}
+
+// listIssues honours since, state (GitHub's default is open) and
+// sort=created&direction=desc; anything else lists by updated_at
+// ascending, which is what polling asks for.
+func (g *GitHub) listIssues(c *ghCtx, r *ghRepo) {
+	q := c.r.URL.Query()
+	s := since(c.r)
+	state := cmpOr(q.Get("state"), "open")
+	all := slices.Collect(maps.Values(r.issues))
+	if q.Get("sort") == "created" && q.Get("direction") == "desc" {
+		slices.SortFunc(all, func(a, b *GHIssue) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	} else {
+		slices.SortFunc(all, func(a, b *GHIssue) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
+	}
+	items := []any{}
+	for _, is := range all {
+		if !is.UpdatedAt.Before(s) && (state == "all" || state == is.State) {
+			items = append(items, g.issueJSON(r, is))
+		}
+	}
+	g.paginate(c.w, c.r, items)
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func (g *GitHub) listPulls(c *ghCtx, r *ghRepo) {
+	q := c.r.URL.Query()
+	all := slices.Collect(maps.Values(r.pulls))
+	if q.Get("sort") == "updated" {
+		slices.SortFunc(all, func(a, b *GHPull) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
+	} else {
+		slices.SortFunc(all, func(a, b *GHPull) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	}
+	items := []any{}
+	for _, p := range all {
+		if q.Get("state") == "all" || q.Get("state") == p.State {
+			items = append(items, g.pullJSON(r, p))
+		}
+	}
+	g.paginate(c.w, c.r, items)
+}
+
+func (g *GitHub) listComments(c *ghCtx, r *ghRepo, n int) {
+	s := since(c.r)
+	all := slices.Clone(r.comments)
+	slices.SortStableFunc(all, func(a, b *GHComment) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
+	items := []any{}
+	for _, x := range all {
+		if (n == 0 || x.Number == n) && !x.UpdatedAt.Before(s) {
+			items = append(items, g.commentJSON(r, x))
+		}
+	}
+	g.paginate(c.w, c.r, items)
+}
+
+func (g *GitHub) issueComments(c *ghCtx, r *ghRepo, n int) {
+	if r.issues[n] == nil {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	if c.r.Method == http.MethodGet {
+		if g.needSubject(c, r, n, "read") {
+			g.listComments(c, r, n)
+		}
+		return
+	}
+	if c.r.Method != http.MethodPost || !g.needSubject(c, r, n, "write") {
+		if c.r.Method != http.MethodPost {
+			g.fail(c.w, http.StatusNotFound, "Not Found")
+		}
+		return
+	}
+	var body struct {
+		Body string `json:"body"`
+	}
+	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	cm := g.addComment(r, n, g.Slug+"[bot]", body.Body)
+	c.w.Header().Set("Content-Type", "application/json")
+	c.w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(c.w).Encode(g.commentJSON(r, cm))
+}
+
+func (g *GitHub) editComment(c *ghCtx, r *ghRepo, id int64) {
+	for _, x := range r.comments {
+		if x.ID != id {
+			continue
+		}
+		if !g.needSubject(c, r, x.Number, "write") {
+			return
+		}
+		var body struct {
+			Body string `json:"body"`
+		}
+		_ = json.NewDecoder(c.r.Body).Decode(&body)
+		x.Body = body.Body
+		x.UpdatedAt = g.tick()
+		g.json(c.w, c.r, g.commentJSON(r, x))
+		return
+	}
+	g.fail(c.w, http.StatusNotFound, "Not Found")
+}
+
+func (g *GitHub) patchIssue(c *ghCtx, r *ghRepo, n int) {
+	is := r.issues[n]
+	if is == nil {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	if !g.needSubject(c, r, n, "write") {
+		return
+	}
+	var body struct {
+		Assignees *[]string `json:"assignees"`
+	}
+	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	if body.Assignees != nil {
+		is.Assignees = *body.Assignees
+	}
+	is.UpdatedAt = g.tick()
+	g.json(c.w, c.r, g.issueJSON(r, is))
+}
+
+func (g *GitHub) addLabels(c *ghCtx, r *ghRepo, n int) {
+	is := r.issues[n]
+	if is == nil {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	if !g.needSubject(c, r, n, "write") {
+		return
+	}
+	var body struct {
+		Labels []string `json:"labels"`
+	}
+	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	for _, l := range body.Labels {
+		if !slices.Contains(is.Labels, l) {
+			is.Labels = append(is.Labels, l)
+		}
+	}
+	is.UpdatedAt = g.tick()
+	g.json(c.w, c.r, []any{})
+}
+
+func (g *GitHub) removeLabel(c *ghCtx, r *ghRepo, n int, label string) {
+	is := r.issues[n]
+	if is == nil {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	if !g.needSubject(c, r, n, "write") {
+		return
+	}
+	i := slices.Index(is.Labels, label)
+	if i < 0 {
+		g.fail(c.w, http.StatusNotFound, "Label does not exist")
+		return
+	}
+	is.Labels = slices.Delete(is.Labels, i, i+1)
+	g.json(c.w, c.r, []any{})
+}
+
+func (g *GitHub) react(c *ghCtx, r *ghRepo, target string, n int) {
+	if n == 0 {
+		id, _ := strconv.ParseInt(strings.TrimPrefix(target, "comment-"), 10, 64)
+		for _, x := range r.comments {
+			if x.ID == id {
+				n = x.Number
+			}
+		}
+	}
+	if r.issues[n] == nil {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	if !g.needSubject(c, r, n, "write") {
+		return
+	}
+	var body struct {
+		Content string `json:"content"`
+	}
+	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	r.reactions = append(r.reactions, target+":"+body.Content)
+	c.w.WriteHeader(http.StatusCreated)
+}
+
+func (g *GitHub) reviews(c *ghCtx, r *ghRepo, n int) {
+	if r.pulls[n] == nil {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	if c.r.Method == http.MethodGet {
+		if !g.need(c, "pull_requests", "read") {
+			return
+		}
+		items := []any{}
+		for _, rv := range r.reviews[n] {
+			items = append(items, map[string]any{"id": rv.ID, "user": map[string]string{"login": rv.User}, "commit_id": rv.CommitID,
+				"state": rv.Event, "html_url": fmt.Sprintf("https://github.test/%s/%s/pull/%d#review-%d", r.owner, r.name, n, rv.ID)})
+		}
+		g.paginate(c.w, c.r, items)
+		return
+	}
+	if c.r.Method != http.MethodPost {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	if !g.need(c, "pull_requests", "write") {
+		return
+	}
+	var body struct {
+		CommitID string            `json:"commit_id"`
+		Body     string            `json:"body"`
+		Event    string            `json:"event"`
+		Comments []GHReviewComment `json:"comments"`
+	}
+	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	if body.Event != "COMMENT" && body.Event != "REQUEST_CHANGES" && body.Event != "APPROVE" {
+		g.fail(c.w, http.StatusUnprocessableEntity, "Unprocessable Entity")
+		return
+	}
+	if len(body.Comments) > 0 && g.RejectInline {
+		g.fail(c.w, http.StatusUnprocessableEntity, "Pull request review thread line must be part of the diff")
+		return
+	}
+	g.next++
+	rv := GHReview{ID: g.next, User: g.Slug + "[bot]", CommitID: body.CommitID, Event: body.Event, Body: body.Body, Comments: body.Comments}
+	r.reviews[n] = append(r.reviews[n], rv)
+	g.json(c.w, c.r, map[string]any{"id": rv.ID, "commit_id": rv.CommitID,
+		"html_url": fmt.Sprintf("https://github.test/%s/%s/pull/%d#review-%d", r.owner, r.name, n, rv.ID)})
+}
+
+// slice cuts one page out of items and builds the Link header.
+func (g *GitHub) slice(r *http.Request, items []any) (page []any, link string) {
+	q := r.URL.Query()
+	per, _ := strconv.Atoi(q.Get("per_page"))
+	if per <= 0 {
+		per = 30
+	}
+	if g.PageSize > 0 && per > g.PageSize {
+		per = g.PageSize
+	}
+	pg, _ := strconv.Atoi(q.Get("page"))
+	if pg < 1 {
+		pg = 1
+	}
+	start := min((pg-1)*per, len(items))
+	end := min(start+per, len(items))
+	if end < len(items) {
+		q.Set("page", strconv.Itoa(pg+1))
+		link = fmt.Sprintf(`<http://%s%s?%s>; rel="next"`, r.Host, r.URL.Path, q.Encode())
+	}
+	return items[start:end], link
+}
+
+func (g *GitHub) paginate(w http.ResponseWriter, r *http.Request, items []any) {
+	page, link := g.slice(r, items)
+	if link != "" {
+		w.Header().Set("Link", link)
+	}
+	g.json(w, r, page)
+}
+
+// json writes v with an ETag over the body and answers a matching
+// If-None-Match with 304, as GitHub does for unchanged resources.
+func (g *GitHub) json(w http.ResponseWriter, r *http.Request, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		g.fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	sum := sha256.Sum256(raw)
+	etag := `"` + hex.EncodeToString(sum[:12]) + `"`
+	w.Header().Set("ETag", etag)
+	if r.Method == http.MethodGet && r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(raw)
+}
