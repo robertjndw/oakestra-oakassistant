@@ -9,6 +9,7 @@ import { JobsPage } from './pages/JobsPage';
 import { LLMEndpointsPage } from './pages/LLMEndpointsPage';
 import { LandingPage } from './pages/LandingPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
+import { RepositoryCrumb, RepositoryPage } from './pages/RepositoryPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 
@@ -19,13 +20,25 @@ export default defineAddon({
     // Setup until it is complete, Repositories afterwards.
     { index: true, Component: LandingPage },
     { path: 'setup', crumb: 'Setup', Component: SetupPage },
-    { path: 'repositories', crumb: 'Repositories', Component: RepositoriesPage },
+    {
+      path: 'repositories',
+      crumb: 'Repositories',
+      children: [
+        { index: true, Component: RepositoriesPage },
+        { path: ':repositoryId', crumb: RepositoryCrumb, Component: RepositoryPage },
+      ],
+    },
     { path: 'jobs', crumb: 'Jobs', Component: JobsPage },
     { path: 'connections', crumb: 'Connections', Component: ConnectionsPage },
     { path: 'llm-endpoints', crumb: 'Models', Component: LLMEndpointsPage },
     // Only Settings is gated by role; the backend enforces admin rights on every call anyway.
     { path: 'settings', crumb: 'Settings', roles: ['Admin'], Component: SettingsPage },
   ],
+  settings: {
+    path: 'settings',
+    description: 'Limits and defaults for every repository: capacity, polling, job limits and the job image.',
+    roles: ['Admin'],
+  },
   contributions: {
     'nav.items': [
       {

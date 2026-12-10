@@ -1,6 +1,8 @@
 import { formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
 
-import { BackendError, type Decisions, type Job, type JobState, type Mode, type Preview } from './api';
+import { type Decisions, fieldOf, type Job, type JobState, type Mode, type Preview } from './api';
+
+export { fieldOf };
 
 export function formatRelative(ms: number | null | undefined): string {
   return ms == null ? 'never' : formatRelativeTime(ms);
@@ -84,17 +86,6 @@ export function JobStateBadge({ state }: { state: JobState }) {
   );
 }
 
-/**
- * Validation answers read "field: message" (and the field may be nested, `features.pr_review`).
- * The part before the colon is the form field the text is about; returns undefined for any other
- * error so those stay with the form as a whole.
- */
-export function fieldOf(error: unknown): { field: string; message: string } | undefined {
-  if (!(error instanceof BackendError) || error.status !== 422) return undefined;
-  const match = /^([a-z][a-z0-9_.]*): (.+)$/s.exec(error.message);
-  return match ? { field: match[1] as string, message: match[2] as string } : undefined;
-}
-
 /** The error's message when it concerns `field`, else nothing. */
 export function errorFor(error: unknown, ...fields: string[]): string | undefined {
   const f = fieldOf(error);
@@ -126,7 +117,7 @@ export const githubAppsUrl = (apiBaseUrl: string): string => `${forgeWebUrl(apiB
 export function readFileText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
     reader.onerror = () => reject(new Error('The file could not be read.'));
     reader.readAsText(file);
   });

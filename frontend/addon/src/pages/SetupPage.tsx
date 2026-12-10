@@ -6,10 +6,10 @@ import {
   Badge,
   Button,
   cn,
-  PageHeader,
+  Page,
   Progress,
-  QueryErrorAlert,
-  Skeleton,
+  QueryState,
+  Stack,
 } from '@oakestra/ui';
 import { CheckIcon, ChevronDownIcon, CircleCheckIcon, InfoIcon, LockIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -50,7 +50,7 @@ const MARKER =
 function StepMarker({ step, index }: { step: SetupStep; index: number }) {
   if (step.status === 'done') {
     return (
-      <span className={cn(MARKER, 'oas:border-success oas:bg-success oas:text-white')} aria-hidden>
+      <span className={cn(MARKER, 'oas:border-success oas:bg-success oas:text-success-foreground')} aria-hidden>
         <CheckIcon className="oas:size-4" />
       </span>
     );
@@ -139,7 +139,7 @@ function StepCard({
       </h3>
       {open && !locked ? (
         <div id={panelId} className="oas:space-y-4 oas:border-t oas:px-4 oas:py-4 oas:sm:pl-14">
-          <p className="oas:max-w-prose oas:text-sm">{step.description}</p>
+          <p className="oas:max-w-readable oas:text-sm">{step.description}</p>
           <StepBody step={step} admin={admin} onDone={onDone} />
         </div>
       ) : null}
@@ -147,41 +147,27 @@ function StepCard({
   );
 }
 
-export function SetupPage() {
-  const setup = useSetup();
-  const admin = useIsAdmin();
+function SetupSteps({
+  steps,
+  complete,
+  admin,
+  pinned,
+  setPinned,
+}: {
+  steps: SetupStep[];
+  complete: boolean;
+  admin: boolean;
+  pinned: string | null;
+  setPinned: (id: string | null) => void;
+}) {
   const path = useAddonPath();
-  // The step the person opened by hand ('' for none); until then the first step that is not done
-  // is open.
-  const [pinned, setPinned] = useState<string | null>(null);
-
-  const header = <PageHeader title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked." />;
-  if (setup.isError) {
-    return (
-      <div className="oas:space-y-6">
-        {header}
-        <QueryErrorAlert title="Could not load the setup checklist" error={setup.error} onRetry={() => void setup.refetch()} />
-      </div>
-    );
-  }
-  if (!setup.data) {
-    return (
-      <div className="oas:space-y-6">
-        {header}
-        <Skeleton className="oas:h-64 oas:w-full" />
-      </div>
-    );
-  }
-
-  const { steps, complete } = setup.data;
   // An optional step never counts and is never opened for the person; they open it when they want it.
   const required = steps.filter((s) => !s.optional);
   const doneCount = required.filter((s) => s.status === 'done').length;
   const openId = pinned ?? required.find((s) => s.status !== 'done')?.id ?? null;
 
   return (
-    <div className="oas:space-y-6">
-      {header}
+    <Stack>
       {!admin ? (
         <Alert variant="info">
           <InfoIcon aria-hidden />
@@ -220,6 +206,24 @@ export function SetupPage() {
           />
         ))}
       </ol>
-    </div>
+    </Stack>
+  );
+}
+
+export function SetupPage() {
+  const setup = useSetup();
+  const admin = useIsAdmin();
+  // The step the person opened by hand ('' for none); until then the first step that is not done
+  // is open.
+  const [pinned, setPinned] = useState<string | null>(null);
+
+  return (
+    <Page title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked.">
+      <QueryState query={setup} skeleton="list" errorTitle="Could not load the setup checklist">
+        {({ steps, complete }) => (
+          <SetupSteps steps={steps} complete={complete} admin={admin} pinned={pinned} setPinned={setPinned} />
+        )}
+      </QueryState>
+    </Page>
   );
 }

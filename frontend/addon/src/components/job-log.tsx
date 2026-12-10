@@ -56,7 +56,8 @@ function EventList({ job }: { job: JobDetail }) {
   const follow = useFollow(job.events.length);
   if (job.events.length === 0) return <p className="oas:text-sm oas:text-muted-foreground">Nothing has been recorded yet.</p>;
   return (
-    // Focusable so keyboard users can scroll a long log.
+    // Focusable so keyboard users can scroll a long log; the rule does not know scroll regions.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <div {...follow} tabIndex={0} role="region" aria-label="Events" className={scrollRegion}>
       <ol className="oas:grid oas:grid-cols-[auto_auto_1fr] oas:gap-x-3 oas:gap-y-1.5">
         {job.events.map((event) => {
@@ -78,6 +79,8 @@ function EventList({ job }: { job: JobDetail }) {
 
 function CallList({ calls }: { calls: TranscriptCall[] }) {
   return (
+    // Focusable so keyboard users can scroll a long list; the rule does not know scroll regions.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <div tabIndex={0} role="region" aria-label="Tool calls" className={scrollRegion}>
       <ol className="oas:grid oas:grid-cols-[auto_auto_1fr] oas:gap-x-3 oas:gap-y-1">
         {calls.map((call, i) => (

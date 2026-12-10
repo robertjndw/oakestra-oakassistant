@@ -80,7 +80,7 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
           icon={<ZapIcon />}
           title="No decision model"
           description="Without one, your language model makes every decision."
-          action={
+          actions={
             <div className="oas:flex oas:flex-wrap oas:justify-center oas:gap-2">
               {admin ? <Button onClick={() => setDialog('set')}>Set up decision model</Button> : null}
               <WhatIsADecisionModel />
@@ -102,7 +102,7 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
     <SectionCard
       title="Decision model (optional)"
       description={description}
-      action={
+      actions={
         admin ? (
           <>
             <Button size="sm" variant="outline" onClick={() => verify.mutate(current.id)} disabled={verify.isPending}>

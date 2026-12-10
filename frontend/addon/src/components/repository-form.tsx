@@ -108,7 +108,7 @@ export function AddRepositoryForm({
   const nameError = localError ?? errorFor(create.error, 'full_name');
 
   return (
-    <form onSubmit={submit} noValidate className="oas:space-y-5">
+    <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-5">
       <FieldGroup className="oas:gap-5">
         <BackendErrorAlert
           title="Could not add the repository"

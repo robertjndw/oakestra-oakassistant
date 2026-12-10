@@ -9,17 +9,17 @@ import {
   DialogHeader,
   DialogTitle,
   EmptyState,
-  PageHeader,
-  QueryErrorAlert,
+  Fact,
+  FactList,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemTitle,
+  Page,
+  QueryState,
   SectionCard,
-  Skeleton,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from '@oakestra/ui';
+import { DataList } from '@oakestra/ui/data-table';
 import { BrainCircuitIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -38,6 +38,9 @@ import { CheckDialog, CheckList, PendingStatus } from '../components/checks';
 import { LLMEndpointForm } from '../components/llm-endpoint-form';
 import { DecisionModelCard } from '../components/decision-model-card';
 import { SetupBanner } from '../components/setup-banner';
+
+// Module scope: this feeds the row model and must keep its identity.
+const searchValue = (endpoint: LLMEndpoint) => `${endpoint.name} ${endpoint.base_url} ${endpoint.default_model}`;
 
 function EndpointDialog({ endpoint, onClose }: { endpoint?: LLMEndpoint; onClose: () => void }) {
   const features = useFeatures();
@@ -97,20 +100,22 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
   const close = () => setDialog(undefined);
   const overrides = Object.entries(endpoint.feature_models);
   return (
-    <TableRow>
-      <TableCell className="oas:font-medium">
-        {endpoint.name} {endpoint.is_default ? <Badge className="oas:ml-1">Default</Badge> : null}
-        {endpoint.decision_model ? (
-          <Badge variant="secondary" className="oas:ml-1">
-            Decisions
-          </Badge>
-        ) : null}
-      </TableCell>
-      <TableCell className="oas:text-muted-foreground">{endpoint.base_url}</TableCell>
-      <TableCell>
-        {endpoint.serves_chat ? endpoint.default_model : <span className="oas:text-muted-foreground">Decisions only</span>}
+    <Item>
+      <ItemContent>
+        <ItemTitle>
+          {endpoint.name}
+          {endpoint.is_default ? <Badge>Default</Badge> : null}
+          {endpoint.decision_model ? <Badge variant="secondary">Decisions</Badge> : null}
+        </ItemTitle>
+        <FactList layout="inline">
+          <Fact label="Address">{endpoint.base_url}</Fact>
+          <Fact label="Model">
+            {endpoint.serves_chat ? endpoint.default_model : <span className="oas:text-muted-foreground">Decisions only</span>}
+          </Fact>
+          <Fact label="API key">{endpoint.has_api_key ? 'Stored' : 'None'}</Fact>
+        </FactList>
         {overrides.length > 0 ? (
-          <ul className="oas:mt-1 oas:text-xs oas:text-muted-foreground" aria-label="Models per feature">
+          <ul className="oas:text-xs oas:text-muted-foreground" aria-label="Models per feature">
             {overrides.map(([id, model]) => (
               <li key={id}>
                 {featureLabel(id)}: {model}
@@ -118,32 +123,29 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
             ))}
           </ul>
         ) : null}
-      </TableCell>
-      <TableCell className="oas:text-muted-foreground">{endpoint.has_api_key ? 'Stored' : 'None'}</TableCell>
-      <TableCell>
-        {admin ? (
-          <div className="oas:flex oas:flex-wrap oas:gap-1">
-            {endpoint.serves_chat ? (
-              <Button size="sm" variant="outline" onClick={() => { setDialog('check'); verify.mutate(endpoint.id); }}>
-                Check
-              </Button>
-            ) : null}
-            {endpoint.is_default || !endpoint.serves_chat ? null : (
-              <Button size="sm" variant="outline" onClick={() => makeDefault.mutate(endpoint)} disabled={makeDefault.isPending}>
-                Make default
-              </Button>
-            )}
-            {endpoint.serves_chat ? (
-              <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>
-                Edit
-              </Button>
-            ) : null}
-            <Button size="sm" variant="ghost" onClick={() => { remove.reset(); setDialog('delete'); }}>
-              Delete
+      </ItemContent>
+      {admin ? (
+        <ItemActions>
+          {endpoint.serves_chat ? (
+            <Button size="sm" variant="outline" onClick={() => { setDialog('check'); verify.mutate(endpoint.id); }}>
+              Check
             </Button>
-          </div>
-        ) : null}
-      </TableCell>
+          ) : null}
+          {endpoint.is_default || !endpoint.serves_chat ? null : (
+            <Button size="sm" variant="outline" onClick={() => makeDefault.mutate(endpoint)} disabled={makeDefault.isPending}>
+              Make default
+            </Button>
+          )}
+          {endpoint.serves_chat ? (
+            <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>
+              Edit
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={() => { remove.reset(); setDialog('delete'); }}>
+            Delete
+          </Button>
+        </ItemActions>
+      ) : null}
       {dialog === 'edit' ? <EndpointDialog endpoint={endpoint} onClose={close} /> : null}
       {dialog === 'check' ? (
         <CheckDialog
@@ -174,7 +176,7 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
         pending={remove.isPending}
         onConfirm={() => remove.mutate(endpoint, { onSuccess: close })}
       />
-    </TableRow>
+    </Item>
   );
 }
 
@@ -184,62 +186,49 @@ export function LLMEndpointsPage() {
   const admin = useIsAdmin();
   const [adding, setAdding] = useState(false);
   const featureLabel = (id: string) => features.data?.find((f) => f.id === id)?.label ?? id;
-  const rows = query.data;
-  const chatRows = rows?.filter((e) => e.serves_chat) ?? [];
   const addButton = admin ? (
     <Button onClick={() => setAdding(true)}>
       <PlusIcon aria-hidden /> Add endpoint
     </Button>
-  ) : undefined;
+  ) : null;
   return (
-    <div className="oas:space-y-6">
-      <PageHeader title="Models" description="The language model writes the reviews. An optional decision model makes the quick decisions." />
+    <Page title="Models" description="The language model writes the reviews. An optional decision model makes the quick decisions.">
       <SetupBanner />
-      {query.isError ? (
-        <QueryErrorAlert title="Could not load models" error={query.error} onRetry={() => void query.refetch()} />
-      ) : !rows ? (
-        <Skeleton className="oas:h-32 oas:w-full" />
-      ) : (
-        <>
-          <SectionCard
-            title="Language model"
-            description="The servers that write the reviews. The default one is used unless a repository picks another."
-            action={chatRows.length > 0 ? addButton : undefined}
-            flush={chatRows.length > 0}
-          >
-            {chatRows.length === 0 ? (
-              <EmptyState
-                className="oas:rounded-lg oas:border oas:border-dashed"
-                icon={<BrainCircuitIcon />}
-                title="No LLM endpoints yet"
-                description={admin ? 'Add the address of a language model server so OakAssistant can write reviews.' : 'An administrator has to add a language model server.'}
-                action={addButton}
-              />
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Address</TableHead>
-                    <TableHead>Model</TableHead>
-                    <TableHead>API key</TableHead>
-                    <TableHead>
-                      <span className="oas:sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map((e) => (
-                    <EndpointRow key={e.id} endpoint={e} admin={admin} featureLabel={featureLabel} />
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </SectionCard>
-          <DecisionModelCard endpoints={rows} admin={admin} />
-        </>
-      )}
+      <QueryState query={query} skeleton="cards" errorTitle="Could not load models">
+        {(rows) => {
+          const hasChat = rows.some((e) => e.serves_chat);
+          return (
+            <>
+              <SectionCard
+                title="Language model"
+                description="The servers that write the reviews. The default one is used unless a repository picks another."
+                actions={hasChat ? addButton : undefined}
+              >
+                {hasChat ? (
+                  <DataList
+                    label="LLM endpoints"
+                    noun="endpoint"
+                    data={rows}
+                    getRowId={(endpoint) => endpoint.id}
+                    searchValue={searchValue}
+                    hideSearch
+                    renderItem={(endpoint) => <EndpointRow endpoint={endpoint} admin={admin} featureLabel={featureLabel} />}
+                  />
+                ) : (
+                  <EmptyState
+                    icon={<BrainCircuitIcon />}
+                    title="No LLM endpoints yet"
+                    description={admin ? 'Add the address of a language model server so OakAssistant can write reviews.' : 'An administrator has to add a language model server.'}
+                    actions={addButton}
+                  />
+                )}
+              </SectionCard>
+              <DecisionModelCard endpoints={rows} admin={admin} />
+            </>
+          );
+        }}
+      </QueryState>
       {adding ? <EndpointDialog onClose={() => setAdding(false)} /> : null}
-    </div>
+    </Page>
   );
 }

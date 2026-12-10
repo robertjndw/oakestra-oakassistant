@@ -173,7 +173,7 @@ function WorstLabels({ labels }: { labels: LabelOutcome[] }) {
       </div>
       <p className="oas:text-xs oas:text-muted-foreground">
         A label that is often removed or missed is a good candidate for a label
-        instruction in the triage options above.
+        instruction in the triage options on the Settings tab.
       </p>
     </div>
   );

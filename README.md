@@ -254,7 +254,7 @@ Each feature has a mode per repository. New repositories start with every featur
 | `suggest` | posts the review as a comment | posts or updates one comment, changes nothing else | posts or updates one comment, changes nothing else |
 | `apply` | may also request changes (option `request_changes`) | also adds the labels and assigns the top candidate | also adds the `reproduced` or `cannot-reproduce` label |
 
-![A repository's settings sheet with an Off, Suggest and Apply switch and an options panel for each feature](docs/images/repo-sheet.png)
+![A repository's settings with an Off, Suggest and Apply switch and an options panel for each feature](docs/images/repo-sheet.png)
 
 **Triggers.**
 
@@ -708,8 +708,9 @@ loses the stored keys.
 ## Local development
 
 Requires Go (see `go.mod`), Docker with Compose for the demo stacks, and for the UI Node 24 with
-pnpm and a checkout of [dashboard-v2](https://github.com/oakestra/dashboard-v2) next to this
-repository (CI pins its commit in `DASHBOARD_REF`).
+pnpm; the UI builds against the published `@oakestra/*` dashboard packages. The demo stack
+(`make up`) also needs a checkout of [dashboard-v2](https://github.com/oakestra/dashboard-v2)
+next to this repository.
 
 ```sh
 make help             # list targets
@@ -802,11 +803,9 @@ unreadable after a restart; keep one in a file for longer sessions.
 ```sh
 cd frontend/addon
 pnpm install
-pnpm typecheck && pnpm test && pnpm build
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
 OAKASSISTANT_DEV_API=http://127.0.0.1:8099 pnpm dev   # Vite on port 5183, /api -> the admin listener
 ```
-
-`dashboard-v2` needs `pnpm install` once for its linked packages.
 
 ## Extending
 

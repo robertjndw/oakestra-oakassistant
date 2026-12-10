@@ -20,8 +20,10 @@ docker build --target server .    # or --target fakeoak, --target runner, --targ
 docker run --rm -e OAS_JOB_TOKEN=selfcheck-secret oas-runner oas-runner -selfcheck   # privilege drop, run tool, limits (Linux only)
 ```
 
-Frontend (`frontend/addon`, links `../../../dashboard-v2/packages/*`; CI pins the dashboard
-commit in `DASHBOARD_REF`): `pnpm install && pnpm typecheck && pnpm test && pnpm build`.
+Frontend (`frontend/addon`, depends on the published `@oakestra/dashboard-sdk`, `@oakestra/ui`
+and `@oakestra/eslint-config`): `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm build`.
+The build must report no `oakestra-addon:classes` issues. The CI job and the UI Dockerfile still
+check out dashboard-v2 at `DASHBOARD_REF`.
 
 Tools (golangci-lint, govulncheck) are pinned in `tools/go.mod` and run via
 `go tool -modfile=tools/go.mod`; never add them to the root `go.mod`.
@@ -93,8 +95,8 @@ DASHBOARD_REF         dashboard-v2 commit CI builds the UI against
 
 Keep `oakestra-addon.json`, `deploy/env.example` and the README's configuration tables in step
 with `internal/config/config.go` and the settings in `internal/api/settings.go`. The Settings
-page (`frontend/addon/src/pages/SettingsPage.tsx`) repeats each setting's default, and its slider
-steps and counter bounds must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
+page (`frontend/addon/src/pages/SettingsPage.tsx`) repeats each setting's default and bounds in
+`SPECS`, and its counters must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
 
 Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`,
 `00002_jobs_runtime.sql`, `00003_jobs_followups.sql` and later): `forge` (connections, repositories), `poller`

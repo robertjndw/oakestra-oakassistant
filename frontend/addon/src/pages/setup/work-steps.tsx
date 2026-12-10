@@ -1,6 +1,7 @@
+import { usePreference } from '@oakestra/dashboard-sdk';
 import { Alert, AlertDescription, AlertTitle, Button } from '@oakestra/ui';
 import { CircleXIcon, ZapIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { isActiveJob, useFeatures, useJob, useLLMEndpoints, useRepositories } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
@@ -38,30 +39,16 @@ export function LLMStep({ step, admin, onDone }: StepProps) {
   );
 }
 
-const SKIP_KEY = 'oas.setup.skipped.decision_model';
-
-function readSkipped(): boolean {
-  try {
-    return localStorage.getItem(SKIP_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 /** The optional decision model: a pitch, Set up and Skip for now, and the check once one exists. */
 export function DecisionModelStep({ step, admin, onDone }: StepProps) {
   const endpoints = useLLMEndpoints();
   const { verify, pending, error } = useStepVerifier(step, onDone);
   const [dialog, setDialog] = useState(false);
-  const [skipped, setSkipped] = useState(readSkipped);
+  // A choice of this admin in this browser, not a setting of the addon.
+  const [skipped, setSkipped] = usePreference('setup.skipped.decision_model', false);
   const list = endpoints.data ?? [];
   const current = list.find((e) => e.decision_model);
   const skip = () => {
-    try {
-      localStorage.setItem(SKIP_KEY, '1');
-    } catch {
-      // Without storage the choice only lasts until the page reloads.
-    }
     setSkipped(true);
     onDone();
   };
@@ -144,11 +131,11 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
   const verifiedFor = useRef<string | undefined>(undefined);
 
   // The step turns done on the backend once a dry run finished, so ask it once when this one has.
+  const verifyOnce = useEffectEvent(() => void verify());
   useEffect(() => {
     if (!detail || isActiveJob(detail.state) || verifiedFor.current === detail.id) return;
     verifiedFor.current = detail.id;
-    void verify();
-    // verify is recreated on every render and only reads the step id.
+    verifyOnce();
   }, [detail]);
 
   return (

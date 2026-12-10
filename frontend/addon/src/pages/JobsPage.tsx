@@ -1,23 +1,30 @@
 import {
   Badge,
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  EmptyState,
+  Fact,
+  FactList,
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+  Page,
+  QueryState,
+  RelativeTime,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  stretchedLinkClassName,
 } from '@oakestra/ui';
+import { DataList } from '@oakestra/ui/data-table';
 import { ListChecksIcon, PlayIcon, RefreshCwIcon, ZapIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -30,10 +37,13 @@ import {
   useJobs,
   useRepositories,
 } from '../api';
-import { ListPage } from '../components/list-page';
 import { RunJobForm } from '../components/run-job-form';
-import { formatDuration, formatRelative, JOB_STATE_LABELS, JobStateBadge, MODE_LABELS, safeHref, usageLine } from '../lib';
+import { SetupBanner } from '../components/setup-banner';
+import { formatDuration, JOB_STATE_LABELS, JobStateBadge, MODE_LABELS, safeHref, usageLine } from '../lib';
 import { JobSheet } from './JobSheet';
+
+// Module scope: this feeds the row model and must keep its identity.
+const searchValue = (job: Job) => `${job.subject.title} #${job.subject.number} ${job.feature}`;
 
 const ALL = '__all';
 
@@ -93,87 +103,89 @@ export function JobsPage() {
 
   return (
     <>
-      <ListPage
+      <Page
         title="Jobs"
         description="Every review, triage and enrichment run, newest first."
-        query={query}
-        icon={<ListChecksIcon />}
-        emptyTitle={filtered ? 'No jobs match these filters' : 'No jobs yet'}
-        emptyDescription={
-          filtered
-            ? 'Choose "All repositories" and "All states" to see every job.'
-            : 'Jobs appear here once a watched repository has a pull request or issue to handle. You can also start one by hand with "Run now".'
-        }
-        toolbar={toolbar}
         actions={
           admin ? (
             <Button onClick={() => setRunning(true)}>
               <PlayIcon aria-hidden /> Run now
             </Button>
-          ) : undefined
+          ) : null
         }
       >
-        {(rows) => (
-          <div className="oas:rounded-lg oas:border oas:bg-card">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Feature</TableHead>
-                  <TableHead>Subject</TableHead>
-                  <TableHead>State</TableHead>
-                  <TableHead>Mode</TableHead>
-                  <TableHead>Started</TableHead>
-                  <TableHead>Took</TableHead>
-                  <TableHead>Model usage</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((job) => {
-                  const href = safeHref(job.subject.url);
-                  const usage = usageLine(job);
-                  return (
-                    <TableRow key={job.id}>
-                      <TableCell>
-                        <Button variant="link" className="oas:h-auto oas:p-0 oas:font-medium" onClick={() => setOpenId(job.id)}>
+        <SetupBanner />
+        <QueryState query={query} skeleton="list" errorTitle="Could not load jobs">
+          {(rows) => (
+            <DataList
+              label="Jobs"
+              noun="job"
+              data={rows}
+              getRowId={(job) => job.id}
+              searchValue={searchValue}
+              searchPlaceholder="Search jobs"
+              toolbar={toolbar}
+              emptyState={
+                <EmptyState
+                  icon={<ListChecksIcon />}
+                  title={filtered ? 'No jobs match these filters' : 'No jobs yet'}
+                  description={
+                    filtered
+                      ? 'Choose "All repositories" and "All states" to see every job.'
+                      : 'Jobs appear here once a watched repository has a pull request or issue to handle. You can also start one by hand with "Run now".'
+                  }
+                />
+              }
+              renderItem={(job) => {
+                const href = safeHref(job.subject.url);
+                const usage = usageLine(job);
+                const subject = `#${job.subject.number} ${job.subject.title}`;
+                return (
+                  <Item>
+                    <ItemContent>
+                      <ItemTitle>
+                        <Button
+                          variant="link"
+                          className={cn('oas:h-auto oas:p-0 oas:font-medium', stretchedLinkClassName)}
+                          onClick={() => setOpenId(job.id)}
+                        >
                           {features.data?.find((f) => f.id === job.feature)?.label ?? job.feature}
                         </Button>
-                      </TableCell>
-                      <TableCell className="oas:max-w-64">
+                        <JobStateBadge state={job.state} />
+                        {job.dry_run ? <Badge variant="outline">Dry run</Badge> : null}
+                      </ItemTitle>
+                      <ItemDescription>
                         {href ? (
-                          <a href={href} target="_blank" rel="noreferrer" className="oas:block oas:truncate oas:underline-offset-2 oas:hover:underline">
-                            #{job.subject.number} {job.subject.title}
+                          <a href={href} target="_blank" rel="noreferrer" className="oas:relative oas:z-10 oas:underline-offset-2 oas:hover:underline">
+                            {subject}
                           </a>
                         ) : (
-                          <span className="oas:block oas:truncate">
-                            #{job.subject.number} {job.subject.title}
-                          </span>
+                          subject
                         )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-1.5">
-                          <JobStateBadge state={job.state} />
-                          {job.dry_run ? <Badge variant="outline">Dry run</Badge> : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="oas:text-muted-foreground">{job.mode ? MODE_LABELS[job.mode] : '-'}</TableCell>
-                      <TableCell className="oas:text-muted-foreground">{formatRelative(job.started_at ?? job.created_at)}</TableCell>
-                      <TableCell className="oas:text-muted-foreground">{jobDuration(job)}</TableCell>
-                      <TableCell className="oas:text-muted-foreground">
-                        {job.decision_model ? (
-                          <span className="oas:flex oas:items-center oas:gap-1 oas:text-foreground" title="Decision model">
-                            <ZapIcon className="oas:size-3.5" aria-hidden /> {job.decision_model}
-                          </span>
-                        ) : null}
-                        {usage ?? (isActiveJob(job.state) ? 'Not yet' : '-')}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </ListPage>
+                      </ItemDescription>
+                      <FactList layout="inline">
+                        <Fact label="Mode">{job.mode ? MODE_LABELS[job.mode] : '-'}</Fact>
+                        <Fact label="Started">
+                          <RelativeTime value={job.started_at ?? job.created_at} />
+                        </Fact>
+                        <Fact label="Took">{jobDuration(job)}</Fact>
+                        <Fact label="Decision model">
+                          {job.decision_model ? (
+                            <span className="oas:inline-flex oas:items-center oas:gap-1" title="Decision model">
+                              <ZapIcon className="oas:size-3.5" aria-hidden /> {job.decision_model}
+                            </span>
+                          ) : null}
+                        </Fact>
+                        <Fact label="Model usage">{usage ?? (isActiveJob(job.state) ? 'Not yet' : '-')}</Fact>
+                      </FactList>
+                    </ItemContent>
+                  </Item>
+                );
+              }}
+            />
+          )}
+        </QueryState>
+      </Page>
       <Dialog open={running} onOpenChange={setRunning}>
         <DialogContent>
           <DialogHeader>

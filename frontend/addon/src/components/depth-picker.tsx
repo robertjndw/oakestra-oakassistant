@@ -1,5 +1,7 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { Field, FieldLabel, ToggleGroup, ToggleGroupItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@oakestra/ui';
+import { SettingRow, ToggleGroup, ToggleGroupItem } from '@oakestra/ui';
+import { SegmentedField } from '@oakestra/ui/form';
+import { useWatch } from 'react-hook-form';
 import { Link } from 'react-router';
 
 export type Depth = 'fast' | 'thorough';
@@ -9,38 +11,22 @@ const HELP: Record<Depth, string> = {
   thorough: 'Your language model reads the code. It adds the affected area and an assignee, and takes a few minutes.',
 };
 
-export const asDepth = (value: unknown): Depth => (value === 'thorough' ? 'thorough' : 'fast');
+const asDepth = (value: unknown): Depth => (value === 'thorough' ? 'thorough' : 'fast');
 
-/**
- * Fast or Thorough triage, and what will actually run. Fast needs a decision model; without one
- * the backend runs Thorough whatever is stored, so the toggle shows that instead of a choice that
- * has no effect.
- */
-export function DepthPicker({
-  value,
-  onChange,
-  decisionModel,
-  disabled,
-  id,
-}: {
-  value: Depth;
-  onChange: (depth: Depth) => void;
-  /** The model that provides decisions; undefined when none is set up. */
-  decisionModel?: string;
-  disabled?: boolean;
-  id: string;
-}) {
+/** What will actually run, which is not always what is stored. */
+function Engine({ depth, decisionModel }: { depth: Depth; decisionModel?: string }) {
   const path = useAddonPath();
-  const shown: Depth = decisionModel ? value : 'thorough';
-  const setUp = (
-    <Link to={path('llm-endpoints')} className="oas:underline">
-      Set one up
-    </Link>
-  );
   let line: React.ReactNode;
   if (!decisionModel) {
-    line = <>Runs: Thorough. No decision model is set up, so Fast is not available yet. {setUp} &rarr;</>;
-  } else if (shown === 'fast') {
+    line = (
+      <>
+        Runs: Thorough. No decision model is set up, so Fast is not available yet.{' '}
+        <Link to={path('llm-endpoints')} className="oas:underline">
+          Set one up
+        </Link>
+      </>
+    );
+  } else if (depth === 'fast') {
     line = (
       <>
         Runs: Fast, with decision model <code>{decisionModel}</code>
@@ -54,46 +40,52 @@ export function DepthPicker({
     );
   }
   return (
-    <Field>
-      <FieldLabel htmlFor={id}>Depth</FieldLabel>
-      <TooltipProvider>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          aria-label="Depth"
-          id={id}
-          value={shown}
-          disabled={disabled}
-          onValueChange={(next) => next && onChange(next as Depth)}
-          className="oas:w-fit"
-        >
-          {decisionModel ? (
-            <ToggleGroupItem value="fast" className="oas:px-4">
-              Fast
-            </ToggleGroupItem>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span tabIndex={0}>
-                  <ToggleGroupItem value="fast" className="oas:px-4" disabled>
-                    Fast
-                  </ToggleGroupItem>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>Fast needs a decision model. Set one up on the Models page.</TooltipContent>
-            </Tooltip>
-          )}
-          <ToggleGroupItem value="thorough" className="oas:px-4">
+    <>
+      {HELP[decisionModel ? depth : 'thorough']}
+      <span className="oas:mt-1 oas:block oas:text-foreground" data-testid="depth-engine">
+        {line}
+      </span>
+    </>
+  );
+}
+
+function BoundEngine({ name, decisionModel }: { name: string; decisionModel: string }) {
+  const depth = asDepth(useWatch({ name }));
+  return <Engine depth={depth} decisionModel={decisionModel} />;
+}
+
+/**
+ * Fast or Thorough triage. Fast needs a decision model; without one the backend runs Thorough
+ * whatever is stored, so the row shows that instead of a choice that has no effect, and leaves
+ * the stored value alone.
+ */
+export function DepthField({ name, decisionModel, readOnly }: { name: string; decisionModel?: string; readOnly: boolean }) {
+  if (decisionModel) {
+    return (
+      <SegmentedField
+        name={name}
+        label="Depth"
+        description={<BoundEngine name={name} decisionModel={decisionModel} />}
+        options={[
+          { value: 'fast', label: 'Fast' },
+          { value: 'thorough', label: 'Thorough' },
+        ]}
+      />
+    );
+  }
+  return (
+    <SettingRow label="Depth" description={<Engine depth="thorough" />} readOnlyValue={readOnly ? 'Thorough' : undefined}>
+      {(control) => (
+        <ToggleGroup type="single" variant="outline" id={control.id} aria-labelledby={`${control.id}-label`} aria-describedby={control['aria-describedby']} value="thorough">
+          <ToggleGroupItem value="fast" className="oas:flex-none oas:px-3" disabled>
+            Fast
+          </ToggleGroupItem>
+          <ToggleGroupItem value="thorough" className="oas:flex-none oas:px-3" disabled>
             Thorough
           </ToggleGroupItem>
         </ToggleGroup>
-      </TooltipProvider>
-      <p className="oas:text-sm oas:text-muted-foreground">{HELP[shown]}</p>
-      <p className="oas:text-sm" data-testid="depth-engine">
-        {line}
-      </p>
-    </Field>
+      )}
+    </SettingRow>
   );
 }
 

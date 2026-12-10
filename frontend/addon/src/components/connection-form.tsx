@@ -94,7 +94,7 @@ export function ConnectionForm({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="oas:space-y-4">
+    <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-4">
       <FieldGroup className="oas:gap-4">
         <BackendErrorAlert
           title="Could not save the connection"

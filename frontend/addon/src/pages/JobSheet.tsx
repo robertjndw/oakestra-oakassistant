@@ -15,7 +15,7 @@ import {
   Skeleton,
 } from '@oakestra/ui';
 import { CircleXIcon, LoaderCircleIcon, RotateCcwIcon, ScrollTextIcon, SquareIcon, ZapIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { isActiveJob, useCancelJob, useFeatures, useJob, useRepositories, useRetryJob } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
@@ -40,6 +40,17 @@ import {
 const humanize = (text: string) => text.replaceAll('_', ' ');
 
 /** One job: key facts, then what it posted or would have posted. The full log is in JobLogDialog. */
+/** The current time, ticking every second while a duration is still growing. */
+function useNow(ticking: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ticking]);
+  return now;
+}
+
 export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: boolean; onClose: () => void }) {
   const query = useJob(jobId);
   const features = useFeatures();
@@ -58,6 +69,7 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
   const pendingDecision = !decisions && !!job?.decision_model && isActiveJob(job.state);
   const calls = job ? toolCallsOf(job, fast) : [];
   const latest = job?.events.at(-1);
+  const now = useNow(!!job && isActiveJob(job.state));
   const failedCalls = calls.filter((c) => c.error).length;
 
   return (
@@ -134,7 +146,7 @@ export function JobSheet({ jobId, admin, onClose }: { jobId: string; admin: bool
                 </h3>
                 <FactList>
                   <Fact label="Result">{job.preview ? previewSummary(job.preview, job.dry_run) : undefined}</Fact>
-                  <Fact label="Duration">{jobDuration(job, Date.now())}</Fact>
+                  <Fact label="Duration">{jobDuration(job, now)}</Fact>
                   <Fact label="Created">
                     <time dateTime={new Date(job.created_at).toISOString()} title={formatTime(job.created_at)}>
                       {formatRelative(job.created_at)}

@@ -23,13 +23,14 @@ import {
   SelectValue,
 } from '@oakestra/ui';
 import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import {
   errorText,
   type DecisionVerifyResult,
   type LLMEndpoint,
   type ModelCapability,
+  useEndpointModels,
   useProbeModels,
   useSaveLLMEndpoint,
   useSetDecisionModel,
@@ -182,10 +183,9 @@ export function DecisionModelDialog({
   }
 
   // The list of an endpoint that is already stored loads by itself; its key stays on the server.
-  useEffect(() => {
-    if (source === 'existing' && selected) void load({ base_url: selected.base_url, endpoint_id: selected.id });
-    // load only reads its argument and refs.
-  }, [source, selected?.id]);
+  const stored = useEndpointModels(selected, source === 'existing');
+  const shown: Loaded = source === 'existing' ? (stored.data ?? { models: [] }) : loaded;
+  const storedError = stored.error ? `${errorText(stored.error)} You can type the model name instead.` : undefined;
 
   const loadNew = () => {
     if (validAddress) void load({ base_url: baseUrl.trim(), ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}) });
@@ -269,7 +269,7 @@ export function DecisionModelDialog({
             </DialogFooter>
           </div>
         ) : (
-          <form onSubmit={submit} noValidate className="oas:space-y-4">
+          <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-4">
             <FieldGroup className="oas:gap-4">
               <BackendErrorAlert
                 title="Could not save the decision model"
@@ -369,9 +369,9 @@ export function DecisionModelDialog({
                   setDecision.reset();
                   create.reset();
                 }}
-                loaded={loaded}
-                loading={probe.isPending}
-                error={error('model') ?? error('decision_model') ?? (source === 'existing' ? probeError : undefined)}
+                loaded={shown}
+                loading={source === 'existing' ? stored.isFetching : probe.isPending}
+                error={error('model') ?? error('decision_model') ?? (source === 'existing' ? storedError : undefined)}
               />
               {source === 'new' ? (
                 <Button type="button" variant="outline" size="sm" className="oas:w-fit" onClick={loadNew} disabled={!validAddress || probe.isPending}>
