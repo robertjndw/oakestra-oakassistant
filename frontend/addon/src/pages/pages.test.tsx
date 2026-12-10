@@ -454,21 +454,40 @@ describe('LLMEndpointsPage', () => {
 });
 
 describe('SettingsPage', () => {
-  it('shows known and unknown keys and saves only what changed', async () => {
+  it('moves a budget along its steps and counts one job at a time, saving only what changed', async () => {
     const { addonFetch, calls: made } = createBackend({
       ...common(),
-      'GET /v1/settings': () => ({ max_concurrent_jobs: '2', new_backend_key: 'x' }),
-      'PATCH /v1/settings': () => ({ max_concurrent_jobs: '4', new_backend_key: 'x' }),
+      'GET /v1/settings': () => ({ max_concurrent_jobs: '2', job_memory_mb: '2048', job_token_budget: '400000', new_backend_key: 'x' }),
+      'PATCH /v1/settings': () => ({ max_concurrent_jobs: '3', job_memory_mb: '2048', job_token_budget: '1000000', new_backend_key: 'x' }),
     });
     const user = userEvent.setup();
     render(<SettingsPage />, addonFetch);
-    const field = await screen.findByLabelText('Jobs at the same time');
+    const slider = await screen.findByRole('slider', { name: 'Tokens per job' });
     expect((screen.getByLabelText('New backend key') as HTMLInputElement).value).toBe('x');
-    await user.clear(field);
-    await user.type(field, '4');
+    expect(slider.getAttribute('aria-valuetext')).toBe('400,000 tokens');
+    slider.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(slider.getAttribute('aria-valuetext')).toBe('1,000,000 tokens');
+    // Small counts are no slider: 3 is as valid as 2 or 4.
+    expect(screen.queryByRole('slider', { name: 'Jobs at the same time' })).toBeNull();
+    const jobs = screen.getByLabelText('Jobs at the same time') as HTMLInputElement;
+    await user.click(screen.getByRole('button', { name: 'One more: Jobs at the same time' }));
+    expect(jobs.value).toBe('3');
+    expect(screen.getByText(/ask Oakestra for 6 GB of memory together/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(1));
-    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ max_concurrent_jobs: '4' });
+    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ max_concurrent_jobs: '3', job_token_budget: '1000000' });
+  });
+
+  it('keeps the counters within the bounds of the backend', async () => {
+    const { addonFetch } = createBackend({ ...common(), 'GET /v1/settings': () => ({ max_concurrent_jobs: '1' }) });
+    const user = userEvent.setup();
+    render(<SettingsPage />, addonFetch);
+    const jobs = (await screen.findByLabelText('Jobs at the same time')) as HTMLInputElement;
+    expect(screen.getByRole('button', { name: 'One less: Jobs at the same time' }).hasAttribute('disabled')).toBe(true);
+    await user.click(jobs);
+    await user.keyboard('{ArrowUp}{ArrowUp}');
+    expect(jobs.value).toBe('3');
   });
 
   it('groups the settings and discards unsaved edits', async () => {
@@ -478,7 +497,9 @@ describe('SettingsPage', () => {
     });
     const user = userEvent.setup();
     render(<SettingsPage />, addonFetch);
-    const field = (await screen.findByLabelText('Longest a job may run')) as HTMLInputElement;
+    await user.click(await screen.findByRole('button', { name: 'Exact value: Longest a job may run' }));
+    const field = screen.getByLabelText('Longest a job may run') as HTMLInputElement;
+    expect(document.activeElement).toBe(field);
     expect(screen.getByRole('region', { name: 'Capacity' }).contains(screen.getByLabelText('Jobs at the same time'))).toBe(true);
     expect(screen.getByRole('region', { name: 'Limits per job' }).contains(field)).toBe(true);
     expect(screen.getByRole('region', { name: 'Other' }).contains(screen.getByLabelText('New backend key'))).toBe(true);
@@ -489,6 +510,26 @@ describe('SettingsPage', () => {
     expect(field.value).toBe('30m');
     expect(screen.getByRole('button', { name: 'Save settings' }).hasAttribute('disabled')).toBe(true);
     expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(0);
+  });
+
+  it('shows a value between steps as an exact value and offers the default', async () => {
+    const { addonFetch, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/settings': () => ({ job_memory_mb: '3000', default_poll_interval: '1m0s' }),
+      'PATCH /v1/settings': () => ({ job_memory_mb: '2048', default_poll_interval: '1m0s' }),
+    });
+    const user = userEvent.setup();
+    render(<SettingsPage />, addonFetch);
+    const memory = (await screen.findByLabelText('Memory per job')) as HTMLInputElement;
+    expect(memory.value).toBe('3000');
+    // Go prints the default as "1m0s"; it is still the 1 minute step and the default.
+    expect(screen.getByRole('slider', { name: 'Default time between checks' }).getAttribute('aria-valuetext')).toBe('1 min');
+    expect(screen.queryByRole('button', { name: 'Reset to default: Default time between checks' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Reset to default: Memory per job' }));
+    expect(screen.getByRole('slider', { name: 'Memory per job' }).getAttribute('aria-valuetext')).toBe('2 GB');
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls(made, 'PATCH', '/v1/settings')).toHaveLength(1));
+    expect(calls(made, 'PATCH', '/v1/settings')[0]?.body).toEqual({ job_memory_mb: '2048' });
   });
 
   it('shows the backend validation error at the field', async () => {

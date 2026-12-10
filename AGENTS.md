@@ -89,8 +89,9 @@ DASHBOARD_REF         dashboard-v2 commit CI builds the UI against
 ```
 
 Keep `oakestra-addon.json`, `deploy/env.example` and the README's configuration tables in step
-with `internal/config/config.go` and the settings in `internal/api/settings.go`. Host port 8098
-is chosen to avoid the sibling addons (8090, 8095, 8097).
+with `internal/config/config.go` and the settings in `internal/api/settings.go`. The Settings
+page (`frontend/addon/src/pages/SettingsPage.tsx`) repeats each setting's default, and its slider
+steps and counter bounds must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
 
 Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`,
 `00002_jobs_runtime.sql`, `00003_jobs_followups.sql` and later): `forge` (connections, repositories), `poller`

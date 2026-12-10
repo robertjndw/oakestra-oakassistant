@@ -115,3 +115,35 @@ export function readFileText(file: File): Promise<string> {
 /** Links come from the forge; only web addresses are used as a link target. */
 export const safeHref = (url: string | undefined): string | undefined =>
   url && /^https?:\/\//i.test(url) ? url : undefined;
+
+const GO_UNITS: Record<string, number> = { ns: 1e-9, us: 1e-6, 'µs': 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
+
+/**
+ * Seconds in a Go duration such as "90s", "1h30m" or "10m0s", the form the backend stores the
+ * duration settings in. Null for anything Go would not parse either.
+ */
+export function parseGoDuration(text: string): number | null {
+  const s = text.trim();
+  if (s === '0') return 0;
+  const parts = [...s.matchAll(/(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)/g)];
+  if (parts.length === 0 || parts.map((p) => p[0]).join('') !== s) return null;
+  return parts.reduce((sum, p) => sum + Number(p[1]) * (GO_UNITS[p[2] ?? ''] ?? 0), 0);
+}
+
+/** The shortest Go duration for whole seconds: 90 is "1m30s", 3600 is "1h". */
+export function goDuration(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.round(seconds % 60);
+  const text = `${h ? `${h}h` : ''}${m ? `${m}m` : ''}${s ? `${s}s` : ''}`;
+  return text || '0s';
+}
+
+/** "15 s", "2 min", "1 h 30 min", for a person reading a setting. */
+export function formatSeconds(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
