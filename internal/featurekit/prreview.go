@@ -68,7 +68,7 @@ var prReviewSchema = json.RawMessage(fmt.Sprintf(`{
     "verdict": {"type": "string", "enum": ["comment", "request_changes"],
       "description": "request_changes only for problems that must be fixed before merging; comment otherwise."},
     "summary": {"type": "string", "minLength": 1, "maxLength": %d,
-      "description": "2 to 4 sentences in Markdown: what the change does, the overall assessment and the main risk. Posted as the review body; do not restate the findings."},
+      "description": "Markdown for a developer skimming the review: a one-sentence verdict line, a **Changes** list of 2 to 6 one-line bullets by area, and **Look closely at** bullets only when something needs a human. No narration of what you read; do not restate the findings."},
     "findings": {"type": "array", "maxItems": %d, "items": {
       "type": "object",
       "additionalProperties": false,
@@ -85,7 +85,7 @@ var prReviewSchema = json.RawMessage(fmt.Sprintf(`{
         "title": {"type": "string", "minLength": 1, "maxLength": %d,
           "description": "The problem in one line, without location or severity."},
         "body": {"type": "string", "minLength": 1, "maxLength": %d,
-          "description": "Markdown: what goes wrong (a concrete input or code path), why it matters, and the fix. No line numbers or severity words."},
+          "description": "Markdown, 2 to 4 short sentences: what goes wrong (a concrete input or code path), why it matters, and the fix. No line numbers or severity words."},
         "suggestion": {"type": "string", "maxLength": %d,
           "description": "Exact replacement for lines start_line..line (or the single line): complete, same indentation, at most 10 lines. Omit otherwise."}
       }
@@ -169,7 +169,9 @@ Rate each finding by its real consequence:
 
 ## Writing a finding
 
-The title names the problem in one line. The body says what goes wrong, with a concrete input or code path, why it matters, and how to fix it. Do not write line numbers or severity words into the title or body, and do not praise: the server shows the location and the severity itself, so repeating them is noise.
+The title names the problem and its effect in one line, so a reader who only sees the title knows what breaks ("Retry loop never stops when the token expires", not "Possible issue in retry logic"). The body says what goes wrong, with a concrete input or code path, why it matters, and how to fix it, in 2 to 4 short sentences; the author reads it next to the code, so do not explain the code back to them. Do not write line numbers or severity words into the title or body, and do not praise: the server shows the location and the severity itself, so repeating them is noise.
+
+Write findings and the summary like a colleague leaving a quick note: plain words and short sentences, no em dashes, and no stock phrases such as "Overall", "It's worth noting" or "This PR introduces".
 
 ## Placing a finding
 
@@ -186,7 +188,13 @@ Add a suggestion only when it fully fixes the problem. The author can apply it w
 
 ## Summary
 
-Write 2 to 4 sentences: what the pull request does, your overall assessment, and the most important risk, if any. Do not restate the findings; they are posted with it.
+The author and the other maintainers read the summary first, often in passing, to keep track of what changes in their repository. They should get it in a few seconds, so use this layout:
+
+1. One sentence: what the pull request does and whether it is ready to merge, such as "Adds per-repository job caps; nothing blocking." or "Moves token refresh into the client; one bug must be fixed first."
+2. **Changes**, then 2 to 6 bullets, one per area of the change (a package, feature or layer). Each starts with the area as a code span and says in a few words what changed in behaviour, not which files were edited. Group small edits, and leave out formatting, renames and lockfile updates.
+3. **Look closely at**, then at most 3 one-line bullets, only when something deserves a human's attention but is not a finding: a breaking change to an API, schema or configuration others use, a behaviour change hidden in a refactor, or an area you could not verify. Leave the section out otherwise.
+
+Keep it under 150 words. Do not narrate your process ("I traced", "I checked", "I read"), repeat the description, hedge with filler or restate the findings; they are posted with it.
 
 `
 
@@ -294,8 +302,9 @@ func (prReviewKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (
 			fmt.Fprintf(&pb, "- [%s] %s %s: %s\n", f.Severity, findingPlace(f), f.Title, f.Body)
 		}
 		fmt.Fprintf(&u, "\n## Previous review\n\nYou reviewed this pull request before, at commit %s. Check which of those "+
-			"points the new commits addressed and say so in the summary; repeat a finding only if it still applies, at "+
-			"its current line.\n\n", p.HeadSHA)
+			"points the new commits addressed. Add a **Since the last review** section to the summary, after the first "+
+			"sentence, with one short bullet per earlier finding: fixed, or still open. Repeat a finding only if it still "+
+			"applies, at its current line.\n\n", p.HeadSHA)
 		u.WriteString(agent.Fence("previous review", pb.String(), maxPrevBytes))
 		u.WriteString("\n")
 	}

@@ -124,7 +124,7 @@ const SPECS: Record<string, FieldSpec[]> = {
       kind: 'textarea',
       rows: 5,
       maxLength: 4000,
-      placeholder: '**OakAssistant review** of {{sha}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}',
+      placeholder: '**OakAssistant review** of {{sha}} · {{stats}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}',
       label: 'Review summary template',
       help: 'Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout. At most 4000 characters.',
     },

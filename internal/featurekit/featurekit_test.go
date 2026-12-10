@@ -132,7 +132,8 @@ func TestPRReviewPrompt(t *testing.T) {
 		"## What to report", "Do not report:", "## Verify before reporting", "read it or drop the claim",
 		"critical: breaks production", "nit: a small improvement", "Do not write line numbers or severity words",
 		"Use line 0 for a point about a file as a whole", "Leave out path", "Report each problem once",
-		"at most 10 lines", "2 to 4 sentences", "Do not restate the findings",
+		"at most 10 lines", "**Changes**", "**Look closely at**", "Keep it under 150 words",
+		"Do not narrate your process", "restate the findings", "like a colleague leaving a quick note",
 	} {
 		if !strings.Contains(p.System, want) {
 			t.Errorf("system prompt misses %q", want)

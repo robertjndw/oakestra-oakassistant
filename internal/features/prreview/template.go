@@ -18,7 +18,7 @@ import (
 const DefaultCommentTemplate = "**{{severity}}: {{title}}**\n\n{{body}}\n\n{{suggestion}}"
 
 // DefaultSummaryTemplate lays out the review body.
-const DefaultSummaryTemplate = "**OakAssistant review** of {{sha}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}"
+const DefaultSummaryTemplate = "**OakAssistant review** of {{sha}} · {{stats}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}"
 
 // Template size limits, in runes.
 const (
