@@ -76,7 +76,8 @@ func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
 	if !limits.Set() {
 		cfg := res.Config
 		cfg.Model = res.Model
-		limits = jobLimits(j.Feature, rt.limits, m.contextWindow(ctx, cfg))
+		facts := m.modelFacts(ctx, cfg)
+		limits = jobLimits(j.Feature, rt.limits, facts.tokens, facts.reasoning)
 	}
 	attempt := j.Attempt + 1
 	name := ServiceName(j.ID, attempt)

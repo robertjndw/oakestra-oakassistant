@@ -38,6 +38,8 @@
 // wrong path such as a missing /v1 and rejected key are told apart), the
 // chosen models are listed, a short chat works, and a request offering a
 // tool gets a tool call back (with the vLLM flags to switch it on when not).
+// Where the server reports capabilities, a chosen model that does not serve
+// chat, such as an embedding model, fails the model check by name.
 // Their messages are written for people new to model servers and never
 // contain the key or the endpoint's raw error text. Verify stores its result
 // in llm_endpoints.last_verification with a fingerprint of the address, key

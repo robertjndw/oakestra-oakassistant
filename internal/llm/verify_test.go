@@ -82,6 +82,11 @@ func TestVerifyConfig(t *testing.T) {
 			return llm.Config{BaseURL: toolServer(t).BaseURL(), Model: "nope", APIKey: verifyKey}
 		}, nil, llm.CheckModel, `"nope" is not offered`, "Available models: good, other"},
 		{"feature model missing", ok, []string{"ghost"}, llm.CheckModel, `"ghost" is not offered`, "Available models"},
+		{"not a chat model", func(t *testing.T) llm.Config {
+			s := toolServer(t)
+			s.DecisionModels = []string{"judge"}
+			return llm.Config{BaseURL: s.BaseURL(), Model: "judge", APIKey: verifyKey}
+		}, nil, llm.CheckModel, `"judge" serves only decisions on this server, not chat`, "Available models: good, other"},
 		{"chat refused", func(t *testing.T) llm.Config {
 			s := toolServer(t)
 			s.Respond = func(agenttest.Request, int) agenttest.Turn {

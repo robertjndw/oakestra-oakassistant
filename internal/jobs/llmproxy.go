@@ -106,7 +106,7 @@ func (m *Manager) proxyChat(w http.ResponseWriter, r *http.Request, j Job) {
 	// count as another request because the rejected one used no tokens.
 	if status == http.StatusBadRequest {
 		if window := windowFromError(resp); window > 0 && limitFor(window) < limit {
-			m.windows.put(windowKey(target), window, m.now())
+			m.windows.learn(windowKey(target), window, m.now())
 			clampOutput(req, limitFor(window), def)
 			if out, err = json.Marshal(req); err != nil {
 				openAIError(w, http.StatusBadRequest, "invalid_request_error", "the request could not be re-encoded")

@@ -40,6 +40,10 @@ const (
 	// maxCompletionTokens is enough for the largest result a feature writes
 	// in one finish call.
 	maxCompletionTokens = 8192
+	// reasoningCompletionTokens is the cap for a model that thinks first:
+	// the engine counts those tokens against max_tokens, so the plain cap
+	// could be spent before the result is written.
+	reasoningCompletionTokens = 32768
 	// maxContextTokens bounds the prompt even in a huge window: every step
 	// resends the whole history, so a longer one costs more per step than
 	// it gains.
@@ -57,13 +61,14 @@ type limitSettings struct {
 	tokenBudget int64
 }
 
-// jobLimits derives a job's limits from the feature, the settings and the
-// model's context window in tokens (0 when unknown). Compaction keeps each
+// jobLimits derives a job's limits from the feature, the settings, the
+// model's context window in tokens (0 when unknown) and whether the
+// endpoint lists it as a reasoning model. Compaction keeps each
 // prompt under ContextTokens, so a step costs at most ContextTokens plus
 // MaxCompletionTokens and the derived token ceiling cannot be reached
 // before the steps run out; only a model that keeps failing or an endpoint
 // that counts differently hits it.
-func jobLimits(feature string, s limitSettings, window int64) Limits {
+func jobLimits(feature string, s limitSettings, window int64, reasoning bool) Limits {
 	steps := s.maxSteps[feature]
 	if steps <= 0 {
 		steps = fallbackMaxSteps
@@ -71,10 +76,14 @@ func jobLimits(feature string, s limitSettings, window int64) Limits {
 			steps = k.DefaultMaxSteps()
 		}
 	}
-	l := Limits{MaxSteps: steps, MaxCompletionTokens: maxCompletionTokens, ContextTokens: unknownContextTokens}
+	output := int64(maxCompletionTokens)
+	if reasoning {
+		output = reasoningCompletionTokens
+	}
+	l := Limits{MaxSteps: steps, MaxCompletionTokens: int(output), ContextTokens: unknownContextTokens}
 	if window > 0 {
 		// A small model's answer must leave room for its prompt.
-		l.MaxCompletionTokens = int(max(1, min(maxCompletionTokens, window/4)))
+		l.MaxCompletionTokens = int(max(1, min(output, window/4)))
 		l.ContextTokens = int(max(1, min(window-int64(l.MaxCompletionTokens), maxContextTokens)))
 	}
 	l.TokenCeiling = s.tokenBudget
@@ -110,13 +119,13 @@ func (m *Manager) limitsOf(ctx context.Context, j Job) Limits {
 	if j.Limits.Set() {
 		return j.Limits
 	}
-	var window int64
+	var facts windowEntry
 	if res, err := m.o.LLM.Resolve(ctx, j.LLMEndpointID, j.Model, j.Feature); err == nil {
 		cfg := res.Config
 		cfg.Model = res.Model
-		window = m.contextWindow(ctx, cfg)
+		facts = m.modelFacts(ctx, cfg)
 	}
-	l := jobLimits(j.Feature, m.runtime(ctx).limits, window)
+	l := jobLimits(j.Feature, m.runtime(ctx).limits, facts.tokens, facts.reasoning)
 	if _, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET limits = ?, updated_at = ? WHERE id = ? AND limits = ''`,
 		encodeLimits(l), store.Millis(m.now()), j.ID); err != nil {
 		m.log.Warn("jobs: cannot store the job's limits", "job", j.ID, "err", err)

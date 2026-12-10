@@ -131,12 +131,14 @@ export function LLMEndpointForm({
     const mine = ++round.current;
     setProbeError(undefined);
     try {
-      const { models } = await probe.mutateAsync({
+      const { models, capabilities } = await probe.mutateAsync({
         base_url: baseUrl.trim(),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : saved ? { endpoint_id: saved.id } : {}),
       });
       if (mine !== round.current) return;
-      setList(models);
+      // A server that says what each model serves may also list embedding and decision models,
+      // which cannot write a review. One that says nothing keeps its whole list.
+      setList(models.filter((m) => !capabilities?.[m] || capabilities[m].includes('chat')));
       clearError('base_url', 'api_key', 'default_model');
     } catch (e) {
       if (mine !== round.current) return;

@@ -56,7 +56,9 @@
 // (jobLimits in limits.go), and stored in jobs.limits:
 //
 //   - steps: the job_max_steps setting, else the feature kit's default
-//   - output cap per request: 8192 tokens, or a quarter of a small window
+//   - output cap per request: 8192 tokens, 32768 for a model the endpoint
+//     lists with the reasoning feature (its thinking counts against the
+//     cap), and never more than a quarter of the window
 //   - context size: the window minus the output cap, at most 64000; 32000
 //     when the endpoint does not report a window (contextwindow.go)
 //   - token ceiling: job_token_budget when set, else steps times (context

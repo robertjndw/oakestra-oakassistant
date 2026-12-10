@@ -623,10 +623,12 @@ checks the session token and rebuilds every request from an allowlist (`messages
 clamps the output tokens to what is left of the job's token ceiling and of the model's context
 window, gives a request without an output cap the job's per-call cap, enforces the job's request
 ceiling, charges an answer that reports no usage an estimate of its own size and of the input, adds
-the real key and scrubs it from answers. The context window comes from the endpoint's `/models` (vLLM's `max_model_len`, for
-example) or, behind a gateway that lists only model ids, from the engine's error when the cap is too
-large; the request is then retried once with a smaller cap. Windows are cached per endpoint for five
-minutes. The decision model is reached the same way through `/internal/v1/jobs/<id>/decide`: the
+the real key and scrubs it from answers. The context window comes from the endpoint's `/models`
+(`max_model_len` from vLLM and the openai-api addon, for example) or, behind a gateway that lists
+only model ids, from the engine's error when the cap is too large; the request is then retried once
+with a smaller cap. A model that `/models` lists with the `reasoning` feature gets a per-call cap of
+32768 instead of 8192 tokens, since its thinking counts against the cap. Both are cached per
+endpoint for five minutes. The decision model is reached the same way through `/internal/v1/jobs/<id>/decide`: the
 session token, the same ceilings, the decision model the job was given at launch forced, only choice,
 yes/no and score questions (at most 64, with bounded sizes), the key added and scrubbed, and only
 the parsed answers sent back.

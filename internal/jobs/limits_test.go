@@ -12,34 +12,63 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
+func TestFactsFromModels(t *testing.T) {
+	const list = `{"data":[
+		{"id":"plain","capabilities":["chat"],"features":["tools"],"max_model_len":40000},
+		{"id":"thinker","features":["reasoning","tools"],"max_model_len":350336},
+		{"id":"auto","features":[],"max_model_len":40000},
+		{"id":"bare"}]}`
+	tests := []struct {
+		model     string
+		window    int64
+		reasoning bool
+	}{
+		{"plain", 40000, false},
+		{"thinker", 350336, true},
+		{"auto", 40000, false},
+		{"bare", 0, false},
+		{"absent", 0, false},
+	}
+	for _, tt := range tests {
+		if w, r := factsFromModels([]byte(list), tt.model); w != tt.window || r != tt.reasoning {
+			t.Errorf("factsFromModels(%s) = %d, %t, want %d, %t", tt.model, w, r, tt.window, tt.reasoning)
+		}
+	}
+}
+
 func TestJobLimits(t *testing.T) {
 	tests := []struct {
 		name    string
 		feature string
 		s       limitSettings
 		window  int64
+		reason  bool
 		want    Limits
 	}{
-		{"review, unknown window", features.PRReview, limitSettings{}, 0,
+		{"review, unknown window", features.PRReview, limitSettings{}, 0, false,
 			Limits{MaxSteps: 80, MaxCompletionTokens: 8192, ContextTokens: 32000, TokenCeiling: 80 * 40192, RequestCeiling: 176}},
-		{"review, large window", features.PRReview, limitSettings{}, 350336,
+		{"review, large window", features.PRReview, limitSettings{}, 350336, false,
 			Limits{MaxSteps: 80, MaxCompletionTokens: 8192, ContextTokens: 64000, TokenCeiling: 80 * 72192, RequestCeiling: 176}},
-		{"review, mid window", features.PRReview, limitSettings{}, 40000,
+		{"review, mid window", features.PRReview, limitSettings{}, 40000, false,
 			Limits{MaxSteps: 80, MaxCompletionTokens: 8192, ContextTokens: 31808, TokenCeiling: 80 * 40000, RequestCeiling: 176}},
-		{"triage, small window", features.IssueTriage, limitSettings{}, 16000,
+		{"triage, small window", features.IssueTriage, limitSettings{}, 16000, false,
 			Limits{MaxSteps: 25, MaxCompletionTokens: 4000, ContextTokens: 12000, TokenCeiling: 25 * 16000, RequestCeiling: 66}},
-		{"enrichment default", features.BugEnrichment, limitSettings{maxSteps: map[string]int{features.PRReview: 10}}, 0,
+		{"enrichment default", features.BugEnrichment, limitSettings{maxSteps: map[string]int{features.PRReview: 10}}, 0, false,
 			Limits{MaxSteps: 60, MaxCompletionTokens: 8192, ContextTokens: 32000, TokenCeiling: 60 * 40192, RequestCeiling: 136}},
-		{"steps setting", features.PRReview, limitSettings{maxSteps: map[string]int{features.PRReview: 120}}, 0,
+		{"steps setting", features.PRReview, limitSettings{maxSteps: map[string]int{features.PRReview: 120}}, 0, false,
 			Limits{MaxSteps: 120, MaxCompletionTokens: 8192, ContextTokens: 32000, TokenCeiling: 120 * 40192, RequestCeiling: 256}},
-		{"token ceiling setting", features.PRReview, limitSettings{tokenBudget: 350000}, 350336,
+		{"token ceiling setting", features.PRReview, limitSettings{tokenBudget: 350000}, 350336, false,
 			Limits{MaxSteps: 80, MaxCompletionTokens: 8192, ContextTokens: 64000, TokenCeiling: 350000, RequestCeiling: 176}},
-		{"unknown feature", "make_coffee", limitSettings{}, 0,
+		{"reasoning model, large window", features.PRReview, limitSettings{}, 350336, true,
+			Limits{MaxSteps: 80, MaxCompletionTokens: 32768, ContextTokens: 64000, TokenCeiling: 80 * 96768, RequestCeiling: 176}},
+		{"reasoning model, small window", features.IssueTriage, limitSettings{}, 16000, true,
+			Limits{MaxSteps: 25, MaxCompletionTokens: 4000, ContextTokens: 12000, TokenCeiling: 25 * 16000, RequestCeiling: 66}},
+		{"unknown feature", "make_coffee", limitSettings{}, 0, false,
 			Limits{MaxSteps: 40, MaxCompletionTokens: 8192, ContextTokens: 32000, TokenCeiling: 40 * 40192, RequestCeiling: 96}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := jobLimits(tt.feature, tt.s, tt.window); got != tt.want {
+			if got := jobLimits(tt.feature, tt.s, tt.window, tt.reason); got != tt.want {
 				t.Errorf("jobLimits = %+v, want %+v", got, tt.want)
 			}
 		})

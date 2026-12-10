@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -27,8 +28,8 @@ const windowLookupTimeout = 5 * time.Second
 var windowFields = []string{"max_model_len", "context_length", "context_window", "max_context_length"}
 
 // windowErrors find the window in an engine's rejection, for endpoints
-// whose /models does not report it (a gateway in front of vLLM, such as
-// the openai-api addon, lists only ids). vLLM says "max_tokens=N cannot be
+// whose /models does not report it (many gateways in front of vLLM list
+// only ids). vLLM says "max_tokens=N cannot be
 // greater than max_model_len=M" or "This model's maximum context length is
 // M tokens".
 var windowErrors = []*regexp.Regexp{
@@ -38,7 +39,10 @@ var windowErrors = []*regexp.Regexp{
 
 type windowEntry struct {
 	tokens int64 // 0: unknown
-	until  time.Time
+	// reasoning is set when /models lists the model with the reasoning
+	// feature.
+	reasoning bool
+	until     time.Time
 }
 
 // windowCache holds context windows by endpoint and model.
@@ -49,23 +53,32 @@ type windowCache struct {
 
 func windowKey(cfg llm.Config) string { return cfg.BaseURL + "\x00" + cfg.Model }
 
-func (c *windowCache) get(key string, now time.Time) (int64, bool) {
+func (c *windowCache) get(key string, now time.Time) (windowEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.m[key]
 	if !ok || now.After(e.until) {
-		return 0, false
+		return windowEntry{}, false
 	}
-	return e.tokens, true
+	return e, true
 }
 
-func (c *windowCache) put(key string, tokens int64, now time.Time) {
+func (c *windowCache) put(key string, e windowEntry, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil {
 		c.m = map[string]windowEntry{}
 	}
-	c.m[key] = windowEntry{tokens: tokens, until: now.Add(windowTTL)}
+	e.until = now.Add(windowTTL)
+	c.m[key] = e
+}
+
+// learn stores a window read from an engine's rejection. What /models
+// said about the model's features still holds, so it is kept.
+func (c *windowCache) learn(key string, tokens int64, now time.Time) {
+	e, _ := c.get(key, now)
+	e.tokens = tokens
+	c.put(key, e, now)
 }
 
 // contextWindow returns the model's context window in tokens, 0 when the
@@ -73,41 +86,55 @@ func (c *windowCache) put(key string, tokens int64, now time.Time) {
 // an endpoint without the information is asked once per windowTTL, not
 // once per chat request.
 func (m *Manager) contextWindow(ctx context.Context, cfg llm.Config) int64 {
+	return m.modelFacts(ctx, cfg).tokens
+}
+
+// modelFacts returns what the endpoint's /models says about the model: its
+// context window and whether it reasons. Both are zero when the endpoint
+// does not say.
+func (m *Manager) modelFacts(ctx context.Context, cfg llm.Config) windowEntry {
 	key := windowKey(cfg)
-	if n, ok := m.windows.get(key, m.now()); ok {
-		return n
+	if e, ok := m.windows.get(key, m.now()); ok {
+		return e
 	}
 	ctx, cancel := context.WithTimeout(ctx, windowLookupTimeout)
 	defer cancel()
-	var n int64
+	var e windowEntry
 	if status, raw, err := m.do(ctx, cfg, http.MethodGet, "/models", nil); err == nil && status >= 200 && status < 300 {
-		n = windowFromModels(raw, cfg.Model)
+		e.tokens, e.reasoning = factsFromModels(raw, cfg.Model)
 	}
-	m.windows.put(key, n, m.now())
-	return n
+	m.windows.put(key, e, m.now())
+	return e
 }
 
-// windowFromModels reads the window of model from a /models answer.
-func windowFromModels(raw []byte, model string) int64 {
+// factsFromModels reads the window of model from a /models answer, and
+// whether its features list names reasoning (the openai-api addon reports
+// it for engines started with a reasoning parser).
+func factsFromModels(raw []byte, model string) (window int64, reasoning bool) {
 	var list struct {
 		Data []map[string]json.RawMessage `json:"data"`
 	}
 	if json.Unmarshal(raw, &list) != nil {
-		return 0
+		return 0, false
 	}
 	for _, d := range list.Data {
 		var id string
 		if json.Unmarshal(d["id"], &id) != nil || id != model {
 			continue
 		}
+		var features []string
+		if json.Unmarshal(d["features"], &features) == nil {
+			reasoning = slices.Contains(features, llm.FeatureReasoning)
+		}
 		for _, f := range windowFields {
 			var n int64
 			if json.Unmarshal(d[f], &n) == nil && n > 0 {
-				return n
+				return n, reasoning
 			}
 		}
+		return 0, reasoning
 	}
-	return 0
+	return 0, false
 }
 
 // windowFromError reads the window from a rejected request's body, 0 when

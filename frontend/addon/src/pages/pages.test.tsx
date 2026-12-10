@@ -1198,7 +1198,11 @@ describe('loading models before saving an endpoint', () => {
     const { addonFetch, calls: made } = createBackend({
       ...common(),
       'GET /v1/llm-endpoints': () => [],
-      'POST /v1/llm-endpoints/probe-models': () => ({ models: ['qwen-7b', 'llama-70b'] }),
+      // An embedding model arrives with an empty list: the backend only passes on chat and decisions.
+      'POST /v1/llm-endpoints/probe-models': () => ({
+        models: ['bge-m3', 'judge', 'qwen-7b', 'llama-70b'],
+        capabilities: { 'bge-m3': [], judge: ['decisions'], 'qwen-7b': ['chat'], 'llama-70b': ['chat', 'decisions'] },
+      }),
       'POST /v1/llm-endpoints': () => new Response(JSON.stringify(endpoint({ id: 'e9' })), { status: 201 }),
       'POST /v1/llm-endpoints/e9/verify': () => ({ checks: [{ id: 'chat', ok: true, message: 'The model answered.' }] }),
     });
@@ -1217,6 +1221,9 @@ describe('loading models before saving an endpoint', () => {
     expect(calls(made, 'POST', '/v1/llm-endpoints')).toHaveLength(0);
 
     await user.click(await within(dialog).findByRole('combobox', { name: 'Model' }));
+    expect(await screen.findByRole('option', { name: 'qwen-7b' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'bge-m3' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'judge' })).toBeNull();
     await user.click(await screen.findByRole('option', { name: 'llama-70b' }));
     await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints')).toHaveLength(1));
