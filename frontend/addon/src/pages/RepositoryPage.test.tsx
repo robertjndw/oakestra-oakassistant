@@ -45,6 +45,17 @@ function renderRepository(routes: FakeRoutes, { tab, admin = true }: { tab?: str
 }
 
 const withRepository = (over: Partial<Repository> = {}): FakeRoutes => ({ 'GET /v1/repositories': () => [repository(over)] });
+const withEnrichment = (): FakeRoutes => ({
+  'GET /v1/features': () => [
+    ...features(),
+    { id: 'bug_enrichment', label: 'Bug enrichment', description: 'Adds details to bug reports.', modes: ['off', 'suggest', 'apply'], default_max_steps: 40 },
+  ],
+});
+/** The tab's accessible name may carry its mark ("has errors", "unsaved changes") after the label. */
+const tab = (label: string) => screen.getByRole('tab', { name: new RegExp(`^${label}`) });
+const openTab = async (user: ReturnType<typeof userEvent.setup>, label: string) => {
+  await user.click(await screen.findByRole('tab', { name: new RegExp(`^${label}`) }));
+};
 const save = () => screen.getByRole('button', { name: 'Save changes' });
 const section = (name: string) => screen.findByRole('region', { name });
 /** Opens a collapsed group of options, whose header also carries its summary. */
@@ -68,12 +79,23 @@ describe('RepositoryPage', () => {
     expect(screen.getByRole('link', { name: 'Back to repositories' })).toHaveAttribute('href', `/addons/${ADDON_ID}/repositories`);
   });
 
-  it('keeps every feature option collapsed below its mode until asked for', async () => {
+  it('has a tab per feature, then General and Activity, and opens on the first feature', async () => {
     renderRepository(withRepository());
+    const list = await screen.findByRole('tablist', { name: 'Repository sections' });
+    expect(within(list).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Pull request review', 'Issue triage', 'General', 'Activity']);
+    expect(tab('Pull request review')).toHaveAttribute('aria-selected', 'true');
+    expect(await section('Pull request review')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Issue triage' })).toBeNull();
+    expect(screen.queryByLabelText('Notes for the assistant')).toBeNull();
+  });
+
+  it('keeps every feature option collapsed below its mode until asked for', async () => {
+    const { user } = renderRepository(withRepository());
     const review = await section('Pull request review');
     expect(within(review).getByRole('radio', { name: 'Suggest' })).toHaveAttribute('aria-checked', 'true');
     expect(within(review).getByRole('button', { name: /^Review/ })).toHaveAttribute('aria-expanded', 'false');
     expect(within(review).getByRole('button', { name: /^Templates/ })).toHaveAttribute('aria-expanded', 'false');
+    await openTab(user, 'General');
     expect(screen.getByRole('button', { name: /^Placement/ })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByText('Oakestra chooses')).toBeInTheDocument();
     // Reproduction commands only appear once reproducing is switched on.
@@ -81,18 +103,76 @@ describe('RepositoryPage', () => {
   });
 
   it('shows the activity on its own tab, and keeps a draft while looking at it', async () => {
-    const { user } = renderRepository({
-      ...withRepository(),
-      'GET /v1/jobs': () => [],
-    });
+    const { user } = renderRepository(
+      {
+        ...withRepository(),
+        'GET /v1/jobs': () => [],
+      },
+      { tab: 'general' },
+    );
     const notes = await screen.findByLabelText('Notes for the assistant');
     await user.type(notes, 'x');
-    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    await openTab(user, 'Activity');
     expect(await screen.findByText('No jobs yet')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'false');
-    await user.click(screen.getByRole('tab', { name: 'Settings' }));
+    expect(tab('Activity')).toHaveAttribute('aria-selected', 'true');
+    expect(tab('General')).toHaveAttribute('aria-selected', 'false');
+    await openTab(user, 'General');
     expect(screen.getByLabelText('Notes for the assistant')).toHaveValue('x');
+  });
+
+  it('keeps drafts of every tab, marks the tabs with changes and saves them together', async () => {
+    const { user, patches } = renderRepository(withRepository(), { tab: 'general' });
+    await user.type(await screen.findByLabelText('Notes for the assistant'), 'x');
+    await openTab(user, 'Issue triage');
+    const triage = await section('Issue triage');
+    await user.click(within(triage).getByRole('radio', { name: 'Apply' }));
+    expect(tab('General')).toHaveAccessibleName('General unsaved changes');
+    expect(tab('Issue triage')).toHaveAccessibleName('Issue triage unsaved changes');
+    expect(tab('Pull request review')).toHaveAccessibleName('Pull request review');
+    expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
+    await user.click(save());
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0]?.body).toMatchObject({ agent_notes: 'x', features: { issue_triage: { mode: 'apply' } } });
+  });
+
+  it('opens the tab with the error when a save fails on a field of another tab', async () => {
+    const { user, patches } = renderRepository(withRepository(), { tab: 'general' });
+    const group = await screen.findByRole('radiogroup', { name: 'Time between checks' });
+    await user.click(within(group).getByRole('radio', { name: 'Custom' }));
+    await user.type(screen.getByRole('textbox', { name: 'Time between checks: custom value' }), '5');
+    await openTab(user, 'Issue triage');
+    await user.click(save());
+    await waitFor(() => expect(tab('General')).toHaveAttribute('aria-selected', 'true'));
+    expect(tab('General')).toHaveAccessibleName('General has errors');
+    expect(await screen.findByText('At least 15 seconds. Choose Default to use the one from the settings.')).toBeInTheDocument();
+    expect(patches()).toHaveLength(0);
+  });
+
+  it('puts reproduction on the bug enrichment tab, or on General without that feature', async () => {
+    const { user, unmount } = renderRepository({ ...withRepository(), ...withEnrichment() }, { tab: 'bug_enrichment' });
+    expect(await section('Reproducing bugs')).toBeInTheDocument();
+    await openTab(user, 'General');
+    expect(screen.queryByRole('region', { name: 'Reproducing bugs' })).toBeNull();
+    unmount();
+
+    renderRepository(withRepository(), { tab: 'general' });
+    expect(await section('Reproducing bugs')).toBeInTheDocument();
+  });
+
+  it('lists recent jobs like the Jobs page, each linked to its page, with a way to all of them', async () => {
+    renderRepository(
+      {
+        ...withRepository(),
+        'GET /v1/jobs': () => [job(), job({ id: 'j2', feature: 'issue_triage', state: 'failed', error: 'The model did not answer.', subject: { kind: 'issue', number: 7, title: 'Crash on start', url: '' } })],
+      },
+      { tab: 'activity' },
+    );
+    const list = await screen.findByRole('list', { name: 'Recent jobs' });
+    expect(within(list).getByRole('link', { name: '#42 Fix the scheduler' })).toHaveAttribute('href', `/addons/${ADDON_ID}/jobs/j1`);
+    expect(within(list).getByText('Pull request review')).toBeInTheDocument();
+    expect(within(list).getByText('The model did not answer.')).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Actions for #7 Crash on start' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View all jobs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/jobs?repository=r1`);
   });
 
   it('shows the settings as text to someone who is not an administrator', async () => {
@@ -105,10 +185,13 @@ describe('RepositoryPage', () => {
 
 describe('triage depth', () => {
   const openTriage = async (endpoints: unknown[]) => {
-    const host = renderRepository({
-      'GET /v1/llm-endpoints': () => endpoints,
-      ...withRepository({ features: { pr_review: { mode: 'suggest', options: {} }, issue_triage: { mode: 'suggest', options: {} } } }),
-    });
+    const host = renderRepository(
+      {
+        'GET /v1/llm-endpoints': () => endpoints,
+        ...withRepository({ features: { pr_review: { mode: 'suggest', options: {} }, issue_triage: { mode: 'suggest', options: {} } } }),
+      },
+      { tab: 'issue_triage' },
+    );
     return { ...host, triage: await section('Issue triage') };
   };
 
@@ -136,19 +219,28 @@ describe('triage depth', () => {
 });
 
 describe('feature options', () => {
+  /** Opens on the triage tab; `review` switches to the review tab and returns its section. */
   const open = async (routes: FakeRoutes = {}) => {
-    const host = renderRepository({
-      ...withRepository({
-        features: { pr_review: { mode: 'suggest', options: {} }, issue_triage: { mode: 'apply', options: { min_confidence: 0.9 } } },
-      }),
-      ...routes,
-    });
+    const host = renderRepository(
+      {
+        ...withRepository({
+          features: { pr_review: { mode: 'suggest', options: {} }, issue_triage: { mode: 'apply', options: { min_confidence: 0.9 } } },
+        }),
+        ...routes,
+      },
+      { tab: 'issue_triage' },
+    );
     const triage = await section('Issue triage');
-    return { ...host, triage, review: await section('Pull request review') };
+    const review = async () => {
+      await openTab(host.user, 'Pull request review');
+      return section('Pull request review');
+    };
+    const general = () => openTab(host.user, 'General');
+    return { ...host, triage, review, general };
   };
 
   it('shows the stored value or else the default, and says in the closed header what differs', async () => {
-    const { user, triage, review } = await open();
+    const { user, triage, review: showReview } = await open();
     expect(within(triage).getByRole('button', { name: /^Changes in Apply mode/ })).toHaveTextContent('1 change from the defaults');
     expect(within(triage).getByRole('button', { name: /^Labels/ })).toHaveTextContent('Defaults');
     await openGroup(user, triage, 'Changes in Apply mode');
@@ -156,6 +248,7 @@ describe('feature options', () => {
     expect(within(triage).getByLabelText('Minimum confidence')).toHaveValue(0.9);
     expect(within(triage).getByLabelText('Most labels per issue')).toHaveValue(3);
     expect(within(triage).getByText(/0\.7 means 70 percent/)).toBeInTheDocument();
+    const review = await showReview();
     await openGroup(user, review, 'Review');
     expect(within(review).getByRole('switch', { name: 'Allow "Request changes"' })).toHaveAttribute('aria-checked', 'true');
   });
@@ -253,7 +346,8 @@ describe('feature options', () => {
   });
 
   it('sends review instructions and severity only while they differ from the defaults', async () => {
-    const { user, review, patches } = await open();
+    const { user, review: showReview, patches } = await open();
+    const review = await showReview();
     await openGroup(user, review, 'Review');
     await user.type(within(review).getByLabelText('Review instructions'), 'Answer in German');
     await user.click(within(review).getByRole('combobox', { name: 'Inline comments from severity' }));
@@ -265,9 +359,10 @@ describe('feature options', () => {
   });
 
   it('stops sending review instructions and severity once they are back at the defaults', async () => {
-    const { user, review, patches } = await open(
+    const { user, review: showReview, patches } = await open(
       withRepository({ features: { pr_review: { mode: 'suggest', options: { instructions: 'Be brief', inline_min_severity: 'major' } } } }),
     );
+    const review = await showReview();
     await openGroup(user, review, 'Review');
     await user.clear(within(review).getByLabelText('Review instructions'));
     await user.click(within(review).getByRole('combobox', { name: 'Inline comments from severity' }));
@@ -279,25 +374,27 @@ describe('feature options', () => {
   });
 
   it('shows a 422 about the options at that feature, not above the form, and toasts nothing', async () => {
-    const { user, triage, review, notify } = await open({
+    const { user, triage, notify } = await open({
       'PATCH /v1/repositories/r1': () =>
         json(
           { error: { code: 'invalid', message: 'features.issue_triage.options: label_allowlist and label_denylist cannot both be set; use one of them' } },
           { status: 422 },
         ),
     });
-    await user.type(screen.getByLabelText('Notes for the assistant'), 'x');
+    await user.click(within(triage).getByRole('radio', { name: 'Suggest' }));
     await user.click(save());
     expect(await within(triage).findByText(/cannot both be set/)).toBeInTheDocument();
-    expect(within(review).queryByText(/cannot both be set/)).toBeNull();
+    expect(tab('Issue triage')).toHaveAccessibleName('Issue triage has errors');
+    expect(tab('Pull request review')).toHaveAccessibleName('Pull request review');
     expect(screen.queryByText('Could not save the repository')).toBeNull();
     expect(notify.calls).toEqual([]);
   });
 
   it('puts a field error at its field, and any other failure above the form', async () => {
-    const { user, backend } = await open({
+    const { user, backend, general } = await open({
       'PATCH /v1/repositories/r1': () => json({ error: { code: 'invalid', message: 'model: unknown model "gpt-9"' } }, { status: 422 }),
     });
+    await general();
     const model = screen.getByLabelText('Model');
     await user.type(model, 'gpt-9');
     await user.click(save());
@@ -311,7 +408,8 @@ describe('feature options', () => {
   });
 
   it('checks the polling interval before sending', async () => {
-    const { user, patches } = await open();
+    const { user, patches, general } = await open();
+    await general();
     const group = screen.getByRole('radiogroup', { name: 'Time between checks' });
     expect(within(group).getByRole('radio', { name: 'Default' })).toBeChecked();
     await user.click(within(group).getByRole('radio', { name: 'Custom' }));
@@ -327,18 +425,23 @@ describe('feature options', () => {
   });
 
   it('counts unsaved changes, and Discard puts the stored values back', async () => {
-    const { user, triage } = await open();
+    const { user, triage, general } = await open();
     expect(save()).toBeDisabled();
     expect(screen.getByText('No unsaved changes')).toBeInTheDocument();
     await openGroup(user, triage, 'Changes in Apply mode');
     const confidence = within(triage).getByLabelText('Minimum confidence');
     await user.clear(confidence);
     await user.type(confidence, '0.8');
+    await general();
     await user.type(screen.getByLabelText('Notes for the assistant'), 'x');
     expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
     expect(save()).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(within(triage).getByLabelText('Minimum confidence')).toHaveValue(0.9);
+    expect(screen.getByLabelText('Notes for the assistant')).toHaveValue('');
+    await openTab(user, 'Issue triage');
+    const reopened = await section('Issue triage');
+    await openGroup(user, reopened, 'Changes in Apply mode');
+    expect(within(reopened).getByLabelText('Minimum confidence')).toHaveValue(0.9);
     expect(screen.getByText('No unsaved changes')).toBeInTheDocument();
   });
 });
@@ -371,7 +474,7 @@ describe('triage results on the Activity tab', () => {
     expect(within(table).getByText('area/ui')).toBeInTheDocument();
     // A label nobody corrected is not a candidate for an instruction.
     expect(within(table).queryByText('bug')).toBeNull();
-    expect(within(found).getByText(/label instruction in the triage options on the Settings tab/)).toBeInTheDocument();
+    expect(within(found).getByText(/label instruction in the options on the Issue triage tab/)).toBeInTheDocument();
     const depths = within(found).getByLabelText('Labels kept, Fast and Thorough');
     expect(depths.textContent).toContain('90% kept');
     expect(depths.textContent).toContain('60% kept');

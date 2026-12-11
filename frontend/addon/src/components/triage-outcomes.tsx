@@ -157,7 +157,7 @@ function WorstLabels({ labels }: { labels: LabelOutcome[] }) {
       </div>
       <p className={captionClassName}>
         A label that is often removed or missed is a good candidate for a label
-        instruction in the triage options on the Settings tab.
+        instruction in the options on the Issue triage tab.
       </p>
     </Subsection>
   );
