@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   adminMe,
+  backfillPlan,
   connection,
   decisionModel,
   endpoint,
@@ -449,6 +450,33 @@ describe('JobsPage', () => {
     });
     // Whoever starts a job by hand lands on it.
     await waitFor(() => expect(screen.getByRole('status', { name: 'Location' }).textContent).toBe(`/addons/${ADDON_ID}/jobs/j2`));
+  });
+
+  it('runs on several open issues of a chosen repository and then shows its jobs', async () => {
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/jobs': () => [],
+      'GET /v1/settings': () => ({ max_concurrent_jobs: '4' }),
+      'GET /v1/repositories': () => [repository(), repository({ id: 'r2', full_name: 'oakestra/docs' })],
+      'GET /v1/repositories/r2/backfill/issue_triage': () => backfillPlan(),
+      'POST /v1/repositories/r2/backfill/issue_triage': () => json({ queued: [job({ id: 'j9', repository_id: 'r2', feature: 'issue_triage', state: 'queued' })], skipped: [] }, { status: 201 }),
+    });
+    const user = userEvent.setup();
+    render(<JobsPage />, backend);
+    // The empty list offers Run now as well; the header's is the first.
+    await user.click((await screen.findAllByRole('button', { name: /Run now/ }))[0] as HTMLElement);
+    const dialog = await screen.findByRole('dialog', { name: 'Run now' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Several open issues' }));
+    expect(within(dialog).getByText('Choose a repository to list its open issues.')).toBeTruthy();
+    await user.click(within(dialog).getByRole('combobox', { name: 'Repository' }));
+    await user.click(await screen.findByRole('option', { name: 'oakestra/docs' }));
+    const list = await within(dialog).findByRole('list', { name: 'Open issues' });
+    await user.click(within(list).getByRole('checkbox', { name: /#12 Crash on start/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Triage 1 issue' }));
+    await waitFor(() => expect(calls(made, 'POST', '/v1/repositories/r2/backfill/issue_triage')).toHaveLength(1));
+    await user.click(await within(dialog).findByRole('button', { name: /View the jobs/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('combobox', { name: 'Filter by repository' }).textContent).toBe('oakestra/docs');
   });
 });
 

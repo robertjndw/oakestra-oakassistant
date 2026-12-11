@@ -2,11 +2,6 @@ import { useAddonPath } from '@oakestra/dashboard-sdk';
 import {
   Button,
   cn,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
   DropdownMenuItem,
   EmptyState,
   Inline,
@@ -42,7 +37,7 @@ import {
   useRepositories,
   useRetryJob,
 } from '../api';
-import { RunJobForm } from '../components/run-job-form';
+import { RunNowDialog } from '../components/run-now-dialog';
 import { SetupBanner } from '../components/setup-banner';
 import { formatCount, formatDuration, JOB_STATE_LABELS, JobStateBadge, safeHref, usageLine } from '../lib';
 
@@ -273,23 +268,20 @@ export function JobsPage() {
           )}
         </QueryState>
       </Page>
-      <Dialog open={running} onOpenChange={setRunning}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Run now</DialogTitle>
-            <DialogDescription>Start one job by hand on an issue or pull request.</DialogDescription>
-          </DialogHeader>
-          <RunJobForm
-            idPrefix="run-now"
-            onStarted={(job) => {
-              setRunning(false);
-              // Straight to the new job: whoever starts one by hand wants to watch it.
-              void navigate(path('jobs', job.id));
-            }}
-            onCancel={() => setRunning(false)}
-          />
-        </DialogContent>
-      </Dialog>
+      <RunNowDialog
+        open={running}
+        onOpenChange={setRunning}
+        onStarted={(job) => {
+          setRunning(false);
+          // Straight to the new job: whoever starts one by hand wants to watch it.
+          void navigate(path('jobs', job.id));
+        }}
+        onViewJobs={(id) => {
+          setRunning(false);
+          setRepositoryId(id);
+          setState(ALL);
+        }}
+      />
     </>
   );
 }

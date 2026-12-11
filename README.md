@@ -264,7 +264,7 @@ Each feature has a mode per repository. New repositories start with every featur
 - Issue triage: an issue is opened or reopened, unless the App opened it or already triaged it.
   An issue gets one automatic triage job however often it is reopened; `/oak triage` asks again.
   Issues that were open before the repository was added are not triaged by themselves: use
-  **Triage existing issues** on the repository's page (see below).
+  **Run now** with **Several open issues** (see below).
   When triage classifies an issue as a bug, it queues bug enrichment as a follow-up (if that is
   not `off`).
 - Bug enrichment: an open issue carries the bug label (`bug_label`, default `bug`) when it is
@@ -385,15 +385,15 @@ and the size limit are applied after the template.
 review or comment it would write, without writing anything to GitHub. It also works while the
 feature is `off`, which makes it the safe way to judge a model before switching a feature on.
 
-**Triage existing issues.** OakAssistant only reacts to what happens after a repository is
-added. To catch up on the backlog, open the repository and choose **Triage existing issues**. It
-lists the open issues (newest first, up to the first 1000 items GitHub returns), marks those
-that were triaged or are being triaged already, and lets you pick up to 100 per batch, for
-example only the ones without labels. They run like other jobs, limited by
-`max_concurrent_jobs`, and an issue triaged this way never gets a second automatic triage. A
-batch can also be a dry run, which works while triage is `off`. The API behind it is
-`GET /admin/v1/repositories/<id>/backfill/issue_triage` for the list and `POST` to the same path
-with `{"numbers": [12, 15], "dry_run": false}` to queue.
+**Triage existing issues.** OakAssistant only reacts to what happens after a repository is added.
+To catch up on the backlog, click **Run now** on the Jobs page (or on a repository's page), switch
+to **Several open issues** and pick the repository. It lists the open issues (newest first, up to
+the first 1000 items GitHub returns), marks those that were triaged or are being triaged already,
+and lets you pick up to 100 per batch, for example only the ones without labels. They run like
+other jobs, limited by `max_concurrent_jobs`, and an issue triaged this way never gets a second
+automatic triage. A batch can also be a dry run, which works while triage is `off`. The API behind
+it is `GET /admin/v1/repositories/<id>/backfill/issue_triage` for the list and `POST` to the same
+path with `{"numbers": [12, 15], "dry_run": false}` to queue.
 
 **Accuracy.** A week after a triage is posted (not a dry run), the server checks once what
 people did with it: labels kept or removed, suggested labels someone added, labels people added

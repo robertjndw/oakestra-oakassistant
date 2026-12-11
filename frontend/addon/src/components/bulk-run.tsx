@@ -10,13 +10,8 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  Dialog,
   DialogBody,
-  DialogContent,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
   EmptyState,
   FilterChips,
   Label,
@@ -30,11 +25,9 @@ import { ArrowRightIcon, ChevronDownIcon, CircleCheckIcon, ExternalLinkIcon, Inb
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { type BackfillItem, type BackfillPlan, type BackfillResult, type Repository, useBackfill, useBackfillPlan, useSettings } from '../api';
+import { type BackfillItem, type BackfillPlan, type BackfillResult, useBackfill, useBackfillPlan, useSettings } from '../api';
 import { safeHref } from '../lib';
 import { BackendErrorAlert } from './backend-error';
-
-const FEATURE = 'issue_triage';
 
 type Filter = 'todo' | 'unlabeled';
 
@@ -43,75 +36,73 @@ const queueable = (item: BackfillItem) => item.status === 'new' || item.status =
 /** Newest first, since recent issues are the ones people still look at. */
 const QUICK_PICKS = [10, 25, 50] as const;
 
+/** What the submit button says per feature; anything else just "runs". */
+const VERBS: Record<string, string> = { issue_triage: 'Triage' };
+
 /**
- * Triages open issues that existed before the repository was added: the poller never reports
- * those, so this is the only way they get a triage short of a comment on each. Lists what GitHub
- * has open, greys out what was triaged already, and queues the picked ones in one batch.
+ * Runs a feature on many open issues of one repository at once, mostly to catch up on the ones
+ * that existed before the repository was added: the poller never reports those. Lists what GitHub
+ * has open, greys out what was handled already, and queues the picked ones in one batch. Renders
+ * the body and footer of the dialog it sits in.
  */
-export function BackfillDialog({ repository, open, onOpenChange }: { repository: Repository; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const plan = useBackfillPlan(repository.id, FEATURE, open);
+export function BulkRun({
+  repositoryId,
+  feature,
+  onCancel,
+  onViewJobs,
+}: {
+  repositoryId: string;
+  feature: string;
+  onCancel: () => void;
+  onViewJobs: (repositoryId: string) => void;
+}) {
+  const plan = useBackfillPlan(repositoryId, feature, true);
   const backfill = useBackfill();
   const [result, setResult] = useState<BackfillResult>();
   const [dryRunResult, setDryRunResult] = useState(false);
 
-  function close(next: boolean) {
-    if (next) return onOpenChange(true);
-    onOpenChange(false);
-    // Cleared at once: a flicker while the dialog fades out beats an old result on the next open.
-    setResult(undefined);
-    backfill.reset();
+  if (result) {
+    return <BulkDone result={result} dryRun={dryRunResult} onClose={onCancel} onViewJobs={() => onViewJobs(repositoryId)} />;
   }
-
+  if (plan.isPending) return <PlanSkeleton />;
+  if (plan.isError) {
+    return (
+      <>
+        <DialogBody>
+          <BackendErrorAlert title="Could not read the open issues from GitHub" error={plan.error} />
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="outline" onClick={onCancel}>
+            Close
+          </Button>
+          <Button onClick={() => void plan.refetch()} loading={plan.isFetching}>
+            Try again
+          </Button>
+        </DialogFooter>
+      </>
+    );
+  }
   return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent size="lg" className="oas:flex oas:max-h-[min(44rem,calc(100dvh-2rem))] oas:flex-col">
-        <DialogHeader>
-          <DialogTitle>Triage existing issues</DialogTitle>
-          <DialogDescription>
-            OakAssistant only triages issues opened after {repository.full_name} was added. Pick older open issues to triage now.
-          </DialogDescription>
-        </DialogHeader>
-        {result ? (
-          <BackfillDone result={result} dryRun={dryRunResult} repositoryId={repository.id} onClose={() => close(false)} />
-        ) : plan.isPending ? (
-          <PlanSkeleton />
-        ) : plan.isError ? (
-          <>
-            <DialogBody>
-              <BackendErrorAlert title="Could not read the open issues from GitHub" error={plan.error} />
-            </DialogBody>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => close(false)}>
-                Close
-              </Button>
-              <Button onClick={() => void plan.refetch()} loading={plan.isFetching}>
-                Try again
-              </Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <BackfillPicker
-            // A fresh plan (after a retry) starts a fresh selection, so nothing stale is queued.
-            key={plan.dataUpdatedAt}
-            plan={plan.data}
-            pending={backfill.isPending}
-            error={backfill.error}
-            onCancel={() => close(false)}
-            onSubmit={(numbers, dryRun) =>
-              backfill.mutate(
-                { repositoryId: repository.id, feature: FEATURE, numbers, dry_run: dryRun },
-                {
-                  onSuccess: (res) => {
-                    setDryRunResult(dryRun);
-                    setResult(res);
-                  },
-                },
-              )
-            }
-          />
-        )}
-      </DialogContent>
-    </Dialog>
+    <BulkPicker
+      // A fresh plan (after a retry) starts a fresh selection, so nothing stale is queued.
+      key={plan.dataUpdatedAt}
+      plan={plan.data}
+      verb={VERBS[feature] ?? 'Run on'}
+      pending={backfill.isPending}
+      error={backfill.error}
+      onCancel={onCancel}
+      onSubmit={(numbers, dryRun) =>
+        backfill.mutate(
+          { repositoryId, feature, numbers, dry_run: dryRun },
+          {
+            onSuccess: (res) => {
+              setDryRunResult(dryRun);
+              setResult(res);
+            },
+          },
+        )
+      }
+    />
   );
 }
 
@@ -127,14 +118,16 @@ function PlanSkeleton() {
   );
 }
 
-function BackfillPicker({
+function BulkPicker({
   plan,
+  verb: runVerb,
   pending,
   error,
   onCancel,
   onSubmit,
 }: {
   plan: BackfillPlan;
+  verb: string;
   pending: boolean;
   error: unknown;
   onCancel: () => void;
@@ -185,7 +178,7 @@ function BackfillPicker({
   const pickNewest = (n: number) => setSelected(new Set(pickable.slice(0, Math.min(n, plan.max_batch)).map((i) => i.number)));
 
   const concurrency = settings.data?.max_concurrent_jobs;
-  const verb = dryRun ? 'Dry-run' : 'Triage';
+  const verb = dryRun ? 'Dry-run' : runVerb;
 
   if (plan.items.length === 0) {
     return (
@@ -211,7 +204,7 @@ function BackfillPicker({
         {off ? (
           <Alert variant="info">
             <InfoIcon aria-hidden />
-            <AlertTitle>Issue triage is off for this repository</AlertTitle>
+            <AlertTitle>This feature is off for this repository</AlertTitle>
             <AlertDescription>You can still do a dry run to see what it would post. Nothing is written to GitHub.</AlertDescription>
           </Alert>
         ) : null}
@@ -265,7 +258,7 @@ function BackfillPicker({
             </ul>
           </>
         )}
-        <BackendErrorAlert title="Could not queue the triage" error={error} />
+        <BackendErrorAlert title="Could not queue the jobs" error={error} />
       </DialogBody>
       <DialogFooter className="oas:flex-col oas:items-stretch oas:gap-3 oas:sm:flex-row oas:sm:items-center oas:sm:justify-between">
         <div className="oas:flex oas:items-start oas:gap-3">
@@ -387,8 +380,7 @@ function StatusFor({ item, jobHref }: { item: BackfillItem; jobHref?: string }) 
   );
 }
 
-function BackfillDone({ result, dryRun, repositoryId, onClose }: { result: BackfillResult; dryRun: boolean; repositoryId: string; onClose: () => void }) {
-  const path = useAddonPath();
+function BulkDone({ result, dryRun, onClose, onViewJobs }: { result: BackfillResult; dryRun: boolean; onClose: () => void; onViewJobs: () => void }) {
   const queued = result.queued.length;
   const skipped = result.skipped.length;
   return (
@@ -397,7 +389,7 @@ function BackfillDone({ result, dryRun, repositoryId, onClose }: { result: Backf
         {queued > 0 ? (
           <EmptyState
             icon={<CircleCheckIcon className="oas:text-success" />}
-            title={dryRun ? `${plural(queued, 'dry run')} queued` : `${plural(queued, 'triage')} queued`}
+            title={dryRun ? `${plural(queued, 'dry run')} queued` : `${plural(queued, 'job')} queued`}
             description={
               dryRun
                 ? 'Nothing is posted. Open a job once it is done to read what it would have written.'
@@ -431,10 +423,8 @@ function BackfillDone({ result, dryRun, repositoryId, onClose }: { result: Backf
           Done
         </Button>
         {queued > 0 ? (
-          <Button asChild>
-            <Link to={`${path('jobs')}?repository=${encodeURIComponent(repositoryId)}`} onClick={onClose}>
-              View the jobs <ArrowRightIcon aria-hidden />
-            </Link>
+          <Button onClick={onViewJobs}>
+            View the jobs <ArrowRightIcon aria-hidden />
           </Button>
         ) : null}
       </DialogFooter>
