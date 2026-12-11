@@ -239,7 +239,7 @@ export function DecisionModelDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>{current ? 'Change the decision model' : 'Set up a decision model'}</DialogTitle>
+          <DialogTitle>{current ? 'Edit the decision model' : 'Set up a decision model'}</DialogTitle>
           <DialogDescription>
             A decision model answers short questions fast, such as which labels fit an issue. Saving it also checks that it answers.
           </DialogDescription>

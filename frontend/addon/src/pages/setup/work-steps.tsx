@@ -67,7 +67,7 @@ export function DecisionModelStep({ step, admin, onDone }: StepProps) {
             <Inline gap="sm">
               <CheckAgainButton pending={pending} onClick={() => void verify()} label={step.status === 'done' ? 'Check again' : 'Check'} />
               <Button type="button" variant="outline" onClick={() => setDialog(true)}>
-                Change
+                Edit
               </Button>
             </Inline>
           ) : null}

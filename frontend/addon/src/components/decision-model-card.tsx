@@ -66,7 +66,7 @@ export function WhatIsADecisionModel() {
   );
 }
 
-/** The optional second model of the Models page: empty, ready, or failing, with Check, Change and Remove. */
+/** The optional second model of the Models page: empty, ready, or failing, with Check, Edit and Delete. */
 export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint[]; admin: boolean }) {
   const current = endpoints.find((e) => e.decision_model);
   const [dialog, setDialog] = useState<'set' | 'remove'>();
@@ -114,10 +114,10 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
               Check
             </Button>
             <Button size="sm" variant="outline" onClick={() => setDialog('set')}>
-              Change
+              Edit
             </Button>
             <Button size="sm" variant="outline" onClick={() => { clear.reset(); remove.reset(); setDialog('remove'); }}>
-              Remove
+              Delete
             </Button>
           </>
         ) : undefined
@@ -164,13 +164,13 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
       <ConfirmDialog
         open={dialog === 'remove'}
         onOpenChange={(open) => !open && close()}
-        title="Remove the decision model?"
+        title="Delete the decision model?"
         description={`${
           decisionsOnly ? `${current.name} only serves decisions, so it is deleted as well.` : `${current.name} stays as a language model.`
         } Jobs use your language model for every decision again.`}
         error={clear.error || remove.error ? errorText(clear.error ?? remove.error) : undefined}
-        confirmLabel="Remove decision model"
-        pendingLabel="Removing..."
+        confirmLabel="Delete decision model"
+        pendingLabel="Deleting..."
         destructive
         pending={removing}
         onConfirm={() =>

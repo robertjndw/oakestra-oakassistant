@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { createMemoryPreferenceStore, preferenceKey } from '@oakestra/dashboard-sdk';
 import { TooltipProvider } from '@oakestra/ui';
 import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
@@ -21,6 +22,7 @@ import {
 } from '../../test/fixtures';
 import addon from '../index';
 import { ConnectionsPage } from './ConnectionsPage';
+import { JobPage } from './JobPage';
 import { JobsPage } from './JobsPage';
 import { LandingPage } from './LandingPage';
 import { LLMEndpointsPage } from './LLMEndpointsPage';
@@ -30,6 +32,20 @@ import { SetupPage } from './SetupPage';
 // The shell provides the tooltip provider (DisabledReason needs one); the test host does not.
 const render = (ui: React.ReactElement, backend: FakeBackend) =>
   renderInHost(<TooltipProvider>{ui}</TooltipProvider>, { addon: { addonId: ADDON_ID }, backend });
+
+/** One job's page at its own URL, so `useParams()` has the id. */
+const renderJob = (backend: FakeBackend, id = 'j1') =>
+  renderInHost(
+    <TooltipProvider>
+      <JobPage />
+    </TooltipProvider>,
+    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/jobs/:jobId`, route: `/addons/${ADDON_ID}/jobs/${id}` },
+  );
+
+/** Shows where the router is, for pages that navigate away. */
+function Location() {
+  return <output aria-label="Location">{useLocation().pathname}</output>;
+}
 
 /** The routes are keyed `METHOD /v1/path`; `calls` is the live list of requests the page sent. */
 const createBackend = (routes: FakeRoutes) => {
@@ -321,8 +337,8 @@ describe('RepositoriesPage', () => {
     const user = userEvent.setup();
     render(<RepositoriesPage />, backend);
     expect(await screen.findByText('oakestra/oakestra')).toBeTruthy();
-    expect(screen.getByText('Pull request review: Suggest')).toBeTruthy();
-    expect(screen.getByText('Issue triage: Off')).toBeTruthy();
+    expect(screen.getByText(/Pull request review: Suggest/)).toBeTruthy();
+    expect(screen.getByText(/Issue triage: Off/)).toBeTruthy();
     expect(screen.getByText('GitHub rejected the token.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'oakestra/oakestra' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/repositories/r1`);
     await user.click(screen.getByRole('switch', { name: 'Watch oakestra/oakestra' }));
@@ -367,35 +383,32 @@ describe('JobsPage', () => {
     expect(calls(made, 'GET', '/v1/jobs')[0]?.query.toString()).toBe('');
   });
 
-  it('falls back to tokens or a placeholder while steps and limits are unknown', async () => {
+  it('shows the tokens in the row, and a dash that says why while there are none', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/jobs': () => [
         job({ id: 'j1', llm_usage: { requests: 2, steps: 0, prompt_tokens: 2000, completion_tokens: 300 }, limits: undefined }),
-        job({ id: 'j2', state: 'queued', llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits: undefined }),
+        job({ id: 'j2', state: 'queued', started_at: undefined, finished_at: undefined, llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits: undefined }),
         job({ id: 'j3', state: 'failed', llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits: undefined }),
       ],
     });
     render(<JobsPage />, backend);
     expect(await screen.findByText('2.3K tokens')).toBeTruthy();
+    // Without steps or limits the full line in the title is the tokens alone.
+    expect(screen.getByTitle('2.3K tokens')).toBeTruthy();
     expect(screen.getByText('No model usage yet')).toBeTruthy();
+    expect(screen.getByText('No model usage')).toBeTruthy();
+    expect(screen.getAllByText('Not started')).toHaveLength(1);
   });
 
-  it('shows the steps and the token ceiling in the job detail', async () => {
-    const { backend } = createBackend({
-      ...common(),
-      'GET /v1/jobs': () => [job()],
-      'GET /v1/jobs/j1': () =>
-        jobDetail({ llm_usage: { requests: 40, steps: 39, prompt_tokens: 700_000, completion_tokens: 6800 } }),
-    });
-    const user = userEvent.setup();
+  it('links every job to its page', async () => {
+    const { backend } = createBackend({ ...common(), 'GET /v1/jobs': () => [job()] });
     render(<JobsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
-    const sheet = await screen.findByRole('dialog');
-    expect(await within(sheet).findByText('39/80 steps, 706.8K/5.8M tokens')).toBeTruthy();
+    const link = await screen.findByRole('link', { name: '#42 Fix the scheduler' });
+    expect(link.getAttribute('href')).toBe(`/addons/${ADDON_ID}/jobs/j1`);
   });
 
-  it('lists jobs with a link to the subject and starts a dry run from Run now', async () => {
+  it('lists jobs by subject with a link to it and starts a dry run from Run now', async () => {
     const { backend, calls: made } = createBackend({
       ...common(),
       'GET /v1/jobs': () => [job({ dry_run: true })],
@@ -404,11 +417,24 @@ describe('JobsPage', () => {
       'GET /v1/jobs/j2': () => jobDetail({ id: 'j2', state: 'queued' }),
     });
     const user = userEvent.setup();
-    render(<JobsPage />, backend);
-    const link = await screen.findByRole('link', { name: /^#42 Fix the scheduler/ });
-    expect(link.getAttribute('href')).toBe('https://github.com/oakestra/oakestra/pull/42');
+    render(
+      <>
+        <JobsPage />
+        <Location />
+      </>,
+      backend,
+    );
+    expect(await screen.findByRole('link', { name: '#42 Fix the scheduler' })).toBeTruthy();
+    expect(screen.getByText('Pull request review')).toBeTruthy();
     expect(screen.getByText('Dry run')).toBeTruthy();
-    expect(screen.getByText('5/80 steps, 4.8K tokens')).toBeTruthy();
+    expect(screen.getByText('Done')).toBeTruthy();
+    expect(screen.getByText('4.8K tokens').getAttribute('title')).toBe('5/80 steps, 4.8K tokens');
+    expect(screen.getByText(/^1 min 30 s$/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Actions for #42 Fix the scheduler' }));
+    const link = await screen.findByRole('menuitem', { name: /^Open on GitHub/ });
+    expect(link.getAttribute('href')).toBe('https://github.com/oakestra/oakestra/pull/42');
+    expect(link.getAttribute('target')).toBe('_blank');
+    await user.keyboard('{Escape}');
 
     await user.click(screen.getByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
@@ -421,27 +447,52 @@ describe('JobsPage', () => {
       number: 7,
       dry_run: true,
     });
+    // Whoever starts a job by hand lands on it.
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' }).textContent).toBe(`/addons/${ADDON_ID}/jobs/j2`));
+  });
+});
+
+describe('JobPage', () => {
+  it('names the job and shows the steps and the token ceiling', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository()],
+      'GET /v1/jobs/j1': () => jobDetail({ llm_usage: { requests: 40, steps: 39, prompt_tokens: 700_000, completion_tokens: 6800 } }),
+    });
+    renderJob(backend);
+    expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeTruthy();
+    expect(await screen.findByText('Pull request review on oakestra/oakestra')).toBeTruthy();
+    expect(screen.getByText('39/80 steps, 706.8K/5.8M tokens')).toBeTruthy();
   });
 
-  it('opens the detail with the plain error of a failed job and retries it', async () => {
+  it('says so when the job does not exist and leads back to the list', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository()],
+      'GET /v1/jobs/gone': () => errorResponse(404, 'not_found', 'No such job.'),
+    });
+    renderJob(backend, 'gone');
+    expect(await screen.findByText('Job not found')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Back to jobs' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/jobs`);
+  });
+
+  it('shows the plain error of a failed job and retries it', async () => {
     const { backend, calls: made } = createBackend({
       ...common(),
-      'GET /v1/jobs': () => [job({ state: 'failed', error: 'The model did not answer in time.' })],
       'GET /v1/repositories': () => [repository()],
       'GET /v1/jobs/j1': () => jobDetail({ state: 'failed', error: 'The model did not answer in time.' }),
       'POST /v1/jobs/j1/retry': () => job({ state: 'queued' }),
     });
     const user = userEvent.setup();
-    render(<JobsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
+    renderJob(backend);
     expect(await screen.findByText('This job failed')).toBeTruthy();
     expect(screen.getAllByText('The model did not answer in time.').length).toBeGreaterThan(0);
-    expect(screen.queryByText('The job was queued.')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Log' })).getByText('The job was queued.')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /Run again/ }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/jobs/j1/retry')).toHaveLength(1));
   });
 
-  it('keeps the log out of the sheet and opens it, with its sources and tool calls, in a dialog', async () => {
+  it('shows the log with its sources and tool calls on the page', async () => {
     const created = Date.now() - 600_000;
     const detail = jobDetail({
       created_at: created,
@@ -465,25 +516,21 @@ describe('JobsPage', () => {
     });
     const { backend } = createBackend({
       ...common(),
-      'GET /v1/jobs': () => [job({ state: 'running' })],
       'GET /v1/repositories': () => [repository()],
       'GET /v1/jobs/j1': () => detail,
     });
     const user = userEvent.setup();
-    render(<JobsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Pull request review' }));
-    const sheet = await screen.findByRole('dialog');
-    // A running job shows only its latest event in the sheet.
-    expect(await within(sheet).findByText('Agent started with model m.')).toBeTruthy();
-    expect(within(sheet).queryByText('Queued.')).toBeNull();
-    expect(within(sheet).queryByText('read_file')).toBeNull();
-    const facts = within(sheet).getByRole('region', { name: 'Overview' });
-    expect(within(facts).getByText(/^Running for/)).toBeTruthy();
-    expect(within(facts).getByText((_, el) => el?.tagName === 'DD' && el.textContent === '2 steps, 2 tool calls, 1 failed')).toBeTruthy();
-    expect(within(facts).getByRole('button', { name: 'Copy job ID' })).toBeTruthy();
+    renderJob(backend);
+    // A running job repeats its latest event above the cards, so it is in view without scrolling.
+    expect(await screen.findAllByText('Agent started with model m.')).toHaveLength(2);
+    expect(screen.getAllByText('Queued.')).toHaveLength(1);
+    const run = screen.getByRole('region', { name: 'Run' });
+    expect(within(run).getByText(/^Running for/)).toBeTruthy();
+    expect(within(run).getByRole('button', { name: 'Copy job ID' })).toBeTruthy();
+    const models = screen.getByRole('region', { name: 'Models' });
+    expect(within(models).getByText((_, el) => el?.tagName === 'DD' && el.textContent === '2 steps, 2 tool calls, 1 failed')).toBeTruthy();
 
-    await user.click(within(sheet).getByRole('button', { name: 'View log' }));
-    const log = await screen.findByRole('dialog', { name: 'Log' });
+    const log = screen.getByRole('region', { name: 'Log' });
     const events = within(within(log).getByRole('region', { name: 'Events' })).getAllByRole('listitem');
     expect(events.map((e) => e.textContent)).toEqual(['+0:00serverQueued.', '+1:05runnerAgent started with model m.']);
     expect(within(log).getByRole('button', { name: 'Copy log' })).toBeTruthy();
@@ -508,7 +555,8 @@ describe('ConnectionsPage', () => {
     });
     const user = userEvent.setup();
     render(<ConnectionsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Check' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for GitHub App' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Check' }));
     expect(await screen.findByText('GitHub accepted the App.')).toBeTruthy();
     expect(screen.getByText(/lacks the Issues permission/)).toBeTruthy();
     expect(screen.getByText(/Grant it on GitHub/)).toBeTruthy();
@@ -523,7 +571,8 @@ describe('ConnectionsPage', () => {
     });
     const user = userEvent.setup();
     render(<ConnectionsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for GitHub App' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     await user.click(await screen.findByRole('button', { name: 'Delete connection' }));
     expect(await screen.findByText(/still has repositories; delete them first/)).toBeTruthy();
   });
@@ -547,7 +596,8 @@ describe('LLMEndpointsPage', () => {
     const user = userEvent.setup();
     render(<LLMEndpointsPage />, backend);
     expect(await screen.findByText('Default')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Make default' }));
+    await user.click(screen.getByRole('button', { name: 'Actions for Local vLLM' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Make default' }));
     await waitFor(() => expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')).toHaveLength(1));
     expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')[0]?.body).toEqual({ is_default: true });
   });
@@ -561,7 +611,8 @@ describe('LLMEndpointsPage', () => {
     });
     const user = userEvent.setup();
     render(<LLMEndpointsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Check' }));
+    await user.click(await screen.findByRole('button', { name: /^Actions for / }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Check' }));
     expect(await screen.findByText('Check tools')).toBeTruthy();
     expect(screen.getAllByRole('listitem').filter((li) => li.getAttribute('data-check')).length).toBe(4);
     expect(screen.getByText(/Use a tool-calling model/)).toBeTruthy();
@@ -595,8 +646,8 @@ describe('decision model on the Models page', () => {
     expect(screen.getByText('Bug severity')).toBeTruthy();
     // The badge sits on the endpoint that serves the decision model.
     expect(within(await endpointItem('Local vLLM')).getByText('Decisions')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Remove' }));
-    await user.click(await screen.findByRole('button', { name: 'Remove decision model' }));
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete decision model' }));
     await waitFor(() => expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')).toHaveLength(1));
     expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')[0]?.body).toEqual({ decision_model: '' });
   });
@@ -625,7 +676,9 @@ describe('decision model on the Models page', () => {
     render(<LLMEndpointsPage />, backend);
     const row = await endpointItem('Local vLLM');
     expect(within(row).getByText('Decisions only')).toBeTruthy();
-    expect(within(row).queryByRole('button', { name: 'Make default' })).toBeNull();
+    await userEvent.setup().click(within(row).getByRole('button', { name: 'Actions for Local vLLM' }));
+    await screen.findByRole('menuitem', { name: 'Delete' });
+    expect(screen.queryByRole('menuitem', { name: 'Make default' })).toBeNull();
   });
 
   it('lists decision models first, disables chat-only ones, then saves and shows the check', async () => {
@@ -756,16 +809,15 @@ describe('decisions in a job', () => {
           preview: { kind: 'comment', body: 'Looks like a bug.', labels: ['bug'], posted: false },
         }),
     });
-    const user = userEvent.setup();
-    render(<JobsPage />, backend);
+    const list = render(<JobsPage />, backend);
     expect(await screen.findByTitle('Decision model')).toBeTruthy();
-    await user.click(await screen.findByRole('button', { name: 'Issue triage' }));
-    const sheet = await screen.findByRole('dialog');
-    expect(await within(sheet).findByText((_, el) => el?.tagName === 'SPAN' && /^judge decided everything in 800 ms$/.test(el.textContent ?? ''))).toBeTruthy();
-    const labels = within(within(sheet).getByRole('list', { name: 'Labels' })).getAllByRole('listitem');
+    list.unmount();
+    renderJob(backend, 'j2');
+    expect(await screen.findByText((_, el) => el?.tagName === 'SPAN' && /^judge decided everything in 800 ms$/.test(el.textContent ?? ''))).toBeTruthy();
+    const labels = within(screen.getByRole('list', { name: 'Labels' })).getAllByRole('listitem');
     expect(labels.map((l) => l.textContent)).toEqual(['bug91%', 'docsLeft out (61%, below 70%)']);
-    expect(within(within(sheet).getByRole('list', { name: 'Issue type' })).getAllByRole('listitem')[0]?.textContent).toBe('bug94%');
-    expect(within(sheet).getByText('#12')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Issue type' })).getAllByRole('listitem')[0]?.textContent).toBe('bug94%');
+    expect(screen.getByText('#12')).toBeTruthy();
   });
 });
 
@@ -833,7 +885,8 @@ describe('connection fields and errors', () => {
     });
     const user = userEvent.setup();
     render(<ConnectionsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for GitHub App' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
     const text = await within(dialog).findByText(pattern);
@@ -1046,7 +1099,8 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<LLMEndpointsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Oakestra OpenAI API' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Load models' }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints/probe-models')).toHaveLength(1));

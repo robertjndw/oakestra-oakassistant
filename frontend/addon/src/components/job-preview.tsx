@@ -9,6 +9,7 @@ import {
   FactList,
   Inline,
   InlineCode,
+  MetaList,
   Stack,
   Subsection,
 } from '@oakestra/ui';
@@ -152,10 +153,12 @@ export function JobPreview({
       <Subsection
         headingLevel={headingLevel}
         title={
-          <Inline gap="xs">
+          <Inline gap="sm" align="baseline">
             {preview.kind === 'review' ? 'Review' : 'Comment'}
-            {preview.no_comment ? <Badge variant="outline">Not posted</Badge> : null}
-            {preview.verdict ? <Badge variant="outline">{VERDICTS[preview.verdict] ?? preview.verdict}</Badge> : null}
+            <MetaList className="oas:font-normal">
+              {preview.verdict ? <span>{VERDICTS[preview.verdict] ?? preview.verdict}</span> : null}
+              {preview.no_comment ? <span>Not posted</span> : null}
+            </MetaList>
           </Inline>
         }
       >

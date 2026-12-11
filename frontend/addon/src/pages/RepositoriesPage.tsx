@@ -1,6 +1,5 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
 import {
-  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -12,9 +11,8 @@ import {
   Item,
   ItemActions,
   ItemContent,
-  ItemDescription,
-  ItemFooter,
   ItemTitle,
+  MetaList,
   Page,
   QueryState,
   RelativeTime,
@@ -39,17 +37,15 @@ const sortOptions = [
   { id: 'checked', label: 'Checked most recently', value: (repository: Repository) => repository.last_polled_at ?? 0, desc: true },
 ] as const;
 
-function ModeBadges({ repository, features }: { repository: Repository; features: Feature[] }) {
+/** Active features read as one line; the ones that are off are named after them so nothing is hidden. */
+function FeatureSummary({ repository, features }: { repository: Repository; features: Feature[] }) {
+  const modeOf = (f: Feature) => repository.features[f.id]?.mode ?? 'suggest';
+  const on = features.filter((f) => modeOf(f) !== 'off');
+  const off = features.filter((f) => modeOf(f) === 'off');
   return (
-    <span className="oas:flex oas:flex-wrap oas:gap-1">
-      {features.map((f) => {
-        const mode = repository.features[f.id]?.mode ?? 'suggest';
-        return (
-          <Badge key={f.id} variant={mode === 'off' ? 'neutral' : 'secondary'} title={f.description}>
-            {f.label}: {MODE_LABELS[mode]}
-          </Badge>
-        );
-      })}
+    <span className="oas:block oas:min-w-0 oas:truncate" title={features.map((f) => `${f.label}: ${MODE_LABELS[modeOf(f)]}`).join(', ')}>
+      {on.length > 0 ? on.map((f) => `${f.label}: ${MODE_LABELS[modeOf(f)]}`).join(', ') : 'All features off'}
+      {on.length > 0 && off.length > 0 ? `, ${off.map((f) => `${f.label}: ${MODE_LABELS.off}`).join(', ')}` : null}
     </span>
   );
 }
@@ -121,17 +117,22 @@ export function RepositoriesPage() {
                     </Link>
                     <RepositoryStatus repository={repository} />
                   </ItemTitle>
-                  <ItemDescription>
-                    Last checked <RelativeTime value={repository.last_polled_at} fallback="never" />
-                  </ItemDescription>
-                  {repository.last_error ? <p className="oas:text-sm oas:break-words oas:text-muted-foreground">{repository.last_error}</p> : null}
+                  <MetaList size="xs">
+                    <span>
+                      Last checked <RelativeTime value={repository.last_polled_at} fallback="never" />
+                    </span>
+                    {/* MetaList counts a component that renders nothing as an item, so leave it out until the features load. */}
+                    {features.data?.length ? <FeatureSummary repository={repository} features={features.data} /> : null}
+                  </MetaList>
+                  {repository.last_error ? (
+                    <p className="oas:truncate oas:text-xs oas:text-destructive" title={repository.last_error}>
+                      {repository.last_error}
+                    </p>
+                  ) : null}
                 </ItemContent>
                 <ItemActions>
                   <EnabledSwitch repository={repository} admin={admin} />
                 </ItemActions>
-                <ItemFooter>
-                  <ModeBadges repository={repository} features={features.data ?? []} />
-                </ItemFooter>
               </Item>
             )}
           />

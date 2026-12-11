@@ -9,23 +9,23 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   EmptyState,
-  Fact,
-  FactList,
   Item,
   ItemActions,
   ItemContent,
-  ItemFooter,
   ItemTitle,
   MetaList,
   Page,
   QueryState,
   RelativeTime,
+  RowMenu,
   Stack,
   StatusBadge,
 } from '@oakestra/ui';
 import { DataList } from '@oakestra/ui/data-table';
-import { PlugIcon, PlusIcon } from 'lucide-react';
+import { PencilIcon, PlugIcon, PlusIcon, SearchIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -102,53 +102,50 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
             <StatusBadge tone="success">No problem reported</StatusBadge>
           )}
         </ItemTitle>
-        {connection.last_error ? (
-          <p className="oas:max-w-readable oas:text-sm oas:break-words oas:text-muted-foreground">{connection.last_error}</p>
-        ) : null}
         <MetaList size="xs">
-          <span>{connection.base_url}</span>
+          <span className="oas:min-w-0 oas:truncate" title={connection.base_url}>
+            {connection.base_url}
+          </span>
           <span>App ID {connection.app_id}</span>
           <span>
             Added <RelativeTime value={connection.created_at} />
           </span>
+          {accounts.length > 0 ? (
+            <span className="oas:min-w-0 oas:truncate" title={accounts.join(', ')}>
+              Installed on {accounts.join(', ')}
+            </span>
+          ) : (
+            <span className="oas:inline-flex oas:flex-wrap oas:items-center oas:gap-x-2">
+              Not installed yet
+              {connection.install_url ? <InstallLink installUrl={connection.install_url} baseUrl={connection.base_url} /> : null}
+            </span>
+          )}
         </MetaList>
+        {connection.last_error ? (
+          <p className="oas:truncate oas:text-xs oas:text-destructive" title={connection.last_error}>
+            {connection.last_error}
+          </p>
+        ) : null}
       </ItemContent>
       {admin ? (
         <ItemActions>
-          <Button size="sm" variant="outline" onClick={() => { setDialog('check'); verify.mutate(connection.id); }}>
-            Check
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => { setDialog('sync'); sync.mutate(connection.id); }}>
-            Find repositories
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>
-            Edit
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => { remove.reset(); setDialog('delete'); }}>
-            Delete
-          </Button>
+          <RowMenu label={`Actions for ${connection.name}`}>
+            <DropdownMenuItem onSelect={() => { setDialog('check'); verify.mutate(connection.id); }}>
+              <ShieldCheckIcon aria-hidden /> Check
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { setDialog('sync'); sync.mutate(connection.id); }}>
+              <SearchIcon aria-hidden /> Find repositories
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setDialog('edit')}>
+              <PencilIcon aria-hidden /> Edit
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => { remove.reset(); setDialog('delete'); }}>
+              <Trash2Icon aria-hidden /> Delete
+            </DropdownMenuItem>
+          </RowMenu>
         </ItemActions>
       ) : null}
-      <ItemFooter>
-        <FactList layout="inline">
-          <Fact label="Installed on">
-            {accounts.length > 0 ? (
-              <span className="oas:flex oas:flex-wrap oas:gap-1">
-                {accounts.map((a) => (
-                  <Badge key={a} variant="secondary">
-                    {a}
-                  </Badge>
-                ))}
-              </span>
-            ) : (
-              <span className="oas:inline-flex oas:flex-wrap oas:items-center oas:gap-x-3">
-                <span className="oas:text-muted-foreground">Not installed yet</span>
-                {connection.install_url ? <InstallLink installUrl={connection.install_url} baseUrl={connection.base_url} /> : null}
-              </span>
-            )}
-          </Fact>
-        </FactList>
-      </ItemFooter>
 
       {dialog === 'edit' ? <ConnectionDialog connection={connection} onClose={close} /> : null}
       {dialog === 'check' ? (

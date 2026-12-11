@@ -1,7 +1,6 @@
 import {
   Badge,
   Button,
-  captionClassName,
   ConfirmDialog,
   Dialog,
   DialogContent,
@@ -9,6 +8,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   EmptyState,
   Item,
   ItemActions,
@@ -17,11 +18,12 @@ import {
   MetaList,
   Page,
   QueryState,
+  RowMenu,
   SectionCard,
   Stack,
 } from '@oakestra/ui';
 import { DataList } from '@oakestra/ui/data-table';
-import { BrainCircuitIcon, PlusIcon } from 'lucide-react';
+import { BrainCircuitIcon, PencilIcon, PlusIcon, ShieldCheckIcon, StarIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -101,6 +103,7 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
   const remove = useDeleteLLMEndpoint();
   const close = () => setDialog(undefined);
   const overrides = Object.entries(endpoint.feature_models);
+  const overrideText = overrides.map(([id, model]) => `${featureLabel(id)} ${model}`).join(', ');
   return (
     <Item>
       <ItemContent>
@@ -110,40 +113,44 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
           {endpoint.decision_model ? <Badge variant="secondary">Decisions</Badge> : null}
         </ItemTitle>
         <MetaList size="xs">
-          <span>{endpoint.base_url}</span>
-          <span>{endpoint.serves_chat ? endpoint.default_model : 'Decisions only'}</span>
+          <span className="oas:min-w-0 oas:truncate" title={endpoint.base_url}>
+            {endpoint.base_url}
+          </span>
+          <span className="oas:min-w-0 oas:truncate" title={endpoint.serves_chat ? endpoint.default_model : undefined}>
+            {endpoint.serves_chat ? endpoint.default_model : 'Decisions only'}
+          </span>
           <span>{endpoint.has_api_key ? 'API key stored' : 'No API key'}</span>
+          {overrides.length > 0 ? (
+            <span className="oas:min-w-0 oas:truncate" title={overrideText}>
+              Per feature: {overrideText}
+            </span>
+          ) : null}
         </MetaList>
-        {overrides.length > 0 ? (
-          <ul className={captionClassName} aria-label="Models per feature">
-            {overrides.map(([id, model]) => (
-              <li key={id}>
-                {featureLabel(id)}: {model}
-              </li>
-            ))}
-          </ul>
-        ) : null}
       </ItemContent>
       {admin ? (
         <ItemActions>
-          {endpoint.serves_chat ? (
-            <Button size="sm" variant="outline" onClick={() => { setDialog('check'); verify.mutate(endpoint.id); }}>
-              Check
-            </Button>
-          ) : null}
-          {endpoint.is_default || !endpoint.serves_chat ? null : (
-            <Button size="sm" variant="outline" onClick={() => makeDefault.mutate(endpoint)} loading={makeDefault.isPending}>
-              Make default
-            </Button>
-          )}
-          {endpoint.serves_chat ? (
-            <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>
-              Edit
-            </Button>
-          ) : null}
-          <Button size="sm" variant="outline" onClick={() => { remove.reset(); setDialog('delete'); }}>
-            Delete
-          </Button>
+          <RowMenu label={`Actions for ${endpoint.name}`}>
+            {endpoint.serves_chat ? (
+              <DropdownMenuItem onSelect={() => { setDialog('check'); verify.mutate(endpoint.id); }}>
+                <ShieldCheckIcon aria-hidden /> Check
+              </DropdownMenuItem>
+            ) : null}
+            {endpoint.is_default || !endpoint.serves_chat ? null : (
+              <DropdownMenuItem disabled={makeDefault.isPending} onSelect={() => makeDefault.mutate(endpoint)}>
+                <StarIcon aria-hidden /> Make default
+              </DropdownMenuItem>
+            )}
+            {endpoint.serves_chat ? (
+              <DropdownMenuItem onSelect={() => setDialog('edit')}>
+                <PencilIcon aria-hidden /> Edit
+              </DropdownMenuItem>
+            ) : null}
+            {/* A decisions-only endpoint has nothing but Delete, which needs no separator above it. */}
+            {endpoint.serves_chat ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuItem variant="destructive" onSelect={() => { remove.reset(); setDialog('delete'); }}>
+              <Trash2Icon aria-hidden /> Delete
+            </DropdownMenuItem>
+          </RowMenu>
         </ItemActions>
       ) : null}
       {dialog === 'edit' ? <EndpointDialog endpoint={endpoint} onClose={close} /> : null}

@@ -5,12 +5,13 @@ import { BotIcon } from 'lucide-react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 
 import { ConnectionsPage } from './pages/ConnectionsPage';
+import { JobCrumb, JobPage } from './pages/JobPage';
 import { JobsPage } from './pages/JobsPage';
 import { LLMEndpointsPage } from './pages/LLMEndpointsPage';
 import { LandingPage } from './pages/LandingPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { RepositoryCrumb, RepositoryPage } from './pages/RepositoryPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { AdvancedPage, AutomationPage, CapacityPage, LimitsPage } from './pages/settings/pages';
 import { SetupPage } from './pages/SetupPage';
 
 export default defineAddon({
@@ -28,15 +29,33 @@ export default defineAddon({
         { path: ':repositoryId', crumb: RepositoryCrumb, Component: RepositoryPage },
       ],
     },
-    { path: 'jobs', crumb: 'Jobs', Component: JobsPage },
+    {
+      path: 'jobs',
+      crumb: 'Jobs',
+      children: [
+        { index: true, Component: JobsPage },
+        { path: ':jobId', crumb: JobCrumb, Component: JobPage },
+      ],
+    },
     { path: 'connections', crumb: 'Connections', Component: ConnectionsPage },
     { path: 'llm-endpoints', crumb: 'Models', Component: LLMEndpointsPage },
     // Only Settings is gated by role; the backend enforces admin rights on every call anyway.
-    { path: 'settings', crumb: 'Settings', roles: ['Admin'], Component: SettingsPage },
+    // One sub-page per topic, each with its own draft; the parent only carries the role and crumb.
+    {
+      path: 'settings',
+      crumb: 'Settings',
+      roles: ['Admin'],
+      children: [
+        { index: true, Component: CapacityPage },
+        { path: 'automation', crumb: 'Automation', Component: AutomationPage },
+        { path: 'limits', crumb: 'Job limits', Component: LimitsPage },
+        { path: 'advanced', crumb: 'Advanced', Component: AdvancedPage },
+      ],
+    },
   ],
   settings: {
     path: 'settings',
-    description: 'Limits and defaults for every repository: capacity, polling, job limits and the job image.',
+    description: 'Capacity, polling and automatic job caps, per-job limits and the job image.',
     roles: ['Admin'],
   },
   contributions: {

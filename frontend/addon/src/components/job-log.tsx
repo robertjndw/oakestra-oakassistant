@@ -2,16 +2,10 @@ import {
   Button,
   cn,
   CopyButton,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
   downloadText,
   focusRingClassName,
-  Inline,
+  SectionCard,
   SourceTag,
-  Stack,
   TabCount,
   Tabs,
   TabsContent,
@@ -109,65 +103,41 @@ function CallList({ calls }: { calls: TranscriptCall[] }) {
 }
 
 /**
- * Server and runner events plus the agent's tool calls. A dialog rather than part of the sheet:
- * a log needs the width, and it is mostly read when a job went wrong.
+ * Server and runner events plus the agent's tool calls, as a section of the job's page. It is not
+ * collapsed: the log is what people open a failed or a running job for.
  */
-export function JobLogDialog({
-  job,
-  calls,
-  title,
-  onClose,
-}: {
-  job: JobDetail;
-  calls: TranscriptCall[];
-  title: string;
-  onClose: () => void;
-}) {
+export function JobLog({ job, calls }: { job: JobDetail; calls: TranscriptCall[] }) {
   const text = logText(job, calls);
   const tools = (
-    <Inline gap="sm">
+    <>
       <CopyButton value={text} label="Copy log" text="Copy" variant="outline" size="sm" />
       <Button type="button" variant="outline" size="sm" aria-label="Download log" onClick={() => downloadText(`oakassistant-job-${job.id}.log`, text)}>
         <DownloadIcon aria-hidden /> Download
       </Button>
-    </Inline>
+    </>
   );
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent size="xl">
-        <DialogHeader>
-          <DialogTitle>Log</DialogTitle>
-          <DialogDescription>
-            {title}, #{job.subject.number}. Times count from when the job was created ({formatTime(job.created_at)}).
-          </DialogDescription>
-        </DialogHeader>
-        {calls.length > 0 ? (
-          <Tabs defaultValue="events" className="oas:min-w-0">
-            <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
-              <TabsList>
-                <TabsTrigger value="events">
-                  Events <TabCount count={job.events.length} />
-                </TabsTrigger>
-                <TabsTrigger value="calls">
-                  Tool calls <TabCount count={calls.length} />
-                </TabsTrigger>
-              </TabsList>
-              {tools}
-            </div>
-            <TabsContent value="events">
-              <EventList job={job} />
-            </TabsContent>
-            <TabsContent value="calls">
-              <CallList calls={calls} />
-            </TabsContent>
-          </Tabs>
-        ) : (
-          <Stack gap="sm" className="oas:min-w-0">
-            <div className="oas:flex oas:justify-end">{tools}</div>
+    <SectionCard title="Log" description={`Times count from when the job was created (${formatTime(job.created_at)}).`} actions={tools}>
+      {calls.length > 0 ? (
+        <Tabs defaultValue="events" className="oas:min-w-0">
+          <TabsList>
+            <TabsTrigger value="events">
+              Events <TabCount count={job.events.length} />
+            </TabsTrigger>
+            <TabsTrigger value="calls">
+              Tool calls <TabCount count={calls.length} />
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="events">
             <EventList job={job} />
-          </Stack>
-        )}
-      </DialogContent>
-    </Dialog>
+          </TabsContent>
+          <TabsContent value="calls">
+            <CallList calls={calls} />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        <EventList job={job} />
+      )}
+    </SectionCard>
   );
 }

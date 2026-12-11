@@ -1,22 +1,17 @@
-import { FormSection, Page, QueryState } from '@oakestra/ui';
-import { PresetField, type PresetOption, SettingsForm, SliderField, TextField, TextareaField, useSchemaForm } from '@oakestra/ui/form';
-import { useMemo } from 'react';
-import { useWatch } from 'react-hook-form';
+import type { PresetOption } from '@oakestra/ui/form';
 import { z } from 'zod';
 
-import { type Feature, type Settings, useFeatures, useIsAdmin, useSaveSettings, useSettings } from '../api';
-import { DefaultNumberField } from '../components/default-field';
-import { SetupBanner } from '../components/setup-banner';
-import { formatSeconds, goDuration, parseGoDuration } from '../lib';
+import type { Feature, Settings } from '../../api';
+import { formatSeconds, goDuration, parseGoDuration } from '../../lib';
 
 /**
  * How a stored setting is edited. The backend keeps every value as text; durations are Go
  * durations ("1m0s"), edited here as seconds or minutes, and the token budget is empty for
  * "work it out yourself".
  */
-type Kind = 'count' | 'seconds' | 'minutes' | 'budget' | 'text' | 'json';
+export type Kind = 'count' | 'seconds' | 'minutes' | 'budget' | 'text' | 'json';
 
-interface Spec {
+export interface Spec {
   label: string;
   help: string;
   kind: Kind;
@@ -46,12 +41,12 @@ interface Scale {
   tick?: (value: number) => string;
 }
 
-const megabytes = (mb: number) => (mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb.toLocaleString('en')} MB`);
+export const megabytes = (mb: number) => (mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb.toLocaleString('en')} MB`);
 const jobCount = (n: number) => `${n.toLocaleString('en')} ${n === 1 ? 'job' : 'jobs'}`;
 const minutes = (m: number) => formatSeconds(m * 60);
 
 // Bounds repeat the backend's (internal/api/settings.go); keep them in step.
-const SPECS: Record<string, Spec> = {
+export const SPECS: Record<string, Spec> = {
   max_concurrent_jobs: {
     label: 'Jobs at the same time',
     help: 'How many job containers may run on Oakestra at once. Raise it if work waits too long, lower it to spare your worker nodes.',
@@ -76,13 +71,13 @@ const SPECS: Record<string, Spec> = {
   },
   max_auto_jobs_per_repo: {
     label: 'Automatic jobs waiting per repository',
-    help: 'How many automatic jobs one repository may have waiting or running. Further triggers are skipped and the repository shows a warning. Comment commands and manual runs do not count.',
-    kind: 'count', unit: 'jobs', min: 1, def: 20,
+    help: 'How many automatic jobs one repository may have waiting or running. Further triggers are skipped and the repository shows a warning.',
+    kind: 'count', unit: 'jobs', min: 1, max: 1000, def: 20,
     scale: { steps: [5, 10, 20, 50, 100, 250], format: jobCount, tick: String },
   },
   max_auto_jobs_per_author_hour: {
     label: 'Automatic jobs per person and hour',
-    help: "How many automatic jobs one person's issues, pull requests and comments may start on a repository within an hour. Comment commands from people with write access and manual runs are not limited.",
+    help: "How many automatic jobs one person's issues, pull requests and comments may start on a repository within an hour.",
     kind: 'count', unit: 'jobs', min: 1, max: 1000, def: 10,
   },
   job_launch_timeout: {
@@ -120,16 +115,18 @@ const SPECS: Record<string, Spec> = {
 };
 
 /** The backend keeps the steps of every feature in this one JSON setting, only the features off their default. */
-const STEPS_KEY = 'job_max_steps';
-const STEPS_HELP = 'A step is one turn of the model: it reads some files or writes its result. A job that runs out of steps fails.';
+export const STEPS_KEY = 'job_max_steps';
+export const STEPS_HELP = 'A step is one turn of the model: it reads some files or writes its result. A job that runs out of steps fails.';
 
-const SECTIONS = [
-  { id: 'capacity', title: 'Capacity', description: 'How much of your Oakestra cluster the addon may use at once.', keys: ['max_concurrent_jobs', 'max_concurrent_jobs_per_repo', 'job_memory_mb'] },
-  { id: 'triggers', title: 'Polling and automatic jobs', description: 'How often repositories are checked, and how many jobs other people can start.', keys: ['default_poll_interval', 'max_auto_jobs_per_repo', 'max_auto_jobs_per_author_hour'] },
-  { id: 'limits', title: 'Limits per job', description: 'A job fails as soon as it hits one of these.', keys: ['job_launch_timeout', 'job_timeout', STEPS_KEY, 'job_token_budget'] },
-];
-const IMAGE_KEYS = ['runner_image', 'runner_image_overrides'];
-const KNOWN = new Set([...SECTIONS.flatMap((s) => s.keys), ...IMAGE_KEYS]);
+/** Keys some tab edits with a field of its own; every other stored key lands in the Other section. */
+const DESCRIBED = new Set([...Object.keys(SPECS), STEPS_KEY]);
+
+/** What one tab edits. Each tab saves on its own, so its keys are the only ones it can send. */
+export interface Scope {
+  known: readonly string[];
+  steps: boolean;
+  other: boolean;
+}
 
 const whole = (text: string) => (/^\s*\d+\s*$/.test(text) ? Number(text) : null);
 
@@ -152,7 +149,7 @@ function pretty(text: string): string {
 }
 
 type Value = number | string | null;
-interface Values {
+export interface Values {
   known: Record<string, Value>;
   steps: Record<string, number | null>;
   other: Record<string, string>;
@@ -176,19 +173,24 @@ function toText(kind: Kind, value: Value): string {
   return String(value ?? '');
 }
 
-function toValues(saved: Settings, features: readonly Feature[]): Values {
+/** The keys of the scope the backend actually has; an older backend may lack some. */
+export const storedKnown = (scope: Scope, saved: Settings) => scope.known.filter((key) => key in saved && key in SPECS);
+
+export const otherKeys = (saved: Settings) => Object.keys(saved).filter((key) => !DESCRIBED.has(key)).sort();
+
+export function toValues(saved: Settings, features: readonly Feature[], scope: Scope): Values {
   const stored = parseSteps(saved[STEPS_KEY]);
   return {
-    known: Object.fromEntries(
-      Object.entries(SPECS).filter(([key]) => key in saved).map(([key, spec]) => [key, toField(spec.kind, saved[key] ?? '')]),
-    ),
-    steps: Object.fromEntries(
-      features.map((f) => {
-        const value = stored[f.id];
-        return [f.id, typeof value === 'number' ? value : typeof value === 'string' ? whole(value) : f.default_max_steps];
-      }),
-    ),
-    other: Object.fromEntries(Object.entries(saved).filter(([key]) => !KNOWN.has(key))),
+    known: Object.fromEntries(storedKnown(scope, saved).map((key) => [key, toField((SPECS[key] as Spec).kind, saved[key] ?? '')])),
+    steps: scope.steps
+      ? Object.fromEntries(
+          features.map((f) => {
+            const value = stored[f.id];
+            return [f.id, typeof value === 'number' ? value : typeof value === 'string' ? whole(value) : f.default_max_steps];
+          }),
+        )
+      : {},
+    other: scope.other ? Object.fromEntries(otherKeys(saved).map((key) => [key, saved[key] ?? ''])) : {},
   };
 }
 
@@ -197,7 +199,7 @@ const NUMBER = { error: 'Enter a number.' } as const;
 const TOKENS = { error: 'Enter a number of tokens, such as 2M.' } as const;
 
 /** "2,000,000", "2M" or "500k": token counts are long enough that people type the short form. */
-function parseTokens(text: string): number | null {
+export function parseTokens(text: string): number | null {
   const match = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(text.replaceAll(',', '').trim());
   if (!match) return null;
   const scale = { '': 1, k: 1_000, m: 1_000_000 }[(match[2] ?? '').toLowerCase()] ?? 1;
@@ -225,16 +227,17 @@ const jsonObject = z.string().refine((text) => {
   }
 }, 'Enter a JSON object, such as {"acme/app": "ghcr.io/acme/runner:1"}.');
 
-function schemaFor(saved: Settings, features: readonly Feature[]) {
+export function schemaFor(saved: Settings, features: readonly Feature[], scope: Scope) {
   const known = Object.fromEntries(
-    Object.entries(SPECS)
-      .filter(([key]) => key in saved)
-      .map(([key, spec]) => [
+    storedKnown(scope, saved).map((key) => {
+      const spec = SPECS[key] as Spec;
+      return [
         key,
         spec.kind === 'text' ? z.string() : spec.kind === 'json' ? jsonObject : spec.kind === 'budget' ? numberSchema(spec).nullable() : numberSchema(spec),
-      ]),
+      ];
+    }),
   );
-  const steps = Object.fromEntries(features.map((f) => [f.id, numberSchema({ kind: 'count', min: 5, max: 500, unit: 'steps' })]));
+  const steps = scope.steps ? Object.fromEntries(features.map((f) => [f.id, numberSchema({ kind: 'count', min: 5, max: 500, unit: 'steps' })])) : {};
   return z.object({
     known: z.object(known),
     steps: z.object(steps),
@@ -243,15 +246,15 @@ function schemaFor(saved: Settings, features: readonly Feature[]) {
 }
 
 /** Only what differs from what is stored, as the backend's texts; durations compare by length, so "1m" equals "1m0s". */
-function changes(values: Values, saved: Settings, features: readonly Feature[]): Settings {
-  const base = toValues(saved, features);
+export function changes(values: Values, saved: Settings, features: readonly Feature[], scope: Scope): Settings {
+  const base = toValues(saved, features, scope);
   const body: Settings = {};
   for (const [key, value] of Object.entries(values.known)) {
     const spec = SPECS[key];
     if (spec && value !== base.known[key]) body[key] = toText(spec.kind, value);
   }
   for (const [key, value] of Object.entries(values.other)) if (value !== saved[key]) body[key] = value;
-  if (features.some((f) => values.steps[f.id] !== base.steps[f.id])) {
+  if (scope.steps && features.some((f) => values.steps[f.id] !== base.steps[f.id])) {
     // Features at their default leave the map; ones this page does not know stay as stored.
     const map = parseSteps(saved[STEPS_KEY]);
     for (const f of features) {
@@ -261,110 +264,4 @@ function changes(values: Values, saved: Settings, features: readonly Feature[]):
     body[STEPS_KEY] = JSON.stringify(map);
   }
   return body;
-}
-
-function MemoryNote() {
-  const [jobs, mb] = useWatch({ name: ['known.max_concurrent_jobs', 'known.job_memory_mb'] }) as [unknown, unknown];
-  if (typeof jobs !== 'number' || typeof mb !== 'number' || jobs < 2) return null;
-  return <> When all of them run, they ask Oakestra for {megabytes(jobs * mb)} of memory together.</>;
-}
-
-function KnownField({ name, spec }: { name: string; spec: Spec }) {
-  const path = `known.${name}`;
-  if (spec.kind === 'text') return <TextField name={path} label={spec.label} description={spec.help} mono controlWidth="lg" />;
-  if (spec.kind === 'json') return <TextareaField name={path} label={spec.label} description={spec.help} mono rows={4} />;
-  if (spec.scale) {
-    // The stops do not mark the default, so the help names it.
-    const { steps, format, tick } = spec.scale;
-    const description = spec.def === undefined ? spec.help : `${spec.help} The default is ${format(spec.def)}.`;
-    return <SliderField name={path} label={spec.label} description={description} steps={steps} format={format} tick={tick} />;
-  }
-  if (spec.presets) {
-    // Only the token ceiling has presets, and its default, Automatic, is the first of them.
-    return (
-      <PresetField
-        name={path}
-        label={spec.label}
-        description={spec.help}
-        unit={spec.unit}
-        presets={spec.presets}
-        parse={spec.kind === 'budget' ? parseTokens : undefined}
-        format={(n) => n.toLocaleString('en')}
-        placeholder={spec.kind === 'budget' ? '2M' : undefined}
-      />
-    );
-  }
-  const description = name === 'max_concurrent_jobs' ? <>{spec.help}<MemoryNote /></> : spec.help;
-  return <DefaultNumberField name={path} label={spec.label} description={description} unit={spec.unit} def={spec.def} />;
-}
-
-const humanize = (key: string) => {
-  const text = key.replaceAll('_', ' ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
-};
-
-function SettingsEditor({ saved, features, admin }: { saved: Settings; features: Feature[]; admin: boolean }) {
-  const save = useSaveSettings();
-  const values = useMemo(() => toValues(saved, features), [saved, features]);
-  const schema = useMemo(() => schemaFor(saved, features), [saved, features]);
-  const form = useSchemaForm({
-    schema,
-    values,
-    onSubmit: async (next: Values) => {
-      const body = changes(next, saved, features);
-      if (Object.keys(body).length > 0) await save.mutateAsync(body);
-    },
-    // The backend names its keys; the form nests them.
-    mapServerField: (path) =>
-      path === STEPS_KEY ? (features[0] ? `steps.${features[0].id}` : undefined) : path in SPECS ? `known.${path}` : `other.${path}`,
-  });
-  const images = IMAGE_KEYS.filter((key) => key in saved);
-  const customImage = images.some((key) => (saved[key] ?? '').trim() !== '' && saved[key] !== '{}');
-  const other = Object.keys(values.other).sort();
-
-  return (
-    <SettingsForm form={form} errorTitle="Could not save the settings" readOnly={!admin} readOnlyNotice="Only an administrator can change the settings.">
-      {SECTIONS.map((section) => {
-        const keys = section.keys.filter((key) => key in saved);
-        if (keys.length === 0) return null;
-        return (
-          <FormSection key={section.id} id={section.id} title={section.title} description={section.description}>
-            {keys.map((key) =>
-              key === STEPS_KEY ? (
-                features.map((f) => (
-                  <DefaultNumberField key={f.id} name={`steps.${f.id}`} label={`Steps for ${f.label.toLowerCase()}`} description={STEPS_HELP} unit="steps" def={f.default_max_steps} />
-                ))
-              ) : (
-                <KnownField key={key} name={key} spec={SPECS[key] as Spec} />
-              ),
-            )}
-          </FormSection>
-        );
-      })}
-      {images.length > 0 ? (
-        <FormSection id="image" title="Job container" description="Which container image jobs run in." collapsible summary={customImage ? 'Custom image' : 'Built-in image'}>
-          {images.map((key) => <KnownField key={key} name={key} spec={SPECS[key] as Spec} />)}
-        </FormSection>
-      ) : null}
-      {other.length > 0 ? (
-        <FormSection id="other" title="Other" description="Settings without a description on this page yet.">
-          {other.map((key) => <TextField key={key} name={`other.${key}`} label={humanize(key)} mono />)}
-        </FormSection>
-      ) : null}
-    </SettingsForm>
-  );
-}
-
-export function SettingsPage() {
-  const settings = useSettings();
-  const features = useFeatures();
-  const admin = useIsAdmin();
-  return (
-    <Page title="Settings" description="Limits and defaults for the whole addon." width="readable">
-      <SetupBanner />
-      <QueryState queries={[settings, features]} skeleton="form" errorTitle="Could not load the settings">
-        {(saved, list) => <SettingsEditor saved={saved} features={list} admin={admin} />}
-      </QueryState>
-    </Page>
-  );
 }

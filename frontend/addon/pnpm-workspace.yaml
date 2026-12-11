@@ -2,3 +2,9 @@
 # on the day it's published. These are our own packages, so skip the wait for them.
 minimumReleaseAgeExclude:
   - '@oakestra/*'
+
+overrides:
+  '@oakestra/api': 'file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-api-0.1.0.tgz'
+  '@oakestra/dashboard-sdk': 'file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-dashboard-sdk-0.1.0.tgz'
+  '@oakestra/ui': 'file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-ui-0.1.0.tgz'
+  '@oakestra/eslint-config': 'file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-eslint-config-0.1.0.tgz'
