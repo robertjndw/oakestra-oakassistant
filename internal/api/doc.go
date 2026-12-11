@@ -114,6 +114,13 @@
 // without it they answer 503. A dry run started through POST /jobs that
 // ends done is what completes the test_run step.
 //
+// GET /repositories/{id}/backfill/{feature} lists the feature's backfill
+// candidates (open issues for issue_triage) with the status of their jobs,
+// the repository's mode and max_batch; POST to the same path with
+// {numbers, dry_run} queues jobs on up to max_batch of them and answers
+// {queued, skipped}, each skip with a sentence. Both are admin only, as the
+// plan reads the forge. A feature without a backfill is a 422 on feature.
+//
 // An endpoint's JSON also carries serves_chat (false without a
 // default_model), decision_model, decision_api (the route the last decision
 // check found, read-only) and decision_verification ({checks, checked_at,

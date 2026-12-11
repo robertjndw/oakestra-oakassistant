@@ -52,6 +52,9 @@ type Info struct {
 	// job_max_steps setting does not name it; filled in by List from the
 	// feature's kit, 0 for a feature without one.
 	DefaultMaxSteps int `json:"default_max_steps,omitempty"`
+	// Backfill is true when the feature implements Backfiller; filled in
+	// by List.
+	Backfill bool `json:"backfill,omitempty"`
 }
 
 // DefaultMaxSteps returns the default steps of feature id's kit, false
@@ -146,6 +149,29 @@ type OutcomeChecker interface {
 	// SummarizeOutcomes aggregates outcomes (oldest first), each one
 	// CheckOutcome answered, into a JSON object for the admin API.
 	SummarizeOutcomes(outcomes []json.RawMessage) (json.RawMessage, error)
+}
+
+// Backfiller is a Feature that can run on what a repository already had
+// before OakAssistant watched it. The poller's first poll emits nothing,
+// so without a backfill a feature only ever sees new items. The jobs
+// package asks for the candidates, leaves out subjects that have a job of
+// the feature already, and queues the ones an admin picked.
+type Backfiller interface {
+	// BackfillCandidates lists the subjects a backfill may queue a job
+	// for, newest first; truncated reports a listing cut at the forge's
+	// page cap. Each Trigger's Key must be the key the feature's automatic
+	// trigger gives the same subject, so the dedupe key keeps a backfilled
+	// subject from also being run automatically, and the other way round.
+	BackfillCandidates(ctx context.Context, f forge.Forge, repo forge.Repository) (candidates []BackfillCandidate, truncated bool, err error)
+}
+
+// BackfillCandidate is one subject a backfill may cover, with what the UI
+// shows to help pick.
+type BackfillCandidate struct {
+	Trigger   Trigger
+	Author    string
+	Labels    []string
+	CreatedAt time.Time
 }
 
 // Trigger is one job a Feature wants for an event.
@@ -344,6 +370,7 @@ func (r *Registry) List() []Info {
 		info.Modes = slices.Clone(info.Modes)
 		info.DefaultOptions = slices.Clone(info.DefaultOptions)
 		info.DefaultMaxSteps, _ = DefaultMaxSteps(info.ID)
+		_, info.Backfill = f.(Backfiller)
 		out = append(out, info)
 	}
 	return out

@@ -45,6 +45,11 @@ type Forge interface {
 	// page cap (truncated reports when it was hit). The poller uses it once
 	// per repository to learn the head of every open pull request.
 	ListOpenPulls(ctx context.Context, repo Repo) (pulls []PullRequest, truncated bool, err error)
+	// ListOpenIssues returns the open issues (never pull requests), newest
+	// first, up to the page cap (truncated reports when it was hit). It is
+	// the listing behind a backfill, which covers what existed before the
+	// first poll.
+	ListOpenIssues(ctx context.Context, repo Repo) (issues []Issue, truncated bool, err error)
 
 	GetIssue(ctx context.Context, repo Repo, number int) (Issue, error)
 	GetPull(ctx context.Context, repo Repo, number int) (PullRequest, error)

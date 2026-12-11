@@ -124,6 +124,7 @@ func (a *API) Handler() http.Handler {
 	write("DELETE "+Prefix+"/repositories/{id}", a.deleteRepository)
 	write("POST "+Prefix+"/repositories/{id}/verify", a.verifyRepository)
 	mux.HandleFunc("GET "+Prefix+"/repositories/{id}/outcomes/{feature}", a.repositoryOutcomes)
+	a.backfillRoutes(write)
 
 	a.llmRoutes(mux, write)
 	mux.HandleFunc("GET "+Prefix+"/settings", a.getSettings)

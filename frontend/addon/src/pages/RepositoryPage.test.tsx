@@ -8,7 +8,7 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import type { Repository } from '../api';
-import { adminMe, decisionModel, endpoint, features, memberMe, repository, setupFixture, triageOutcomes } from '../../test/fixtures';
+import { adminMe, backfillPlan, decisionModel, endpoint, features, job, memberMe, repository, setupFixture, triageOutcomes } from '../../test/fixtures';
 import { RepositoryPage } from './RepositoryPage';
 
 // The test host lends no router link to page components (the shell does), so page links get one here.
@@ -424,5 +424,112 @@ describe('triage results on the Activity tab', () => {
     await screen.findByText('Recent jobs');
     await waitFor(() => expect(outcomeCalls(backend.calls)).toHaveLength(1));
     expect(screen.queryByText('How triage did')).toBeNull();
+  });
+});
+
+describe('triage existing issues', () => {
+  const PLAN = 'GET /v1/repositories/r1/backfill/issue_triage';
+  const QUEUE = 'POST /v1/repositories/r1/backfill/issue_triage';
+  const openDialog = async (routes: FakeRoutes = {}) => {
+    const host = renderRepository({
+      ...withRepository(),
+      [PLAN]: () => backfillPlan(),
+      'GET /v1/settings': () => ({ max_concurrent_jobs: '4' }),
+      ...routes,
+    });
+    await host.user.click(await screen.findByRole('button', { name: 'More actions' }));
+    await host.user.click(await screen.findByRole('menuitem', { name: 'Triage existing issues' }));
+    return { ...host, dialog: await screen.findByRole('dialog', { name: 'Triage existing issues' }) };
+  };
+
+  it('lists the issues not triaged yet and queues the picked ones newest first', async () => {
+    const { user, dialog, backend } = await openDialog({
+      [QUEUE]: () =>
+        json(
+          {
+            queued: [job({ id: 'j9', feature: 'issue_triage', state: 'queued' }), job({ id: 'j10', feature: 'issue_triage', state: 'queued' })],
+            skipped: [{ number: 27, reason: 'A job is already waiting or running on it.' }],
+          },
+          { status: 201 },
+        ),
+    });
+    const list = await within(dialog).findByRole('list', { name: 'Open issues' });
+    expect(within(dialog).getByText(/4 open issues/)).toHaveTextContent('4 open issues: 3 not triaged, 1 triaged.');
+    // The triaged one is out of view until "All open" is chosen, and can never be picked.
+    expect(within(list).queryByText('Docs for the CLI')).toBeNull();
+    expect(within(list).getByText('Last run failed')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Triage issues' })).toBeDisabled();
+
+    await user.click(within(list).getByRole('checkbox', { name: /#12 Crash on start/ }));
+    await user.click(within(list).getByRole('checkbox', { name: /#31 Dashboard shows stale nodes/ }));
+    expect(within(dialog).getByText('One job per issue, up to 4 at a time.')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Triage 2 issues' }));
+
+    expect(await within(dialog).findByText('2 triages queued')).toBeInTheDocument();
+    const call = backend.calls.find((c) => c.method === 'POST' && c.path === '/v1/repositories/r1/backfill/issue_triage');
+    expect(call?.body).toEqual({ numbers: [31, 12], dry_run: false });
+    await user.click(within(dialog).getByRole('button', { name: '1 issue skipped' }));
+    expect(within(dialog).getByText('A job is already waiting or running on it.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'View the jobs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/jobs?repository=r1`);
+  });
+
+  it('narrows to issues without labels and picks all of them at once', async () => {
+    const { user, dialog } = await openDialog();
+    await user.click(await within(dialog).findByRole('button', { name: /Without labels/ }));
+    const list = within(dialog).getByRole('list', { name: 'Open issues' });
+    expect(within(list).queryByText('Scheduler ignores memory')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'all' }));
+    expect(within(dialog).getByRole('button', { name: 'Triage 2 issues' })).toBeEnabled();
+    await user.click(within(dialog).getByRole('button', { name: 'none' }));
+    expect(within(dialog).getByRole('button', { name: 'Triage issues' })).toBeDisabled();
+  });
+
+  it('only offers a dry run while triage is off', async () => {
+    const { user, dialog, backend } = await openDialog({
+      [PLAN]: () => backfillPlan({ mode: 'off' }),
+      [QUEUE]: () => json({ queued: [job({ feature: 'issue_triage', dry_run: true })], skipped: [] }, { status: 201 }),
+    });
+    expect(await within(dialog).findByText('Issue triage is off for this repository')).toBeInTheDocument();
+    const dry = within(dialog).getByRole('switch', { name: 'Dry run' });
+    expect(dry).toBeChecked();
+    expect(dry).toBeDisabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: /#12 Crash on start/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Dry-run 1 issue' }));
+    expect(await within(dialog).findByText('1 dry run queued')).toBeInTheDocument();
+    expect(backend.calls.find((c) => c.method === 'POST')?.body).toEqual({ numbers: [12], dry_run: true });
+  });
+
+  it('says when GitHub could not be read and tries again', async () => {
+    let fail = true;
+    const { user, dialog } = await openDialog({
+      [PLAN]: () => (fail ? json({ error: { code: 'bad_gateway', message: 'GitHub did not answer.' } }, { status: 502 }) : backfillPlan()),
+    });
+    expect(await within(dialog).findByText('Could not read the open issues from GitHub')).toBeInTheDocument();
+    fail = false;
+    await user.click(within(dialog).getByRole('button', { name: 'Try again' }));
+    expect(await within(dialog).findByRole('list', { name: 'Open issues' })).toBeInTheDocument();
+  });
+
+  const outcomes: FakeRoutes = { 'GET /v1/repositories/r1/outcomes/issue_triage': () => triageOutcomes() };
+
+  it('points to it on the activity tab until the repository has a triage', async () => {
+    renderRepository({ ...withRepository({ features: { issue_triage: { mode: 'suggest', options: {} } } }), ...outcomes }, { tab: 'activity' });
+    expect(await screen.findByText('Issues opened before this repository was added are not triaged')).toBeInTheDocument();
+  });
+
+  it('drops the pointer once a triage ran', async () => {
+    renderRepository(
+      { ...withRepository({ features: { issue_triage: { mode: 'suggest', options: {} } } }), ...outcomes, 'GET /v1/jobs': () => [job({ feature: 'issue_triage' })] },
+      { tab: 'activity' },
+    );
+    await screen.findByText('Recent jobs');
+    expect(screen.queryByText('Issues opened before this repository was added are not triaged')).toBeNull();
+  });
+
+  it('is not offered to people who are not administrators', async () => {
+    renderRepository({ ...withRepository(), ...outcomes }, { admin: false, tab: 'activity' });
+    await screen.findByText('Recent jobs');
+    expect(screen.queryByText('Issues opened before this repository was added are not triaged')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
   });
 });

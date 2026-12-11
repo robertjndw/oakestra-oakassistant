@@ -23,6 +23,11 @@
 // List also fills Info.DefaultMaxSteps from the feature's kit, so the
 // Settings page shows the steps a job gets without repeating them.
 //
+// A Feature may implement Backfiller to run on what a repository already
+// had before it was watched; List sets Info.Backfill for those, which is
+// what makes the UI offer it. Package jobs filters the candidates and
+// queues the jobs.
+//
 // # Follow-ups
 //
 // Publish may ask for follow-up jobs (Preview.FollowUps: a feature and a

@@ -323,6 +323,29 @@ func (f *Feature) ManualTrigger(ctx context.Context, fg forge.Forge, repo forge.
 	return features.IssueTrigger(is, features.ManualKey(f.now()), true), nil
 }
 
+// BackfillCandidates implements features.Backfiller: every open issue
+// the bot did not open itself, under the automatic trigger's key, so an
+// issue is triaged automatically or by a backfill, never both.
+func (f *Feature) BackfillCandidates(ctx context.Context, fg forge.Forge, repo forge.Repository) ([]features.BackfillCandidate, bool, error) {
+	issues, truncated, err := fg.ListOpenIssues(ctx, repo.Repo)
+	if err != nil {
+		return nil, false, err
+	}
+	self, err := fg.Self(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]features.BackfillCandidate, 0, len(issues))
+	for _, is := range issues {
+		if strings.EqualFold(is.Author.Login, self.Login) {
+			continue
+		}
+		out = append(out, features.BackfillCandidate{Trigger: features.IssueTrigger(is, KeyAutomatic, true),
+			Author: is.Author.Login, Labels: is.Labels, CreatedAt: is.CreatedAt})
+	}
+	return out, truncated, nil
+}
+
 // Prepare implements features.Feature.
 func (f *Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job) (features.Prepared, error) {
 	if job.Subject.Pull {

@@ -81,6 +81,31 @@ func TestIssueTriggers(t *testing.T) {
 	}
 }
 
+// TestBackfillCandidates: every open issue but the bot's own, newest
+// first, under the automatic key, so a backfilled issue and its automatic
+// triage dedupe onto one job.
+func TestBackfillCandidates(t *testing.T) {
+	f, repo := setup(t)
+	old := f.AddIssue(repoA, "alice", "Old crash", "")
+	f.UpdateIssue(repoA, old.Number, func(i *forge.Issue) { i.Labels = []string{"bug"} })
+	f.AddIssue(repoA, bot, "Bot's own", "")
+	closed := f.AddIssue(repoA, "bob", "Done", "")
+	f.UpdateIssue(repoA, closed.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
+	fresh := f.AddIssue(repoA, "carol", "New idea", "")
+
+	got, truncated, err := New().BackfillCandidates(t.Context(), f, repo)
+	if err != nil || truncated {
+		t.Fatalf("BackfillCandidates = %v, %v", truncated, err)
+	}
+	if len(got) != 2 || got[0].Trigger.Subject.Number != fresh.Number || got[1].Trigger.Subject.Number != old.Number {
+		t.Fatalf("candidates = %+v", got)
+	}
+	c := got[1]
+	if c.Trigger.Key != KeyAutomatic || c.Trigger.Subject.Pull || c.Author != "alice" || len(c.Labels) != 1 || c.Trigger.Title != "Old crash" {
+		t.Errorf("candidate = %+v", c)
+	}
+}
+
 func TestTriageCommand(t *testing.T) {
 	tests := []struct {
 		name     string

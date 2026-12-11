@@ -583,6 +583,31 @@ func (f *Fake) ListOpenPulls(_ context.Context, r forge.Repo) ([]forge.PullReque
 	return out, false, nil
 }
 
+// ListOpenIssues implements forge.Forge: open issues, newest first, cut
+// at MaxItems like the polling pages.
+func (f *Fake) ListOpenIssues(_ context.Context, r forge.Repo) ([]forge.Issue, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListOpenIssues"); err != nil {
+		return nil, false, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, false, err
+	}
+	out := []forge.Issue{}
+	for _, is := range rs.issues {
+		if is.State == forge.StateOpen {
+			out = append(out, cloneIssue(*is))
+		}
+	}
+	slices.SortFunc(out, func(a, b forge.Issue) int { return b.Number - a.Number })
+	if f.MaxItems > 0 && len(out) > f.MaxItems {
+		return out[:f.MaxItems], true, nil
+	}
+	return out, false, nil
+}
+
 // GetIssue implements forge.Forge.
 func (f *Fake) GetIssue(_ context.Context, r forge.Repo, n int) (forge.Issue, error) {
 	f.mu.Lock()

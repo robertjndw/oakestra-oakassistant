@@ -63,7 +63,7 @@ internal/fakeforge    forgetest.GitHub + git http-backend over seeded bare repos
                       model + the /__fake control API; only cmd/oas-fakeforge and its tests use it
 internal/features     Feature interface and Registry (Builtin), modes and options in repo_features
 internal/features/prreview  pr_review server side: triggers, /oak review, Prepare, Publish
-internal/features/triage    issue_triage: opened/reopened, /oak triage, labels and assignee ranking
+internal/features/triage    issue_triage: opened/reopened, /oak triage, backfill, labels and assignee ranking
 internal/features/enrich    bug_enrichment: bug label, /oak enrich, triage follow-up, reproduction
 internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup),
                       decision questions and how answers fill a result (Decider, decisions block)
@@ -179,7 +179,9 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Automatic jobs from public input are capped per repository (waiting or running) and per
   author and hour (`max_auto_jobs_per_repo`, `max_auto_jobs_per_author_hour`); a trigger over a
   cap is skipped with a warning on the repository. Comment commands of people with write access,
-  manual runs and follow-ups are not capped.
+  manual runs, backfills and follow-ups are not capped. A backfill queues at most
+  `jobs.MaxBackfill` jobs per request, only on subjects without a real job that is live or done,
+  under the automatic trigger's key, so a subject is never backfilled and also run automatically.
 - The LLM API key never leaves the server: the runner talks to the job's LLM proxy, which
   injects the key, forces the resolved model, enforces the token and request ceilings stored on
   the job and scrubs the key from answers. The same holds for the decide route (`jobapi.RouteDecide`): it forces the

@@ -15,7 +15,8 @@
 //
 //	ListChangedIssues, GetIssue, ListLabels,
 //	ListAssignableUsers, ListIssueTypes,
-//	ListRecentIssues, SearchIssues,
+//	ListRecentIssues, ListOpenIssues,
+//	SearchIssues,
 //	ListLabelEvents, IssueLabelEvents   issues:read
 //	ListChangedPulls, ListOpenPulls,
 //	GetPull, GetPullDiff                pull_requests:read

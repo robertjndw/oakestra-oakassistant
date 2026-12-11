@@ -927,6 +927,14 @@ func TestIssueContextReads(t *testing.T) {
 	if one, err := e.c.ListRecentIssues(ctx, repo, 1); err != nil || len(one) != 1 || one[0].Number != last {
 		t.Fatalf("ListRecentIssues limit 1 = %+v, %v", one, err)
 	}
+	open, truncated, err := e.c.ListOpenIssues(ctx, repo)
+	got = nil
+	for _, is := range open {
+		got = append(got, is.Number)
+	}
+	if err != nil || truncated || !slices.Equal(got, []int{last, first}) {
+		t.Fatalf("ListOpenIssues = %v, %v, %v", got, truncated, err)
+	}
 
 	b, err := e.c.DefaultBranch(ctx, repo)
 	if err != nil || b != (forge.Branch{Name: "release/2.x", SHA: "abc123"}) {

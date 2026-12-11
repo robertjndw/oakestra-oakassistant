@@ -13,6 +13,11 @@
 // event's TriggerID, so one comment never yields two jobs, and a plain and
 // a "/oak triage thorough" comment are two jobs.
 //
+// Backfill: issues that were open before the first poll are never
+// triggered, so BackfillCandidates offers every open issue the bot did not
+// open, under KeyAutomatic as well. An admin's backfill of an issue and its
+// automatic triage therefore share one dedupe key and never both run.
+//
 // Depth: with a decision model available, a Fast triage (the default) is
 // made by it alone in the runner: type, labels (one yes/no per eligible
 // label, kept at min_confidence, at most max_labels), duplicates among the

@@ -10,6 +10,9 @@ import { useMemo } from 'react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 
 import type {
+  BackfillInput,
+  BackfillPlan,
+  BackfillResult,
   Check,
   Connection,
   ConnectionInput,
@@ -108,6 +111,10 @@ export function createClient(json: AddonClient) {
       get<Job[]>('/v1/jobs', signal, { repository_id: filter.repositoryId, state: filter.state }),
     job: (id: string, signal?: AbortSignal) => get<JobDetail>(`/v1/jobs/${enc(id)}`, signal),
     runJob: (input: RunJobInput) => post<Job>('/v1/jobs', input),
+    backfillPlan: (repositoryId: string, feature: string, signal?: AbortSignal) =>
+      get<BackfillPlan>(`/v1/repositories/${enc(repositoryId)}/backfill/${enc(feature)}`, signal),
+    backfill: ({ repositoryId, feature, ...body }: BackfillInput) =>
+      post<BackfillResult>(`/v1/repositories/${enc(repositoryId)}/backfill/${enc(feature)}`, body),
     retryJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/retry`),
     cancelJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/cancel`),
 
@@ -412,6 +419,28 @@ export const useVerifyDecision = () =>
 export const useRunJob = () =>
   useApiMutation((c, input: RunJobInput) => c.runJob(input), {
     invalidate: ['jobs', 'job'],
+  });
+
+/**
+ * Reads GitHub on every fetch, so it only runs while the dialog is open, never polls and is
+ * dropped soon after: the dialog should always start from what GitHub says now.
+ */
+export const useBackfillPlan = (repositoryId: string, feature: string, enabled: boolean) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('backfill', repositoryId, feature),
+    queryFn: ({ signal }) => client.backfillPlan(repositoryId, feature, signal),
+    enabled,
+    staleTime: 0,
+    gcTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+};
+
+export const useBackfill = () =>
+  useApiMutation((c, input: BackfillInput) => c.backfill(input), {
+    invalidate: ['jobs', 'job', 'backfill'],
   });
 
 export const useRetryJob = () =>

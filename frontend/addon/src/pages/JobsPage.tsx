@@ -29,7 +29,7 @@ import {
 import { DataList, type DataListSortOption } from '@oakestra/ui/data-table';
 import { ArrowRightIcon, ExternalLinkIcon, ListChecksIcon, PlayIcon, RefreshCwIcon, RotateCcwIcon, SquareIcon, ZapIcon } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import {
   type Job,
@@ -104,7 +104,9 @@ function DurationCell({ job }: { job: Job }) {
 }
 
 export function JobsPage() {
-  const [repositoryId, setRepositoryId] = useState(ALL);
+  const [params] = useSearchParams();
+  // `?repository=` comes from links that hand over a repository's jobs, such as a finished backfill.
+  const [repositoryId, setRepositoryId] = useState(params.get('repository') ?? ALL);
   const [state, setState] = useState(ALL);
   const query = useJobs({
     repositoryId: repositoryId === ALL ? undefined : repositoryId,

@@ -1,4 +1,5 @@
 import type {
+  BackfillPlan,
   Connection,
   Feature,
   Job,
@@ -37,6 +38,7 @@ export const features = (): Feature[] => [
     modes: ['off', 'suggest', 'apply'],
     default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, issue_type: true, min_confidence: 0.7, depth: 'fast', label_instructions: {}, needs_info_label: '', comment: 'always' },
     default_max_steps: 25,
+    backfill: true,
   },
 ];
 
@@ -188,5 +190,19 @@ export const triageOutcomes = (over: Partial<TriageOutcomes> = {}): TriageOutcom
       thorough: { jobs: 4, labels: { ...labelCounts, set: 20, kept: 12, removed: 8, missed: 4 } },
     },
   },
+  ...over,
+});
+
+export const backfillPlan = (over: Partial<BackfillPlan> = {}): BackfillPlan => ({
+  feature: 'issue_triage',
+  mode: 'suggest',
+  truncated: false,
+  max_batch: 100,
+  items: [
+    { number: 31, title: 'Dashboard shows stale nodes', url: 'https://github.com/oakestra/oakestra/issues/31', author: 'alice', labels: [], created_at: Date.now() - 86_400_000, status: 'new' },
+    { number: 27, title: 'Scheduler ignores memory', url: 'https://github.com/oakestra/oakestra/issues/27', author: 'bob', labels: ['bug'], created_at: Date.now() - 5 * 86_400_000, status: 'failed', job_id: 'j7' },
+    { number: 20, title: 'Docs for the CLI', url: 'https://github.com/oakestra/oakestra/issues/20', author: 'carol', labels: ['docs'], created_at: Date.now() - 9 * 86_400_000, status: 'done', job_id: 'j3' },
+    { number: 12, title: 'Crash on start', url: 'https://github.com/oakestra/oakestra/issues/12', author: 'dave', labels: [], created_at: Date.now() - 30 * 86_400_000, status: 'new' },
+  ],
   ...over,
 });

@@ -42,7 +42,8 @@
 //
 // Issue features read through narrow methods: ListSubjectComments (one
 // issue's comments), ListRecentIssues (open issues, newest first, for
-// duplicate hints) and DefaultBranch (name and head SHA, to pin a
+// duplicate hints), ListOpenIssues (every open issue up to the page cap,
+// for a backfill) and DefaultBranch (name and head SHA, to pin a
 // checkout). ParseCodeowners reads a CODEOWNERS file the way GitHub
 // matches it (last matching line wins, teams and emails skipped) for the
 // user owners of a path.

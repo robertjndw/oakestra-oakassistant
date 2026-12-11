@@ -28,7 +28,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '@oakestra/ui';
-import { HistoryIcon, PlayIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react';
+import { HistoryIcon, InboxIcon, ListChecksIcon, PlayIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 
@@ -42,6 +42,7 @@ import {
   useRepository,
   useVerifyRepository,
 } from '../api';
+import { BackfillDialog } from '../components/backfill-dialog';
 import { CheckDialog } from '../components/checks';
 import { RepositorySettings } from '../components/repository-settings';
 import { RepositoryStatus } from '../components/repository-status';
@@ -92,9 +93,34 @@ function RecentJobs({ repositoryId }: { repositoryId: string }) {
   );
 }
 
-function Activity({ repository }: { repository: Repository }) {
+/**
+ * Shown until the repository has a triage job: right after adding a repository is when people
+ * wonder why their open issues get no triage, and the answer is a button away.
+ */
+function BackfillHint({ repositoryId, onBackfill }: { repositoryId: string; onBackfill: () => void }) {
+  const jobs = useJobs({ repositoryId });
+  if (!jobs.data || jobs.data.some((j) => j.feature === 'issue_triage' && !j.dry_run)) return null;
+  return (
+    <SectionCard title="Older issues">
+      <EmptyState
+        size="sm"
+        icon={<InboxIcon />}
+        title="Issues opened before this repository was added are not triaged"
+        description="OakAssistant only reacts to new activity. Pick older open issues to triage them now."
+        actions={
+          <Button variant="outline" onClick={onBackfill}>
+            <ListChecksIcon aria-hidden /> Triage existing issues
+          </Button>
+        }
+      />
+    </SectionCard>
+  );
+}
+
+function Activity({ repository, onBackfill }: { repository: Repository; onBackfill?: () => void }) {
   return (
     <>
+      {onBackfill && (repository.features.issue_triage?.mode ?? 'suggest') !== 'off' ? <BackfillHint repositoryId={repository.id} onBackfill={onBackfill} /> : null}
       <RecentJobs repositoryId={repository.id} />
       <TriageOutcomesSection repositoryId={repository.id} triageOn={(repository.features.issue_triage?.mode ?? 'off') !== 'off'} />
     </>
@@ -132,8 +158,12 @@ export function RepositoryPage() {
   const [tab, setTab] = useTabParam(TABS);
   const verify = useVerifyRepository();
   const remove = useDeleteRepository();
-  const [dialog, setDialog] = useState<'run' | 'check' | 'remove'>();
+  const [dialog, setDialog] = useState<'run' | 'check' | 'remove' | 'backfill'>();
   const close = () => setDialog(undefined);
+  const features = useFeatures();
+  // Also offered while triage is off: the dialog then only takes dry runs and says so.
+  const canBackfill = admin && !!features.data?.some((f) => f.id === 'issue_triage' && f.backfill) && !!repository?.enabled;
+  const openBackfill = canBackfill ? () => setDialog('backfill') : undefined;
 
   return (
     <Page
@@ -160,6 +190,14 @@ export function RepositoryPage() {
               <PlayIcon aria-hidden /> Run now
             </Button>
             <RowMenu label="More actions" size="icon">
+              {openBackfill ? (
+                <>
+                  <DropdownMenuItem onSelect={openBackfill}>
+                    <ListChecksIcon aria-hidden /> Triage existing issues
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
               <DropdownMenuItem
                 onSelect={() => {
                   setDialog('check');
@@ -199,7 +237,8 @@ export function RepositoryPage() {
             <div hidden={tab !== 'settings'}>
               <Settings repository={found} admin={admin} />
             </div>
-            {tab === 'activity' ? <Activity repository={found} /> : null}
+            {tab === 'activity' ? <Activity repository={found} onBackfill={openBackfill} /> : null}
+            {canBackfill ? <BackfillDialog repository={found} open={dialog === 'backfill'} onOpenChange={(open) => !open && close()} /> : null}
             {dialog === 'check' ? (
               <CheckDialog
                 name={found.full_name}
