@@ -89,7 +89,7 @@ const GROUPS: Record<string, Group[]> = {
       title: 'Templates',
       specs: [
         { key: 'comment_template', kind: 'textarea', maxLength: 2000, placeholder: '**{{severity}}: {{title}}**\n\n{{body}}\n\n{{suggestion}}', label: 'Finding template', help: 'Layout of each finding. Placeholders: {{severity}}, {{title}}, {{body}}, {{suggestion}}, {{path}}, {{lines}}. {{suggestion}} must be on a line of its own. Empty uses the built-in layout.' },
-        { key: 'summary_template', kind: 'textarea', maxLength: 4000, placeholder: '**OakAssistant review** of {{sha}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}', label: 'Review summary template', help: 'Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout.' },
+        { key: 'summary_template', kind: 'textarea', maxLength: 4000, placeholder: '**OakAssistant review** of {{sha}} · {{stats}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}', label: 'Review summary template', help: 'Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout.' },
       ],
     },
   ],
