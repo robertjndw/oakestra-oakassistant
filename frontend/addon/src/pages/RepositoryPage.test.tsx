@@ -79,18 +79,17 @@ describe('RepositoryPage', () => {
     expect(screen.getByRole('link', { name: 'Back to repositories' })).toHaveAttribute('href', `/addons/${ADDON_ID}/repositories`);
   });
 
-  it('has a tab per feature, then General and Activity, and opens on the first feature', async () => {
+  it('has General, a tab per feature and Activity, and opens on General', async () => {
     renderRepository(withRepository());
     const list = await screen.findByRole('tablist', { name: 'Repository sections' });
-    expect(within(list).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Pull request review', 'Issue triage', 'General', 'Activity']);
-    expect(tab('Pull request review')).toHaveAttribute('aria-selected', 'true');
-    expect(await section('Pull request review')).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Issue triage' })).toBeNull();
-    expect(screen.queryByLabelText('Notes for the assistant')).toBeNull();
+    expect(within(list).getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Pull request review', 'Issue triage', 'Activity']);
+    expect(tab('General')).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByLabelText('Notes for the assistant')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Pull request review' })).toBeNull();
   });
 
   it('keeps every feature option collapsed below its mode until asked for', async () => {
-    const { user } = renderRepository(withRepository());
+    const { user } = renderRepository(withRepository(), { tab: 'pr_review' });
     const review = await section('Pull request review');
     expect(within(review).getByRole('radio', { name: 'Suggest' })).toHaveAttribute('aria-checked', 'true');
     expect(within(review).getByRole('button', { name: /^Review/ })).toHaveAttribute('aria-expanded', 'false');

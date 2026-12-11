@@ -146,7 +146,7 @@ function TabLabel({ label, status, id }: { label: string; status: TabStatus; id:
 }
 
 /**
- * One repository: a settings tab per feature plus General (one shared form and save bar), and the
+ * One repository: General, a settings tab per feature (one shared form and save bar), and the
  * Activity tab.
  */
 export function RepositoryPage() {
@@ -157,9 +157,9 @@ export function RepositoryPage() {
   const query = useRepository(repositoryId);
   const repository = query.data;
   const features = useFeatures();
-  // The tab bar waits for the features, otherwise a link to a feature tab would briefly show
-  // General.
-  const settingsTabs = useMemo(() => [...(features.data ?? []).map((f: Feature) => ({ id: f.id, label: f.label })), { id: GENERAL_TAB, label: 'General' }], [features.data]);
+  // The tab bar waits for the features, otherwise a link to a feature tab would briefly fall
+  // back to General.
+  const settingsTabs = useMemo(() => [{ id: GENERAL_TAB, label: 'General' }, ...(features.data ?? []).map((f: Feature) => ({ id: f.id, label: f.label }))], [features.data]);
   const tabIds = useMemo(() => [...settingsTabs.map((t) => t.id), ACTIVITY_TAB], [settingsTabs]);
   const [tab, setTab] = useTabParam(tabIds);
   const [status, setStatus] = useState<TabStatus>(NO_STATUS);

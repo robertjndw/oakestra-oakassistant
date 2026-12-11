@@ -144,7 +144,7 @@ function tabsOf(tree: FieldValues | undefined, features: readonly Feature[], cou
     }
   }
   // Keep tab order: a failed save opens the first entry.
-  return [...features.map((f) => f.id), GENERAL_TAB].filter((id) => found.has(id));
+  return [GENERAL_TAB, ...features.map((f) => f.id)].filter((id) => found.has(id));
 }
 
 export interface TabStatus {

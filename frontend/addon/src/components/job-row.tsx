@@ -55,7 +55,8 @@ function DurationCell({ job }: { job: Job }) {
 
 /**
  * A job row, shared by the Jobs page and a repository's Activity tab. Pass `repository` only when
- * the list mixes repositories.
+ * the list mixes repositories. `relative` keeps the stretched title link inside its row; without
+ * it every link spans the whole list and the last row catches all clicks.
  */
 export function JobRow({ job, repository }: { job: Job; repository?: string }) {
   const features = useFeatures();
@@ -66,7 +67,7 @@ export function JobRow({ job, repository }: { job: Job; repository?: string }) {
   const href = safeHref(job.subject.url);
                   const name = subjectName(job);
   return (
-    <Item size="sm" className="oas:flex-nowrap oas:gap-4">
+    <Item size="sm" className="oas:relative oas:flex-nowrap oas:gap-4">
       <ItemContent>
         <ItemTitle className="oas:w-full">
           <Link to={path('jobs', job.id)} className={cn('oas:min-w-0 oas:truncate oas:rounded-sm', stretchedLinkClassName)}>
