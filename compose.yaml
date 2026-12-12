@@ -97,7 +97,7 @@ services:
   addonui-oakassistant:
     build:
       context: ./frontend/addon
-      secrets: [npm_token]
+      secrets: [NODE_AUTH_TOKEN]
       args:
         ADDON_NAME: oakassistant
     image: oas-addon-ui:${OAS_IMAGE_TAG:-dev}
@@ -137,5 +137,5 @@ networks:
     external: true
 
 secrets:
-  npm_token:
+  NODE_AUTH_TOKEN:
     environment: NODE_AUTH_TOKEN

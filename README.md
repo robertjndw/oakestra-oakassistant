@@ -875,14 +875,22 @@ The fake accepts any login without `-user`; `cmd/oas-fakeoak/doc.go` lists its f
 purpose, but jobs still reach the server. A fresh random secret key per start makes stored keys
 unreadable after a restart; keep one in a file for longer sessions.
 
-**UI** (`frontend/addon`):
+**UI** (`frontend/addon`). The dashboard packages come from GitHub Packages, which needs a token
+with `read:packages` even for public packages. pnpm ignores credentials in the repo's `.npmrc`, so
+set it once in your user config:
 
 ```sh
+pnpm config set --global //npm.pkg.github.com/:_authToken "$(gh auth token)"
 cd frontend/addon
 pnpm install
 pnpm typecheck && pnpm lint && pnpm test && pnpm build
 OAKASSISTANT_DEV_API=http://127.0.0.1:8099 pnpm dev   # Vite on port 5183, /api -> the admin listener
 ```
+
+To build against unreleased dashboard changes, run `pnpm pack:local` in dashboard-v2, then
+`pnpm deps:local` here. It installs the packed tarballs without touching `pnpm-workspace.yaml` or
+the lockfile; `pnpm deps:published` switches back. Set `DASHBOARD_DIR` if the dashboard isn't next
+to this repository.
 
 ## Extending
 

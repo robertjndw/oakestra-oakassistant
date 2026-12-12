@@ -23,10 +23,13 @@ docker run --rm -e OAS_JOB_TOKEN=selfcheck-secret oas-runner oas-runner -selfche
 Frontend (`frontend/addon`, depends on `@oakestra/dashboard-sdk`, `@oakestra/ui` and
 `@oakestra/eslint-config` from GitHub Packages): `pnpm install && pnpm typecheck && pnpm lint &&
 pnpm test && pnpm build`. The build must report no `oakestra-addon:classes` issues. The registry
-needs a token even for public packages, and pnpm ignores credentials in the repo's `.npmrc`, so put
-`//npm.pkg.github.com/:_authToken=<token with read:packages>` in `~/.npmrc`. The UI image gets it
-as the build secret `npm_token` (compose reads `NODE_AUTH_TOKEN`). Never commit `overrides` that
-point at local packages to `pnpm-workspace.yaml`.
+needs a token even for public packages and pnpm ignores credentials in the repo's `.npmrc`, so set
+it once with `pnpm config set --global //npm.pkg.github.com/:_authToken "$(gh auth token)"`. Docker
+builds take it as the build secret `NODE_AUTH_TOKEN`, which compose reads from the environment
+variable of that name. To build against unreleased dashboard changes, run `pnpm pack:local` in
+dashboard-v2 and then `pnpm deps:local` here (set `DASHBOARD_DIR` if the dashboard isn't next to
+this repository); `pnpm deps:published` switches back. Never commit `overrides` or local paths in
+`pnpm-workspace.yaml` or `pnpm-lock.yaml`.
 
 Tools (golangci-lint, govulncheck) are pinned in `tools/go.mod` and run via
 `go tool -modfile=tools/go.mod`; never add them to the root `go.mod`.

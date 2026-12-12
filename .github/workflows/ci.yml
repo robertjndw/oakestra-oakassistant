@@ -28,7 +28,7 @@ jobs:
       - run: make vuln
 
   # @oakestra/* comes from GitHub Packages, which needs a token even for public packages.
-  # setup-node puts it in a user-level .npmrc because pnpm ignores credentials in the repo's.
+  # setup-node writes it to a user-level .npmrc because pnpm ignores credentials in the repo's.
   addon:
     runs-on: ubuntu-latest
     permissions:
@@ -37,6 +37,8 @@ jobs:
     defaults:
       run:
         working-directory: frontend/addon
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -49,15 +51,11 @@ jobs:
           cache-dependency-path: frontend/addon/pnpm-lock.yaml
           registry-url: https://npm.pkg.github.com
           scope: "@oakestra"
-      - name: Addon checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm typecheck
-          pnpm lint
-          pnpm test
-          pnpm build
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
 
   # Manual only: brings up compose.standalone.yaml (fake Oakestra in exec mode and the server, no
   # dashboard) and runs deploy/smoke.sh against it.
@@ -147,7 +145,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
           # packages: write also covers reading @oakestra/* for the UI image.
-          secrets: ${{ matrix.npm && format('npm_token={0}', secrets.GITHUB_TOKEN) || '' }}
+          secrets: ${{ matrix.npm && format('NODE_AUTH_TOKEN={0}', secrets.GITHUB_TOKEN) || '' }}
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' }}
           tags: ${{ steps.meta.outputs.tags }}

@@ -2,3 +2,7 @@
 # on the day it's published. These are our own packages, so skip the wait for them.
 minimumReleaseAgeExclude:
   - '@oakestra/*'
+
+# After `pnpm deps:local`, node_modules differs from the lockfile on purpose. Only warn before a
+# script runs, so pnpm doesn't reinstall the published packages over the local ones.
+verifyDepsBeforeRun: warn

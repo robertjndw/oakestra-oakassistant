@@ -3,7 +3,7 @@
 # @oakestra/* comes from GitHub Packages and needs a token. Pass it as a build secret so it stays
 # out of the image:
 #
-#   NODE_AUTH_TOKEN=$(gh auth token) docker buildx build --secret id=npm_token,env=NODE_AUTH_TOKEN \
+#   NODE_AUTH_TOKEN=$(gh auth token) docker buildx build --secret id=NODE_AUTH_TOKEN \
 #     --build-arg ADDON_NAME=oakassistant -t oakassistant-addon-ui .
 
 # The output is static files, so build once on the host's platform rather than under emulation.
@@ -16,7 +16,7 @@ WORKDIR /addon
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
-    --mount=type=secret,id=npm_token,env=NODE_AUTH_TOKEN,required=true \
+    --mount=type=secret,id=NODE_AUTH_TOKEN,env=NODE_AUTH_TOKEN,required=true \
     pnpm install --frozen-lockfile
 
 # The name is baked into the Module Federation container, so it is a build argument.
