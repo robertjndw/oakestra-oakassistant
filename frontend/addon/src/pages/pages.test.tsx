@@ -14,6 +14,8 @@ import {
   decisionModel,
   endpoint,
   features,
+  githubPlatform,
+  tokenPlatform,
   job,
   jobDetail,
   memberMe,
@@ -69,7 +71,8 @@ const routes = [...addon.routes] as { path?: string; roles?: readonly string[]; 
 const common = (admin = true) => ({
   'GET /v1/me': () => (admin ? adminMe() : memberMe()),
   'GET /v1/features': features,
-  'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', github_app: 'todo' }),
+  'GET /v1/platforms': () => [githubPlatform()],
+  'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', forge_connection: 'todo' }),
 });
 
 /** The calls to one route, with the query string apart so routes compare without it. */
@@ -112,8 +115,8 @@ describe('SetupPage', () => {
       ...common(),
       'GET /v1/setup': () =>
         setupFixture(
-          { oakestra: 'done', public_url: 'done', github_app: 'todo', github_install: 'blocked' },
-          { github_install: { message: 'Finish the step "Create the GitHub App" first.' } },
+          { oakestra: 'done', public_url: 'done', forge_connection: 'todo', forge_access: 'blocked' },
+          { forge_access: { message: 'Finish the step "Create the GitHub App" first.' } },
         ),
       'GET /v1/connections': () => [],
     });
@@ -172,14 +175,14 @@ describe('SetupPage', () => {
         setupFixture({
           oakestra: 'done',
           public_url: 'done',
-          github_app: verified ? 'done' : 'todo',
-          github_install: verified ? 'todo' : 'blocked',
+          forge_connection: verified ? 'done' : 'todo',
+          forge_access: verified ? 'todo' : 'blocked',
         }),
       'GET /v1/connections': () => [],
       'POST /v1/connections': () => new Response(JSON.stringify(connection()), { status: 201 }),
       'POST /v1/setup/:step/verify': () => {
         verified = true;
-        return { ...setupFixture({ github_app: 'done' }).steps[2] };
+        return { ...setupFixture({ forge_connection: 'done' }).steps[2] };
       },
     });
     const user = userEvent.setup();
@@ -192,15 +195,17 @@ describe('SetupPage', () => {
     await waitFor(() => expect(screen.getByText('3/7 steps done')).toBeTruthy());
     const trail = made.map((c) => `${c.method} ${c.path}`);
     const create = trail.indexOf('POST /v1/connections');
-    const verify = trail.indexOf('POST /v1/setup/github_app/verify');
+    const verify = trail.indexOf('POST /v1/setup/forge_connection/verify');
     const refetch = trail.indexOf('GET /v1/setup', verify);
     expect(create).toBeGreaterThan(-1);
     expect(verify).toBeGreaterThan(create);
     expect(refetch).toBeGreaterThan(verify);
     expect(calls(made, 'POST', '/v1/connections')[0]?.body).toMatchObject({
+      kind: 'github',
       name: 'GitHub App',
-      app_id: '12345',
-      private_key: PEM.trim(),
+      config: { app_id: '12345' },
+      secret: PEM.trim(),
+      handle: '',
     });
   });
 
@@ -212,7 +217,7 @@ describe('SetupPage', () => {
     const { backend, calls: made } = createBackend({
       ...common(),
       'GET /v1/connections': () => [],
-      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://github.com/settings/apps/new?state=s1', manifest: '{"name":"OakAssistant"}' }),
+      'POST /v1/connections/registration': () => ({ url: 'https://github.com/settings/apps/new?state=s1', manifest: '{"name":"OakAssistant"}' }),
     });
     const user = userEvent.setup();
     try {
@@ -226,7 +231,7 @@ describe('SetupPage', () => {
       await user.click(create);
       await waitFor(() => expect(posted).toHaveLength(1));
       expect(posted[0]).toEqual({ action: 'https://github.com/settings/apps/new?state=s1', manifest: '{"name":"OakAssistant"}' });
-      const first = calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body as Record<string, unknown>;
+      const first = calls(made, 'POST', '/v1/connections/registration')[0]?.body as Record<string, unknown>;
       // The assistant account owns the App under its own name, so it is the handle too.
       expect(first).toMatchObject({
         org: '',
@@ -246,7 +251,7 @@ describe('SetupPage', () => {
     const { backend, calls: made } = createBackend({
       ...common(),
       'GET /v1/connections': () => [],
-      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://github.com/organizations/oakestra/settings/apps/new?state=s4', manifest: '{}' }),
+      'POST /v1/connections/registration': () => ({ url: 'https://github.com/organizations/oakestra/settings/apps/new?state=s4', manifest: '{}' }),
     });
     const user = userEvent.setup();
     try {
@@ -258,7 +263,7 @@ describe('SetupPage', () => {
       await user.type(handle, '@OakAssistant');
       await user.click(create);
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toMatchObject({ org: 'oakestra', handle: '@OakAssistant' });
+      expect(calls(made, 'POST', '/v1/connections/registration')[0]?.body).toMatchObject({ org: 'oakestra', handle: '@OakAssistant' });
     } finally {
       submit.mockRestore();
     }
@@ -269,7 +274,7 @@ describe('SetupPage', () => {
     const { backend, calls: made } = createBackend({
       ...common(),
       'GET /v1/connections': () => [],
-      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://github.com/settings/apps/new?state=s4', manifest: '{}' }),
+      'POST /v1/connections/registration': () => ({ url: 'https://github.com/settings/apps/new?state=s4', manifest: '{}' }),
     });
     const user = userEvent.setup();
     try {
@@ -280,7 +285,7 @@ describe('SetupPage', () => {
       expect((document.getElementById('gh-app-create-handle') as HTMLInputElement).value).toBe('');
       await user.click(screen.getByRole('button', { name: 'Create the GitHub App on GitHub' }));
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toMatchObject({ name: 'Acme Review Bot', handle: '' });
+      expect(calls(made, 'POST', '/v1/connections/registration')[0]?.body).toMatchObject({ name: 'Acme Review Bot', handle: '' });
     } finally {
       submit.mockRestore();
     }
@@ -291,7 +296,7 @@ describe('SetupPage', () => {
     const { backend, calls: made } = createBackend({
       ...common(),
       'GET /v1/connections': () => [],
-      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://ghe.example/organizations/oakestra/settings/apps/new?state=s2', manifest: '{}' }),
+      'POST /v1/connections/registration': () => ({ url: 'https://ghe.example/organizations/oakestra/settings/apps/new?state=s2', manifest: '{}' }),
     });
     const user = userEvent.setup();
     try {
@@ -305,14 +310,14 @@ describe('SetupPage', () => {
       await user.type(screen.getAllByLabelText('API address')[0] as HTMLElement, 'https://ghe.example/api/v3');
       await user.click(create);
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toMatchObject({
+      expect(calls(made, 'POST', '/v1/connections/registration')[0]?.body).toMatchObject({
         org: 'oakestra',
         name: 'oakestra-oakassistant',
         public: false,
         base_url: 'https://ghe.example/api/v3',
       });
       // An empty handle is sent as such: on a connection that has one, it removes it.
-      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toHaveProperty('handle', '');
+      expect(calls(made, 'POST', '/v1/connections/registration')[0]?.body).toHaveProperty('handle', '');
     } finally {
       submit.mockRestore();
     }
@@ -322,9 +327,9 @@ describe('SetupPage', () => {
     const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined);
     const { backend, calls: made } = createBackend({
       ...common(),
-      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', github_app: 'failing' }),
+      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', forge_connection: 'failing' }),
       'GET /v1/connections': () => [connection({ id: 'c7', base_url: 'https://ghe.example/api/v3' })],
-      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://ghe.example/settings/apps/new?state=s3', manifest: '{}' }),
+      'POST /v1/connections/registration': () => ({ url: 'https://ghe.example/settings/apps/new?state=s3', manifest: '{}' }),
     });
     const user = userEvent.setup();
     try {
@@ -332,7 +337,7 @@ describe('SetupPage', () => {
       await user.type(await screen.findByLabelText('Organization'), 'oakestra');
       await user.click(screen.getByRole('button', { name: 'Create a new GitHub App on GitHub' }));
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toMatchObject({
+      expect(calls(made, 'POST', '/v1/connections/registration')[0]?.body).toMatchObject({
         connection_id: 'c7',
         base_url: 'https://ghe.example/api/v3',
       });
@@ -346,12 +351,12 @@ describe('SetupPage', () => {
     const { backend, calls: made } = createBackend({
       ...common(),
       'GET /v1/setup': () =>
-        setupFixture({ oakestra: 'done', public_url: 'done', github_app: verified ? 'done' : 'todo', github_install: verified ? 'todo' : 'blocked' }),
+        setupFixture({ oakestra: 'done', public_url: 'done', forge_connection: verified ? 'done' : 'todo', forge_access: verified ? 'todo' : 'blocked' }),
       'GET /v1/connections': () => (verified ? [connection()] : []),
-      'POST /v1/connections/github-app-manifest/complete': () => new Response(JSON.stringify(connection({ name: 'OakAssistant' })), { status: 201 }),
+      'POST /v1/connections/registration/complete': () => new Response(JSON.stringify(connection({ name: 'OakAssistant' })), { status: 201 }),
       'POST /v1/setup/:step/verify': () => {
         verified = true;
-        return { ...setupFixture({ github_app: 'done' }).steps[2] };
+        return { ...setupFixture({ forge_connection: 'done' }).steps[2] };
       },
     });
     renderInHost(
@@ -363,10 +368,10 @@ describe('SetupPage', () => {
     );
 
     await waitFor(() => expect(screen.getByText('3/7 steps done')).toBeTruthy());
-    expect(calls(made, 'POST', '/v1/connections/github-app-manifest/complete')).toHaveLength(1);
-    expect(calls(made, 'POST', '/v1/connections/github-app-manifest/complete')[0]?.body).toEqual({ code: 'c0de', state: 'return-1' });
+    expect(calls(made, 'POST', '/v1/connections/registration/complete')).toHaveLength(1);
+    expect(calls(made, 'POST', '/v1/connections/registration/complete')[0]?.body).toEqual({ code: 'c0de', state: 'return-1' });
     const trail = made.map((c) => `${c.method} ${c.path}`);
-    expect(trail.indexOf('POST /v1/setup/github_app/verify')).toBeGreaterThan(trail.indexOf('POST /v1/connections/github-app-manifest/complete'));
+    expect(trail.indexOf('POST /v1/setup/forge_connection/verify')).toBeGreaterThan(trail.indexOf('POST /v1/connections/registration/complete'));
     expect(screen.getByLabelText('Search').textContent).toBe('?tab=x');
   });
 
@@ -375,7 +380,7 @@ describe('SetupPage', () => {
     const { backend, calls: made } = createBackend({
       ...common(),
       'GET /v1/connections': () => [],
-      'POST /v1/connections/github-app-manifest/complete': () =>
+      'POST /v1/connections/registration/complete': () =>
         status === 502
           ? errorResponse(502, 'unavailable', 'GitHub created the App, but OakAssistant could not fetch its key from GitHub.')
           : errorResponse(422, 'unprocessable', 'GitHub no longer accepts the code it sent back.'),
@@ -395,7 +400,7 @@ describe('SetupPage', () => {
     status = 422;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText(/no longer accepts the code/)).toBeTruthy();
-    expect(calls(made, 'POST', '/v1/connections/github-app-manifest/complete')).toHaveLength(2);
+    expect(calls(made, 'POST', '/v1/connections/registration/complete')).toHaveLength(2);
     await waitFor(() => expect(screen.getByLabelText('Search').textContent).toBe(''));
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
@@ -405,7 +410,7 @@ describe('SetupPage', () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/connections': () => [],
-      'GET /v1/connections/github-app-url': (req) => {
+      'GET /v1/connections/registration-url': (req) => {
         queries.push(req.query);
         return { url: 'https://github.com/settings/apps/new' };
       },
@@ -445,8 +450,8 @@ describe('SetupPage', () => {
         setupFixture({
           oakestra: 'done',
           public_url: 'done',
-          github_app: 'done',
-          github_install: 'done',
+          forge_connection: 'done',
+          forge_access: 'done',
           llm_endpoint: 'done',
           repository: 'done',
           test_run: 'todo',
@@ -496,7 +501,7 @@ describe('SetupPage', () => {
   });
 
   it('shows the all-done state when setup is complete', async () => {
-    const all = Object.fromEntries(['oakestra', 'public_url', 'github_app', 'github_install', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
+    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
     const { backend } = createBackend({ ...common(), 'GET /v1/setup': () => setupFixture(all) });
     const preferences = createMemoryPreferenceStore();
     renderInHost(
@@ -513,7 +518,7 @@ describe('SetupPage', () => {
 
 describe('LandingPage', () => {
   it('opens Repositories once setup is complete', async () => {
-    const all = Object.fromEntries(['oakestra', 'public_url', 'github_app', 'github_install', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
+    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
     const { backend } = createBackend({
       ...common(),
       'GET /v1/setup': () => setupFixture(all),
@@ -794,6 +799,13 @@ describe('JobPage', () => {
 });
 
 describe('ConnectionsPage', () => {
+  it('lists the descriptor fields of the connection and the accounts it is installed on', async () => {
+    const { backend } = createBackend({ ...common(), 'GET /v1/connections': () => [connection({ accounts: ['oakestra', 'acme'] })] });
+    render(<ConnectionsPage />, backend);
+    expect(await screen.findByText('App ID 12345')).toBeTruthy();
+    expect(screen.getByText('Installed on oakestra, acme')).toBeTruthy();
+  });
+
   it('checks a connection and shows each check', async () => {
     const { backend, calls: made } = createBackend({
       ...common(),
@@ -1005,7 +1017,7 @@ describe('optional setup step', () => {
   it('shows the decision model step as optional and leaves it out of the count', async () => {
     const { backend } = createBackend({
       ...common(),
-      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', github_app: 'todo' }),
+      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', forge_connection: 'todo' }),
       'GET /v1/connections': () => [],
     });
     render(<SetupPage />, backend);
@@ -1018,7 +1030,7 @@ describe('optional setup step', () => {
   });
 
   it('is complete without it, and Skip for now is remembered', async () => {
-    const all = Object.fromEntries(['oakestra', 'public_url', 'github_app', 'github_install', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
+    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
     const { backend } = createBackend({ ...common(), 'GET /v1/setup': () => setupFixture(all), 'GET /v1/llm-endpoints': () => [endpoint()] });
     const user = userEvent.setup();
     const preferences = createMemoryPreferenceStore();
@@ -1073,20 +1085,66 @@ describe('decisions in a job', () => {
   });
 });
 
+describe('a platform without a module of its own', () => {
+  const tokenSetup = (status: Record<string, 'done' | 'todo' | 'blocked'>) =>
+    setupFixture(
+      { oakestra: 'done', public_url: 'done', ...status },
+      { forge_connection: { platform: 'faketoken', title: 'Connect Fake' }, forge_access: { platform: 'faketoken' } },
+    );
+
+  it('draws the connection step from the descriptor and saves with the token', async () => {
+    let verified = false;
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/platforms': () => [tokenPlatform()],
+      'GET /v1/setup': () => tokenSetup({ forge_connection: verified ? 'done' : 'todo', forge_access: verified ? 'todo' : 'blocked' }),
+      'GET /v1/connections': () => [],
+      'POST /v1/connections': () => new Response(JSON.stringify(connection({ kind: 'faketoken' })), { status: 201 }),
+      'POST /v1/setup/:step/verify': () => {
+        verified = true;
+        return tokenSetup({ forge_connection: 'done' }).steps[2];
+      },
+    });
+    const user = userEvent.setup();
+    render(<SetupPage />, backend);
+
+    await user.type(await screen.findByLabelText('Access token'), 'tok-1');
+    await user.click(screen.getByRole('button', { name: 'Save and check' }));
+    await waitFor(() => expect(calls(made, 'POST', '/v1/setup/forge_connection/verify')).toHaveLength(1));
+    expect(calls(made, 'POST', '/v1/connections')[0]?.body).toEqual({ kind: 'faketoken', name: 'Access token', config: {}, secret: 'tok-1' });
+    // GitHub's own steps never show up for another platform.
+    expect(screen.queryByRole('button', { name: 'Create the GitHub App on GitHub' })).toBeNull();
+  });
+
+  it('words the access step with the platform and links to the install page of the connection', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/platforms': () => [tokenPlatform()],
+      'GET /v1/setup': () => tokenSetup({ forge_connection: 'done', forge_access: 'todo' }),
+      'GET /v1/connections': () => [connection({ kind: 'faketoken', base_url: 'https://fake.example', config: {}, install_url: 'https://fake.example/install' })],
+      'POST /v1/connections/c1/sync': () => ({ accounts: [], repositories: [] }),
+    });
+    render(<SetupPage />, backend);
+    const link = await screen.findByRole('link', { name: /Install on Fake/ });
+    expect(link.getAttribute('href')).toBe('https://fake.example/install');
+    expect(await screen.findByText('The access token can see no repository yet.')).toBeTruthy();
+  });
+});
+
 describe('installing the GitHub App', () => {
   const installStep = (over: Record<string, unknown> = {}) =>
-    setupFixture({ oakestra: 'done', public_url: 'done', github_app: 'done', github_install: 'todo' }, { github_install: over });
+    setupFixture({ oakestra: 'done', public_url: 'done', forge_connection: 'done', forge_access: 'todo' }, { forge_access: over });
   const sync = () => ({ accounts: [], repositories: [] });
 
   it('links to the install page of the App when the connection has one', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/setup': () => installStep(),
-      'GET /v1/connections': () => [connection({ install_url: 'https://github.com/apps/oak/installations/new', app_slug: 'oak' })],
+      'GET /v1/connections': () => [connection({ install_url: 'https://github.com/apps/oak/installations/new' })],
       'POST /v1/connections/c1/sync': sync,
     });
     render(<SetupPage />, backend);
-    const link = await screen.findByRole('link', { name: /Install the App on GitHub/ });
+    const link = await screen.findByRole('link', { name: /Install on GitHub/ });
     expect(link.getAttribute('href')).toBe('https://github.com/apps/oak/installations/new');
     expect(link.getAttribute('target')).toBe('_blank');
   });
@@ -1095,7 +1153,7 @@ describe('installing the GitHub App', () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/setup': () =>
-        installStep({ action: { kind: 'github_app_install', label: 'Install it now', url: 'https://github.com/apps/other/installations/new' } }),
+        installStep({ action: { kind: 'install', label: 'Install it now', url: 'https://github.com/apps/other/installations/new' } }),
       'GET /v1/connections': () => [connection({ install_url: 'https://github.com/apps/oak/installations/new' })],
       'POST /v1/connections/c1/sync': sync,
     });
@@ -1165,7 +1223,7 @@ describe('connection fields and errors', () => {
 describe('language model step', () => {
   it('asks for a check of a model nobody checked, and runs it only on the button', async () => {
     const todo = setupFixture(
-      { oakestra: 'done', public_url: 'done', github_app: 'done', github_install: 'done', llm_endpoint: 'todo' },
+      { oakestra: 'done', public_url: 'done', forge_connection: 'done', forge_access: 'done', llm_endpoint: 'todo' },
       { llm_endpoint: { message: 'The model "m" has not been checked yet.', hint: 'Press Check to send the model a short test question.' } },
     );
     const { backend, calls: made } = createBackend({
@@ -1188,7 +1246,7 @@ describe('language model step', () => {
       ...common(false),
       'GET /v1/setup': () =>
         setupFixture(
-          { oakestra: 'done', public_url: 'done', github_app: 'done', github_install: 'done', llm_endpoint: 'failing' },
+          { oakestra: 'done', public_url: 'done', forge_connection: 'done', forge_access: 'done', llm_endpoint: 'failing' },
           {
             llm_endpoint: {
               message: 'The model answered in plain text instead of calling the test tool.',
@@ -1207,7 +1265,7 @@ describe('language model step', () => {
 });
 
 describe('loading models before saving an endpoint', () => {
-  const llmSetup = () => setupFixture({ oakestra: 'done', public_url: 'done', github_app: 'done', github_install: 'done', llm_endpoint: 'todo' });
+  const llmSetup = () => setupFixture({ oakestra: 'done', public_url: 'done', forge_connection: 'done', forge_access: 'done', llm_endpoint: 'todo' });
 
   it('loads the models, lets one be picked, and only then saves', async () => {
     const { backend, calls: made } = createBackend({

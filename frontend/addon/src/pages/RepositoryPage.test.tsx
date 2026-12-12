@@ -8,7 +8,7 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import type { Repository } from '../api';
-import { adminMe, backfillPlan, decisionModel, endpoint, features, job, memberMe, repository, repositoryLabels, setupFixture, triageOutcomes } from '../../test/fixtures';
+import { adminMe, backfillPlan, connection, decisionModel, endpoint, features, githubPlatform, job, memberMe, repository, repositoryLabels, setupFixture, triageOutcomes } from '../../test/fixtures';
 import { RepositoryPage } from './RepositoryPage';
 
 // The test host lends no router link to page components (the shell does), so page links get one here.
@@ -20,6 +20,8 @@ function renderRepository(routes: FakeRoutes, { tab, admin = true }: { tab?: str
   const backend = createFakeBackend({
     'GET /v1/me': () => (admin ? adminMe() : memberMe()),
     'GET /v1/features': features,
+    'GET /v1/platforms': () => [githubPlatform()],
+    'GET /v1/connections': () => [connection()],
     'GET /v1/setup': () => setupFixture({ oakestra: 'done' }, {}),
     'GET /v1/llm-endpoints': () => [endpoint()],
     'GET /v1/jobs': () => [],

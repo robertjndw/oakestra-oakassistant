@@ -6,6 +6,7 @@ import { type FieldValues, useFormState, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
 import { type Feature, type FeatureOptions, type LLMEndpoint, type Mode, type Repository, type RepositoryPatch, useUpdateRepository } from '../api';
+import { useConnectionWording } from '../platforms/wording';
 import { FeatureSection, optionsFromForm, optionsPatch, optionsSchema, optionsToForm } from './feature-options';
 
 /** Suggest is what the backend uses for a feature that was never configured. */
@@ -223,6 +224,7 @@ export function RepositorySettings({
   onStatus: (status: TabStatus) => void;
 }) {
   const update = useUpdateRepository();
+  const { name: forge } = useConnectionWording(repository.connection_id);
   const values = useMemo(() => toValues(repository, features), [repository, features]);
   const schema = useMemo(() => schemaFor(features), [features]);
   const form = useSchemaForm({
@@ -239,11 +241,11 @@ export function RepositorySettings({
       <TabWatcher tab={tab} features={features} onTab={onTab} onStatus={onStatus} />
       {feature ? <FeatureSection key={feature.id} feature={feature} repositoryId={repository.id} decisionModel={decisionModel} readOnly={!admin} /> : null}
       {tab === GENERAL_TAB ? (
-        <FormSection id="polling" title="Polling and model" description="How often GitHub is asked for news, and which model does the work.">
+        <FormSection id="polling" title="Polling and model" description={`How often ${forge} is asked for news, and which model does the work.`}>
           <PresetField
             name="poll_interval_seconds"
             label="Time between checks"
-            description="OakAssistant asks GitHub regularly whether there is a new pull request, issue or comment. Default uses the time from the settings."
+            description={`OakAssistant asks ${forge} regularly whether there is a new pull request, issue or comment. Default uses the time from the settings.`}
             unit="seconds"
             presets={[
               { value: null, label: 'Default' },

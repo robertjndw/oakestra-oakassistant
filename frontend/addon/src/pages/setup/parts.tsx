@@ -4,6 +4,7 @@ import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
 import { type SetupStep, useVerifyStep } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { CheckList } from '../../components/checks';
+import { useWording } from '../../platforms/wording';
 
 export interface StepProps {
   step: SetupStep;
@@ -32,6 +33,7 @@ export function useStepVerifier(step: SetupStep, onDone: () => void) {
  * own message repeats the first failing check, so it is left out when a check already says it.
  */
 export function StepStatus({ step, checking }: { step: SetupStep; checking?: boolean }) {
+  const { name } = useWording(step.platform);
   const repeated = step.checks.some((c) => !c.ok && c.message === step.message);
   const showMessage = step.status !== 'done' && !!step.message && !repeated;
   return (
@@ -39,7 +41,7 @@ export function StepStatus({ step, checking }: { step: SetupStep; checking?: boo
       {checking ? (
         <p className="oas:flex oas:items-center oas:gap-2 oas:text-sm oas:text-muted-foreground" role="status">
           <LoaderCircleIcon className="oas:size-4 oas:shrink-0 oas:animate-spin" aria-hidden />
-          Checking now. Some checks talk to GitHub or the language model and can take a little while.
+          Checking now. Some checks talk to {name} or the language model and can take a little while.
         </p>
       ) : null}
       {showMessage ? (

@@ -68,5 +68,7 @@
 // an HTML character reference, so nobody is notified,
 // NoMarkers breaks HTML comment openers so model text can never carry
 // another feature's upsert marker, Code renders logins and labels as code
-// spans.
+// spans. CapComment cuts a rendered comment to the forge's limit
+// (CommentLimit: Capabilities.MaxCommentRunes, or MaxCommentRunes when the
+// forge names none).
 package features

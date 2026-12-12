@@ -446,7 +446,7 @@ func (a *API) verifyRepository(w http.ResponseWriter, r *http.Request) {
 			skipped(forge.CheckRepoInstalled), skipped(forge.CheckRepoReadable)}
 	default:
 		if checks, err = f.VerifyRepository(ctx, repo.Repo); err != nil {
-			httpx.WriteError(w, r, forgeError(err))
+			httpx.WriteError(w, r, a.connForgeError(ctx, repo.ConnectionID, err))
 			return
 		}
 	}

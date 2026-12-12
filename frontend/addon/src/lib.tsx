@@ -104,39 +104,7 @@ export function formLevelError(error: unknown, ...fields: string[]): unknown {
 }
 
 /**
- * The web address of a forge's settings pages, derived from the API address: GitHub.com's API
- * lives on its own host, Enterprise Server serves it below /api/v3 on the same host.
- */
-export function forgeWebUrl(apiBaseUrl: string): string {
-  try {
-    const url = new URL(apiBaseUrl);
-    if (url.hostname === 'api.github.com') return 'https://github.com';
-    return `${url.origin}`;
-  } catch {
-    return 'https://github.com';
-  }
-}
-
-/** Settings page of the user's GitHub Apps, the closest page to "Install App" without the App's slug. */
-export const githubAppsUrl = (apiBaseUrl: string): string => `${forgeWebUrl(apiBaseUrl)}/settings/apps`;
-
-/** GitHub's limit for the name of an App. */
-export const MAX_APP_NAME = 34;
-
-/**
- * The App name suggested for an organization, as the backend derives it when none is sent:
- * App names are unique across GitHub, and the organization's own name in front makes one that
- * is most likely free.
- */
-export function suggestedAppName(org: string): string {
-  const suffix = '-oakassistant';
-  const login = org.trim();
-  if (!login) return '';
-  return `${login.slice(0, MAX_APP_NAME - suffix.length).replace(/-+$/, '')}${suffix}`;
-}
-
-/**
- * Leaves the page with a form POST to `url`. GitHub's App registration takes its settings only
+ * Leaves the page with a form POST to `url`. A forge's registration flow may take its settings only
  * this way, and in this tab, so that it can send the person back here afterwards.
  */
 export function postForm(url: string, fields: Record<string, string>): void {
@@ -269,13 +237,13 @@ export function formatOffset(ms: number): string {
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 /** What a job wrote, in one line: "Review, 3 inline comments, posted". */
-export function previewSummary(preview: Preview, dryRun: boolean): string {
+export function previewSummary(preview: Preview, dryRun: boolean, forge = 'the forge'): string {
   const parts = [preview.kind === 'review' ? 'Review' : 'Comment'];
   if (preview.comments?.length) parts.push(plural(preview.comments.length, 'inline comment'));
   if (preview.labels?.length) parts.push(plural(preview.labels.length, 'label'));
   if (preview.assignees?.length) parts.push(plural(preview.assignees.length, 'assignee'));
   if (preview.posted && !dryRun) parts.push('posted');
-  else if (preview.already_posted) parts.push('already on GitHub from an earlier run');
+  else if (preview.already_posted) parts.push(`already on ${forge} from an earlier run`);
   else parts.push(dryRun ? 'not posted (dry run)' : 'not posted');
   return parts.join(', ');
 }

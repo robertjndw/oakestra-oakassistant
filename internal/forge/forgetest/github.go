@@ -64,7 +64,9 @@ type GitHub struct {
 	tokReqs []TokenRequest
 	reqs    []string
 	limits  []limitAnswer
-	exhaust *time.Time
+	// failures are statuses the next requests answer with.
+	failures []int
+	exhaust  *time.Time
 	// manifestCodes are the unused codes of the App manifest flow.
 	manifestCodes map[string]bool
 }
@@ -622,6 +624,15 @@ func (g *GitHub) RateLimitNext(secondary bool, wait time.Duration) {
 	g.mu.Unlock()
 }
 
+// FailNext answers the next request with status and a plain message, as
+// GitHub does for a rejected token (401), a missing permission (403) or an
+// outage (5xx). Several calls queue up.
+func (g *GitHub) FailNext(status int) {
+	g.mu.Lock()
+	g.failures = append(g.failures, status)
+	g.mu.Unlock()
+}
+
 // ExhaustNext lets the next request succeed but report that the budget is
 // used up until reset, as GitHub does with the last request of the hour.
 func (g *GitHub) ExhaustNext(reset time.Time) {
@@ -674,6 +685,12 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-RateLimit-Remaining", "0")
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(g.current().Add(l.wait).Unix(), 10))
 		g.fail(w, http.StatusForbidden, "API rate limit exceeded.")
+		return
+	}
+	if len(g.failures) > 0 {
+		status := g.failures[0]
+		g.failures = g.failures[1:]
+		g.fail(w, status, http.StatusText(status))
 		return
 	}
 	if g.exhaust != nil {
@@ -1009,7 +1026,9 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 			g.json(c.w, c.r, g.pullJSON(r, pr))
 		}
 	case len(p) == 3 && p[0] == "pulls" && p[2] == "files" && m == http.MethodGet:
-		if g.need(c, "pull_requests", "read") {
+		if r.pulls[num(1)] == nil {
+			g.fail(c.w, http.StatusNotFound, "Not Found")
+		} else if g.need(c, "pull_requests", "read") {
 			items := []any{}
 			for _, f := range r.files[num(1)] {
 				items = append(items, f)

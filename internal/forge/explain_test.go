@@ -25,7 +25,7 @@ func TestPlainError(t *testing.T) {
 		{"credentials", fmt.Errorf("issues: %s: %w", rawUpstream, ErrUnauthorized), "rejected the connection's credentials"},
 		{"suspended", fmt.Errorf("%s: %w", rawUpstream, ErrSuspended), "suspended"},
 		{"not installed", fmt.Errorf("%s: %w", rawUpstream, ErrNotInstalled), "not installed on the owner"},
-		{"not found", fmt.Errorf("%s: %w", rawUpstream, ErrNotFound), "not found or the App cannot access"},
+		{"not found", fmt.Errorf("%s: %w", rawUpstream, ErrNotFound), "not found or the connection cannot access"},
 		{"forbidden", fmt.Errorf("%s: %w", rawUpstream, ErrForbidden), "lacks a permission"},
 		{"rate limit", fmt.Errorf("pull requests: %w", &RateLimitError{RetryAt: retry}), "rate limiting this server until 2030-01-02 15:04 UTC"},
 		{"deadline", fmt.Errorf("%s: %w", rawUpstream, context.DeadlineExceeded), "did not answer in time"},
@@ -80,7 +80,7 @@ func TestConnectionProblem(t *testing.T) {
 }
 
 func TestObserve(t *testing.T) {
-	f := NewFactory(nil, nil, nil, nil)
+	f := NewFactory(nil, nil, nil)
 	steps := []struct {
 		name string
 		err  error

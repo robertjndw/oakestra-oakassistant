@@ -101,14 +101,23 @@ func Line(s string, n int) string {
 	return SafeText(ClipText(OneLine(s), n))
 }
 
-// MaxCommentRunes keeps comment bodies under GitHub's 65536 character
-// limit with room for the marker.
+// MaxCommentRunes is the comment size limit for a forge that names none
+// (forge.Capabilities.MaxCommentRunes 0); it fits the common 65536
+// character limits with room for the marker.
 const MaxCommentRunes = 60000
 
-// CapComment breaks markers in a rendered issue comment and cuts it to
-// MaxCommentRunes, saying so at the end when it did.
-func CapComment(s string) string {
-	out, cut := Clip(NoMarkers(s), MaxCommentRunes)
+// CommentLimit is the longest comment body caps allows.
+func CommentLimit(caps forge.Capabilities) int {
+	if caps.MaxCommentRunes > 0 {
+		return caps.MaxCommentRunes
+	}
+	return MaxCommentRunes
+}
+
+// CapComment breaks markers in a rendered issue comment and cuts it to the
+// forge's CommentLimit, saying so at the end when it did.
+func CapComment(s string, caps forge.Capabilities) string {
+	out, cut := Clip(NoMarkers(s), CommentLimit(caps))
 	if cut {
 		out += "\n\n[comment shortened to fit the forge's size limit]"
 	}

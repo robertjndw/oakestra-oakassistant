@@ -10,6 +10,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features/prreview"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 )
 
@@ -47,7 +48,7 @@ func followUpHarness(t *testing.T, enrichMode features.Mode) *harness {
 
 func (h *harness) enqueueIssue(feature string, n int, key string, dry bool) Job {
 	h.t.Helper()
-	j, created, err := h.m.Enqueue(h.t.Context(), Enqueue{Repo: h.repo, Kind: forge.KindGitHub, Feature: feature,
+	j, created, err := h.m.Enqueue(h.t.Context(), Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: feature,
 		Trigger: features.Trigger{Subject: forge.IssueSubject(n), Key: key, Title: "Crash"}, Mode: features.ModeApply, DryRun: dry})
 	if err != nil || !created {
 		h.t.Fatalf("enqueue: created=%v err=%v", created, err)
@@ -107,7 +108,7 @@ func TestFollowUpQueuedOnceAndNeverChains(t *testing.T) {
 	}
 
 	// bug_enrichment's own label trigger uses the same key: no second job.
-	if _, created, err := h.m.Enqueue(t.Context(), Enqueue{Repo: h.repo, Kind: forge.KindGitHub, Feature: features.BugEnrichment,
+	if _, created, err := h.m.Enqueue(t.Context(), Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: features.BugEnrichment,
 		Trigger: features.Trigger{Subject: forge.IssueSubject(is.Number), Key: features.KeyBugReport}, Mode: features.ModeSuggest}); err != nil || created {
 		t.Fatalf("label trigger after the follow-up: created=%v err=%v", created, err)
 	}
@@ -184,7 +185,7 @@ func TestManualRetryResetsAutomaticRetryBudget(t *testing.T) {
 		t.Fatalf("budget after the manual retry: %s attempt %d", got.State, got.Attempt)
 	}
 	// A comment command requeues through Enqueue and resets it the same way.
-	if _, created, err := h.m.Enqueue(t.Context(), Enqueue{Repo: h.repo, Kind: forge.KindGitHub, Feature: features.PRReview,
+	if _, created, err := h.m.Enqueue(t.Context(), Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: features.PRReview,
 		Trigger: features.Trigger{Subject: forge.PullSubject(j.Number), HeadSHA: j.HeadSHA, Key: j.HeadSHA, Manual: true},
 		Mode:    features.ModeApply}); err != nil || !created {
 		t.Fatalf("manual requeue: created=%v err=%v", created, err)

@@ -120,7 +120,7 @@ func TestConvertManifest(t *testing.T) {
 		t.Fatalf("request = %s %s (authorization %q)", r.Method, r.URL.Path, r.Header.Get("Authorization"))
 	}
 	// What comes back is a connection that works.
-	c, err := New(forge.Connection{ID: "c_1", BaseURL: srv.URL, AppID: app.AppID}, app.PrivateKey, forge.Settings{})
+	c, err := New(conn(srv.URL, app.AppID, driverState{}), app.PrivateKey, forge.Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,5 +170,60 @@ func TestConvertManifestErrors(t *testing.T) {
 	}
 	if _, ok := errors.AsType[*url.Error](err); ok {
 		t.Fatalf("the URL error is passed on: %v", err)
+	}
+}
+
+// CompleteRegistration turns the converted App into a connection's config,
+// state and secret, so the install link works before the first call.
+func TestCompleteRegistration(t *testing.T) {
+	g := forgetest.NewGitHub()
+	g.Name = "OakAssistant"
+	srv := httptest.NewServer(g)
+	t.Cleanup(srv.Close)
+	reg, ok := Driver.(forge.Registrar)
+	if !ok {
+		t.Fatal("the GitHub driver is no Registrar")
+	}
+	got, err := reg.CompleteRegistration(t.Context(), nil, srv.URL, g.ManifestCode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config["app_id"] != "42" || got.Name != "OakAssistant" || len(got.Secret) == 0 || parseState(got.State).Slug != "oak" {
+		t.Fatalf("registered = %+v (state %s)", got, got.State)
+	}
+	c := forge.Connection{BaseURL: "https://api.github.com", Config: got.Config, State: got.State}
+	if err := Driver.Validate(c, got.Secret); err != nil {
+		t.Fatalf("the registered App does not validate: %v", err)
+	}
+	if u := (driver{}).InstallURL(c); u != "https://github.com/apps/oak/installations/new" {
+		t.Fatalf("install url = %q", u)
+	}
+	if _, err := reg.CompleteRegistration(t.Context(), nil, srv.URL, "spent-code"); !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("a code GitHub refuses = %v, want ErrNotFound", err)
+	}
+}
+
+func TestPlatformAndAccounts(t *testing.T) {
+	p := Driver.Platform()
+	if p.Kind != Kind || p.DefaultBaseURL != DefaultBaseURL || len(p.Fields) != 1 || p.Fields[0].Key != "app_id" ||
+		p.Secret.Key != "private_key" || !p.Secret.Multiline || !p.Handle {
+		t.Fatalf("platform = %+v", p)
+	}
+	tests := []struct {
+		name  string
+		state string
+		want  []string
+	}{
+		{"none", `{}`, []string{}},
+		{"sorted", `{"installations":{"zeta":2,"acme":1}}`, []string{"acme", "zeta"}},
+		{"unreadable", `[]`, []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := (driver{}).Accounts(forge.Connection{State: []byte(tt.state)})
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("accounts = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

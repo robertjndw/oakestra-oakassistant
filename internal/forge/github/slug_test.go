@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -17,16 +18,17 @@ func TestInstallURL(t *testing.T) {
 		c    forge.Connection
 		want string
 	}{
-		{"slug unknown", forge.Connection{BaseURL: "https://api.github.com"}, ""},
-		{"github.com", forge.Connection{BaseURL: "https://api.github.com", AppSlug: "oak"}, "https://github.com/apps/oak/installations/new"},
-		{"default base", forge.Connection{AppSlug: "oak"}, "https://github.com/apps/oak/installations/new"},
-		{"enterprise", forge.Connection{BaseURL: "https://ghe.example.com/api/v3/", AppSlug: "oak"}, "https://ghe.example.com/apps/oak/installations/new"},
-		{"slug is escaped", forge.Connection{AppSlug: "a/b"}, "https://github.com/apps/a%2Fb/installations/new"},
-		{"unusable base", forge.Connection{BaseURL: "::", AppSlug: "oak"}, ""},
+		{"slug unknown", conn("https://api.github.com", "1", driverState{}), ""},
+		{"github.com", conn("https://api.github.com", "1", driverState{Slug: "oak"}), "https://github.com/apps/oak/installations/new"},
+		{"default base", conn("", "1", driverState{Slug: "oak"}), "https://github.com/apps/oak/installations/new"},
+		{"enterprise", conn("https://ghe.example.com/api/v3/", "1", driverState{Slug: "oak"}), "https://ghe.example.com/apps/oak/installations/new"},
+		{"slug is escaped", conn("", "1", driverState{Slug: "a/b"}), "https://github.com/apps/a%2Fb/installations/new"},
+		{"unusable base", conn("::", "1", driverState{Slug: "oak"}), ""},
+		{"state unreadable", forge.Connection{State: []byte("[1]")}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Driver.InstallURL(tt.c); got != tt.want {
+			if got := (driver{}).InstallURL(tt.c); got != tt.want {
 				t.Fatalf("InstallURL = %q, want %q", got, tt.want)
 			}
 		})
@@ -44,10 +46,10 @@ func TestValidateErrorsNameTheField(t *testing.T) {
 		key    []byte
 		prefix string
 	}{
-		{"key not pem", forge.Connection{AppID: "42"}, []byte("hello"), "private_key: "},
-		{"key empty", forge.Connection{AppID: "42"}, nil, "private_key: "},
-		{"app id", forge.Connection{AppID: "Iv1.abc"}, good, "app_id: "},
-		{"base url", forge.Connection{AppID: "42", BaseURL: "ftp://x"}, good, "base_url: "},
+		{"key not pem", conn("", "42", driverState{}), []byte("hello"), "private_key: "},
+		{"key empty", conn("", "42", driverState{}), nil, "private_key: "},
+		{"app id", conn("", "Iv1.abc", driverState{}), good, "app_id: "},
+		{"base url", conn("ftp://x", "42", driverState{}), good, "base_url: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -80,8 +82,25 @@ func TestAppSlugIsLearnedOnce(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var saved []string
-			c, err := New(forge.Connection{ID: "c_1", BaseURL: e.url, AppID: "42", AppSlug: tt.stored}, g.PrivateKeyPEM(), forge.Settings{
-				SaveAppSlug: func(_ context.Context, s string) error { saved = append(saved, s); return nil },
+			// The stored state also has installations, which a slug save
+			// must keep.
+			st, _ := json.Marshal(driverState{Slug: tt.stored, Installations: map[string]int64{"acme": 7}})
+			c, err := New(conn(e.url, "42", parseState(st)), g.PrivateKeyPEM(), forge.Settings{
+				UpdateState: func(_ context.Context, fn func(json.RawMessage) (json.RawMessage, error)) error {
+					raw, err := fn(st)
+					if err != nil {
+						return err
+					}
+					next := parseState(raw)
+					if next.Slug != parseState(st).Slug {
+						saved = append(saved, next.Slug)
+					}
+					if len(next.Installations) == 0 {
+						t.Errorf("slug save dropped the installations: %s", raw)
+					}
+					st = raw
+					return nil
+				},
 			})
 			if err != nil {
 				t.Fatal(err)

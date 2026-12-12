@@ -112,7 +112,7 @@ const GROUPS: Record<string, Group[]> = {
       title: 'Changes in Apply mode',
       specs: [
         { key: 'assign', kind: 'boolean', applyOnly: true, label: 'Assign someone', help: 'Lets the assistant assign the person it finds most likely to fit.' },
-        { key: 'issue_type', kind: 'boolean', applyOnly: true, label: 'Set the issue type', help: 'Gives an issue without a type the GitHub issue type that fits, such as Bug or Feature.' },
+        { key: 'issue_type', kind: 'boolean', applyOnly: true, label: 'Set the issue type', help: 'Gives an issue without a type the issue type that fits, such as Bug or Feature.' },
         { key: 'needs_info_label', kind: 'label', applyOnly: true, label: 'Label for bugs that lack information', help: 'Added to bug reports that lack steps, versions or logs. No label turns it off.' },
         {
           key: 'comment', kind: 'select', applyOnly: true, label: 'Triage comment',
@@ -517,7 +517,7 @@ export function FeatureSection({ feature, repositoryId, decisionModel, readOnly 
           collapsible
           summary={<GroupSummary feature={feature} group={group} />}
         >
-          {/* Read-only views show names only: the labels are read from GitHub for admins. */}
+          {/* Read-only views show names only: the labels are read from the forge for admins. */}
           <LabelsRepository value={readOnly ? undefined : repositoryId}>
             {group.specs.map((spec) => (
               <OptionField key={`${spec.key}-${resets}`} spec={spec} name={`${prefix}.options.${spec.key}`} readOnly={readOnly} />

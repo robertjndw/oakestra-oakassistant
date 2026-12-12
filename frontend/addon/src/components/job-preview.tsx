@@ -17,6 +17,7 @@ import { CircleCheckIcon, ExternalLinkIcon, MessageSquareOffIcon, ShieldCheckIco
 
 import type { Decisions, Preview } from '../api';
 import { formatPercent, inlineLinkClassName, safeHref } from '../lib';
+import { upperFirst } from '../platforms/wording';
 import { type Bar, byProbability, ProbabilityBars } from './probability-bars';
 
 type HeadingLevel = 2 | 3 | 4 | 5 | 6;
@@ -92,12 +93,15 @@ export function JobPreview({
   dryRun,
   decisions,
   headingLevel,
+  forge = 'the forge',
 }: {
   preview: Preview;
   dryRun: boolean;
   decisions?: Decisions;
   /** For a preview placed below a heading the page cannot see, such as a setup step's. */
   headingLevel?: HeadingLevel;
+  /** What to call the forge the job wrote to: the platform's name, from the repository's connection. */
+  forge?: string;
 }) {
   const href = safeHref(preview.url);
   return (
@@ -107,7 +111,7 @@ export function JobPreview({
           <ShieldCheckIcon aria-hidden />
           <AlertTitle>Nothing was posted</AlertTitle>
           <AlertDescription>
-            This is only a preview of what OakAssistant would write. GitHub was not changed.
+            This is only a preview of what OakAssistant would write. {upperFirst(forge)} was not changed.
             {preview.no_comment ? " The repository's comment setting would leave the comment out." : null}
           </AlertDescription>
         </Alert>
@@ -117,8 +121,8 @@ export function JobPreview({
           <AlertTitle>No comment, on purpose</AlertTitle>
           <AlertDescription>
             {preview.posted
-              ? "The repository's comment setting left the comment out. The labels, assignee and issue type below were still set on GitHub."
-              : "The repository's comment setting left the comment out, and there was nothing else to change. GitHub was not changed."}{' '}
+              ? `The repository's comment setting left the comment out. The labels, assignee and issue type below were still set on ${forge}.`
+              : `The repository's comment setting left the comment out, and there was nothing else to change. ${upperFirst(forge)} was not changed.`}{' '}
             Below is what the comment would have said.
           </AlertDescription>
         </Alert>
@@ -128,8 +132,8 @@ export function JobPreview({
           <AlertTitle>Nothing was posted</AlertTitle>
           <AlertDescription>
             {preview.already_posted
-              ? 'GitHub already has this text from an earlier run. Below is what it contains.'
-              : 'This is only a preview of what OakAssistant would write. GitHub was not changed.'}
+              ? `${upperFirst(forge)} already has this text from an earlier run. Below is what it contains.`
+              : `This is only a preview of what OakAssistant would write. ${upperFirst(forge)} was not changed.`}
           </AlertDescription>
         </Alert>
       ) : (
@@ -139,12 +143,12 @@ export function JobPreview({
           <AlertDescription>
             {href ? (
               <a href={href} target="_blank" rel="noreferrer" className={cn('oas:inline-flex oas:items-center oas:gap-1', inlineLinkClassName)}>
-                Open it on GitHub
+                Open it on {forge}
                 <ExternalLinkIcon className="oas:size-3 oas:shrink-0" aria-hidden />
                 <span className="oas:sr-only"> (opens in a new tab)</span>
               </a>
             ) : (
-              'The text below is now on GitHub.'
+              `The text below is now on ${forge}.`
             )}
           </AlertDescription>
         </Alert>

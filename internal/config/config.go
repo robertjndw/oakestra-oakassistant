@@ -65,8 +65,8 @@ type Config struct {
 	// setting; the Settings page wins after the first start.
 	RunnerImage string `env:"OAS_RUNNER_IMAGE" envDefault:"ghcr.io/robertjndw/oakestra-oakassistant-runner:latest"`
 
-	// SecretKey encrypts secrets stored in the database (GitHub App private
-	// keys, LLM API keys). Losing it makes them unreadable; changing it
+	// SecretKey encrypts secrets stored in the database (connection
+	// secrets such as GitHub App private keys, LLM API keys). Losing it makes them unreadable; changing it
 	// requires entering them again.
 	SecretKey SecretKey `env:"OAS_SECRET_KEY"`
 

@@ -50,16 +50,14 @@ func gitEnv() []string {
 // authEnv passes the clone token as an HTTP header through git's
 // environment-provided configuration (GIT_CONFIG_COUNT), so it exists only
 // in the environment of the fetch processes: never in the URL, never in
-// .git/config, never on disk.
+// .git/config, never on disk. The user name is the forge's (its adapter
+// sets CloneCredentials.Username, which the server forwards): each forge
+// expects another one beside a token, so the runner has no default.
 func authEnv(r jobapi.Repo) []string {
 	if r.CloneToken == "" {
 		return nil
 	}
-	user := r.CloneUsername
-	if user == "" {
-		user = "x-access-token"
-	}
-	cred := base64.StdEncoding.EncodeToString([]byte(user + ":" + r.CloneToken))
+	cred := base64.StdEncoding.EncodeToString([]byte(r.CloneUsername + ":" + r.CloneToken))
 	return []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + cred}
 }
 

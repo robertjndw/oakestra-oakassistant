@@ -32,61 +32,95 @@ export interface Check {
   hint?: string;
 }
 
+/** One admin-entered, non-secret value of a connection, such as an App ID. */
+export interface PlatformField {
+  key: string;
+  label: string;
+  help?: string;
+  required: boolean;
+  max_len: number;
+}
+
+/** The one sealed credential of a connection. `multiline` means a key file, else a single-line token. */
+export interface PlatformSecret extends PlatformField {
+  multiline: boolean;
+}
+
+/** What the backend says about a forge platform (GET /platforms); the connection UI is drawn from it. */
+export interface Platform {
+  kind: string;
+  /** The forge as people name it, such as "GitHub". */
+  name: string;
+  /** What OakAssistant is on that forge, such as "GitHub App" or "access token". */
+  identity: string;
+  default_base_url: string;
+  base_url_help?: string;
+  fields: PlatformField[];
+  secret: PlatformSecret;
+  /** Whether the stand-in account field is offered. */
+  handle: boolean;
+  /** Whether the registration routes work for this platform. */
+  registration: boolean;
+}
+
 export interface Connection {
   id: string;
-  kind: 'github';
+  kind: string;
   name: string;
   /** The forge's API address, such as https://api.github.com. */
   base_url: string;
-  app_id: string;
-  has_private_key: boolean;
-  /** Installation id per account name. */
-  installations: Record<string, number>;
-  /** The App's URL name on GitHub; empty while unknown. */
-  app_slug: string;
-  /** Where the App is installed on GitHub; empty while unknown. */
+  /** The platform's non-secret values, keyed by `Platform.fields[].key`. */
+  config: Record<string, string>;
+  has_secret: boolean;
+  /** Where OakAssistant is installed on the forge; empty while unknown. */
   install_url: string;
   /**
-   * Login of an ordinary account that stands in for the App's bot: people request it as reviewer
+   * Login of an ordinary account that stands in for the bot: people request it as reviewer
    * or mention it ("@name review"). Empty for none.
    */
   handle: string;
+  /** Account names the connection is installed on or can act for, sorted; empty when unknown. */
+  accounts: string[];
   /** Unix milliseconds. */
   created_at: number;
   updated_at: number;
   last_error?: string;
 }
 
-/** What the setup page asks the backend to prepare a GitHub App registration for. */
-export interface GitHubAppManifestInput {
-  /** Organization that owns the App; empty for the signed-in GitHub account. */
+/** What the setup page asks the backend to prepare a platform registration for. */
+export interface RegistrationInput {
+  /** Left out when exactly one platform is registered. */
+  kind?: string;
+  /** Organization that owns the registration; empty for the signed-in account. */
   org: string;
-  /** The App's name, unique across GitHub; left out for the backend's suggestion. */
+  /** The registration's name, unique on the forge; left out for the backend's suggestion. */
   name?: string;
-  /** Whether accounts other than the owner may install the App. */
+  /** Whether accounts other than the owner may install it. */
   public: boolean;
-  /** Left out for github.com. Ignored with `connection_id`, whose address counts. */
+  /** Left out for the platform's default. Ignored with `connection_id`, whose address counts. */
   base_url?: string;
-  /** The dashboard page GitHub sends the browser back to. */
+  /** The dashboard page the forge sends the browser back to. */
   redirect_url: string;
-  /** The account that stands in for the App's bot; empty for none, left out to keep the connection's. */
+  /** The account that stands in for the bot; empty for none, left out to keep the connection's. */
   handle?: string;
-  /** The connection whose App the new one replaces; left out to create a connection. */
+  /** The connection the new registration replaces; left out to create a connection. */
   connection_id?: string;
 }
 
-/** A form for the browser to post to GitHub: `manifest` is its one field. */
-export interface GitHubAppRegistration {
+/** A form for the browser to post to the forge: `manifest` is its one field. */
+export interface RegistrationForm {
   url: string;
   manifest: string;
 }
 
 export interface ConnectionInput {
   name: string;
+  /** Left out for the platform's default. */
   base_url?: string;
-  app_id: string;
-  /** Left out on an update to keep the stored key. */
-  private_key?: string;
+  /** On an update this replaces the whole config object. */
+  config?: Record<string, string>;
+  /** Left out on an update to keep the stored secret. */
+  secret?: string;
   /** Empty for none. */
   handle?: string;
 }
@@ -366,7 +400,7 @@ export interface JobFilter {
   state?: JobState;
 }
 
-/** A label of a repository as GitHub has it now. */
+/** A label of a repository as the forge has it now. */
 export interface RepositoryLabel {
   name: string;
   /** Six hex digits without "#", or empty when the forge gave none. */
@@ -393,7 +427,7 @@ export interface BackfillPlan {
   feature: string;
   /** The repository's mode of the feature; `off` only takes dry runs. */
   mode: Mode;
-  /** GitHub's listing stopped at its cap, so older issues are missing. */
+  /** The forge's listing stopped at its cap, so older issues are missing. */
   truncated: boolean;
   /** The most numbers one request may queue. */
   max_batch: number;
@@ -423,8 +457,8 @@ export interface RunJobInput {
 export type SetupStepId =
   | 'oakestra'
   | 'public_url'
-  | 'github_app'
-  | 'github_install'
+  | 'forge_connection'
+  | 'forge_access'
   | 'llm_endpoint'
   | 'decision_model'
   | 'repository'
@@ -438,7 +472,9 @@ export interface SetupAction {
   label?: string;
   method?: string;
   route?: string;
-  /** For `github_app_install`: the page on GitHub where the App is installed. */
+  /** The platform the action belongs to. */
+  platform?: string;
+  /** For `install`: the page on the forge where the installation happens. */
   url?: string;
 }
 
@@ -453,6 +489,8 @@ export interface SetupStep {
   /** Never counts against `complete` and never blocks the steps after it. */
   optional?: boolean;
   action?: SetupAction;
+  /** The kind whose wording the step shows; left out when unknown. */
+  platform?: string;
   /**
    * When the shown result was found (unix ms). For the language model step it is the last check an
    * admin asked for, since loading the checklist never calls the model.

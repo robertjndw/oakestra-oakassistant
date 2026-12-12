@@ -53,7 +53,7 @@ func newEnv(t *testing.T) *env {
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	gh, err := github.New(forge.Connection{ID: "c1", BaseURL: ts.URL + APIPath, AppID: strconv.Itoa(AppID)},
+	gh, err := github.New(forge.Connection{ID: "c1", BaseURL: ts.URL + APIPath, Config: map[string]string{"app_id": strconv.Itoa(AppID)}},
 		srv.PrivateKeyPEM(), forge.Settings{})
 	if err != nil {
 		t.Fatal(err)

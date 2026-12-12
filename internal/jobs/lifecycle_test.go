@@ -9,6 +9,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
@@ -24,7 +25,7 @@ func TestEnqueueDedupe(t *testing.T) {
 	ctx := t.Context()
 	e := func(sha string, manual, dry bool) (Job, bool) {
 		t.Helper()
-		j, created, err := h.m.Enqueue(ctx, Enqueue{Repo: h.repo, Kind: forge.KindGitHub, Feature: features.PRReview,
+		j, created, err := h.m.Enqueue(ctx, Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: features.PRReview,
 			Trigger: features.Trigger{Subject: forge.PullSubject(pr.Number), HeadSHA: sha, Key: sha, Manual: manual},
 			Mode:    features.ModeApply, DryRun: dry})
 		if err != nil {
@@ -425,7 +426,7 @@ func TestConcurrencyCaps(t *testing.T) {
 	}
 	for i := range 3 {
 		p := h.forge.AddPull(other, forge.PullRequest{HeadSHA: "x" + string(rune('a'+i))})
-		j, _, err := h.m.Enqueue(t.Context(), Enqueue{Repo: repo2, Kind: forge.KindGitHub, Feature: features.PRReview,
+		j, _, err := h.m.Enqueue(t.Context(), Enqueue{Repo: repo2, Kind: forgetest.Kind, Feature: features.PRReview,
 			Trigger: features.Trigger{Subject: forge.PullSubject(p.Number), HeadSHA: p.HeadSHA, Key: p.HeadSHA}, Mode: features.ModeApply})
 		if err != nil {
 			t.Fatal(err)

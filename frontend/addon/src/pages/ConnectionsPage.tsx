@@ -35,6 +35,7 @@ import {
   useConnections,
   useDeleteConnection,
   useIsAdmin,
+  usePlatforms,
   useSyncConnection,
   useVerifyConnection,
 } from '../api';
@@ -43,11 +44,13 @@ import { CheckDialog, CheckList, PendingStatus } from '../components/checks';
 import { ConnectionForm } from '../components/connection-form';
 import { InstallLink } from '../components/install-link';
 import { SetupBanner } from '../components/setup-banner';
+import { upperFirst, useWording } from '../platforms/wording';
 
 // Module scope: this feeds the row model and must keep its identity.
-const searchValue = (connection: Connection) => `${connection.name} ${connection.base_url} ${connection.app_id} ${connection.handle}`;
+const searchValue = (connection: Connection) => `${connection.name} ${connection.base_url} ${Object.values(connection.config).join(' ')} ${connection.handle}`;
 
 function ConnectionDialog({ connection, onClose }: { connection?: Connection; onClose: () => void }) {
+  const { identity, name } = useWording(connection?.kind);
   const verify = useVerifyConnection();
   const [checks, setChecks] = useState<Check[]>();
   return (
@@ -56,7 +59,7 @@ function ConnectionDialog({ connection, onClose }: { connection?: Connection; on
         <DialogHeader>
           <DialogTitle>{connection ? `Edit ${connection.name}` : 'Add connection'}</DialogTitle>
           <DialogDescription>
-            A connection is the GitHub App OakAssistant works as. Saving it also checks it with GitHub.
+            A connection is the {identity} OakAssistant works as. Saving it also checks it with {name}.
           </DialogDescription>
         </DialogHeader>
         {checks ? (
@@ -88,7 +91,10 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
   const verify = useVerifyConnection();
   const sync = useSyncConnection();
   const remove = useDeleteConnection();
-  const accounts = Object.keys(connection.installations);
+  const { name, identity } = useWording(connection.kind);
+  const platforms = usePlatforms();
+  const { accounts } = connection;
+  const facts = (platforms.data?.find((p) => p.kind === connection.kind)?.fields ?? []).filter((f) => connection.config[f.key]);
   const close = () => setDialog(undefined);
 
   return (
@@ -106,8 +112,12 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
           <span className="oas:min-w-0 oas:truncate" title={connection.base_url}>
             {connection.base_url}
           </span>
-          <span>App ID {connection.app_id}</span>
-          {connection.handle ? <span title="Request this account as a reviewer to reach the App">Reviewer account @{connection.handle}</span> : null}
+          {facts.map((f) => (
+            <span key={f.key}>
+              {f.label} {connection.config[f.key]}
+            </span>
+          ))}
+          {connection.handle ? <span title={`Request this account as a reviewer to reach the ${identity}`}>Reviewer account @{connection.handle}</span> : null}
           <span>
             Added <RelativeTime value={connection.created_at} />
           </span>
@@ -118,7 +128,7 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
           ) : (
             <span className="oas:inline-flex oas:flex-wrap oas:items-center oas:gap-x-2">
               Not installed yet
-              {connection.install_url ? <InstallLink installUrl={connection.install_url} baseUrl={connection.base_url} /> : null}
+              {connection.install_url ? <InstallLink kind={connection.kind} installUrl={connection.install_url} baseUrl={connection.base_url} /> : null}
             </span>
           )}
         </MetaList>
@@ -152,7 +162,7 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
       {dialog === 'check' ? (
         <CheckDialog
           name={connection.name}
-          description="Asks GitHub whether the App's ID and key work and what the App may do."
+          description={`Asks ${name} whether the credentials work and what the ${identity} may do.`}
           pendingText="Checking..."
           pending={verify.isPending}
           error={verify.error}
@@ -165,20 +175,20 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
           <DialogContent>
             <DialogHeader>
               <DialogTitle>What {connection.name} can see</DialogTitle>
-              <DialogDescription>The accounts the App is installed on and their repositories.</DialogDescription>
+              <DialogDescription>The accounts the {identity} is installed on and their repositories.</DialogDescription>
             </DialogHeader>
-            {sync.isPending ? <PendingStatus>Asking GitHub...</PendingStatus> : null}
+            {sync.isPending ? <PendingStatus>Asking {name}...</PendingStatus> : null}
             <BackendErrorAlert title="Could not find the repositories" error={sync.error} />
             {sync.data ? (
               <Stack gap="sm" className="oas:text-sm">
                 <p>
                   {sync.data.accounts.length > 0
                     ? `Accounts: ${sync.data.accounts.join(', ')}`
-                    : 'The App is not installed on any account yet. Install it on GitHub first.'}
+                    : `The ${identity} is not installed on any account yet. Install it on ${name} first.`}
                 </p>
                 {sync.data.accounts.length === 0 && connection.install_url ? (
                   <p>
-                    <InstallLink installUrl={connection.install_url} baseUrl={connection.base_url} />
+                    <InstallLink kind={connection.kind} installUrl={connection.install_url} baseUrl={connection.base_url} />
                   </p>
                 ) : null}
                 {sync.data.repositories.length > 0 ? (
@@ -194,9 +204,9 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
                     ))}
                   </ul>
                 ) : (
-                  <p className="oas:text-muted-foreground">The App can see no repository.</p>
+                  <p className="oas:text-muted-foreground">The {identity} can see no repository.</p>
                 )}
-                {sync.data.truncated ? <p className={captionClassName}>The list is cut off. GitHub has more.</p> : null}
+                {sync.data.truncated ? <p className={captionClassName}>The list is cut off. {upperFirst(name)} has more.</p> : null}
               </Stack>
             ) : null}
             <DialogFooter>
@@ -209,7 +219,7 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
         open={dialog === 'delete'}
         onOpenChange={(open) => !open && close()}
         title={`Delete ${connection.name}?`}
-        description="OakAssistant forgets this GitHub App and its private key. This only works when no repository uses the connection: remove those repositories first. The App itself stays on GitHub."
+        description={`OakAssistant forgets this ${identity} and its stored credentials. This only works when no repository uses the connection: remove those repositories first. The ${identity} itself stays on ${name}.`}
         error={remove.error ? errorText(remove.error) : undefined}
         confirmLabel="Delete connection"
         pendingLabel="Deleting..."
@@ -234,7 +244,7 @@ export function ConnectionsPage() {
     <>
       <Page
         title="Connections"
-        description="The GitHub Apps OakAssistant works as. Most setups have exactly one."
+        description="The accounts OakAssistant works as on your forges. Most setups have exactly one."
         actions={query.data && query.data.length > 0 ? addButton : null}
       >
         <SetupBanner />
@@ -251,7 +261,7 @@ export function ConnectionsPage() {
                 <EmptyState
                   icon={<PlugIcon />}
                   title="No connections yet"
-                  description={admin ? 'Add the GitHub App you created. The setup checklist walks you through it.' : 'An administrator has to add the GitHub App.'}
+                  description={admin ? 'Add the connection the setup checklist walks you through.' : 'An administrator has to add a connection.'}
                   actions={addButton}
                 />
               }

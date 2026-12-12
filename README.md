@@ -683,7 +683,7 @@ Runtime settings live in the database and are changed on the Settings page (admi
 | Per-job session token | the runner's memory; its SHA-256 in the database | the runner of that job |
 | `OAS_SECRET_KEY`, Oakestra password | the addon's environment | see the definition note below |
 
-The admin API never returns a private key or an API key (only `has_private_key` and
+The admin API never returns a private key or an API key (only `has_secret` and
 `has_api_key`), secrets are never logged, and error messages shown in the UI never carry tokens,
 keys or raw answers from GitHub or the model server. Each encrypted value is bound to its table,
 column and row, so a value copied into another row does not decrypt.
@@ -817,8 +817,8 @@ ETags), git over HTTP for one seeded repository (`demo-org/app`, a small Go proj
 and a CODEOWNERS file), a scripted OpenAI-compatible model under `/v1` and a control API under
 `/__fake` that hands out the App id, private key and model key and opens issues and pull
 requests, pushes commits and comments as any user; see `cmd/oas-fakeforge/doc.go`. To use it by
-hand, create a connection with base URL `http://oas-fakeforge:10040/api/v3` and the App id and key
-from `curl -s http://127.0.0.1:10031/__fake/app`, and an LLM endpoint with base URL
+hand, create a GitHub connection with base URL `http://oas-fakeforge:10040/api/v3`, the App id as
+its `app_id` and the private key as its secret, both from `curl -s http://127.0.0.1:10031/__fake/app`, and an LLM endpoint with base URL
 `http://oas-fakeforge:10040/v1`, that file's `model_api_key` and model `fake-model`, plus the
 decision model `fake-judge` for Fast triage (`POST /__fake/decisions {"enabled": false}` makes it
 answer 501).
@@ -885,17 +885,28 @@ OAKASSISTANT_DEV_API=http://127.0.0.1:8099 pnpm dev   # Vite on port 5183, /api 
 
 ## Extending
 
-**Another forge** (GitLab, Gitea, Forgejo): add a package under `internal/forge/<name>` that
-implements `forge.Forge` (polling with cursors and, where possible, ETags; reads; the writes;
-`Capabilities()`; `VerifyConnection` and `VerifyRepository` with plain-language checks) and a
-`forge.Driver` (`Validate` the connection without network calls, `New` builds the client). Add a
-`forge.Kind` and register the driver in `cmd/oas-server` next to `forge.KindGitHub`; the admin
-API accepts any kind that has a driver. Everything above the forge layer branches on
-`Capabilities`, never on the kind. Errors must wrap the sentinels in `internal/forge`
-(`ErrNotFound`, `ErrUnauthorized`, ...) or be a `*forge.RateLimitError`. `CloneCredentials` must
-return a clone URL plus a short-lived read-only token that git can send as basic authentication.
-`internal/forge/forgetest` has the in-memory fake the other packages test against. The setup
-checklist's wording is GitHub-specific today.
+**Another forge** (GitLab, Gitea, Forgejo): write one adapter package under
+`internal/forge/<name>` and register its driver in `cmd/oas-server`
+(`forge.NewFactory(forges, nil, logger, github.Driver, <name>.Driver)`); nothing else in the
+core changes. The package exports a `forge.Kind` and a `forge.Driver`: `Platform()` describes
+the connection (name, what a connection is there, default API base, the admin-entered fields
+kept in the connection's `config`, the one sealed secret, whether a stand-in account makes
+sense), `Validate` checks a connection without network calls and starts every message with the
+field's key, and `New` builds a `forge.Forge` (polling with cursors and, where possible, ETags;
+reads; the writes; `Capabilities()`; `VerifyConnection` and `VerifyRepository` with
+plain-language checks). What the adapter learns from the platform goes into the connection's
+driver state through `forge.Settings.UpdateState`. Optional interfaces add a registration flow
+from the setup page (`forge.Registrar`), install links and accounts (`forge.Installer`) and the
+setup checklist's wording and error hints (`forge.Guide`); without them the admin API uses
+neutral text. Everything above the forge layer branches on `Capabilities` (including
+`Suggestions` and `MaxCommentRunes`), never on the kind. Errors must wrap the sentinels in
+`internal/forge` (`ErrNotFound`, `ErrUnauthorized`, ...) or be a `*forge.RateLimitError`.
+`CloneCredentials` must return a clone URL plus a short-lived read-only token and the user name
+git sends with it as basic authentication. The admin API lists the registered platforms under
+`GET /admin/v1/platforms` and the UI builds the connection form from that, so a token-based
+platform needs no frontend code. `internal/forge/forgetest` has the in-memory fake the other
+packages test against; its `Driver` is a minimal token-style adapter. See "Adding a platform" in
+`internal/forge/doc.go`.
 
 **Another feature**: the runner half goes into `internal/featurekit` (a `Kit`: id, result JSON
 Schema, prompt over the checkout, registered in `featurekit.go`), the server half into

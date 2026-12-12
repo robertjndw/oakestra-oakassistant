@@ -29,6 +29,7 @@ import { AddRepositoryForm } from '../components/repository-form';
 import { RepositoryStatus } from '../components/repository-status';
 import { SetupBanner } from '../components/setup-banner';
 import { MODE_LABELS } from '../lib';
+import { useWording } from '../platforms/wording';
 
 // Module scope: these feed the row model and must keep their identity.
 const searchValue = (repository: Repository) => repository.full_name;
@@ -68,6 +69,7 @@ function EnabledSwitch({ repository, admin }: { repository: Repository; admin: b
 
 export function RepositoriesPage() {
   const query = useRepositories();
+  const { identity } = useWording();
   const features = useFeatures();
   const admin = useIsAdmin();
   const path = useAddonPath();
@@ -102,7 +104,7 @@ export function RepositoriesPage() {
                 title="No repositories yet"
                 description={
                   admin
-                    ? 'Add a repository the GitHub App can see, and choose which features to switch on.'
+                    ? `Add a repository the ${identity} can see, and choose which features to switch on.`
                     : 'An administrator has to add the first repository.'
                 }
                 actions={addButton}

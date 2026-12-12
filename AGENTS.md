@@ -56,9 +56,12 @@ internal/config       env parsing and validation
 internal/store        SQLite, migrations, settings (keys listed in settings.go), SecretBox
 internal/httpx        JSON helpers, error envelope, middleware, Serve
 internal/oakestra     Oakestra client, SLA builder (BuildJobService), oakestratest fake
-internal/forge        neutral types, Forge interface, connections/repositories store, Factory, CODEOWNERS
-internal/forge/github GitHub App implementation (JWT, narrowed installation tokens, ETags)
-internal/forge/forgetest  in-process Fake forge and a GitHub API fake (test clock or NewLiveGitHub)
+internal/forge        neutral types, Forge interface, the adapter contract (Driver, Platform, optional
+                      Registrar/Installer/Guide), connections/repositories store, Factory, CODEOWNERS
+internal/forge/github the GitHub adapter: GitHub App (JWT, narrowed installation tokens, ETags), manifest
+                      registration, install links, setup wording and hints
+internal/forge/forgetest  in-process Fake forge with a token-style Driver (kind "fake") and a GitHub API
+                      fake (test clock or NewLiveGitHub)
 internal/fakeforge    forgetest.GitHub + git http-backend over seeded bare repos + agenttest.Demo
                       model + the /__fake control API; only cmd/oas-fakeforge and its tests use it
 internal/features     Feature interface and Registry (Builtin), modes and options in repo_features
@@ -78,7 +81,8 @@ internal/poller       per-repository reconciliation loop, cursors in poll_state,
 internal/auth         dashboard token introspection, OAS_ADMIN_AUTH=none dev mode
 internal/llm          OpenAI-compatible client, llm_endpoints store (sealed keys, one default, one optional
                       decision model), Resolve, ResolveDecision, Decide (/systemone, /decisions), endpoint self-checks
-internal/api          admin API under /admin/v1 (admin listener only)
+internal/api          admin API under /admin/v1 (admin listener only); platforms, connections and the
+                      registration routes are built from the registered drivers, never from one platform
                       (also the setup checklist, GET /admin/v1/setup, and the settings routes: max_concurrent_jobs,
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
                       job_timeout, job_launch_timeout, job_max_steps, job_token_budget, job_memory_mb,
@@ -114,17 +118,25 @@ enrich.New())`), and by tests. The runner side is
 secrets beyond its job token); `featurekit` imports only `agent` and `jobapi`, `jobapi` only the
 standard library. A feature is split accordingly: triggers, Prepare and Publish in
 `features/<id>`, prompt and schema in `featurekit`. `forge/github` and `forge/forgetest` import
-`forge`, never the other way (cmd hands drivers to `forge.NewFactory`). `fakeforge` imports only
+`forge`, never the other way (cmd hands drivers to `forge.NewFactory(store, client, logger,
+drivers...)`). Only `cmd` and tests import an adapter package (`forge/github`, later others);
+everything else learns about platforms through `forge.Factory` (`Platforms`, `Platform`,
+`Registrar`, `Guide`, `InstallURL`, `Accounts`). Adding a platform is one adapter package plus one
+argument in `cmd/oas-server` (see "Adding a platform" in `internal/forge/doc.go`). `fakeforge` imports only
 the test doubles (`forgetest`, `agenttest`) and `httpx`, and only `cmd/oas-fakeforge` imports it.
 Rules that follow from
 it:
 
 - Only `internal/oakestra` builds requests to Oakestra; only `internal/forge/*` builds requests
   to a forge, and everything above it uses the neutral types and `Capabilities`, never `Kind`.
+- No GitHub App concept (App id, slug, installations, PEM keys, manifest) outside
+  `internal/forge/github`, `internal/forge/forgetest`, `internal/fakeforge`, `cmd/*` and tests: a
+  connection is `{kind, base_url, config, secret, handle}` plus the driver's opaque state.
 - `config` imports no internal package; `store` does not import `config` (cmd passes the key).
 - A table is written only by its owner package; the `settings` table goes through `store`.
 - Secret columns are only written through `store.SecretBox`, with table, column and row id as
-  associated data.
+  associated data. A connection's secret stays in `connections.private_key` whatever the
+  platform, since renaming the column would stop stored secrets from opening.
 
 ## Conventions
 
@@ -232,7 +244,12 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   manual run) unless the repository's `auto_review` option is on. A review request works on
   drafts and may rerun a failed review of the same head, but stays under the caps for automatic
   jobs, because its event does not say who asked.
-- A connection's handle (`connections.handle`) is only a login: a review request or a line-start
+- A connection's config and driver state (`connections.config`, `connections.driver_state`) are
+  only interpreted by its driver. The driver writes its state through `Settings.UpdateState`
+  (read-modify-write in one transaction, no `updated_at` bump); a changed `base_url` or config
+  resets it, and the verification fingerprint covers `base_url`, config and the sealed secret.
+- A connection's handle (`connections.handle`) is only a login, offered only where the
+  platform says a handle makes sense (`Platform.Handle`): a review request or a line-start
   `@handle` command naming it reaches the bot. The handle's request is removed after a real
   review, and when it asks for a head whose review job has ended; a pull request that does not
   ask the handle is never written to for this. The addon never acts as that account and stores

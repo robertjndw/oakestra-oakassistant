@@ -1,35 +1,46 @@
 // Package api serves the admin REST API under /admin/v1 on the admin
 // listener, which the addon UI reaches through its nginx. Every route needs
 // an authenticated dashboard user (auth.Require); every mutation, and every
-// route that makes the server call the forge with the App's credentials,
-// needs an admin (auth.RequireAdmin).
+// route that makes the server call the forge with a connection's
+// credentials, needs an admin (auth.RequireAdmin). The package knows no
+// platform: connection fields, registration, the connection steps' wording
+// and error hints come from the drivers registered in the forge.Factory.
 //
 //	GET    /me                              {username, admin}
 //	GET    /features                        the feature list with modes, default_options
 //	                                        and default_max_steps
+//	GET    /platforms                       the registered adapters (bare array, by kind):
+//	                                        {kind, name, identity, default_base_url,
+//	                                        base_url_help, fields: [{key, label, help,
+//	                                        required, max_len}], secret: {... , multiline},
+//	                                        handle, registration}
 //	GET    /connections                     list (bare array)
-//	POST   /connections                     admin; {name, kind, base_url, app_id, private_key,
-//	                                        handle}; handle is the optional account that
-//	                                        stands in for the App's bot ("@" is dropped)
-//	GET    /connections/github-app-url      admin; ?org=&name=&base_url=&public= -> {url}: the
-//	                                        pre-filled form for creating the App by hand
-//	POST   /connections/github-app-manifest admin; {org, name, public, base_url, redirect_url,
-//	                                        connection_id, handle} -> {url, manifest}: the form the
-//	                                        browser posts to GitHub (field "manifest");
-//	                                        handle "" removes a replaced connection's,
-//	                                        left out it stays;
-//	                                        without name the App is "<org>-oakassistant",
-//	                                        or "OakAssistant" without an org
-//	POST   /connections/github-app-manifest/complete
-//	                                        admin; {code, state} from the address GitHub
-//	                                        sent the browser back to -> the connection,
-//	                                        201 when created, 200 when one was replaced
+//	POST   /connections                     admin; {kind, name, base_url, config, secret,
+//	                                        handle}; kind may be left out when one platform
+//	                                        is registered, base_url "" is its default;
+//	                                        config holds the platform's fields; handle is
+//	                                        the optional account that stands in for the
+//	                                        bot ("@" is dropped), only where the platform
+//	                                        offers one
+//	GET    /connections/registration-url    admin; ?kind=&org=&name=&base_url=&public= -> {url}:
+//	                                        the pre-filled page for registering by hand
+//	POST   /connections/registration        admin; {kind, org, name, public, base_url,
+//	                                        redirect_url, connection_id, handle} -> {url,
+//	                                        manifest}: the form the browser posts to the
+//	                                        platform (field "manifest"); handle "" removes
+//	                                        a replaced connection's, left out it stays
+//	POST   /connections/registration/complete
+//	                                        admin; {code, state} from the address the
+//	                                        platform sent the browser back to -> the
+//	                                        connection, 201 when created, 200 when one was
+//	                                        replaced
 //	GET    /connections/{id}
-//	PATCH  /connections/{id}                admin; any of name, base_url, app_id, private_key,
-//	                                        handle ("" removes it; needs no key)
+//	PATCH  /connections/{id}                admin; any of name, base_url, config (replaces
+//	                                        the whole object), secret, handle ("" removes
+//	                                        it; needs no secret)
 //	DELETE /connections/{id}                admin; 409 while it has repositories
-//	POST   /connections/{id}/sync           admin; rediscover installations and list
-//	                                        the repositories the App sees
+//	POST   /connections/{id}/sync           admin; rediscover the accounts and list
+//	                                        the repositories the connection sees
 //	POST   /connections/{id}/verify         admin; {checks: [{id, ok, message, hint}]}
 //	GET    /repositories                    list (bare array)
 //	POST   /repositories                    admin
@@ -99,12 +110,12 @@
 //	                                        max_auto_jobs_per_author_hour; all-or-nothing,
 //	                                        422 names the key
 //	GET    /setup                           {complete, steps: [{id, title, description,
-//	                                        status, message, hint, checks, action, optional,
-//	                                        checked_at?}]}
+//	                                        status, message, hint, checks, action, platform?,
+//	                                        optional, checked_at?}]}
 //	POST   /setup/{step}/verify             admin; re-runs one step now, returns that step
 //
-// The setup checklist runs the steps oakestra, public_url, github_app,
-// github_install, llm_endpoint, decision_model, repository and test_run in
+// The setup checklist runs the steps oakestra, public_url, forge_connection,
+// forge_access, llm_endpoint, decision_model, repository and test_run in
 // that order; a step is blocked until the required step before it is done.
 // decision_model is optional: it never counts against complete and never
 // blocks later steps. The status is done, todo
@@ -159,41 +170,54 @@
 // means the ceiling is derived from the steps, and PATCH with "" or null
 // unsets it.
 //
-// A connection also carries app_slug and install_url, both always present
-// and "" until the forge reported the App's slug (verify, sync and polling
-// learn it). The github_install setup step puts the install URL into its
-// action ({kind: github_app_install, label, url}) once it is known.
+// The two connection steps talk about one platform, named in their
+// platform member: the first connection's kind, else the only registered
+// platform (left out when neither says). Title, description and hints come
+// from that driver's forge.Guide, with neutral text where it has none.
+// forge_connection offers {kind: registration, platform, label, method,
+// route} when the platform has a forge.Registrar; forge_access offers
+// {kind: install, platform, label, url} once the driver's forge.Installer
+// knows the install page.
 //
-// The two github-app-manifest routes are GitHub's App manifest flow. The
-// first one draws a state, remembers it (in memory, for two hours, at most
-// 32 at a time) with the forge address and the connection to replace, and
+// A connection carries {id, kind, name, base_url, config, has_secret,
+// handle, install_url, accounts, created_at, updated_at, last_error?}:
+// config is always an object, accounts (from the forge.Installer, sorted)
+// always an array, install_url "" while unknown. Validation checks name
+// and base_url, then walks the platform's fields and secret (required,
+// max_len, no unknown config keys), then runs the driver's Validate; every
+// message starts with the field's key (a config key, or the secret's key
+// such as private_key).
+//
+// The registration routes work for kinds whose driver is a
+// forge.Registrar and answer 503 for the rest. The start route draws a
+// state, remembers it (in memory, for two hours, at most 32 at a time)
+// with the kind, the platform address and the connection to replace, and
 // answers with the form; redirect_url comes from the UI, the only side
 // that knows the dashboard's address, and has to be an http(s) URL on the
 // request's Origin when the browser sent one, since whoever receives the
 // redirect receives the code. With connection_id the connection's own
-// base_url counts and its App id and key are replaced (installations and
-// slug start over); without, a connection named after the App is created
-// (with the App id appended when the name is taken). The second route
-// accepts only a state this server handed out, once: a code the forge
-// refuses spends it (422), a forge that cannot be reached keeps it for
-// another try (502). The forge's answer goes to the connection store and
-// the slug with it, so install_url is known at once; the key is in no
-// response and no log line.
+// kind and base_url count and its config and secret are replaced (the
+// driver state starts over); without, a connection named after what was
+// registered is created (with its config values appended when the name is
+// taken). The complete route accepts only a state this server handed out,
+// once: a code the platform refuses spends it (422), a platform that
+// cannot be reached keeps it for another try (502). The answer's config,
+// secret and driver state go to the connection store, so install_url is
+// known at once; the secret is in no response and no log line.
 //
-// Secrets never leave: a connection shows has_private_key, never the key or
-// its sealed form. A stored secret (a connection's private key, an endpoint's
+// Secrets never leave: a connection shows has_secret, never the secret or
+// its sealed form. A stored secret (a connection's secret, an endpoint's
 // API key) is only reused for the scheme, host and port it was entered for:
 // a PATCH that moves base_url elsewhere without the secret is a 422 naming
-// private_key or api_key. Errors use the httpx envelope. Validation failures are
+// the platform's secret key or api_key. Errors use the httpx envelope. Validation failures are
 // 422 naming the field, duplicates 409. Answers from the forge are never
-// passed through: sync and verify translate them into messages for people
-// new to GitHub Apps (what is wrong and where in GitHub to fix it), and the
-// cause is only logged. A connection whose Forge cannot even be built (bad
-// key, OAS_SECRET_KEY changed) gets a failing credentials check from
+// passed through: sync and verify translate them into neutral sentences
+// plus the platform's hint (forge.Guide.Hint: where on the platform to fix
+// it), and the cause is only logged. A connection whose Forge cannot even
+// be built (unusable secret, OAS_SECRET_KEY changed) gets a failing credentials check from
 // verify instead of an error. The last sync or verify failure of a
 // connection is kept in memory by forge.Factory and shown as last_error;
 // polling and publishing record connection-level failures there too (see
 // forge.Factory.Observe), and a repository's last_error is written by the
-// poller as a sentence (forge.PlainError). Driver validation messages
-// start with their field (private_key: ..., app_id: ..., base_url: ...).
+// poller as a sentence (forge.PlainError).
 package api

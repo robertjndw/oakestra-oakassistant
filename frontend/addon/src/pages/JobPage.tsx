@@ -34,6 +34,7 @@ import {
   splitEvent,
   usageLine,
 } from '../lib';
+import { useRepositoryWording } from '../platforms/wording';
 
 const humanize = (text: string) => text.replaceAll('_', ' ');
 
@@ -57,6 +58,7 @@ export function JobCrumb({ params }: AddonCrumbProps) {
 
 function JobBody({ job }: { job: JobDetail }) {
   const decisions = decisionsOf(job.result);
+  const { name: forge } = useRepositoryWording(job.repository_id);
   const fast = decisions?.depth === 'fast';
   // Fast or Thorough is only known from the result's decisions block. Until the result is in,
   // show the decision model the job got at launch.
@@ -94,7 +96,7 @@ function JobBody({ job }: { job: JobDetail }) {
         {/* One label width for both lists, so their values start on the same line. */}
         <SectionCard title="Run">
           <FactList labelWidth="md">
-            <Fact label="Result">{job.preview ? previewSummary(job.preview, job.dry_run) : undefined}</Fact>
+            <Fact label="Result">{job.preview ? previewSummary(job.preview, job.dry_run, forge) : undefined}</Fact>
             <Fact label="Duration">{jobDuration(job, now)}</Fact>
             <Fact label="Created">
               <RelativeTime value={job.created_at} />
@@ -156,7 +158,7 @@ function JobBody({ job }: { job: JobDetail }) {
 
       {job.preview ? (
         <SectionCard title={job.dry_run ? 'What would have been posted' : 'What was posted'}>
-          <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} />
+          <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} forge={forge} />
         </SectionCard>
       ) : null}
 
@@ -180,6 +182,7 @@ export function JobPage() {
   const retry = useRetryJob();
   const cancel = useCancelJob();
   const job = query.data;
+  const { name: forge } = useRepositoryWording(job?.repository_id);
   const href = safeHref(job?.subject.url);
   const feature = features.data?.find((f) => f.id === job?.feature)?.label ?? job?.feature;
   const repository = repositories.data?.find((r) => r.id === job?.repository_id)?.full_name;
@@ -213,7 +216,7 @@ export function JobPage() {
             {href ? (
               <Button asChild variant="outline">
                 <a href={href} target="_blank" rel="noreferrer">
-                  <ExternalLinkIcon aria-hidden /> Open on GitHub
+                  <ExternalLinkIcon aria-hidden /> Open on {forge}
                   <span className="oas:sr-only"> (opens in a new tab)</span>
                 </a>
               </Button>

@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode } from 'react';
 const HEX = /^[0-9a-f]{6}$/i;
 
 /**
- * The label's own colour as GitHub shows it: a filled pill with dark or white text, whichever
+ * The label's own colour as the forge shows it: a filled pill with dark or white text, whichever
  * reads better. The hairline in the text colour keeps a white or black label visible on a
  * page of the same colour. Undefined for a colour that is not six hex digits.
  */

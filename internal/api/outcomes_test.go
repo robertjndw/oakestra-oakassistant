@@ -33,9 +33,9 @@ func TestRepositoryOutcomes(t *testing.T) {
 	r := forge.Repo{Owner: "oak", Name: "app"}
 	fake.AddRepo(r)
 	forges := forge.NewStore(db, box)
-	factory := forge.NewFactory(forges, map[forge.Kind]forge.Driver{forge.KindGitHub: forgetest.Driver(fake)}, nil, nil)
-	conn, err := forges.CreateConnection(t.Context(), forge.ConnectionInput{Name: "gh", Kind: forge.KindGitHub,
-		BaseURL: "https://api.github.com", AppID: "1", PrivateKey: []byte(testKey)})
+	factory := forge.NewFactory(forges, nil, nil, forgetest.Driver(fake))
+	conn, err := forges.CreateConnection(t.Context(), forge.ConnectionInput{Name: "fake", Kind: forgetest.Kind,
+		BaseURL: "https://forge.example/api", Secret: []byte("token")})
 	if err != nil {
 		t.Fatal(err)
 	}

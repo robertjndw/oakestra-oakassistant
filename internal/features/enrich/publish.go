@@ -67,7 +67,7 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 		}
 	}
 
-	body := render(res, repro, mode)
+	body := features.CapComment(render(res, repro, mode), fg.Capabilities())
 	preview := features.Preview{Kind: "comment", Body: body, Labels: labels, Notes: notes}
 	if dryRun {
 		return preview, nil
@@ -203,7 +203,7 @@ func render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 		}
 		b.WriteString("\n</details>\n")
 	}
-	return features.CapComment(b.String())
+	return b.String()
 }
 
 // trimLog keeps the start and the end of a long log.

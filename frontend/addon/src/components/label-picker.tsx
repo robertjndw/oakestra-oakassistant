@@ -4,6 +4,7 @@ import { CheckIcon, ChevronsUpDownIcon, PlusIcon, RefreshCwIcon, TriangleAlertIc
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
 
 import { errorText, type RepositoryLabel, useRepositoryLabels } from '../api';
+import { useRepositoryWording } from '../platforms/wording';
 import { LabelChip, LabelDot } from './label-chip';
 
 const RepositoryIdContext = createContext<string | undefined>(undefined);
@@ -21,6 +22,8 @@ export interface LabelSource {
   error: unknown;
   refetch: () => void;
   refreshing: boolean;
+  /** What to call the forge the labels come from. */
+  forge: string;
 }
 
 const fold = (name: string) => name.trim().toLowerCase();
@@ -29,6 +32,7 @@ const has = (names: readonly string[], name: string) => names.some((n) => fold(n
 export function useLabelSource(): LabelSource {
   const repositoryId = useContext(RepositoryIdContext);
   const { data, error, isFetching, refetch } = useRepositoryLabels(repositoryId);
+  const { name: forge } = useRepositoryWording(repositoryId);
   return useMemo(() => {
     const labels = data ?? [];
     const byName = new Map(labels.map((l) => [fold(l.name), l]));
@@ -40,8 +44,9 @@ export function useLabelSource(): LabelSource {
       error,
       refetch: () => void refetch(),
       refreshing: isFetching,
+      forge,
     };
-  }, [repositoryId, data, error, isFetching, refetch]);
+  }, [repositoryId, data, error, isFetching, refetch, forge]);
 }
 
 /** A chosen label as its pill: in the repository's colour and spelling when it has the label. */
@@ -175,9 +180,9 @@ function LabelMenu({ source, selected, onToggle, exclude = [], max, onClear }: M
       {ready ? (
         <div className="oas:flex oas:items-center oas:justify-between oas:gap-2 oas:border-t oas:py-1 oas:pr-1 oas:pl-3 oas:text-xs oas:text-muted-foreground">
           <span aria-live="polite">
-            {max !== undefined && full ? `${selected.length} selected, which is the limit` : onClear ? `${plural(source.labels.length, 'label')} on GitHub` : `${selected.length} of ${source.labels.length} selected`}
+            {max !== undefined && full ? `${selected.length} selected, which is the limit` : onClear ? `${plural(source.labels.length, 'label')} on ${source.forge}` : `${selected.length} of ${source.labels.length} selected`}
           </span>
-          <Button type="button" variant="ghost" size="icon-xs" aria-label="Reload labels from GitHub" title="Reload labels from GitHub" disabled={source.refreshing} onClick={source.refetch}>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label={`Reload labels from ${source.forge}`} title={`Reload labels from ${source.forge}`} disabled={source.refreshing} onClick={source.refetch}>
             <RefreshCwIcon aria-hidden className={source.refreshing ? 'oas:animate-spin' : undefined} />
           </Button>
         </div>

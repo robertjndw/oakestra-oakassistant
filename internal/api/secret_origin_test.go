@@ -52,7 +52,7 @@ func TestStoredSecretsStayWithTheirHost(t *testing.T) {
 		{"move an endpoint with a new key", http.MethodPatch, "/llm-endpoints/" + ep.ID,
 			body(map[string]string{"base_url": "http://other.example/v1", "api_key": "sk-new"}), http.StatusOK},
 		{"move a connection with a new key", http.MethodPatch, "/connections/" + conn.ID,
-			body(map[string]string{"base_url": "https://ghe.example/api/v3", "private_key": testKey}), http.StatusOK},
+			body(map[string]string{"base_url": "https://ghe.example/api/v3", "secret": testKey}), http.StatusOK},
 		{"change the path on the same host", http.MethodPatch, "/connections/" + conn.ID,
 			body(map[string]string{"base_url": "https://ghe.example:443/api/v4"}), http.StatusOK},
 	}

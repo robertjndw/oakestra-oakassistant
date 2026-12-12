@@ -147,22 +147,22 @@ type appManifest struct {
 // App gets the same settings as AppRegistrationURL gives it; org, name,
 // public and baseURL mean the same. redirectURL only has to work in the admin's
 // browser, GitHub never calls it, so the addon needs no inbound address.
-func AppManifest(baseURL, org, name string, public bool, redirectURL, state string) (forge.AppRegistration, error) {
+func AppManifest(baseURL, org, name string, public bool, redirectURL, state string) (forge.RegistrationForm, error) {
 	page, err := registrationPage(baseURL, org)
 	if err != nil {
-		return forge.AppRegistration{}, err
+		return forge.RegistrationForm{}, err
 	}
 	if name, err = AppName(org, name); err != nil {
-		return forge.AppRegistration{}, err
+		return forge.RegistrationForm{}, err
 	}
 	// GitHub appends its own query to the redirect URL; one that has a
 	// query or a fragment already is not worth finding out about.
 	if u, err := url.Parse(redirectURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return forge.AppRegistration{}, errors.New("redirect URL must be an http(s) URL without query or fragment")
+		return forge.RegistrationForm{}, errors.New("redirect URL must be an http(s) URL without query or fragment")
 	}
 	if !manifestStateRe.MatchString(state) {
-		return forge.AppRegistration{}, errors.New("state must be 16 to 200 letters, digits, '-' or '_'")
+		return forge.RegistrationForm{}, errors.New("state must be 16 to 200 letters, digits, '-' or '_'")
 	}
 	perms := make(map[string]string, len(required))
 	for _, r := range required {
@@ -180,9 +180,19 @@ func AppManifest(baseURL, org, name string, public bool, redirectURL, state stri
 		DefaultEvents:      []string{},
 	})
 	if err != nil {
-		return forge.AppRegistration{}, err
+		return forge.RegistrationForm{}, err
 	}
-	return forge.AppRegistration{URL: page + "?state=" + url.QueryEscape(state), Manifest: string(m)}, nil
+	return forge.RegistrationForm{URL: page + "?state=" + url.QueryEscape(state), Manifest: string(m)}, nil
+}
+
+// RegisteredApp is what GitHub hands out for the code of a finished
+// manifest flow. PrivateKey is a secret: it goes to the connection store
+// and nowhere else.
+type RegisteredApp struct {
+	AppID      string
+	Slug       string
+	Name       string
+	PrivateKey []byte
 }
 
 // ConvertManifest exchanges the code GitHub appended to the redirect URL
@@ -191,24 +201,24 @@ func AppManifest(baseURL, org, name string, public bool, redirectURL, state stri
 // GitHub does not accept (used, expired, made up) is forge.ErrNotFound.
 // hc is nil for the driver's default client. No error carries the code or
 // anything from the answer's body.
-func ConvertManifest(ctx context.Context, hc *http.Client, baseURL, code string) (forge.RegisteredApp, error) {
+func ConvertManifest(ctx context.Context, hc *http.Client, baseURL, code string) (RegisteredApp, error) {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
 		base = DefaultBaseURL
 	}
 	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return forge.RegisteredApp{}, fmt.Errorf("base URL %q must be an http(s) URL such as %s", baseURL, DefaultBaseURL)
+		return RegisteredApp{}, fmt.Errorf("base URL %q must be an http(s) URL such as %s", baseURL, DefaultBaseURL)
 	}
 	const path = "/app-manifests/{code}/conversions"
 	if !manifestCodeRe.MatchString(code) {
-		return forge.RegisteredApp{}, &apiError{Status: http.StatusNotFound, Method: http.MethodPost, Path: path}
+		return RegisteredApp{}, &apiError{Status: http.StatusNotFound, Method: http.MethodPost, Path: path}
 	}
 	if hc == nil {
 		hc = defaultHTTPClient()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/app-manifests/"+code+"/conversions", http.NoBody)
 	if err != nil {
-		return forge.RegisteredApp{}, err
+		return RegisteredApp{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
@@ -219,15 +229,15 @@ func ConvertManifest(ctx context.Context, hc *http.Client, baseURL, code string)
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err
 		}
-		return forge.RegisteredApp{}, fmt.Errorf("github: POST %s: %w", path, err)
+		return RegisteredApp{}, fmt.Errorf("github: POST %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxConversionBody+1))
 	if err != nil {
-		return forge.RegisteredApp{}, fmt.Errorf("github: POST %s: %w", path, err)
+		return RegisteredApp{}, fmt.Errorf("github: POST %s: %w", path, err)
 	}
 	if len(data) > maxConversionBody {
-		return forge.RegisteredApp{}, fmt.Errorf("github: POST %s: %w", path, errTooLarge)
+		return RegisteredApp{}, fmt.Errorf("github: POST %s: %w", path, errTooLarge)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		status := resp.StatusCode
@@ -236,7 +246,7 @@ func ConvertManifest(ctx context.Context, hc *http.Client, baseURL, code string)
 		if status == http.StatusUnprocessableEntity {
 			status = http.StatusNotFound
 		}
-		return forge.RegisteredApp{}, &apiError{Status: status, Method: http.MethodPost, Path: path}
+		return RegisteredApp{}, &apiError{Status: status, Method: http.MethodPost, Path: path}
 	}
 	var out struct {
 		ID   int64  `json:"id"`
@@ -245,8 +255,8 @@ func ConvertManifest(ctx context.Context, hc *http.Client, baseURL, code string)
 		PEM  string `json:"pem"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil || out.ID <= 0 || strings.TrimSpace(out.PEM) == "" {
-		return forge.RegisteredApp{}, fmt.Errorf("github: POST %s: the answer holds no App id and key", path)
+		return RegisteredApp{}, fmt.Errorf("github: POST %s: the answer holds no App id and key", path)
 	}
-	return forge.RegisteredApp{AppID: strconv.FormatInt(out.ID, 10), Slug: out.Slug, Name: out.Name,
+	return RegisteredApp{AppID: strconv.FormatInt(out.ID, 10), Slug: out.Slug, Name: out.Name,
 		PrivateKey: []byte(strings.TrimSpace(out.PEM))}, nil
 }

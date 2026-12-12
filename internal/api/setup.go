@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 )
 
@@ -57,11 +58,13 @@ type verifyChecksJSON struct {
 // actionJSON tells the UI what button to offer. Kind is the stable part;
 // the other fields depend on it.
 type actionJSON struct {
-	Kind   string `json:"kind"`
-	Label  string `json:"label,omitempty"`
-	Method string `json:"method,omitempty"`
-	Route  string `json:"route,omitempty"`
-	URL    string `json:"url,omitempty"`
+	Kind string `json:"kind"`
+	// Platform is the kind of the platform the action is on.
+	Platform string `json:"platform,omitempty"`
+	Label    string `json:"label,omitempty"`
+	Method   string `json:"method,omitempty"`
+	Route    string `json:"route,omitempty"`
+	URL      string `json:"url,omitempty"`
 }
 
 type stepJSON struct {
@@ -73,6 +76,8 @@ type stepJSON struct {
 	Hint        string      `json:"hint"`
 	Checks      []checkJSON `json:"checks"`
 	Action      *actionJSON `json:"action,omitempty"`
+	// Platform is the kind whose text the step shows, absent when unknown.
+	Platform forge.Kind `json:"platform,omitempty"`
 	// Optional steps never count against complete and never block the
 	// steps after them.
 	Optional bool `json:"optional"`
@@ -105,7 +110,9 @@ type setupStep struct {
 	id          string
 	title       string
 	description string
-	action      *actionJSON
+	// platform is the kind whose words title and description are in.
+	platform forge.Kind
+	action   *actionJSON
 	// run verifies the step. force is true for the verify route, where the
 	// steps that have a side effect or a cost worth asking for (polling, a
 	// model call) perform it.
@@ -247,11 +254,11 @@ func (a *API) runStep(ctx context.Context, st setupStep, force bool, ttl time.Du
 // evaluate runs the steps in order up to and including upTo ("" means all)
 // and returns their JSON. A step whose predecessor is not done is blocked
 // without running. forceID names the one step whose cache is bypassed.
-// Without admin, steps that would call out to Oakestra, GitHub or the
+// Without admin, steps that would call out to Oakestra, the forge or the
 // public URL report only cached or stored results, so a reader of the
 // checklist cannot make the server send requests.
 func (a *API) evaluate(ctx context.Context, upTo, forceID string, admin bool) []stepJSON {
-	steps := a.setupSteps()
+	steps := a.setupSteps(ctx)
 	ttl := a.opts.SetupCacheTTL
 	if ttl <= 0 {
 		ttl = DefaultSetupCacheTTL
@@ -263,7 +270,8 @@ func (a *API) evaluate(ctx context.Context, upTo, forceID string, admin bool) []
 	// optional step left undone holds nothing up.
 	required := -1
 	for i, st := range steps {
-		sj := stepJSON{ID: st.id, Title: st.title, Description: st.description, Action: st.action, Checks: []checkJSON{}, Optional: st.optional}
+		sj := stepJSON{ID: st.id, Title: st.title, Description: st.description, Action: st.action, Platform: st.platform,
+			Checks: []checkJSON{}, Optional: st.optional}
 		var res stepResult
 		switch {
 		case required >= 0 && out[required].Status != stepDone:
@@ -328,7 +336,7 @@ func (a *API) getSetup(w http.ResponseWriter, r *http.Request) {
 func (a *API) verifySetupStep(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("step")
 	found := false
-	for _, st := range a.setupSteps() {
+	for _, st := range a.setupSteps(r.Context()) {
 		found = found || st.id == id
 	}
 	if !found {

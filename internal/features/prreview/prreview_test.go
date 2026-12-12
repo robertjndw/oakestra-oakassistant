@@ -868,3 +868,30 @@ func TestDefaultOptions(t *testing.T) {
 		t.Errorf("absent options do not mean the defaults: %+v", o)
 	}
 }
+
+// noSuggestions is a forge that does not apply suggestion blocks.
+type noSuggestions struct{ *forgetest.Fake }
+
+func (n noSuggestions) Capabilities() forge.Capabilities {
+	c := n.Fake.Capabilities()
+	c.Suggestions = false
+	return c
+}
+
+func TestPublishWithoutSuggestionBlocks(t *testing.T) {
+	f, repo := setup(t)
+	pr := addPull(f, forge.PullRequest{})
+	job := features.Job{ID: "j1", Mode: features.ModeSuggest, Subject: forge.PullSubject(pr.Number), HeadSHA: pr.HeadSHA}
+	prev, err := New().Publish(t.Context(), noSuggestions{f}, repo, job, json.RawMessage(reviewJSON), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prev.Comments) != 2 {
+		t.Fatalf("inline comments = %+v", prev.Comments)
+	}
+	for _, c := range prev.Comments {
+		if strings.Contains(c.Body, "```suggestion") || !strings.Contains(c.Body, "Suggested replacement") {
+			t.Errorf("a forge without suggestions got a suggestion block:\n%s", c.Body)
+		}
+	}
+}

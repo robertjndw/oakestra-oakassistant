@@ -54,13 +54,37 @@ func newEnv(t *testing.T, g *forgetest.GitHub) *env {
 
 func (e *env) client(t *testing.T, key []byte, inst map[string]int64) *Client {
 	t.Helper()
-	c, err := New(forge.Connection{ID: "c_1", BaseURL: e.url, AppID: "42", Installations: inst}, key, forge.Settings{
-		SaveInstallations: func(_ context.Context, m map[string]int64) error { e.saved = append(e.saved, m); return nil },
+	var st driverState
+	c, err := New(conn(e.url, "42", driverState{Installations: inst}), key, forge.Settings{
+		UpdateState: func(_ context.Context, fn func(json.RawMessage) (json.RawMessage, error)) error {
+			old, _ := json.Marshal(st)
+			raw, err := fn(old)
+			if err != nil {
+				return err
+			}
+			next := parseState(raw)
+			if !maps.Equal(next.Installations, st.Installations) {
+				e.saved = append(e.saved, next.Installations)
+			}
+			st = next
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.now = func() time.Time { return e.now }
+	return c
+}
+
+// conn is a GitHub connection to base for App appID with driver state st.
+func conn(base, appID string, st driverState) forge.Connection {
+	raw, _ := json.Marshal(st)
+	return forge.Connection{ID: "c_1", BaseURL: base, Config: map[string]string{configAppID: appID}, State: raw}
+}
+
+func withHandle(c forge.Connection, h string) forge.Connection {
+	c.Handle = h
 	return c
 }
 
@@ -138,13 +162,13 @@ func TestValidate(t *testing.T) {
 		key     []byte
 		wantErr bool
 	}{
-		{"pkcs1 default base", forge.Connection{AppID: "42"}, pkcs1, false},
-		{"pkcs8 enterprise", forge.Connection{AppID: "42", BaseURL: "https://ghe.example.com/api/v3"}, pemOf(t, "PRIVATE KEY", pkcs8), false},
-		{"ec key", forge.Connection{AppID: "42"}, pemOf(t, "PRIVATE KEY", ec8), true},
-		{"not pem", forge.Connection{AppID: "42"}, []byte("hello"), true},
-		{"app id not numeric", forge.Connection{AppID: "Iv1.abc"}, pkcs1, true},
+		{"pkcs1 default base", conn("", "42", driverState{}), pkcs1, false},
+		{"pkcs8 enterprise", conn("https://ghe.example.com/api/v3", "42", driverState{}), pemOf(t, "PRIVATE KEY", pkcs8), false},
+		{"ec key", conn("", "42", driverState{}), pemOf(t, "PRIVATE KEY", ec8), true},
+		{"not pem", conn("", "42", driverState{}), []byte("hello"), true},
+		{"app id not numeric", conn("", "Iv1.abc", driverState{}), pkcs1, true},
 		{"app id missing", forge.Connection{}, pkcs1, true},
-		{"base not http", forge.Connection{AppID: "42", BaseURL: "ftp://x"}, pkcs1, true},
+		{"base not http", conn("ftp://x", "42", driverState{}), pkcs1, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -405,7 +429,7 @@ func TestHandle(t *testing.T) {
 	if e.c.Handle() != "" || e.c.Capabilities().ReviewRequests {
 		t.Fatalf("without a handle: handle %q, review requests %v", e.c.Handle(), e.c.Capabilities().ReviewRequests)
 	}
-	c, err := New(forge.Connection{ID: "c_1", BaseURL: e.url, AppID: "42", Handle: " OakAssistant "}, g.PrivateKeyPEM(), forge.Settings{})
+	c, err := New(withHandle(conn(e.url, "42", driverState{}), " OakAssistant "), g.PrivateKeyPEM(), forge.Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +438,7 @@ func TestHandle(t *testing.T) {
 	}
 	// A login that cannot exist on GitHub matches nobody but keeps the
 	// connection usable.
-	if _, err := New(forge.Connection{ID: "c_1", BaseURL: e.url, AppID: "42", Handle: "not.a_login"}, g.PrivateKeyPEM(), forge.Settings{}); err != nil {
+	if _, err := New(withHandle(conn(e.url, "42", driverState{}), "not.a_login"), g.PrivateKeyPEM(), forge.Settings{}); err != nil {
 		t.Fatalf("odd handle: %v", err)
 	}
 

@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
@@ -19,20 +22,138 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge/github"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 const testKey = "-----BEGIN RSA PRIVATE KEY-----\nSUPERSECRETKEYMATERIAL\n-----END RSA PRIVATE KEY-----\n"
 
-// keyDriver wraps the fake's driver with a key check, so validation errors
-// can be exercised; the fake itself accepts any key.
-type keyDriver struct{ forge.Driver }
+// appDriver is the platform most api tests run against: GitHub's
+// descriptor, Guide and wording around the in-memory Fake, with a fake
+// Registrar and an Installer that learns the slug the way the GitHub
+// adapter does, so the App-style flows run without a GitHub fake.
+type appDriver struct {
+	f *forgetest.Fake
+	// slug is what the forge reports as its App's slug once Self,
+	// Discover or VerifyConnection ran; "" reports none.
+	slug atomic.Pointer[string]
+}
 
-func (d keyDriver) Validate(c forge.Connection, key []byte) error {
+var (
+	_ forge.Registrar = (*appDriver)(nil)
+	_ forge.Installer = (*appDriver)(nil)
+	_ forge.Guide     = (*appDriver)(nil)
+)
+
+func (d *appDriver) setSlug(s string) { d.slug.Store(&s) }
+
+func (d *appDriver) Platform() forge.Platform { return github.Driver.Platform() }
+
+// Validate only checks the key's shape, so validation errors can be
+// exercised; the fake itself accepts any key.
+func (d *appDriver) Validate(_ forge.Connection, key []byte) error {
 	if !bytes.Contains(key, []byte("BEGIN RSA PRIVATE KEY")) {
 		return errors.New("private_key: not a PEM encoded RSA private key")
 	}
-	return d.Driver.Validate(c, key)
+	return nil
+}
+
+func (d *appDriver) New(_ forge.Connection, _ []byte, s forge.Settings) (forge.Forge, error) {
+	return slugForge{Fake: d.f, d: d, update: s.UpdateState}, nil
+}
+
+type appState struct {
+	Slug          string           `json:"slug,omitempty"`
+	Installations map[string]int64 `json:"installations,omitempty"`
+}
+
+func readAppState(raw json.RawMessage) appState {
+	var st appState
+	_ = json.Unmarshal(raw, &st)
+	return st
+}
+
+// InstallURL has the shape of the GitHub driver's, on a fixed host.
+func (d *appDriver) InstallURL(c forge.Connection) string {
+	if st := readAppState(c.State); st.Slug != "" {
+		return "https://github.example/apps/" + st.Slug + "/installations/new"
+	}
+	return ""
+}
+
+func (d *appDriver) Accounts(c forge.Connection) []string {
+	return slices.Sorted(maps.Keys(readAppState(c.State).Installations))
+}
+
+func (d *appDriver) RegistrationURL(base string, in forge.RegistrationInput) (string, error) {
+	if in.Org == "bad org" {
+		return "", errors.New("org must be a GitHub organization login")
+	}
+	return base + "/register?org=" + in.Org + "&name=" + in.Name + "&public=" + strconv.FormatBool(in.Public), nil
+}
+
+func (d *appDriver) StartRegistration(base string, in forge.RegistrationInput, redirect, state string) (forge.RegistrationForm, error) {
+	if in.Org == "bad org" {
+		return forge.RegistrationForm{}, errors.New("org must be a GitHub organization login")
+	}
+	return forge.RegistrationForm{URL: base + "/new?org=" + in.Org + "&state=" + state,
+		Manifest: `{"name":"` + in.Name + `","public":` + strconv.FormatBool(in.Public) + `,"redirect_url":"` + redirect + `"}`}, nil
+}
+
+// CompleteRegistration: the code names the answer. "spent" is one the
+// forge refuses, "down" a forge that cannot be reached, anything else an
+// App whose id is the code.
+func (d *appDriver) CompleteRegistration(_ context.Context, _ *http.Client, _, code string) (forge.Registered, error) {
+	switch code {
+	case "spent":
+		return forge.Registered{}, fmt.Errorf("convert: %w", forge.ErrNotFound)
+	case "down":
+		return forge.Registered{}, errors.New("dial tcp: connection refused")
+	}
+	return forge.Registered{Config: map[string]string{"app_id": code}, State: json.RawMessage(`{"slug":"oak-` + code + `"}`),
+		Name: "OakAssistant", Secret: []byte(testKey)}, nil
+}
+
+// githubGuide is the GitHub adapter's prose, which appDriver shows.
+var githubGuide, _ = github.Driver.(forge.Guide)
+
+func (d *appDriver) SetupText() forge.SetupText { return githubGuide.SetupText() }
+
+func (d *appDriver) Hint(err error) string { return githubGuide.Hint(err) }
+
+// slugForge reports the driver's slug the way the GitHub adapter does
+// after it fetched the App's identity.
+type slugForge struct {
+	*forgetest.Fake
+	d      *appDriver
+	update func(context.Context, func(json.RawMessage) (json.RawMessage, error)) error
+}
+
+func (g slugForge) learn(ctx context.Context) {
+	s := g.d.slug.Load()
+	if s == nil || *s == "" || g.update == nil {
+		return
+	}
+	_ = g.update(ctx, func(old json.RawMessage) (json.RawMessage, error) {
+		st := readAppState(old)
+		st.Slug = *s
+		return json.Marshal(st)
+	})
+}
+
+func (g slugForge) Self(ctx context.Context) (forge.User, error) {
+	g.learn(ctx)
+	return g.Fake.Self(ctx)
+}
+
+func (g slugForge) Discover(ctx context.Context) (forge.Discovery, error) {
+	g.learn(ctx)
+	return g.Fake.Discover(ctx)
+}
+
+func (g slugForge) VerifyConnection(ctx context.Context) ([]forge.Check, error) {
+	g.learn(ctx)
+	return g.Fake.VerifyConnection(ctx)
 }
 
 type testEnv struct {
@@ -40,6 +161,7 @@ type testEnv struct {
 	h       http.Handler
 	db      *store.DB
 	fake    *forgetest.Fake
+	app     *appDriver
 	forges  *forge.Store
 	factory *forge.Factory
 	// bodies collects every response body, for the secrets check.
@@ -65,36 +187,10 @@ func newEnvWith(t *testing.T, mode config.AdminAuthMode, in *auth.Introspector, 
 	}
 	fake := forgetest.New("oak-bot[bot]")
 	forges := forge.NewStore(db, box)
-	factory := forge.NewFactory(forges, map[forge.Kind]forge.Driver{forge.KindGitHub: keyDriver{forgetest.Driver(fake)}}, nil, nil)
-	a := New(Options{
-		DB: db, Forges: forges, Factory: factory, AuthMode: mode, Introspector: in, Features: reg,
-		AppRegistrationURL: func(base, org, name string, public bool) (string, error) {
-			if org == "bad org" {
-				return "", errors.New("org must be a GitHub organization login")
-			}
-			return base + "/register?org=" + org + "&name=" + name + "&public=" + strconv.FormatBool(public), nil
-		},
-		AppManifest: func(base, org, name string, public bool, redirect, state string) (forge.AppRegistration, error) {
-			if org == "bad org" {
-				return forge.AppRegistration{}, errors.New("org must be a GitHub organization login")
-			}
-			return forge.AppRegistration{URL: base + "/new?org=" + org + "&state=" + state,
-				Manifest: `{"name":"` + name + `","public":` + strconv.FormatBool(public) + `,"redirect_url":"` + redirect + `"}`}, nil
-		},
-		// The code names the answer: "spent" is one the forge refuses,
-		// "down" a forge that cannot be reached, anything else an App
-		// whose id is the code.
-		ConvertAppManifest: func(_ context.Context, _, code string) (forge.RegisteredApp, error) {
-			switch code {
-			case "spent":
-				return forge.RegisteredApp{}, fmt.Errorf("convert: %w", forge.ErrNotFound)
-			case "down":
-				return forge.RegisteredApp{}, errors.New("dial tcp: connection refused")
-			}
-			return forge.RegisteredApp{AppID: code, Slug: "oak-" + code, Name: "OakAssistant", PrivateKey: []byte(testKey)}, nil
-		},
-	})
-	return &testEnv{t: t, h: a.Handler(), db: db, fake: fake, forges: forges, factory: factory}
+	app := &appDriver{f: fake}
+	factory := forge.NewFactory(forges, nil, nil, app)
+	a := New(Options{DB: db, Forges: forges, Factory: factory, AuthMode: mode, Introspector: in, Features: reg})
+	return &testEnv{t: t, h: a.Handler(), db: db, fake: fake, app: app, forges: forges, factory: factory}
 }
 
 func (e *testEnv) do(method, path, body, token string) (status int, raw []byte) {
@@ -147,7 +243,7 @@ func errCode(t *testing.T, raw []byte) string {
 
 func (e *testEnv) createConnection(name string) connectionJSON {
 	e.t.Helper()
-	body, _ := json.Marshal(map[string]string{"name": name, "app_id": "12345", "private_key": testKey})
+	body, _ := json.Marshal(map[string]any{"kind": "github", "name": name, "config": map[string]string{"app_id": "12345"}, "secret": testKey})
 	var c connectionJSON
 	e.call(http.MethodPost, Prefix+"/connections", string(body), http.StatusCreated, &c)
 	return c
@@ -205,7 +301,7 @@ func TestAuth(t *testing.T) {
 	t.Cleanup(sm.Close)
 	e := newEnv(t, config.AdminAuthIntrospect, auth.NewIntrospector(sm.URL+"/api", sm.Client()))
 
-	conn := `{"name":"gh","app_id":"1","private_key":` + mustJSON(testKey) + `}`
+	conn := `{"name":"gh","config":{"app_id":"1"},"secret":` + mustJSON(testKey) + `}`
 	tests := []struct {
 		name, method, path, body, token string
 		want                            int
@@ -216,9 +312,10 @@ func TestAuth(t *testing.T) {
 		{"user reads connections", http.MethodGet, Prefix + "/connections", "", jwt("bob"), http.StatusOK},
 		{"user reads repositories", http.MethodGet, Prefix + "/repositories", "", jwt("bob"), http.StatusOK},
 		{"user creates connection", http.MethodPost, Prefix + "/connections", conn, jwt("bob"), http.StatusForbidden},
-		{"user asks for app url", http.MethodGet, Prefix + "/connections/github-app-url", "", jwt("bob"), http.StatusForbidden},
-		{"user starts an app manifest", http.MethodPost, Prefix + "/connections/github-app-manifest", `{"redirect_url":"https://dash.example/setup"}`, jwt("bob"), http.StatusForbidden},
-		{"user completes an app manifest", http.MethodPost, Prefix + "/connections/github-app-manifest/complete", `{"code":"1","state":"x"}`, jwt("bob"), http.StatusForbidden},
+		{"user reads platforms", http.MethodGet, Prefix + "/platforms", "", jwt("bob"), http.StatusOK},
+		{"user asks for a registration url", http.MethodGet, Prefix + "/connections/registration-url", "", jwt("bob"), http.StatusForbidden},
+		{"user starts a registration", http.MethodPost, Prefix + "/connections/registration", `{"redirect_url":"https://dash.example/setup"}`, jwt("bob"), http.StatusForbidden},
+		{"user completes a registration", http.MethodPost, Prefix + "/connections/registration/complete", `{"code":"1","state":"x"}`, jwt("bob"), http.StatusForbidden},
 		{"user syncs", http.MethodPost, Prefix + "/connections/c_x/sync", "", jwt("bob"), http.StatusForbidden},
 		{"user deletes repository", http.MethodDelete, Prefix + "/repositories/r_x", "", jwt("bob"), http.StatusForbidden},
 		{"user lists a repository's labels", http.MethodGet, Prefix + "/repositories/r_x/labels", "", jwt("bob"), http.StatusForbidden},

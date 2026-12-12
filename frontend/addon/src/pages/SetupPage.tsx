@@ -11,6 +11,7 @@ import {
   Progress,
   QueryState,
   rowHoverClassName,
+  Skeleton,
   Stack,
   StatusBadge,
   type StatusTone,
@@ -19,16 +20,19 @@ import { CheckIcon, ChevronDownIcon, CircleCheckIcon, InfoIcon, LockIcon } from 
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { type SetupStep, useIsAdmin, useSetup } from '../api';
-import { GitHubAppReturn, GitHubAppStep, GitHubInstallStep } from './setup/github-steps';
+import { type SetupStep, useIsAdmin, usePlatforms, useSetup } from '../api';
+import { platformFor, returnHandlers } from '../platforms';
+import { ForgeAccessStep, ForgeConnectionStep } from './setup/forge-steps';
 import { EnvironmentStep, type StepProps, StepStatus } from './setup/parts';
 import { DecisionModelStep, LLMStep, RepositoryStep, TestRunStep } from './setup/work-steps';
+
+const soleKind = (platforms: readonly { kind: string }[] | undefined) => (platforms?.length === 1 ? platforms[0]?.kind : undefined);
 
 const BODIES: Record<string, React.ComponentType<StepProps>> = {
   oakestra: EnvironmentStep,
   public_url: EnvironmentStep,
-  github_app: GitHubAppStep,
-  github_install: GitHubInstallStep,
+  forge_connection: ForgeConnectionStep,
+  forge_access: ForgeAccessStep,
   llm_endpoint: LLMStep,
   decision_model: DecisionModelStep,
   repository: RepositoryStep,
@@ -36,7 +40,12 @@ const BODIES: Record<string, React.ComponentType<StepProps>> = {
 };
 
 function StepBody(props: StepProps) {
-  const Body = BODIES[props.step.id];
+  const platforms = usePlatforms();
+  // The platform's own component can only be chosen once the descriptors are here.
+  if (props.step.id === 'forge_connection' && platforms.isPending) return <Skeleton className="oas:h-24 oas:w-full" />;
+  const custom =
+    props.step.id === 'forge_connection' ? platformFor(props.step.platform ?? soleKind(platforms.data), platforms.data)?.module?.ConnectionStep : undefined;
+  const Body = custom ?? BODIES[props.step.id];
   // A step the UI does not know still shows what the backend says about it.
   return Body ? <Body {...props} /> : <StepStatus step={props.step} />;
 }
@@ -225,7 +234,9 @@ export function SetupPage() {
 
   return (
     <Page title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked.">
-      <GitHubAppReturn admin={admin} />
+      {returnHandlers.map(({ kind, Return }) => (
+        <Return key={kind} admin={admin} />
+      ))}
       <QueryState query={setup} skeleton="list" errorTitle="Could not load the setup checklist">
         {({ steps, complete }) => (
           <SetupSteps steps={steps} complete={complete} admin={admin} pinned={pinned} setPinned={setPinned} />

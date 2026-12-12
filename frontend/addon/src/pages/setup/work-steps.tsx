@@ -12,6 +12,7 @@ import { LLMEndpointForm } from '../../components/llm-endpoint-form';
 import { AddRepositoryForm } from '../../components/repository-form';
 import { RunJobForm } from '../../components/run-job-form';
 import { decisionsOf, formatRelative, JOB_STATE_LABELS, JobStateBadge } from '../../lib';
+import { useRepositoryWording } from '../../platforms/wording';
 import { CheckAgainButton, type StepProps, StepStatus, useStepVerifier } from './parts';
 
 export function LLMStep({ step, admin, onDone }: StepProps) {
@@ -128,6 +129,7 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
   const [jobId, setJobId] = useState<string>();
   const job = useJob(jobId);
   const detail = job.data;
+  const { name: forge } = useRepositoryWording(detail?.repository_id);
   const verifiedFor = useRef<string | undefined>(undefined);
 
   // The step turns done on the backend once a dry run finished, so ask it once when this one has.
@@ -161,7 +163,7 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
                   </span>
                 </Inline>
                 {detail.state === 'done' && detail.preview ? (
-                  <JobPreview preview={detail.preview} dryRun decisions={decisionsOf(detail.result)} headingLevel={3} />
+                  <JobPreview preview={detail.preview} dryRun decisions={decisionsOf(detail.result)} headingLevel={3} forge={forge} />
                 ) : null}
                 {detail.state === 'done' && !detail.preview ? (
                   <Alert variant="info">

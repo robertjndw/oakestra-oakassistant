@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 
 import { type Job, isActiveJob, useCancelJob, useFeatures, useIsAdmin, useRetryJob } from '../api';
 import { formatCount, formatDuration, JobStateBadge, safeHref, usageLine } from '../lib';
+import { useRepositoryWording } from '../platforms/wording';
 
 /** How long the job ran, or has been running; 0 before it started. */
 export const runMs = (job: Job) => (job.started_at ? (job.finished_at ?? Date.now()) - job.started_at : 0);
@@ -64,6 +65,7 @@ export function JobRow({ job, repository }: { job: Job; repository?: string }) {
   const retry = useRetryJob();
   const cancel = useCancelJob();
   const path = useAddonPath();
+  const { name: forge } = useRepositoryWording(job.repository_id);
   const href = safeHref(job.subject.url);
                   const name = subjectName(job);
   return (
@@ -108,7 +110,7 @@ export function JobRow({ job, repository }: { job: Job; repository?: string }) {
           {href ? (
             <DropdownMenuItem asChild>
               <a href={href} target="_blank" rel="noreferrer">
-                <ExternalLinkIcon aria-hidden /> Open on GitHub
+                <ExternalLinkIcon aria-hidden /> Open on {forge}
                 <span className="oas:sr-only"> (opens in a new tab)</span>
               </a>
             </DropdownMenuItem>

@@ -14,30 +14,24 @@ import {
   focusRingClassName,
   Inline,
   Input,
-  QueryErrorAlert,
   RadioGroup,
   RadioGroupItem,
   Separator,
   Stack,
-  Subsection,
 } from '@oakestra/ui';
 import { ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import {
-  useCompleteGitHubApp,
-  useConnections,
-  useDiscovery,
-  useGitHubAppManifest,
-  useGitHubAppUrl,
-  useVerifyStep,
-} from '../../api';
+import { useCompleteRegistration, useConnections, useRegistration, useRegistrationUrl, useVerifyStep } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { ConnectionForm, HandleField } from '../../components/connection-form';
-import { InstallLink } from '../../components/install-link';
-import { errorFor, formLevelError, inlineLinkClassName, MAX_APP_NAME, postForm, safeHref, suggestedAppName } from '../../lib';
-import { CheckAgainButton, type StepProps, StepStatus, useStepVerifier } from './parts';
+import { errorFor, formLevelError, inlineLinkClassName, postForm, safeHref } from '../../lib';
+import { type StepProps, StepStatus, useStepVerifier } from '../../pages/setup/parts';
+import { MAX_APP_NAME, suggestedAppName } from './lib';
+
+const KIND = 'github';
+const WORDING = { name: 'GitHub', identity: 'GitHub App' };
 
 type AppOwner = 'bot_account' | 'organization' | 'personal';
 
@@ -69,8 +63,8 @@ const returnUrl = () => `${window.location.origin}${window.location.pathname}`;
 
 export function GitHubAppStep({ step, admin, onDone }: StepProps) {
   const connections = useConnections();
-  const manifest = useGitHubAppManifest();
-  const urlRequest = useGitHubAppUrl();
+  const manifest = useRegistration();
+  const urlRequest = useRegistrationUrl();
   const { verify, pending, error } = useStepVerifier(step, onDone);
   const [owner, setOwner] = useState<AppOwner>('organization');
   const [org, setOrg] = useState('');
@@ -82,7 +76,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
   const [baseUrl, setBaseUrl] = useState('');
   const [leaving, setLeaving] = useState(false);
   const [url, setUrl] = useState<string>();
-  const connection = connections.data?.[0];
+  const connection = connections.data?.find((c) => c.kind === KIND);
   const orgMissing = owner === 'organization' && !org.trim();
   const name = typedName ?? (owner === 'organization' ? suggestedAppName(org) : '');
   const incomplete = orgMissing || !name.trim();
@@ -99,6 +93,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
   async function createOnGitHub() {
     try {
       const form = await manifest.mutateAsync({
+        kind: KIND,
         org: registration.org,
         name: registration.name,
         public: registration.isPublic,
@@ -119,7 +114,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
 
   async function openByHand() {
     try {
-      const { url: raw } = await urlRequest.mutateAsync(registration);
+      const { url: raw } = await urlRequest.mutateAsync({ kind: KIND, ...registration });
       const target = safeHref(raw);
       setUrl(target);
       // Shown as a link too: a browser may block a window that opens after a network call.
@@ -191,6 +186,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
             </Field>
             <HandleField
               id="gh-app-create-handle"
+              wording={WORDING}
               value={handle}
               onChange={setTypedHandle}
               error={errorFor(manifest.error, 'handle')}
@@ -221,7 +217,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
             )}
             {connection ? (
               <p className="oas:text-sm oas:text-muted-foreground">
-                OakAssistant already uses the App with ID {connection.app_id}. A new App replaces it in the connection "{connection.name}" and has to
+                OakAssistant already uses the App with ID {connection.config.app_id}. A new App replaces it in the connection "{connection.name}" and has to
                 be installed on your repositories again; the old App stays on GitHub until you delete it there.
               </p>
             ) : null}
@@ -269,7 +265,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
                   <BackendErrorAlert title="Could not prepare the GitHub link" error={urlRequest.error} />
                 </>
               )}
-              <ConnectionForm idPrefix="gh-app" connection={connection} submitLabel="Save and check" onSaved={() => verify()} />
+              <ConnectionForm idPrefix="gh-app" kind={KIND} connection={connection} submitLabel="Save and check" onSaved={() => verify()} />
             </Stack>
           </details>
         </>
@@ -289,7 +285,7 @@ const handedIn = new Set<string>();
  */
 export function GitHubAppReturn({ admin }: { admin: boolean }) {
   const [params, setParams] = useSearchParams();
-  const { mutateAsync: complete, isPending, error } = useCompleteGitHubApp();
+  const { mutateAsync: complete, isPending, error } = useCompleteRegistration();
   const { mutateAsync: verifyStep } = useVerifyStep();
   const code = params.get('code');
   const state = params.get('state');
@@ -316,7 +312,7 @@ export function GitHubAppReturn({ admin }: { admin: boolean }) {
       }
       forget();
       // The checklist moves on from the step's verification, as after a save by hand.
-      await verifyStep('github_app').catch(() => undefined);
+      await verifyStep('forge_connection').catch(() => undefined);
     },
     [complete, setParams, verifyStep],
   );
@@ -347,77 +343,6 @@ export function GitHubAppReturn({ admin }: { admin: boolean }) {
             Try again
           </Button>
         </div>
-      ) : null}
-    </Stack>
-  );
-}
-
-export function GitHubInstallStep({ step, admin, onDone }: StepProps) {
-  const connections = useConnections();
-  const connection = connections.data?.[0];
-  const discovery = useDiscovery(connection?.id, admin);
-  const { verify, pending, error } = useStepVerifier(step, onDone);
-  const [busy, setBusy] = useState(false);
-  // The step's own action wins: the backend may know a better page than the connection does.
-  const action = step.action?.kind === 'github_app_install' ? step.action : undefined;
-  const installUrl = action?.url || connection?.install_url || undefined;
-
-  async function checkAgain() {
-    setBusy(true);
-    try {
-      // Reading the repositories refreshes the installations the backend remembers.
-      await discovery.refetch();
-      await verify();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const repositories = discovery.data?.repositories ?? [];
-  return (
-    <Stack>
-      <StepStatus step={step} checking={busy && pending} />
-      <BackendErrorAlert title="Could not run the check" error={error} />
-      {admin ? (
-        <>
-          {connection ? (
-            <p className="oas:text-sm">
-              <InstallLink installUrl={installUrl} baseUrl={connection.base_url} label={action?.label} />
-              <span className="oas:text-muted-foreground">
-                {' '}
-                {installUrl
-                  ? 'Choose the account that holds your repositories, then the repositories the assistant may read. GitHub offers only the account that owns a private App, every account for a public one; installing it on an organization needs an owner of it.'
-                  : 'Choose the App, then "Install App" in the left menu. For an App owned by an organization, open the organization\'s settings first.'}
-              </span>
-            </p>
-          ) : null}
-          {discovery.isError ? (
-            <QueryErrorAlert
-              title="Could not load the repositories the App can see"
-              error={discovery.error}
-              onRetry={() => void discovery.refetch()}
-              retrying={discovery.isFetching}
-            />
-          ) : null}
-          {repositories.length > 0 ? (
-            <Subsection
-              headingLevel={3}
-              title="Repositories the App can see"
-              description={discovery.data?.accounts.length ? `Installed on ${discovery.data.accounts.join(', ')}.` : undefined}
-            >
-              <ul className="oas:max-h-40 oas:overflow-y-auto oas:rounded-lg oas:border oas:p-2 oas:text-sm" aria-label="Repositories found">
-                {repositories.map((r) => (
-                  <li key={r.full_name}>{r.full_name}</li>
-                ))}
-              </ul>
-            </Subsection>
-          ) : discovery.isSuccess ? (
-            <Alert variant="warning">
-              <AlertDescription>The App can see no repository yet.</AlertDescription>
-            </Alert>
-          ) : null}
-          <CheckAgainButton pending={busy} onClick={() => void checkAgain()} />
-        </>
       ) : null}
     </Stack>
   );

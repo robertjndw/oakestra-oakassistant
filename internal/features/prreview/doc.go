@@ -58,7 +58,8 @@
 // (only the bot's own marker is broken), but only when no line of it
 // could close a code fence the text before it left open; otherwise it is
 // a defused code block, named in the notes. It is a suggestion block only
-// on an inline comment with a valid range and when it was not clipped,
+// on a forge that applies them (forge.Capabilities.Suggestions), on an
+// inline comment with a valid range and when it was not clipped,
 // because a block replaces exactly the commented lines; otherwise it is a
 // plain code block naming the lines. Model text inside the collapsed
 // section is Markdown like anywhere else: a stray "</details>" only ends

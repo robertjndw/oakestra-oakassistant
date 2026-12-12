@@ -40,16 +40,16 @@ func (a *API) repositoryLabels(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	f, err := a.opts.Factory.ForConnection(ctx, repo.ConnectionID)
 	if err != nil {
-		httpx.WriteError(w, r, forgeError(err))
+		httpx.WriteError(w, r, a.connForgeError(ctx, repo.ConnectionID, err))
 		return
 	}
 	labels, err := f.ListLabels(ctx, repo.Repo)
 	switch {
 	case errors.Is(err, forge.ErrNotFound):
-		httpx.WriteError(w, r, badGateway(err, "The forge does not show this repository to the App. Check that the App is installed on it."))
+		httpx.WriteError(w, r, badGateway(err, "The forge does not show this repository to the connection. Check that the connection can access it."))
 		return
 	case err != nil:
-		httpx.WriteError(w, r, forgeError(err))
+		httpx.WriteError(w, r, a.connForgeError(ctx, repo.ConnectionID, err))
 		return
 	}
 	out := labelsJSON{Labels: make([]labelJSON, 0, len(labels))}

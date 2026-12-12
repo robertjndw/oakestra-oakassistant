@@ -177,7 +177,7 @@ step "settings: validation is all-or-nothing, changes are stored and restored"
 
 acall GET /setup
 expect 200 "GET /setup"
-[ "$(jq -c '[.steps[].id]' <<<"$body")" = '["oakestra","public_url","github_app","github_install","llm_endpoint","decision_model","repository","test_run"]' ] ||
+[ "$(jq -c '[.steps[].id]' <<<"$body")" = '["oakestra","public_url","forge_connection","forge_access","llm_endpoint","decision_model","repository","test_run"]' ] ||
   fail "unexpected setup steps: $body"
 [ "$(jq -r '.steps[0].status' <<<"$body")" = "done" ] || fail "oakestra step is not done: $(jq -c '.steps[0]' <<<"$body")"
 [ "$(jq -r '.steps[1].status' <<<"$body")" = "done" ] || fail "public_url step is not done: $(jq -c '.steps[1]' <<<"$body")"
@@ -194,36 +194,46 @@ if [ "$(jq 'length' <<<"$body")" = 0 ]; then
   [ "$(jq -r '.complete' <<<"$body")" = false ] || fail "setup claims to be complete: $body"
   step "setup: GitHub App step is todo, later steps are blocked"
 fi
+jq -e '.steps[] | select(.id == "forge_connection") | .platform == "github" and .action.kind == "registration"
+  and .action.route == "/admin/v1/connections/registration"' <<<"$body" >/dev/null ||
+  fail "the connection step does not offer GitHub's registration: $(jq -c '.steps[] | select(.id == "forge_connection")' <<<"$body")"
 
-acall GET "/connections/github-app-url?org=smoke-org"
-expect 200 "GET /connections/github-app-url"
+acall GET /platforms
+expect 200 "GET /platforms"
+jq -e '[.[].kind] == ["github"] and .[0].registration and .[0].secret.key == "private_key" and .[0].secret.multiline
+  and ([.[0].fields[].key] == ["app_id"])' <<<"$body" >/dev/null || fail "unexpected platforms: $body"
+step "platforms: GitHub with app_id, a multiline private_key and registration"
+
+acall GET "/connections/registration-url?kind=github&org=smoke-org"
+expect 200 "GET /connections/registration-url"
 url=$(jq -r '.url' <<<"$body")
 for part in "/organizations/smoke-org/settings/apps/new?" webhook_active=false issues=write pull_requests=write contents=read metadata=read; do
   grep -qF "$part" <<<"$url" || fail "App registration URL lacks $part: $url"
 done
 step "GitHub App registration link is pre-filled (webhook off, four permissions)"
 
-acall POST /connections '{"name":"smoke-badkey","app_id":"1","private_key":"not a key"}'
+acall POST /connections '{"name":"smoke-badkey","config":{"app_id":"1"},"secret":"not a key"}'
 expect 422 "connection with a broken private key"
 jq -e '.error.message | startswith("private_key")' <<<"$body" >/dev/null || fail "422 does not name private_key: $body"
 openssl genrsa 2048 >"$tmp/app.pem" 2>/dev/null
 acall POST /connections "$(jq -nc --rawfile k "$tmp/app.pem" \
-  '{name: "smoke-gh", app_id: "12345", base_url: "http://oas-fakeoak:10000/api/v3", private_key: $k}')"
+  '{kind: "github", name: "smoke-gh", config: {app_id: "12345"}, base_url: "http://oas-fakeoak:10000/api/v3", secret: $k}')"
 expect 201 "POST /connections"
 no_secrets "POST /connections"
 connection=$(jq -r '.id' <<<"$body")
-[ "$(jq -r '.has_private_key' <<<"$body")" = true ] || fail "connection has no key: $body"
+jq -e '.has_secret and .config.app_id == "12345" and (.accounts | type == "array") and (has("private_key") | not)' <<<"$body" >/dev/null ||
+  fail "connection has no key or the wrong shape: $body"
 acall POST "/connections/$connection/verify"
 expect 200 "verifying the connection"
 plain_checks "connection verify"
 [ "$(jq -r '.checks[] | select(.id == "credentials") | .ok' <<<"$body")" = false ] ||
   fail "credentials check passed against a server that is not GitHub: $body"
 step "connection check fails in plain words: $(jq -r '.checks[0].message' <<<"$body")"
-acall POST /setup/github_app/verify
-expect 200 "verifying the github_app step"
-[ "$(jq -r '.status' <<<"$body")" = failing ] || fail "github_app step should be failing: $body"
-[ -n "$(jq -r '.hint // empty' <<<"$body")" ] || fail "failing github_app step has no hint: $body"
-no_secrets "github_app step"
+acall POST /setup/forge_connection/verify
+expect 200 "verifying the forge_connection step"
+[ "$(jq -r '.status' <<<"$body")" = failing ] || fail "forge_connection step should be failing: $body"
+[ -n "$(jq -r '.hint // empty' <<<"$body")" ] || fail "failing forge_connection step has no hint: $body"
+no_secrets "forge_connection step"
 step "setup: GitHub App step is failing with a hint"
 
 acall POST /llm-endpoints '{"name":"smoke-bad-url","base_url":"ftp://example","default_model":"m"}'
@@ -323,7 +333,7 @@ all_ok() {
 }
 
 acall POST /connections "$(jq -c --arg b "$forge_internal/api/v3" \
-  '{name: "smoke-forge", app_id: (.app_id | tostring), base_url: $b, private_key}' <<<"$app")"
+  '{kind: "github", name: "smoke-forge", config: {app_id: (.app_id | tostring)}, base_url: $b, secret: .private_key}' <<<"$app")"
 expect 201 "POST /connections (fake forge)"
 no_secrets "POST /connections (fake forge)"
 fconn=$(jq -r .id <<<"$body")
@@ -335,7 +345,11 @@ acall POST "/connections/$fconn/sync"
 expect 200 "syncing the fake forge connection"
 jq -e --arg f "$full_name" '[.repositories[].full_name] | index($f) != null' <<<"$body" >/dev/null ||
   fail "sync does not list $full_name: $body"
-step "connection: all checks pass, sync lists $full_name"
+acall GET "/connections/$fconn"
+expect 200 "GET /connections/$fconn"
+jq -e --arg o "${full_name%%/*}" '(.accounts | index($o) != null) and (.install_url | contains("/installations/new"))' <<<"$body" >/dev/null ||
+  fail "the connection does not show its accounts and install link after sync: $body"
+step "connection: all checks pass, sync lists $full_name, accounts and install link are known"
 
 acall POST /llm-endpoints "$(jq -c --arg b "$forge_internal/v1" \
   '{name: "smoke-fake-model", base_url: $b, api_key: .model_api_key, default_model: .model, is_default: true}' <<<"$app")"
@@ -377,7 +391,7 @@ acall PATCH "/repositories/$frepo" '{"features":{"pr_review":{"mode":"suggest","
 expect 200 "setting every feature to suggest"
 jq -e '.features | all(.[]; .mode == "suggest")' <<<"$body" >/dev/null || fail "features are not all in suggest: $body"
 
-for s in github_app github_install llm_endpoint repository; do
+for s in forge_connection forge_access llm_endpoint repository; do
   acall POST "/setup/$s/verify"
   expect 200 "verifying setup step $s"
   [ "$(jq -r .status <<<"$body")" = done ] || fail "setup step $s is not done: $(jq -c '{status, message, hint}' <<<"$body")"

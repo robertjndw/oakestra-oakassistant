@@ -103,8 +103,8 @@ func setup(t *testing.T) *env {
 
 func (e *env) addRepo(t *testing.T, conn string, r forge.Repo) forge.Repository {
 	t.Helper()
-	c, err := e.repos.CreateConnection(t.Context(), forge.ConnectionInput{Name: conn, Kind: forge.KindGitHub,
-		BaseURL: "https://api.github.com", AppID: "1", PrivateKey: []byte("key")})
+	c, err := e.repos.CreateConnection(t.Context(), forge.ConnectionInput{Name: conn, Kind: forgetest.Kind,
+		BaseURL: "https://forge.example/api", Secret: []byte("key")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func (e *env) addRepo(t *testing.T, conn string, r forge.Repo) forge.Repository 
 }
 
 func (e *env) newPoller() *Poller {
-	factory := forge.NewFactory(e.repos, map[forge.Kind]forge.Driver{forge.KindGitHub: forgetest.Driver(e.fake)}, nil, nil)
+	factory := forge.NewFactory(e.repos, nil, nil, forgetest.Driver(e.fake))
 	e.factory = factory
 	return New(Options{DB: e.db, Repos: e.repos, Forges: factory, Sink: e.sink, Now: e.fake.Now,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
@@ -465,7 +465,7 @@ func TestPollErrorsArePlain(t *testing.T) {
 		{"credentials", fmt.Errorf("%s: %w", raw, forge.ErrUnauthorized), "rejected the connection's credentials", "rejected the connection's credentials"},
 		{"suspended", fmt.Errorf("%s: %w", raw, forge.ErrSuspended), "suspended", "suspended"},
 		{"not installed", fmt.Errorf("%s: %w", raw, forge.ErrNotInstalled), "not installed on the owner", ""},
-		{"not found", fmt.Errorf("%s: %w", raw, forge.ErrNotFound), "not found or the App cannot access", ""},
+		{"not found", fmt.Errorf("%s: %w", raw, forge.ErrNotFound), "not found or the connection cannot access", ""},
 		{"rate limited", &forge.RateLimitError{RetryAt: retry}, "until 2030-01-02 15:04 UTC", ""},
 		{"unreachable", &url.Error{Op: "Get", URL: "https://api.github.com/x?access_token=ghs_SECRET", Err: errors.New("no such host")}, "could not be reached", ""},
 		{"anything else", errors.New(raw), "unexpected reason", ""},

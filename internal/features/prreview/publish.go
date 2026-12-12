@@ -65,7 +65,7 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 		notes = append(notes, "Used the default summary layout because the summary_template option is invalid: "+err.Error()+".")
 	}
 
-	r := renderer{tmpl: commentTmpl}
+	r := renderer{tmpl: commentTmpl, suggestions: caps.Suggestions}
 	comments := make([]forge.ReviewComment, 0, len(placed))
 	for _, p := range placed {
 		if p.where == placeInline {
@@ -291,8 +291,10 @@ func stats(findings []featurekit.ReviewFinding) string {
 // renderer renders findings with the comment template and collects the
 // notes about what it had to change.
 type renderer struct {
-	tmpl  compiledTemplate
-	notes []string
+	tmpl compiledTemplate
+	// suggestions is the forge's Capabilities.Suggestions.
+	suggestions bool
+	notes       []string
 }
 
 // sectionTitles are the body sections, in order.
@@ -402,8 +404,9 @@ func (r *renderer) finding(p placed, inline bool) string {
 	return out
 }
 
-// suggestion renders the finding's suggestion. It becomes a GitHub
-// suggestion block only when applicable is true (an inline comment whose
+// suggestion renders the finding's suggestion. It becomes a suggestion
+// block only on a forge that applies them (Capabilities.Suggestions) and
+// when applicable is true (an inline comment whose
 // range, if any, the forge accepts), no line of it could close a code
 // fence and it was not cut at the length limit: a suggestion block
 // replaces exactly the commented lines, so a shortened one would delete
@@ -431,7 +434,7 @@ func (r *renderer) suggestion(p placed, applicable bool) string {
 	if cut {
 		r.notes = append(r.notes, fmt.Sprintf("The suggestion of the finding %q was cut at the length limit, so it is shown as text instead of a suggestion to apply.", title))
 		label = strings.TrimSuffix(label, ":") + " (shortened to the length limit):"
-	} else if applicable {
+	} else if applicable && r.suggestions {
 		return fence + "suggestion\n" + sugg + "\n" + fence
 	}
 	return label + "\n\n" + fence + "\n" + sugg + "\n" + fence

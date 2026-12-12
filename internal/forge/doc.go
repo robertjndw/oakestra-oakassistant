@@ -3,10 +3,12 @@
 // ...), the Forge interface every implementation satisfies, and the
 // persistence of the two tables it owns, connections and repositories.
 //
-// Implementations live in subpackages (github now; GitLab and
+// Implementations (adapters) live in subpackages (github now; GitLab and
 // Gitea/Forgejo later) and plug in as a Driver handed to NewFactory by
 // cmd, so this package never imports them. Callers branch on
-// Capabilities, never on Kind. Errors from any implementation wrap the
+// Capabilities, never on Kind, and nothing here knows any one platform:
+// what a connection is, which fields it has, how it is registered and how
+// the setup checklist talks about it all come from the Driver. Errors from any implementation wrap the
 // sentinels here (ErrNotFound, ErrUnauthorized, ErrForbidden,
 // ErrNotInstalled, ErrInvalid, ErrSuspended, ErrUnavailable for server
 // errors) or are a *RateLimitError, so a caller never parses forge-specific
@@ -18,9 +20,22 @@
 // not to act on, with a reason for the repository's warning. Titles and
 // bodies an implementation hands out are clipped (ClipText,
 // MaxTextBytes), and Page.Skipped counts list items it could not read.
-// AppRegistration and RegisteredApp are the two halves of registering an
-// App from the setup page: a form the admin's browser posts to the forge,
-// and what the forge hands out for the code it answers with.
+//
+// # The adapter contract
+//
+// A Driver describes its platform (Platform: kind, name, what a connection
+// is there, the default API base, the admin-entered Fields kept in
+// Connection.Config, the one sealed Secret, and whether a handle makes
+// sense), validates a connection without calling out (errors start with
+// the field's key), and builds a Forge. Three optional interfaces are
+// found by type assertion through the Factory: Registrar (register the
+// addon from the setup page: a RegistrationForm the admin's browser posts,
+// and Registered, what the platform hands out for the code it answers
+// with), Installer (InstallURL and Accounts for platforms where a
+// connection is installed on accounts separately) and Guide (SetupText for
+// the two connection steps of the checklist and Hint, where on the
+// platform an error is fixed). The admin API has neutral text for a Driver
+// without a Guide.
 //
 // Polling contract (ListChangedIssues, ListChangedPulls, ListComments):
 // items updated at or after PollQuery.Since, oldest first, cursors
@@ -58,19 +73,27 @@
 //
 // A connection's handle (Connection.Handle, Forge.Handle) is the login of
 // an ordinary account that stands in for the bot where a forge only takes
-// accounts: GitHub lets nobody request a review from an App or mention it.
+// accounts (on GitHub nobody can request a review from an App or mention
+// it); Platform.Handle says whether the admin API offers it.
 // It is only compared with logins the forge reports and named in
 // RemoveReviewRequest; nothing ever acts as it and no credential for it is
 // stored.
 //
-// Store seals connections.private_key with store.SecretBox and the
-// associated data "connections.private_key:<id>", so a sealed key copied
-// into another row does not open. The key only leaves Store into a
-// Driver. Factory caches one Forge per connection (token caches and rate
-// limit state live there) and rebuilds it when the connection's updated_at
-// changes; installation ids the Forge rediscovers are saved without
-// bumping updated_at, and so is the App's slug (Settings.SaveAppSlug, kept
-// in connections.app_slug), from which the Driver builds InstallURL. Factory
+// Store seals the connection's secret in connections.private_key with
+// store.SecretBox and the associated data "connections.private_key:<id>",
+// so a sealed secret copied into another row does not open. The column
+// kept the name it had when every connection was a GitHub App, because
+// the name is part of the associated data. The secret only leaves Store
+// into a Driver. Connection.Config (connections.config) holds the values
+// of the platform's Fields; Connection.State (connections.driver_state) is
+// a JSON object only the driver reads, for what it learns from the
+// platform. A change of base_url or config resets the state, since it
+// belongs to the old account. Factory caches one Forge per connection
+// (token caches and rate limit state live there) and rebuilds it when the
+// connection's updated_at changes; the Forge writes its state through
+// Settings.UpdateState, a read-modify-write in one transaction that leaves
+// updated_at alone, so two writers of one connection never lose each
+// other's change and the write does not discard the Forge. Factory
 // also keeps the last connection-level failure per connection in memory for
 // the admin API, since the table has no column for it: ForConnection
 // records a Forge that cannot be built and Observe records the outcome of
@@ -81,7 +104,54 @@
 // Check* for the UI's setup checklist; their messages are written for
 // people new to the forge and never carry raw API errors or secrets.
 // Store.RecordVerification keeps a connection's last checks in
-// connections.last_verification with a fingerprint of its address, App id
-// and key; LastVerification returns them and whether they still match, so
+// connections.last_verification with a fingerprint of its address, config
+// and sealed secret; LastVerification returns them and whether they still match, so
 // the checklist can show them to readers who may not trigger checks.
+//
+// Capabilities.Suggestions says whether an inline comment may carry an
+// applicable suggestion block; MaxCommentRunes is the forge's comment size
+// limit (0 for the features' default).
+//
+// # Adding a platform
+//
+//  1. Write a package internal/forge/<platform> that exports a Kind
+//     constant and a Driver: Platform describes the connection form
+//     (DefaultBaseURL, Fields, Secret with Multiline for a PEM file or not
+//     for a token, Handle), Validate checks a connection offline, New
+//     builds the Forge. Keep what the adapter learns (account ids, a slug)
+//     in Connection.State through Settings.UpdateState.
+//  2. Implement Forge with the polling, idempotency and error contracts
+//     above: wrap the sentinels, return *RateLimitError, clip text, never
+//     approve, set Capabilities honestly (RepoScopedTokens false where
+//     tokens cannot be narrowed, RequestChanges false where reviews cannot
+//     block, Suggestions with the platform's own syntax only when the
+//     features' "```suggestion" fence is what it applies). CloneCredentials
+//     names the user git sends beside the token; the runner has no default.
+//  3. Run forgetest.Contract: give the adapter's test double an Env (see
+//     forgetest.Env; github/contract_test.go and forgetest/contract_test.go
+//     are examples) and call forgetest.Contract(t, newEnv) from a test of
+//     the adapter package. It checks polling (inclusive cursor, oldest
+//     first, ETags when ConditionalRequests, issues never pull requests),
+//     reads, once-per-head reviews that never approve, marker upserts,
+//     labels and assignees, error mapping (not found, and with a Failer
+//     unauthorized, forbidden, server error, rate limit), text clipping and
+//     redacted clone credentials. It leaves platform rules (token
+//     narrowing, forks, label events, issue types, search) to the
+//     adapter's own tests. A failing subtest means the adapter or its
+//     double breaks the contract; do not edit the suite to fit.
+//  4. Add Registrar, Installer or Guide only if the platform has a
+//     registration flow, separate installation or prose worth showing.
+//  5. Register the Driver in cmd/oas-server: forge.NewFactory(forges, nil,
+//     logger, github.Driver, <platform>.Driver). Only cmd and tests import
+//     adapter packages.
+//  6. A token-based platform needs no frontend code: the connection form
+//     is built from GET /admin/v1/platforms. Only a custom onboarding flow
+//     (like GitHub's manifest return page) needs a frontend module.
+//
+// forgetest.Driver is the smallest token-style adapter and a worked
+// example. Known differences a GitLab adapter will meet: merge request
+// discussions instead of one review object (RequestChanges false), the
+// "suggestion:-0+0" syntax (Suggestions false until features render it),
+// nested group owners (ParseRepo already splits on the last slash) and no
+// per-repository token narrowing (RepoScopedTokens false).
 package forge

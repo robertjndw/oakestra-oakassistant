@@ -27,6 +27,7 @@ import { Link } from 'react-router';
 
 import { type BackfillItem, type BackfillPlan, type BackfillResult, useBackfill, useBackfillPlan, useSettings } from '../api';
 import { safeHref } from '../lib';
+import { upperFirst, useRepositoryWording } from '../platforms';
 import { BackendErrorAlert } from './backend-error';
 
 type Filter = 'todo' | 'unlabeled';
@@ -41,7 +42,7 @@ const VERBS: Record<string, string> = { issue_triage: 'Triage' };
 
 /**
  * Runs a feature on many open issues of one repository at once, mostly to catch up on the ones
- * that existed before the repository was added: the poller never reports those. Lists what GitHub
+ * that existed before the repository was added: the poller never reports those. Lists what the forge
  * has open, greys out what was handled already, and queues the picked ones in one batch. Renders
  * the body and footer of the dialog it sits in.
  */
@@ -56,6 +57,7 @@ export function BulkRun({
   onCancel: () => void;
   onViewJobs: (repositoryId: string) => void;
 }) {
+  const { name: forge } = useRepositoryWording(repositoryId);
   const plan = useBackfillPlan(repositoryId, feature, true);
   const backfill = useBackfill();
   const [result, setResult] = useState<BackfillResult>();
@@ -64,12 +66,12 @@ export function BulkRun({
   if (result) {
     return <BulkDone result={result} dryRun={dryRunResult} onClose={onCancel} onViewJobs={() => onViewJobs(repositoryId)} />;
   }
-  if (plan.isPending) return <PlanSkeleton />;
+  if (plan.isPending) return <PlanSkeleton forge={forge} />;
   if (plan.isError) {
     return (
       <>
         <DialogBody>
-          <BackendErrorAlert title="Could not read the open issues from GitHub" error={plan.error} />
+          <BackendErrorAlert title={`Could not read the open issues from ${forge}`} error={plan.error} />
         </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
@@ -84,6 +86,7 @@ export function BulkRun({
   }
   return (
     <BulkPicker
+      forge={forge}
       // A fresh plan (after a retry) starts a fresh selection, so nothing stale is queued.
       key={plan.dataUpdatedAt}
       plan={plan.data}
@@ -106,10 +109,10 @@ export function BulkRun({
   );
 }
 
-function PlanSkeleton() {
+function PlanSkeleton({ forge }: { forge: string }) {
   return (
     <DialogBody className="oas:space-y-3" aria-busy="true">
-      <p className="oas:text-sm oas:text-muted-foreground">Reading the open issues from GitHub...</p>
+      <p className="oas:text-sm oas:text-muted-foreground">Reading the open issues from {forge}...</p>
       <Skeleton className="oas:h-8 oas:w-72" />
       {Array.from({ length: 6 }, (_, i) => (
         <Skeleton key={i} className="oas:h-12 oas:w-full" />
@@ -119,6 +122,7 @@ function PlanSkeleton() {
 }
 
 function BulkPicker({
+  forge,
   plan,
   verb: runVerb,
   pending,
@@ -126,6 +130,7 @@ function BulkPicker({
   onCancel,
   onSubmit,
 }: {
+  forge: string;
   plan: BackfillPlan;
   verb: string;
   pending: boolean;
@@ -205,14 +210,14 @@ function BulkPicker({
           <Alert variant="info">
             <InfoIcon aria-hidden />
             <AlertTitle>This feature is off for this repository</AlertTitle>
-            <AlertDescription>You can still do a dry run to see what it would post. Nothing is written to GitHub.</AlertDescription>
+            <AlertDescription>You can still do a dry run to see what it would post. Nothing is written to {forge}.</AlertDescription>
           </Alert>
         ) : null}
         {plan.truncated ? (
           <Alert variant="warning">
             <TriangleAlertIcon aria-hidden />
             <AlertTitle>Only the newest issues are listed</AlertTitle>
-            <AlertDescription>GitHub returned as many open items as it allows in one listing. Older open issues are not shown here.</AlertDescription>
+            <AlertDescription>{upperFirst(forge)} returned as many open items as it allows in one listing. Older open issues are not shown here.</AlertDescription>
           </Alert>
         ) : null}
         {counts.todo === 0 ? (
@@ -252,7 +257,7 @@ function BulkPicker({
                 <li className="oas:p-6 oas:text-center oas:text-sm oas:text-muted-foreground">No issue matches this filter.</li>
               ) : (
                 visible.map((item) => (
-                  <IssueRow key={item.number} item={item} checked={selected.has(item.number)} disabled={!selected.has(item.number) && full} onCheckedChange={(on) => toggle(item.number, on)} />
+                  <IssueRow key={item.number} forge={forge} item={item} checked={selected.has(item.number)} disabled={!selected.has(item.number) && full} onCheckedChange={(on) => toggle(item.number, on)} />
                 ))
               )}
             </ul>
@@ -304,11 +309,13 @@ const orderOf = (items: BackfillItem[], selected: ReadonlySet<number>) => items.
 const MAX_LABELS = 3;
 
 function IssueRow({
+  forge,
   item,
   checked,
   disabled,
   onCheckedChange,
 }: {
+  forge: string;
   item: BackfillItem;
   checked: boolean;
   disabled: boolean;
@@ -349,7 +356,7 @@ function IssueRow({
         <StatusFor item={item} jobHref={item.job_id ? path('jobs', item.job_id) : undefined} />
         {href ? (
           <Button asChild variant="ghost" size="icon" className="oas:size-7">
-            <a href={href} target="_blank" rel="noreferrer" aria-label={`Open #${item.number} on GitHub (opens in a new tab)`} title="Open on GitHub">
+            <a href={href} target="_blank" rel="noreferrer" aria-label={`Open #${item.number} on ${forge} (opens in a new tab)`} title={`Open on ${forge}`}>
               <ExternalLinkIcon aria-hidden />
             </a>
           </Button>

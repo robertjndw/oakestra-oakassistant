@@ -161,8 +161,9 @@ func SplitAnchored(comments []ReviewComment) (inline, folded []ReviewComment) {
 	return inline, folded
 }
 
-// MaxReviewBodyRunes caps a review body, footer excluded. GitHub refuses
-// bodies over 65536 characters; the rest is room for the footer.
+// MaxReviewBodyRunes caps a review body, footer excluded. It fits the
+// common 65536 character limits (GitHub's among them) with room for the
+// footer.
 const MaxReviewBodyRunes = 60000
 
 // reviewShortened ends a body that was clipped to MaxReviewBodyRunes.

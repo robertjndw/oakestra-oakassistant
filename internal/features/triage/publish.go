@@ -81,7 +81,7 @@ func (f *Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposi
 			return features.Preview{}, err
 		}
 	}
-	body := render(p)
+	body := features.CapComment(render(p), fg.Capabilities())
 	skip := p.skipComment()
 	if skip != "" {
 		p.notes = append(p.notes, skip)
@@ -573,7 +573,7 @@ func render(p plan) string {
 	case !p.apply:
 		b.WriteString("\n<sub>Suggestions only: OakAssistant changed nothing on this issue.</sub>\n")
 	}
-	return features.CapComment(b.String())
+	return b.String()
 }
 
 func codes(items []string) string {

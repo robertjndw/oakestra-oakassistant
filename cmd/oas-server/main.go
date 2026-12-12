@@ -77,7 +77,9 @@ func run() error {
 	go checkOakestra(ctx, oak, logger)
 
 	forges := forge.NewStore(db, box)
-	factory := forge.NewFactory(forges, map[forge.Kind]forge.Driver{forge.KindGitHub: github.Driver}, nil, logger)
+	// One line per platform adapter; everything else learns about the
+	// platforms from the drivers.
+	factory := forge.NewFactory(forges, nil, logger, github.Driver)
 	var introspector *auth.Introspector
 	if cfg.AdminAuth == config.AdminAuthIntrospect {
 		introspector = auth.NewIntrospector(cfg.AuthURL, nil)
@@ -97,11 +99,6 @@ func run() error {
 		DB: db, Forges: forges, Factory: factory,
 		LLM: endpoints, Oakestra: oak, Poller: p, PublicURL: cfg.PublicURL,
 		Features: registry, Jobs: jobMgr, TestRuns: jobMgr,
-		AppRegistrationURL: github.AppRegistrationURL,
-		AppManifest:        github.AppManifest,
-		ConvertAppManifest: func(ctx context.Context, baseURL, code string) (forge.RegisteredApp, error) {
-			return github.ConvertManifest(ctx, nil, baseURL, code)
-		},
 		AuthMode: cfg.AdminAuth, Introspector: introspector, Logger: logger,
 	})
 

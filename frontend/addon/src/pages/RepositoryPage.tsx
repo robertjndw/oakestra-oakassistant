@@ -40,6 +40,7 @@ import { RepositoryStatus } from '../components/repository-status';
 import { RunNowDialog } from '../components/run-now-dialog';
 import { SetupBanner } from '../components/setup-banner';
 import { TriageOutcomesSection } from '../components/triage-outcomes';
+import { useRepositoryWording } from '../platforms/wording';
 
 const ACTIVITY_TAB = 'activity';
 const NO_STATUS: TabStatus = { dirty: [], invalid: [] };
@@ -154,6 +155,7 @@ export function RepositoryPage() {
   const path = useAddonPath();
   const navigate = useNavigate();
   const admin = useIsAdmin();
+  const { name: forge } = useRepositoryWording(repositoryId);
   const query = useRepository(repositoryId);
   const repository = query.data;
   const features = useFeatures();
@@ -241,7 +243,7 @@ export function RepositoryPage() {
             {dialog === 'check' ? (
               <CheckDialog
                 name={found.full_name}
-                description="Checks that the App can still read this repository and that it can be polled for news."
+                description="Checks that the connection can still read this repository and that it can be polled for news."
                 pendingText="Checking..."
                 pending={verify.isPending}
                 error={verify.error}
@@ -253,7 +255,7 @@ export function RepositoryPage() {
               open={dialog === 'remove'}
               onOpenChange={(open) => !open && close()}
               title={`Remove ${found.full_name}?`}
-              description="OakAssistant stops watching this repository and its job history is deleted. Comments it already posted stay on GitHub."
+              description={`OakAssistant stops watching this repository and its job history is deleted. Comments it already posted stay on ${forge}.`}
               confirmLabel="Remove"
               pendingLabel="Removing..."
               destructive

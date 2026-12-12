@@ -18,16 +18,17 @@ import type {
   ConnectionInput,
   DecisionVerifyResult,
   Feature,
-  GitHubAppManifestInput,
-  GitHubAppRegistration,
   Job,
   JobDetail,
   JobFilter,
   LLMEndpoint,
   LLMEndpointInput,
   Me,
+  Platform,
   ProbeModelsInput,
   ProbeModelsResult,
+  RegistrationForm,
+  RegistrationInput,
   Repository,
   RepositoryCreate,
   RepositoryLabel,
@@ -79,19 +80,20 @@ export function createClient(json: AddonClient) {
     setup: (signal?: AbortSignal) => get<Setup>('/v1/setup', signal),
     verifyStep: (id: string) => post<SetupStep>(`/v1/setup/${enc(id)}/verify`),
 
+    platforms: (signal?: AbortSignal) => get<Platform[]>('/v1/platforms', signal),
     connections: (signal?: AbortSignal) => get<Connection[]>('/v1/connections', signal),
-    githubAppUrl: (org: string, name: string, isPublic: boolean, baseUrl?: string) =>
-      get<{ url: string }>('/v1/connections/github-app-url', undefined, {
-        org: org.trim(),
-        name: name.trim() || undefined,
-        public: String(isPublic),
-        base_url: baseUrl,
+    registrationUrl: (v: { kind?: string; org: string; name: string; isPublic: boolean; baseUrl?: string }) =>
+      get<{ url: string }>('/v1/connections/registration-url', undefined, {
+        kind: v.kind,
+        org: v.org.trim(),
+        name: v.name.trim() || undefined,
+        public: String(v.isPublic),
+        base_url: v.baseUrl,
       }),
-    githubAppManifest: (input: GitHubAppManifestInput) =>
-      post<GitHubAppRegistration>('/v1/connections/github-app-manifest', input),
-    completeGitHubApp: (code: string, state: string) =>
-      post<Connection>('/v1/connections/github-app-manifest/complete', { code, state }),
-    createConnection: (input: ConnectionInput) => post<Connection>('/v1/connections', input),
+    registration: (input: RegistrationInput) => post<RegistrationForm>('/v1/connections/registration', input),
+    completeRegistration: (code: string, state: string) =>
+      post<Connection>('/v1/connections/registration/complete', { code, state }),
+    createConnection: (input: ConnectionInput & { kind?: string }) => post<Connection>('/v1/connections', input),
     updateConnection: (id: string, input: Partial<ConnectionInput>) =>
       patch<Connection>(`/v1/connections/${enc(id)}`, input),
     deleteConnection: (id: string) => del(`/v1/connections/${enc(id)}`),
@@ -189,14 +191,24 @@ export const useSetup = (options: { enabled?: boolean } = {}) => {
   });
 };
 
+// The registry only changes with a backend release.
+export const usePlatforms = () => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('platforms'),
+    queryFn: ({ signal }) => client.platforms(signal),
+    staleTime: Infinity,
+  });
+};
+
 export const useConnections = () => {
   const client = useClient();
   return useQuery({ queryKey: key('connections'), queryFn: ({ signal }) => client.connections(signal) });
 };
 
 /**
- * The repositories the App of a connection can see. It is a POST on the backend (it calls GitHub
- * with the App's credentials), so it is only asked for admins and not refetched on focus.
+ * The repositories a connection can see. It is a POST on the backend (it calls the forge
+ * with the connection's credentials), so it is only asked for admins and not refetched on focus.
  */
 export const useDiscovery = (connectionId: string | undefined, enabled: boolean) => {
   const client = useClient();
@@ -318,25 +330,25 @@ export const useVerifyStep = () =>
     invalidate: ['connections', 'repositories', 'llm-endpoints', 'discovery'],
   });
 
-export const useGitHubAppUrl = () =>
-  useApiMutation((c, v: { org: string; name: string; isPublic: boolean; baseUrl?: string }) => c.githubAppUrl(v.org, v.name, v.isPublic, v.baseUrl), {
+export const useRegistrationUrl = () =>
+  useApiMutation((c, v: { kind?: string; org: string; name: string; isPublic: boolean; baseUrl?: string }) => c.registrationUrl(v), {
     invalidate: [],
   });
 
-export const useGitHubAppManifest = () =>
-  useApiMutation((c, input: GitHubAppManifestInput) => c.githubAppManifest(input), { invalidate: [] });
+export const useRegistration = () =>
+  useApiMutation((c, input: RegistrationInput) => c.registration(input), { invalidate: [] });
 
-/** Hands GitHub's one-time code to the backend, which fetches the App's ID and key and stores them. */
-export const useCompleteGitHubApp = () =>
-  useApiMutation((c, v: { code: string; state: string }) => c.completeGitHubApp(v.code, v.state), {
+/** Hands the forge's one-time code to the backend, which fetches the registration's credentials and stores them. */
+export const useCompleteRegistration = () =>
+  useApiMutation((c, v: { code: string; state: string }) => c.completeRegistration(v.code, v.state), {
     invalidate: ['connections', 'discovery'],
-    success: (connection) => `GitHub App ${connection.name} connected`,
+    success: (connection) => `${connection.name} connected`,
   });
 
 export const useSaveConnection = () =>
   useApiMutation(
-    (c, v: { id?: string; input: ConnectionInput }) =>
-      v.id ? c.updateConnection(v.id, v.input) : c.createConnection(v.input),
+    (c, v: { id?: string; kind?: string; input: ConnectionInput }) =>
+      v.id ? c.updateConnection(v.id, v.input) : c.createConnection({ ...(v.kind ? { kind: v.kind } : {}), ...v.input }),
     {
       invalidate: ['connections', 'discovery'],
       success: (connection) => `Connection ${connection.name} saved`,
@@ -446,8 +458,8 @@ export const useRunJob = () =>
   });
 
 /**
- * Reads GitHub on every fetch, so it only runs while the dialog is open, never polls and is
- * dropped soon after: the dialog should always start from what GitHub says now.
+ * Reads the forge on every fetch, so it only runs while the dialog is open, never polls and is
+ * dropped soon after: the dialog should always start from what the forge says now.
  */
 export const useBackfillPlan = (repositoryId: string, feature: string, enabled: boolean) => {
   const client = useClient();
@@ -463,7 +475,7 @@ export const useBackfillPlan = (repositoryId: string, feature: string, enabled: 
 };
 
 /**
- * The repository's labels for the pickers. Every fetch reads GitHub, so it is not repeated within
+ * The repository's labels for the pickers. Every fetch reads the forge, so it is not repeated within
  * a minute and not retried: the picker shows the failure with a button to try again.
  */
 export const useRepositoryLabels = (repositoryId: string | undefined, enabled = true) => {
