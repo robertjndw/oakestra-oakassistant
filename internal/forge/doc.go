@@ -18,6 +18,9 @@
 // not to act on, with a reason for the repository's warning. Titles and
 // bodies an implementation hands out are clipped (ClipText,
 // MaxTextBytes), and Page.Skipped counts list items it could not read.
+// AppRegistration and RegisteredApp are the two halves of registering an
+// App from the setup page: a form the admin's browser posts to the forge,
+// and what the forge hands out for the code it answers with.
 //
 // Polling contract (ListChangedIssues, ListChangedPulls, ListComments):
 // items updated at or after PollQuery.Since, oldest first, cursors
@@ -42,14 +45,23 @@
 //
 // Issue features read through narrow methods: ListSubjectComments (one
 // issue's comments), ListRecentIssues (open issues, newest first, for
-// duplicate hints) and DefaultBranch (name and head SHA, to pin a
+// duplicate hints), ListOpenIssues (every open issue up to the page cap,
+// for a backfill) and DefaultBranch (name and head SHA, to pin a
 // checkout). ParseCodeowners reads a CODEOWNERS file the way GitHub
 // matches it (last matching line wins, teams and emails skipped) for the
 // user owners of a path.
 //
 // ParseCommand and CanCommand are the comment command hook: a command
 // counts only at the start of a line outside code fences, and only from a
-// user with write access who is not the bot itself.
+// user with write access who is not the bot itself. ParseCommandFor also
+// takes "@handle" in place of the trigger.
+//
+// A connection's handle (Connection.Handle, Forge.Handle) is the login of
+// an ordinary account that stands in for the bot where a forge only takes
+// accounts: GitHub lets nobody request a review from an App or mention it.
+// It is only compared with logins the forge reports and named in
+// RemoveReviewRequest; nothing ever acts as it and no credential for it is
+// stored.
 //
 // Store seals connections.private_key with store.SecretBox and the
 // associated data "connections.private_key:<id>", so a sealed key copied

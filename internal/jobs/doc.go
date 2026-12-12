@@ -115,6 +115,23 @@
 // Enqueue's transaction; a trigger over a cap is skipped and comes back to
 // the poller as a *forge.SkippedEvent, which shows as a warning on the
 // repository.
+// A trigger whose job exists starts nothing, unless it is manual or marked
+// Rerun and that job failed or was cancelled, which requeues it; a feature
+// that implements features.ExistingJobObserver is told about the others.
+//
+// # Backfill
+//
+// The poller's first poll emits nothing, so items that were open before
+// a repository was added are never triggered. PlanBackfill asks a
+// features.Backfiller for its candidates and gives each the status of the
+// real (not dry run) jobs it has: new, failed (only failed or cancelled
+// jobs), active or done. Backfill queues the requested numbers of a fresh
+// plan that are new or failed, at most MaxBackfill per request, and skips
+// the rest with a reason. The jobs are manual (an admin picked them), so
+// the flood caps do not apply and a failed job under the same key runs
+// again; the candidates carry the automatic trigger's key, so a
+// backfilled subject is never also run automatically. The mode follows
+// Trigger: an off feature only takes dry runs.
 //
 // # Results and publishing
 //

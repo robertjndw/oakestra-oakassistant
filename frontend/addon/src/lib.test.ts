@@ -11,6 +11,8 @@ import {
   previewSummary,
   splitEvent,
   usageLine,
+  MAX_APP_NAME,
+  suggestedAppName,
 } from './lib';
 
 describe('Go durations', () => {
@@ -74,8 +76,8 @@ describe('usageLine', () => {
   const usage = (steps: number, tokens: number) => ({ requests: 1, steps, prompt_tokens: tokens - 100, completion_tokens: 100 });
 
   it.each([
-    ['steps of the limit and tokens', { llm_usage: usage(39, 706_800), limits }, false, '39 of 80 steps, 706.8K tokens'],
-    ['the token ceiling in the detail', { llm_usage: usage(39, 706_800), limits }, true, '39 of 80 steps, 706.8K of 5.8M tokens'],
+    ['steps of the limit and tokens', { llm_usage: usage(39, 706_800), limits }, false, '39/80 steps, 706.8K tokens'],
+    ['the token ceiling in the detail', { llm_usage: usage(39, 706_800), limits }, true, '39/80 steps, 706.8K/5.8M tokens'],
     ['tokens only before the runner delivered a result', { llm_usage: usage(0, 4800), limits }, false, '4.8K tokens'],
     ['steps without limits', { llm_usage: usage(3, 900), limits: undefined }, true, '3 steps, 900 tokens'],
     ['nothing before the job ran', { llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits }, true, null],
@@ -121,5 +123,17 @@ describe('job overview', () => {
     expect(jobDuration({ created_at: created, started_at: created + 200 }, created + 65_000)).toBe('Running for 1 min 5 s');
     expect(jobDuration({ created_at: created, started_at: created + 4_000, finished_at: created + 184_000 }, 0)).toBe('3 min 0 s, after waiting 4 s');
     expect(jobDuration({ created_at: created, finished_at: created + 5_000 }, 0)).toBeUndefined();
+  });
+});
+
+describe('suggestedAppName', () => {
+  it('puts the organization in front and stays within the limit of GitHub', () => {
+    expect(suggestedAppName('')).toBe('');
+    expect(suggestedAppName(' acme ')).toBe('acme-oakassistant');
+    const long = suggestedAppName('a'.repeat(39));
+    expect(long).toBe(`${'a'.repeat(21)}-oakassistant`);
+    expect(long).toHaveLength(MAX_APP_NAME);
+    // A cut that ends on a hyphen does not double it; the backend derives the same name.
+    expect(suggestedAppName(`${'a'.repeat(20)}-bcdef`)).toBe(`${'a'.repeat(20)}-oakassistant`);
   });
 });

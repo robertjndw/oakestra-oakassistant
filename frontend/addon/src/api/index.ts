@@ -1,21 +1,25 @@
-import { addonQueryKey, useAddonApi, useNotify, type AddonApi } from '@oakestra/dashboard-sdk';
 import {
-  keepPreviousData,
-  type QueryClient,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+  addonQueryKey,
+  describeError,
+  type AddonClient,
+  useAddonClient,
+  useAddonMutation,
+} from '@oakestra/dashboard-sdk';
+import { keepPreviousData, type QueryKey, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 
 import type {
+  BackfillInput,
+  BackfillPlan,
+  BackfillResult,
   Check,
   Connection,
   ConnectionInput,
   DecisionVerifyResult,
-  ErrorBody,
   Feature,
+  GitHubAppManifestInput,
+  GitHubAppRegistration,
   Job,
   JobDetail,
   JobFilter,
@@ -37,65 +41,36 @@ import type {
 
 export type * from './types';
 
-/** A failed backend call. `message` is the backend's own text and safe to show as it is. */
-export class BackendError extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly details: Record<string, unknown>;
-
-  constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
-    super(message);
-    this.name = 'BackendError';
-    this.status = status;
-    this.code = code;
-    this.details = details;
+/**
+ * The backend words a validation failure as one 422 whose message is "field: text" (dotted for
+ * nested fields, `features.pr_review.options`), not as a field map, so the SDK client finds no
+ * `fieldErrors` in it. They are added here, which is what lets a schema form put the text at
+ * its field.
+ */
+function liftFieldError(error: unknown): never {
+  const field = fieldOf(error);
+  if (field && typeof error === 'object' && error !== null && !('fieldErrors' in error && error.fieldErrors)) {
+    (error as { fieldErrors?: Record<string, string[]> }).fieldErrors = { [field.field]: [field.message] };
   }
+  throw error;
 }
 
-async function errorFrom(response: Response): Promise<BackendError> {
-  let body: ErrorBody = {};
-  try {
-    body = (await response.json()) as ErrorBody;
-  } catch {
-    // nginx answers 502 and 504 with HTML while the backend is down; the status says enough.
-  }
-  return new BackendError(
-    response.status,
-    body.error?.code ?? 'unknown',
-    body.error?.message || `The backend answered with HTTP ${response.status}.`,
-    body.error?.details,
-  );
+/** `{ field, message }` of a 422 worded "field: message", else undefined. */
+export function fieldOf(error: unknown): { field: string; message: string } | undefined {
+  if (typeof error !== 'object' || error === null || (error as { status?: unknown }).status !== 422) return undefined;
+  const match = /^([a-z][a-z0-9_.]*): (.+)$/s.exec((error as { message?: string }).message ?? '');
+  return match ? { field: match[1] as string, message: match[2] as string } : undefined;
 }
 
-async function request<T>(api: AddonApi, path: string, init: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  if (init.body !== undefined) headers['Content-Type'] = 'application/json';
-  let response: Response;
-  try {
-    response = await api.fetch(path, { ...init, headers });
-  } catch (error) {
-    if (init.signal?.aborted) throw error;
-    throw new BackendError(0, 'network', 'The OakAssistant backend is not reachable.');
-  }
-  if (!response.ok) throw await errorFrom(response);
-  // DELETE answers 204 without a body.
-  const text = await response.text();
-  return (text ? JSON.parse(text) : undefined) as T;
-}
-
-const withBody = (method: string, body: unknown): RequestInit => ({
-  method,
-  body: JSON.stringify(body),
-});
 const enc = encodeURIComponent;
 
-/** The typed backend calls, bound to one addon API client. */
-export function createClient(api: AddonApi) {
-  const get = <T>(path: string, signal?: AbortSignal) => request<T>(api, path, { signal });
-  const post = <T>(path: string, body?: unknown) =>
-    request<T>(api, path, body === undefined ? { method: 'POST' } : withBody('POST', body));
-  const patch = <T>(path: string, body: unknown) => request<T>(api, path, withBody('PATCH', body));
-  const del = (path: string) => request<void>(api, path, { method: 'DELETE' });
+/** The typed backend calls on top of the SDK's JSON client. */
+export function createClient(json: AddonClient) {
+  const get = <T>(path: string, signal?: AbortSignal, query?: Record<string, string | number | undefined>) =>
+    json.get<T>(path, { signal, query });
+  const post = <T>(path: string, body?: unknown) => json.post<T>(path, { body }).catch(liftFieldError);
+  const patch = <T>(path: string, body: unknown) => json.patch<T>(path, { body }).catch(liftFieldError);
+  const del = (path: string) => json.delete<void>(path);
   return {
     me: (signal?: AbortSignal) => get<Me>('/v1/me', signal),
     features: (signal?: AbortSignal) => get<Feature[]>('/v1/features', signal),
@@ -104,13 +79,17 @@ export function createClient(api: AddonApi) {
     verifyStep: (id: string) => post<SetupStep>(`/v1/setup/${enc(id)}/verify`),
 
     connections: (signal?: AbortSignal) => get<Connection[]>('/v1/connections', signal),
-    githubAppUrl: (org: string, baseUrl?: string) => {
-      const params = new URLSearchParams();
-      if (org.trim()) params.set('org', org.trim());
-      if (baseUrl) params.set('base_url', baseUrl);
-      const query = params.toString();
-      return get<{ url: string }>(`/v1/connections/github-app-url${query ? `?${query}` : ''}`);
-    },
+    githubAppUrl: (org: string, name: string, isPublic: boolean, baseUrl?: string) =>
+      get<{ url: string }>('/v1/connections/github-app-url', undefined, {
+        org: org.trim(),
+        name: name.trim() || undefined,
+        public: String(isPublic),
+        base_url: baseUrl,
+      }),
+    githubAppManifest: (input: GitHubAppManifestInput) =>
+      post<GitHubAppRegistration>('/v1/connections/github-app-manifest', input),
+    completeGitHubApp: (code: string, state: string) =>
+      post<Connection>('/v1/connections/github-app-manifest/complete', { code, state }),
     createConnection: (input: ConnectionInput) => post<Connection>('/v1/connections', input),
     updateConnection: (id: string, input: Partial<ConnectionInput>) =>
       patch<Connection>(`/v1/connections/${enc(id)}`, input),
@@ -139,20 +118,19 @@ export function createClient(api: AddonApi) {
     probeModels: (input: ProbeModelsInput) =>
       post<ProbeModelsResult>('/v1/llm-endpoints/probe-models', input),
 
-    jobs: (filter: JobFilter, signal?: AbortSignal) => {
-      const params = new URLSearchParams();
-      if (filter.repositoryId) params.set('repository_id', filter.repositoryId);
-      if (filter.state) params.set('state', filter.state);
-      const query = params.toString();
-      return get<Job[]>(`/v1/jobs${query ? `?${query}` : ''}`, signal);
-    },
+    jobs: (filter: JobFilter, signal?: AbortSignal) =>
+      get<Job[]>('/v1/jobs', signal, { repository_id: filter.repositoryId, state: filter.state }),
     job: (id: string, signal?: AbortSignal) => get<JobDetail>(`/v1/jobs/${enc(id)}`, signal),
     runJob: (input: RunJobInput) => post<Job>('/v1/jobs', input),
+    backfillPlan: (repositoryId: string, feature: string, signal?: AbortSignal) =>
+      get<BackfillPlan>(`/v1/repositories/${enc(repositoryId)}/backfill/${enc(feature)}`, signal),
+    backfill: ({ repositoryId, feature, ...body }: BackfillInput) =>
+      post<BackfillResult>(`/v1/repositories/${enc(repositoryId)}/backfill/${enc(feature)}`, body),
     retryJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/retry`),
     cancelJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/cancel`),
 
     triageOutcomes: (repositoryId: string, days: number, signal?: AbortSignal) =>
-      get<TriageOutcomes>(`/v1/repositories/${enc(repositoryId)}/outcomes/issue_triage?days=${days}`, signal),
+      get<TriageOutcomes>(`/v1/repositories/${enc(repositoryId)}/outcomes/issue_triage`, signal, { days }),
 
     settings: (signal?: AbortSignal) => get<Settings>('/v1/settings', signal),
     saveSettings: (changes: Settings) => patch<Settings>('/v1/settings', changes),
@@ -162,8 +140,8 @@ export function createClient(api: AddonApi) {
 export type Client = ReturnType<typeof createClient>;
 
 export function useClient(): Client {
-  const api = useAddonApi();
-  return useMemo(() => createClient(api), [api]);
+  const json = useAddonClient();
+  return useMemo(() => createClient(json), [json]);
 }
 
 // The shell and all addons share one QueryClient, so the addon id keeps the keys apart.
@@ -238,6 +216,17 @@ export const useRepositories = () => {
   });
 };
 
+/** One repository out of the polled list, `null` when there is none with this id. */
+export const useRepository = (id: string | undefined) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('repositories'),
+    queryFn: ({ signal }) => client.repositories(signal),
+    refetchInterval: POLL_MS,
+    select: (list) => list.find((r) => r.id === id) ?? null,
+  });
+};
+
 export const useLLMEndpoints = () => {
   const client = useClient();
   return useQuery({
@@ -291,40 +280,31 @@ export const useSettings = () => {
   return useQuery({ queryKey: key('settings'), queryFn: ({ signal }) => client.settings(signal) });
 };
 
-const invalidate = (queryClient: QueryClient, parts: string[]) =>
-  Promise.all(parts.map((part) => queryClient.invalidateQueries({ queryKey: key(part) })));
-
 /**
- * Every change can alter what the setup checklist sees, so every mutation refreshes it. Failures
- * are shown by the caller next to the form they belong to; `toastError` is for actions without
- * one (a switch in a table row).
+ * Every change can alter what the setup checklist sees, so every mutation refreshes it.
+ * `errorMessage` is the toast title for actions without a place to show their failure (a switch
+ * in a list row); everything else shows the error next to the form it belongs to and passes
+ * false, so nothing is toasted twice.
  */
 function useApiMutation<V, R>(
   run: (client: Client, variables: V) => Promise<R>,
   options: {
     invalidate: string[];
     success?: (result: R, variables: V) => string;
-    toastError?: string;
+    errorMessage?: string;
   },
 ) {
   const client = useClient();
-  const queryClient = useQueryClient();
-  const notify = useNotify();
-  return useMutation({
+  const keys: QueryKey[] = [...options.invalidate, 'setup'].map((part) => key(part));
+  return useAddonMutation({
     mutationFn: (variables: V) => run(client, variables),
-    meta: { silent: true },
-    onSuccess: async (result, variables) => {
-      await invalidate(queryClient, [...options.invalidate, 'setup']);
-      if (options.success) notify.success(options.success(result, variables));
-    },
-    onError: (error) => {
-      if (options.toastError) notify.error(`${options.toastError} ${errorText(error)}`);
-    },
+    errorMessage: options.errorMessage ?? false,
+    invalidate: keys,
+    success: options.success,
   });
 }
 
-export const errorText = (error: unknown): string =>
-  error instanceof Error && error.message ? error.message : 'Something went wrong.';
+export const errorText = (error: unknown): string => describeError(error);
 
 /**
  * Runs one setup step's verification and refreshes everything the step may have changed. The
@@ -336,8 +316,18 @@ export const useVerifyStep = () =>
   });
 
 export const useGitHubAppUrl = () =>
-  useApiMutation((c, v: { org: string; baseUrl?: string }) => c.githubAppUrl(v.org, v.baseUrl), {
+  useApiMutation((c, v: { org: string; name: string; isPublic: boolean; baseUrl?: string }) => c.githubAppUrl(v.org, v.name, v.isPublic, v.baseUrl), {
     invalidate: [],
+  });
+
+export const useGitHubAppManifest = () =>
+  useApiMutation((c, input: GitHubAppManifestInput) => c.githubAppManifest(input), { invalidate: [] });
+
+/** Hands GitHub's one-time code to the backend, which fetches the App's ID and key and stores them. */
+export const useCompleteGitHubApp = () =>
+  useApiMutation((c, v: { code: string; state: string }) => c.completeGitHubApp(v.code, v.state), {
+    invalidate: ['connections', 'discovery'],
+    success: (connection) => `GitHub App ${connection.name} connected`,
   });
 
 export const useSaveConnection = () =>
@@ -370,17 +360,18 @@ export const useCreateRepository = () =>
     success: (repository) => `Repository ${repository.full_name} added`,
   });
 
-export const useUpdateRepository = (options: { toastError?: string; quiet?: boolean } = {}) =>
+export const useUpdateRepository = (options: { errorMessage?: string; quiet?: boolean } = {}) =>
   useApiMutation((c, v: { id: string; patch: RepositoryPatch }) => c.updateRepository(v.id, v.patch), {
     invalidate: ['repositories'],
     success: options.quiet ? undefined : (repository) => `Saved ${repository.full_name}`,
-    toastError: options.toastError,
+    errorMessage: options.errorMessage,
   });
 
 export const useDeleteRepository = () =>
   useApiMutation((c, repository: Repository) => c.deleteRepository(repository.id), {
     invalidate: ['repositories', 'jobs', 'discovery'],
     success: (_, repository) => `Repository ${repository.full_name} removed`,
+    errorMessage: 'Could not remove the repository',
   });
 
 export const useVerifyRepository = () =>
@@ -396,12 +387,28 @@ export const useSaveLLMEndpoint = () =>
     },
   );
 
+/**
+ * The models of a stored endpoint, asked with its stored key. A POST on the backend (it calls
+ * the model server), so it is not refetched on focus and a failure is not retried.
+ */
+export const useEndpointModels = (endpoint: LLMEndpoint | undefined, enabled: boolean) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('models', endpoint?.id ?? '', endpoint?.base_url ?? ''),
+    queryFn: () => client.probeModels({ base_url: endpoint?.base_url ?? '', endpoint_id: endpoint?.id }),
+    enabled: enabled && !!endpoint,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+};
+
 /** Asks a model server for its models before any endpoint exists; nothing is saved. */
 export const useProbeModels = () => {
   const client = useClient();
-  return useMutation({
+  return useAddonMutation({
     mutationFn: (input: ProbeModelsInput) => client.probeModels(input),
-    meta: { silent: true },
+    errorMessage: false,
   });
 };
 
@@ -409,7 +416,7 @@ export const useMakeDefaultEndpoint = () =>
   useApiMutation((c, endpoint: LLMEndpoint) => c.updateLLMEndpoint(endpoint.id, { is_default: true }), {
     invalidate: ['llm-endpoints'],
     success: (endpoint) => `${endpoint.name} is now the default`,
-    toastError: 'Could not change the default.',
+    errorMessage: 'Could not change the default',
   });
 
 export const useDeleteLLMEndpoint = () =>
@@ -435,18 +442,40 @@ export const useRunJob = () =>
     invalidate: ['jobs', 'job'],
   });
 
+/**
+ * Reads GitHub on every fetch, so it only runs while the dialog is open, never polls and is
+ * dropped soon after: the dialog should always start from what GitHub says now.
+ */
+export const useBackfillPlan = (repositoryId: string, feature: string, enabled: boolean) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('backfill', repositoryId, feature),
+    queryFn: ({ signal }) => client.backfillPlan(repositoryId, feature, signal),
+    enabled,
+    staleTime: 0,
+    gcTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+};
+
+export const useBackfill = () =>
+  useApiMutation((c, input: BackfillInput) => c.backfill(input), {
+    invalidate: ['jobs', 'job', 'backfill'],
+  });
+
 export const useRetryJob = () =>
   useApiMutation((c, id: string) => c.retryJob(id), {
     invalidate: ['jobs', 'job'],
     success: () => 'The job was queued again',
-    toastError: 'Could not retry the job.',
+    errorMessage: 'Could not retry the job',
   });
 
 export const useCancelJob = () =>
   useApiMutation((c, id: string) => c.cancelJob(id), {
     invalidate: ['jobs', 'job'],
     success: () => 'The job was cancelled',
-    toastError: 'Could not cancel the job.',
+    errorMessage: 'Could not cancel the job',
   });
 
 export const useSaveSettings = () =>

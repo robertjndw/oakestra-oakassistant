@@ -358,8 +358,8 @@ type Capabilities struct {
 	// ConditionalRequests: polling honours ETags and a not-modified answer
 	// is cheap.
 	ConditionalRequests bool
-	// ReviewRequests: the bot can be asked for a review, so
-	// EventPullReviewRequested can happen.
+	// ReviewRequests: the bot can be asked for a review (itself or through
+	// Forge.Handle), so EventPullReviewRequested can happen.
 	ReviewRequests bool
 	// Reactions: AddReaction does something.
 	Reactions bool

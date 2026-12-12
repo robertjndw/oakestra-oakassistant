@@ -1,11 +1,13 @@
 package jobs
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
@@ -108,4 +110,73 @@ func TestSinkFloodCaps(t *testing.T) {
 			t.Errorf("jobs = %d, want 3", n)
 		}
 	})
+}
+
+// With auto_review off, only someone asking starts a review. A request is
+// capped like any automatic trigger, but unlike one it runs a failed
+// review of the same head again, and on a head whose review is over it is
+// taken off the pull request instead of staying open.
+func TestSinkReviewOnRequest(t *testing.T) {
+	h := newHarness(t, nil)
+	if err := h.reg.SetOptions(t.Context(), h.db, h.repo.ID, features.PRReview, json.RawMessage(`{"auto_review":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	h.forge.SetHandle("OakAssistant")
+	pr := h.addPull(forge.PullRequest{Author: forge.User{Login: "alice"}})
+	if err := h.m.Sink().Handle(t.Context(), h.repo, pullOpened(pr)); err != nil || h.jobCount() != 0 {
+		t.Fatalf("opened without auto_review: %v, %d jobs", err, h.jobCount())
+	}
+
+	pr = h.forge.UpdatePull(repoA, pr.Number, func(p *forge.PullRequest) { p.RequestedReviewers = []string{"oakassistant"} })
+	requested := forge.Event{Kind: forge.EventPullReviewRequested, Repo: repoA, Subject: forge.PullSubject(pr.Number), Pull: &pr, At: pr.UpdatedAt}
+	if err := h.m.Sink().Handle(t.Context(), h.repo, requested); err != nil {
+		t.Fatal(err)
+	}
+	all, err := h.m.List(t.Context(), Filter{})
+	if err != nil || len(all) != 1 || all[0].State != StateQueued {
+		t.Fatalf("jobs after the request = %+v, %v", all, err)
+	}
+	id := all[0].ID
+	setState := func(s State) {
+		t.Helper()
+		if _, err := h.db.ExecContext(t.Context(), `UPDATE jobs SET state = ? WHERE id = ?`, string(s), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reviewers := func() []string {
+		t.Helper()
+		got, err := h.forge.GetPull(t.Context(), repoA, pr.Number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.RequestedReviewers
+	}
+
+	// Asked again while the review is on its way: nothing to do, and the
+	// request stays for Publish to take off.
+	if err := h.m.Sink().Handle(t.Context(), h.repo, requested); err != nil || h.jobCount() != 1 || len(reviewers()) != 1 {
+		t.Fatalf("second request: %v, %d jobs, reviewers %v", err, h.jobCount(), reviewers())
+	}
+
+	setState(StateFailed)
+	if err := h.m.Sink().Handle(t.Context(), h.repo, requested); err != nil {
+		t.Fatal(err)
+	}
+	if j := h.job(id); j.State != StateQueued || h.jobCount() != 1 {
+		t.Fatalf("a request after a failed review: state %s, %d jobs", j.State, h.jobCount())
+	}
+	if len(reviewers()) != 1 {
+		t.Fatalf("the request was taken off before its review: %v", reviewers())
+	}
+
+	setState(StateDone)
+	if err := h.m.Sink().Handle(t.Context(), h.repo, requested); err != nil {
+		t.Fatal(err)
+	}
+	if j := h.job(id); j.State != StateDone || h.jobCount() != 1 {
+		t.Fatalf("a request for a reviewed head: state %s, %d jobs", j.State, h.jobCount())
+	}
+	if got := reviewers(); len(got) != 0 {
+		t.Fatalf("the request for a reviewed head stays open: %v", got)
+	}
 }

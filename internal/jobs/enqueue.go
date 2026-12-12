@@ -46,7 +46,7 @@ type Enqueue struct {
 
 // Enqueue creates the job for e unless its dedupe key exists. The same
 // trigger twice is a no-op that returns the existing job. A manual
-// trigger whose job failed or was cancelled requeues that row instead
+// trigger (or one marked Rerun) whose job failed or was cancelled requeues that row instead
 // (the next launch bumps its attempt). A dry run always gets a new row:
 // it must never stand in for the real job of the same trigger.
 func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool, err error) {
@@ -94,7 +94,7 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 			return err
 		case err != nil:
 			return err
-		case e.Trigger.Manual && (State(state) == StateFailed || State(state) == StateCancelled):
+		case (e.Trigger.Manual || e.Trigger.Rerun) && (State(state) == StateFailed || State(state) == StateCancelled):
 			created = true
 			return requeue(ctx, tx, id, store.Millis(now))
 		default:
@@ -220,36 +220,62 @@ var ErrUnknownFeature = errors.New("jobs: unknown or unavailable feature")
 // Trigger creates the job of a manual request. created is false when a
 // live or finished job for the same trigger exists already.
 func (m *Manager) Trigger(ctx context.Context, req ManualRequest) (Job, bool, error) {
-	f, ok := m.o.Features.Lookup(req.Feature)
-	if !ok || !m.o.Features.Implemented(req.Feature) {
-		return Job{}, false, ErrUnknownFeature
-	}
-	repo, err := m.o.Repos.GetRepository(ctx, req.RepositoryID)
+	t, err := m.target(ctx, req.RepositoryID, req.Feature)
 	if err != nil {
 		return Job{}, false, err
 	}
-	mode, _, err := m.o.Features.Setting(ctx, m.o.DB, repo.ID, req.Feature)
+	mode, err := runMode(t.mode, req.DryRun)
 	if err != nil {
 		return Job{}, false, err
 	}
-	if mode == features.ModeOff {
-		if !req.DryRun {
-			return Job{}, false, ErrFeatureOff
-		}
-		// A dry run of a feature that is still off shows what suggest
-		// would post, which is what the setup checklist wants to see.
-		mode = features.ModeSuggest
+	tr, err := t.feature.ManualTrigger(ctx, t.forge, t.repo, req.Number)
+	if err != nil {
+		return Job{}, false, err
+	}
+	tr.Manual = true
+	return m.Enqueue(ctx, Enqueue{Repo: t.repo, Kind: t.forge.Kind(), Feature: req.Feature, Trigger: tr, Mode: mode, DryRun: req.DryRun})
+}
+
+// target is what an admin request on a repository's feature works with.
+type target struct {
+	feature features.Feature
+	repo    forge.Repository
+	forge   forge.Forge
+	// mode is the repository's mode of the feature, possibly off.
+	mode features.Mode
+}
+
+func (m *Manager) target(ctx context.Context, repositoryID, feature string) (target, error) {
+	f, ok := m.o.Features.Lookup(feature)
+	if !ok || !m.o.Features.Implemented(feature) {
+		return target{}, ErrUnknownFeature
+	}
+	repo, err := m.o.Repos.GetRepository(ctx, repositoryID)
+	if err != nil {
+		return target{}, err
+	}
+	mode, _, err := m.o.Features.Setting(ctx, m.o.DB, repo.ID, feature)
+	if err != nil {
+		return target{}, err
 	}
 	fg, err := m.o.Forges.ForConnection(ctx, repo.ConnectionID)
 	if err != nil {
-		return Job{}, false, err
+		return target{}, err
 	}
-	t, err := f.ManualTrigger(ctx, fg, repo, req.Number)
-	if err != nil {
-		return Job{}, false, err
+	return target{feature: f, repo: repo, forge: fg, mode: mode}, nil
+}
+
+// runMode is the mode an admin request runs with: a feature that is off
+// runs only as a dry run, which then shows what suggest would post (what
+// the setup checklist wants to see).
+func runMode(mode features.Mode, dryRun bool) (features.Mode, error) {
+	if mode != features.ModeOff {
+		return mode, nil
 	}
-	t.Manual = true
-	return m.Enqueue(ctx, Enqueue{Repo: repo, Kind: fg.Kind(), Feature: req.Feature, Trigger: t, Mode: mode, DryRun: req.DryRun})
+	if !dryRun {
+		return "", ErrFeatureOff
+	}
+	return features.ModeSuggest, nil
 }
 
 func truncate(s string, n int) string {

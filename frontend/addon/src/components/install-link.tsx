@@ -1,6 +1,7 @@
+import { cn } from '@oakestra/ui';
 import { ExternalLinkIcon } from 'lucide-react';
 
-import { githubAppsUrl, safeHref } from '../lib';
+import { githubAppsUrl, inlineLinkClassName, safeHref } from '../lib';
 
 /**
  * Where to install the App. The backend knows the App's own install page once it has read the
@@ -24,10 +25,11 @@ export function InstallLink({
       href={href ?? githubAppsUrl(baseUrl)}
       target="_blank"
       rel="noreferrer"
-      className="oas:inline-flex oas:items-center oas:gap-1 oas:font-medium oas:underline"
+      className={cn('oas:inline-flex oas:items-center oas:gap-1', inlineLinkClassName)}
     >
-      {href ? (label ?? 'Install the App on GitHub') : 'Open your GitHub Apps on GitHub'}{' '}
-      <ExternalLinkIcon className="oas:size-3.5" aria-hidden />
+      {href ? (label ?? 'Install the App on GitHub') : 'Open your GitHub Apps on GitHub'}
+      <ExternalLinkIcon className="oas:size-3 oas:shrink-0" aria-hidden />
+      <span className="oas:sr-only"> (opens in a new tab)</span>
     </a>
   );
 }

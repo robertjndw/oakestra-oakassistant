@@ -57,6 +57,32 @@ func TestParseCommand(t *testing.T) {
 	}
 }
 
+func TestParseCommandFor(t *testing.T) {
+	tests := []struct {
+		name, body, handle string
+		want               Command
+		ok                 bool
+	}{
+		{"trigger still works", "/oak review", "OakAssistant", Command{Name: "review"}, true},
+		{"mention", "@OakAssistant review", "OakAssistant", Command{Name: "review"}, true},
+		{"mention in any case, with a comma", "@oakassistant, triage thorough", "OakAssistant", Command{Name: "triage", Args: "thorough"}, true},
+		{"mention with a colon", "@OakAssistant: enrich", "OakAssistant", Command{Name: "enrich"}, true},
+		{"mention on a later line", "Looks odd.\n@OakAssistant review", "OakAssistant", Command{Name: "review"}, true},
+		{"mention mid sentence", "thanks @OakAssistant review", "OakAssistant", Command{}, false},
+		{"quoted mention", "> @OakAssistant review", "OakAssistant", Command{}, false},
+		{"longer login", "@OakAssistantBot review", "OakAssistant", Command{}, false},
+		{"no handle", "@OakAssistant review", "", Command{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ParseCommandFor(tt.body, "", tt.handle)
+			if ok != tt.ok || got != tt.want {
+				t.Fatalf("ParseCommandFor = %+v, %v; want %+v, %v", got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
 func TestDiffLines(t *testing.T) {
 	whole := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,3 +1,4 @@\n x\n-y\n+y2\n+++z\n w\n@@ -10,2 +11,2 @@\n p\n-q\n+r\n" +
 		"diff --git a/gone.go b/gone.go\n--- a/gone.go\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n" +

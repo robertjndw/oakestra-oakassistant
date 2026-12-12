@@ -82,7 +82,7 @@ export function CheckDialog({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {pending ? <PendingStatus>{pendingText}</PendingStatus> : null}
-        <BackendErrorAlert title="The check could not be run" error={error} />
+        <BackendErrorAlert title="Could not run the check" error={error} />
         {checks ? <CheckList checks={checks} /> : null}
         <DialogFooter>
           <Button onClick={onClose}>Close</Button>

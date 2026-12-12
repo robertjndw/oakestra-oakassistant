@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,6 +92,39 @@ func allOK(t *testing.T, what string, checks []forge.Check) {
 		if !c.OK {
 			t.Errorf("%s: check %s failed: %s", what, c.ID, c.Message)
 		}
+	}
+}
+
+// TestAppManifestFlow walks the App manifest flow as a browser and the
+// server would: post the form, follow nothing, convert the code.
+func TestAppManifestFlow(t *testing.T) {
+	e := newEnv(t)
+	reg, err := github.AppManifest(e.url+APIPath, "acme", "", false, "http://dash.example/setup", "state-0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, reg.URL, strings.NewReader(url.Values{"manifest": {reg.Manifest}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := browser.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	back, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil || resp.StatusCode != http.StatusFound || back.Host != "dash.example" || back.Path != "/setup" ||
+		back.Query().Get("state") != "state-0123456789abcdef" || back.Query().Get("code") == "" {
+		t.Fatalf("answer = %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	app, err := github.ConvertManifest(t.Context(), nil, e.url+APIPath, back.Query().Get("code"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.AppID != strconv.Itoa(AppID) || app.Slug != AppSlug || !bytes.Equal(app.PrivateKey, bytes.TrimSpace(e.srv.PrivateKeyPEM())) {
+		t.Fatalf("app = %s %s", app.AppID, app.Slug)
+	}
+	if _, err := github.ConvertManifest(t.Context(), nil, e.url+APIPath, back.Query().Get("code")); !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("second conversion err = %v", err)
 	}
 }
 

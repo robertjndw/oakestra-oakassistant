@@ -20,8 +20,10 @@ docker build --target server .    # or --target fakeoak, --target runner, --targ
 docker run --rm -e OAS_JOB_TOKEN=selfcheck-secret oas-runner oas-runner -selfcheck   # privilege drop, run tool, limits (Linux only)
 ```
 
-Frontend (`frontend/addon`, links `../../../dashboard-v2/packages/*`; CI pins the dashboard
-commit in `DASHBOARD_REF`): `pnpm install && pnpm typecheck && pnpm test && pnpm build`.
+Frontend (`frontend/addon`, depends on the published `@oakestra/dashboard-sdk`, `@oakestra/ui`
+and `@oakestra/eslint-config`): `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm build`.
+The build must report no `oakestra-addon:classes` issues. The CI job and the UI Dockerfile still
+check out dashboard-v2 at `DASHBOARD_REF`.
 
 Tools (golangci-lint, govulncheck) are pinned in `tools/go.mod` and run via
 `go tool -modfile=tools/go.mod`; never add them to the root `go.mod`.
@@ -61,7 +63,7 @@ internal/fakeforge    forgetest.GitHub + git http-backend over seeded bare repos
                       model + the /__fake control API; only cmd/oas-fakeforge and its tests use it
 internal/features     Feature interface and Registry (Builtin), modes and options in repo_features
 internal/features/prreview  pr_review server side: triggers, /oak review, Prepare, Publish
-internal/features/triage    issue_triage: opened/reopened, /oak triage, labels and assignee ranking
+internal/features/triage    issue_triage: opened/reopened, /oak triage, backfill, labels and assignee ranking
 internal/features/enrich    bug_enrichment: bug label, /oak enrich, triage follow-up, reproduction
 internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup),
                       decision questions and how answers fill a result (Decider, decisions block)
@@ -93,8 +95,8 @@ DASHBOARD_REF         dashboard-v2 commit CI builds the UI against
 
 Keep `oakestra-addon.json`, `deploy/env.example` and the README's configuration tables in step
 with `internal/config/config.go` and the settings in `internal/api/settings.go`. The Settings
-page (`frontend/addon/src/pages/SettingsPage.tsx`) repeats each setting's default, and its slider
-steps and counter bounds must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
+pages (`frontend/addon/src/pages/settings/specs.ts`) repeat each setting's default and bounds in
+`SPECS`, and their counters must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
 
 Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`,
 `00002_jobs_runtime.sql`, `00003_jobs_followups.sql` and later): `forge` (connections, repositories), `poller`
@@ -177,7 +179,9 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Automatic jobs from public input are capped per repository (waiting or running) and per
   author and hour (`max_auto_jobs_per_repo`, `max_auto_jobs_per_author_hour`); a trigger over a
   cap is skipped with a warning on the repository. Comment commands of people with write access,
-  manual runs and follow-ups are not capped.
+  manual runs, backfills and follow-ups are not capped. A backfill queues at most
+  `jobs.MaxBackfill` jobs per request, only on subjects without a real job that is live or done,
+  under the automatic trigger's key, so a subject is never backfilled and also run automatically.
 - The LLM API key never leaves the server: the runner talks to the job's LLM proxy, which
   injects the key, forces the resolved model, enforces the token and request ceilings stored on
   the job and scrubs the key from answers. The same holds for the decide route (`jobapi.RouteDecide`): it forces the
@@ -224,6 +228,16 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Text people see (`repositories.last_error`, a connection's `last_error`, job `error`) is a sentence
   (`forge.PlainError`, `forge.ConnectionProblem`), never a raw forge, transport or LLM error.
 - Runner containers never get a forge write token; the server publishes.
+- A pull request is reviewed only when someone asks (a review request, a comment command, a
+  manual run) unless the repository's `auto_review` option is on. A review request works on
+  drafts and may rerun a failed review of the same head, but stays under the caps for automatic
+  jobs, because its event does not say who asked.
+- A connection's handle (`connections.handle`) is only a login: a review request or a line-start
+  `@handle` command naming it reaches the bot. The handle's request is removed after a real
+  review, and when it asks for a head whose review job has ended; a pull request that does not
+  ask the handle is never written to for this. The addon never acts as that account and stores
+  no credential for it. Assigning it starts nothing (a future fix-issue feature is meant to
+  trigger on that).
 - Forge tokens are minted per repository with the minimal permissions of the call; write
   tokens only for publishing. The bot never approves a pull request and posts at most one
   review per head SHA.

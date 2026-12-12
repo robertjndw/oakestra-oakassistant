@@ -147,7 +147,7 @@ func newFullEnv(t *testing.T, c envConfig) *fullEnv {
 		DB: base.db, Forges: base.forges, Factory: base.factory, LLM: e.llm, Oakestra: oak, Poller: p,
 		PublicURL: c.publicURL, HTTPClient: probe, SetupCacheTTL: time.Minute, Now: e.clock.Now,
 		AuthMode: c.mode, Introspector: c.in,
-		AppRegistrationURL: func(base, org string) (string, error) { return base + "/register", nil },
+		AppRegistrationURL: func(base, org, _ string, _ bool) (string, error) { return base + "/register", nil },
 	}
 	if !c.noRuns {
 		e.opts.TestRuns = e.runs
@@ -246,7 +246,7 @@ func TestSetupFreshInstall(t *testing.T) {
 		t.Fatalf("todo and blocked steps explain themselves: %+v %+v", s.Steps[0], s.Steps[1])
 	}
 	a := s.Steps[2].Action
-	if a == nil || a.Kind != "github_app_registration" || a.Route != Prefix+"/connections/github-app-url" {
+	if a == nil || a.Kind != "github_app_registration" || a.Route != Prefix+"/connections/github-app-manifest" {
 		t.Fatalf("github_app action = %+v", a)
 	}
 }

@@ -121,6 +121,13 @@ func (*Feature) Publish(ctx context.Context, fg forge.Forge, repo forge.Reposito
 			preview.Notes = append(preview.Notes, fmt.Sprintf("The forge did not accept %d inline comment(s); they were added to the review body instead.", n))
 		}
 	}
+	// The bot reviewed, not the handle, so the forge would show the
+	// handle's request as open for good. Taking it off also lets a new
+	// request ask for another review once there is a new commit. The
+	// review is out either way, so a failure is only a note.
+	if clearHandleRequest(ctx, fg, repo.Repo, job.Subject.Number, nil) {
+		preview.Notes = append(preview.Notes, "Could not take the review request for "+fg.Handle()+" off the pull request; remove it by hand if it is still shown.")
+	}
 	return preview, nil
 }
 

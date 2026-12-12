@@ -33,6 +33,12 @@
 //	                     answers that make a Fast triage complete; the
 //	                     decision model is listed with the capability
 //	                     "decisions" (the chat model with "chat")
+//	/settings/apps/new, /organizations/<org>/settings/apps/new
+//	                     POST only: the page of the App manifest flow. It
+//	                     creates nothing and redirects at once to the
+//	                     manifest's redirect_url with a code and the
+//	                     state, and POST /api/v3/app-manifests/<code>/conversions
+//	                     answers that code once with the fake's App
 //	/__fake/...          the control API below
 //	/healthz
 //

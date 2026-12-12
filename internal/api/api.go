@@ -32,9 +32,15 @@ type Options struct {
 	Forges  *forge.Store
 	Factory *forge.Factory
 	// AppRegistrationURL builds the pre-filled GitHub App registration URL
-	// for a GitHub API base URL and an optional organization. Nil makes the
-	// route answer 503.
-	AppRegistrationURL func(baseURL, org string) (string, error)
+	// for a GitHub API base URL, an optional organization, an optional App
+	// name ("" for the forge's suggestion) and whether other accounts may
+	// install the App. Nil makes the route answer 503.
+	AppRegistrationURL func(baseURL, org, name string, public bool) (string, error)
+	// AppManifest builds the form of the forge's App manifest flow and
+	// ConvertAppManifest exchanges the code that flow ends with for the
+	// App's credentials. The two routes answer 503 unless both are set.
+	AppManifest        func(baseURL, org, name string, public bool, redirectURL, state string) (forge.AppRegistration, error)
+	ConvertAppManifest func(ctx context.Context, baseURL, code string) (forge.RegisteredApp, error)
 
 	// LLM stores the LLM endpoints.
 	LLM *llm.EndpointStore
@@ -73,6 +79,8 @@ type API struct {
 	log   *slog.Logger
 	setup *setupState
 	reg   *features.Registry
+	// manifests are the App registrations waiting to come back.
+	manifests manifestStates
 }
 
 // New returns the admin API.
@@ -107,6 +115,8 @@ func (a *API) Handler() http.Handler {
 	// Admin only although it changes nothing: it only helps creating an
 	// App, which only admins do. The literal segment wins over {id}.
 	write("GET "+Prefix+"/connections/github-app-url", a.githubAppURL)
+	write("POST "+Prefix+"/connections/github-app-manifest", a.startGitHubAppManifest)
+	write("POST "+Prefix+"/connections/github-app-manifest/complete", a.completeGitHubAppManifest)
 	mux.HandleFunc("GET "+Prefix+"/connections/{id}", a.getConnection)
 	write("PATCH "+Prefix+"/connections/{id}", a.updateConnection)
 	write("DELETE "+Prefix+"/connections/{id}", a.deleteConnection)
@@ -124,6 +134,7 @@ func (a *API) Handler() http.Handler {
 	write("DELETE "+Prefix+"/repositories/{id}", a.deleteRepository)
 	write("POST "+Prefix+"/repositories/{id}/verify", a.verifyRepository)
 	mux.HandleFunc("GET "+Prefix+"/repositories/{id}/outcomes/{feature}", a.repositoryOutcomes)
+	a.backfillRoutes(write)
 
 	a.llmRoutes(mux, write)
 	mux.HandleFunc("GET "+Prefix+"/settings", a.getSettings)

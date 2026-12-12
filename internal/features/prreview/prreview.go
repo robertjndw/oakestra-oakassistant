@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -17,6 +18,13 @@ import (
 // Options are the feature options of a repository.
 type Options struct {
 	// ReviewDrafts reviews draft pull requests too.
+	// AutoReview reviews every pull request on its own: when it is opened,
+	// reopened, marked ready or gets a new head commit. Off, a review only
+	// starts when someone asks for one (a review request, a comment
+	// command, the admin API).
+	AutoReview bool `json:"auto_review"`
+	// ReviewDrafts lets AutoReview take drafts too; a review someone asked
+	// for runs on a draft either way.
 	ReviewDrafts bool `json:"review_drafts"`
 	// RequestChanges lets apply mode post REQUEST_CHANGES; nil means true.
 	RequestChanges *bool `json:"request_changes"`
@@ -79,7 +87,7 @@ var _ features.Feature = (*Feature)(nil)
 // Info implements features.Feature.
 func (*Feature) Info() features.Info {
 	info := features.PRReviewInfo
-	info.DefaultOptions = json.RawMessage(`{"review_drafts":false,"request_changes":true,` +
+	info.DefaultOptions = json.RawMessage(`{"auto_review":false,"review_drafts":false,"request_changes":true,` +
 		`"inline_min_severity":"minor","max_inline_comments":15,` +
 		`"instructions":"","comment_template":"","summary_template":""}`)
 	return info
@@ -119,7 +127,12 @@ func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repos
 		if p == nil || p.State != forge.StateOpen || p.HeadSHA == "" {
 			return nil, nil
 		}
-		if p.Draft && !opts.ReviewDrafts {
+		// A review request is someone asking, like the comment command:
+		// it works without auto_review and on a draft. The event does not
+		// say who asked, so unlike the command it stays under the flood
+		// caps.
+		asked := ev.Kind == forge.EventPullReviewRequested
+		if !asked && (!opts.AutoReview || (p.Draft && !opts.ReviewDrafts)) {
 			return nil, nil
 		}
 		self, err := fg.Self(ctx)
@@ -129,7 +142,9 @@ func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repos
 		if strings.EqualFold(self.Login, p.Author.Login) {
 			return nil, nil
 		}
-		return []features.Trigger{trigger(*p, false)}, nil
+		t := trigger(*p, false)
+		t.Rerun = asked
+		return []features.Trigger{t}, nil
 	case forge.EventCommentCreated:
 		return f.commandTrigger(ctx, fg, repo, ev)
 	default:
@@ -142,7 +157,7 @@ func (f *Feature) commandTrigger(ctx context.Context, fg forge.Forge, repo forge
 	if c == nil || !ev.Subject.Pull {
 		return nil, nil
 	}
-	cmd, ok := forge.ParseCommand(c.Body, f.Trigger)
+	cmd, ok := forge.ParseCommandFor(c.Body, f.Trigger, fg.Handle())
 	if !ok || cmd.Name != CommandName {
 		return nil, nil
 	}
@@ -168,6 +183,42 @@ func (f *Feature) commandTrigger(ctx context.Context, fg forge.Forge, repo forge
 func trigger(p forge.PullRequest, manual bool) features.Trigger {
 	return features.Trigger{Subject: forge.PullSubject(p.Number), HeadSHA: p.HeadSHA, Key: p.HeadSHA,
 		Title: p.Title, URL: p.URL, Manual: manual}
+}
+
+var _ features.ExistingJobObserver = (*Feature)(nil)
+
+// TriggerExists implements features.ExistingJobObserver. A review request
+// for a head whose review is over gets no second review (one per head
+// commit), and Publish, which takes the handle's request off, will not run
+// again; without this the forge would show the request as open for good.
+// While the job is still on its way, Publish does it.
+func (*Feature) TriggerExists(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, finished bool) {
+	if ev.Kind != forge.EventPullReviewRequested || !finished {
+		return
+	}
+	clearHandleRequest(ctx, fg, repo.Repo, ev.Subject.Number, ev.Pull)
+}
+
+// clearHandleRequest takes the handle's review request off pull request
+// number when it is there, and reports whether that failed. p is the pull
+// request when the caller has it, nil to read it. Looking first keeps the
+// write, and its token, to the pull requests that need it.
+func clearHandleRequest(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, p *forge.PullRequest) (failed bool) {
+	h := fg.Handle()
+	if h == "" {
+		return false
+	}
+	if p == nil {
+		got, err := fg.GetPull(ctx, repo, number)
+		if err != nil {
+			return false
+		}
+		p = &got
+	}
+	if !slices.ContainsFunc(p.RequestedReviewers, func(l string) bool { return strings.EqualFold(l, h) }) {
+		return false
+	}
+	return fg.RemoveReviewRequest(ctx, repo, number, h) != nil
 }
 
 // ManualTrigger implements features.Feature.

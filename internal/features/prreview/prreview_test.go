@@ -39,6 +39,7 @@ func addPull(f *forgetest.Fake, p forge.PullRequest) forge.PullRequest {
 }
 
 func TestPullTriggers(t *testing.T) {
+	const auto = `{"auto_review":true}`
 	tests := []struct {
 		name    string
 		pull    forge.PullRequest
@@ -46,15 +47,26 @@ func TestPullTriggers(t *testing.T) {
 		options string
 		want    bool
 	}{
-		{"opened", forge.PullRequest{}, forge.EventPullOpened, "", true},
-		{"new head", forge.PullRequest{}, forge.EventPullHeadChanged, "", true},
-		{"reopened", forge.PullRequest{}, forge.EventPullReopened, "", true},
-		{"ready for review", forge.PullRequest{}, forge.EventPullReadyForReview, "", true},
-		{"draft skipped", forge.PullRequest{Draft: true}, forge.EventPullOpened, "", false},
-		{"draft with option", forge.PullRequest{Draft: true}, forge.EventPullOpened, `{"review_drafts":true}`, true},
-		{"bot's own pull skipped", forge.PullRequest{Author: forge.User{Login: bot}}, forge.EventPullOpened, "", false},
-		{"bot's own pull skipped, any case", forge.PullRequest{Author: forge.User{Login: "Oak-Bot[bot]"}}, forge.EventPullOpened, "", false},
-		{"closed is ignored", forge.PullRequest{}, forge.EventPullClosed, "", false},
+		// Nobody asked: nothing happens unless auto_review is on.
+		{"opened", forge.PullRequest{}, forge.EventPullOpened, "", false},
+		{"new head", forge.PullRequest{}, forge.EventPullHeadChanged, `{"auto_review":false}`, false},
+		{"reopened", forge.PullRequest{}, forge.EventPullReopened, "", false},
+		{"ready for review", forge.PullRequest{}, forge.EventPullReadyForReview, "", false},
+		{"auto: opened", forge.PullRequest{}, forge.EventPullOpened, auto, true},
+		{"auto: new head", forge.PullRequest{}, forge.EventPullHeadChanged, auto, true},
+		{"auto: reopened", forge.PullRequest{}, forge.EventPullReopened, auto, true},
+		{"auto: ready for review", forge.PullRequest{}, forge.EventPullReadyForReview, auto, true},
+		{"auto: draft skipped", forge.PullRequest{Draft: true}, forge.EventPullOpened, auto, false},
+		{"auto: draft with option", forge.PullRequest{Draft: true}, forge.EventPullOpened, `{"auto_review":true,"review_drafts":true}`, true},
+		{"drafts alone do not switch reviews on", forge.PullRequest{Draft: true}, forge.EventPullOpened, `{"review_drafts":true}`, false},
+		{"auto: bot's own pull skipped", forge.PullRequest{Author: forge.User{Login: bot}}, forge.EventPullOpened, auto, false},
+		{"auto: bot's own pull skipped, any case", forge.PullRequest{Author: forge.User{Login: "Oak-Bot[bot]"}}, forge.EventPullOpened, auto, false},
+		{"auto: closed is ignored", forge.PullRequest{}, forge.EventPullClosed, auto, false},
+		// A review request is someone asking: no option needed, drafts too.
+		{"requested", forge.PullRequest{}, forge.EventPullReviewRequested, "", true},
+		{"requested on a draft", forge.PullRequest{Draft: true}, forge.EventPullReviewRequested, "", true},
+		{"requested with auto", forge.PullRequest{}, forge.EventPullReviewRequested, auto, true},
+		{"requested on the bot's own pull", forge.PullRequest{Author: forge.User{Login: bot}}, forge.EventPullReviewRequested, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -70,6 +82,10 @@ func TestPullTriggers(t *testing.T) {
 			}
 			if tt.want && (got[0].Key != pr.HeadSHA || got[0].HeadSHA != pr.HeadSHA || got[0].Manual) {
 				t.Errorf("trigger = %+v", got[0])
+			}
+			// Only a request may run a failed review of the head again.
+			if tt.want && got[0].Rerun != (tt.kind == forge.EventPullReviewRequested) {
+				t.Errorf("rerun = %v for %s", got[0].Rerun, tt.kind)
 			}
 		})
 	}
@@ -92,10 +108,13 @@ func TestReviewCommand(t *testing.T) {
 		{"other command", "writer", "/oak triage", false, false, false},
 		{"on an issue", "writer", "/oak review", true, false, false},
 		{"quoted in code", "writer", "```\n/oak review\n```", false, false, false},
+		{"mention of the handle", "writer", "@OakAssistant review", false, true, true},
+		{"mention of the handle by a reader", "reader", "@OakAssistant review", false, false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f, repo := setup(t)
+			f.SetHandle("OakAssistant")
 			pr := addPull(f, forge.PullRequest{Draft: true})
 			subject := forge.PullSubject(pr.Number)
 			if tt.onIssue {
@@ -239,6 +258,103 @@ func TestPublishOncePerHead(t *testing.T) {
 	}
 	if n := len(f.Reviews(repoA, pr.Number)); n != 1 {
 		t.Errorf("reviews = %d, want one per head", n)
+	}
+}
+
+// The bot reviews in place of the handle, so the handle's request would
+// otherwise stay open on the pull request for good.
+func TestPublishClearsTheHandlesRequest(t *testing.T) {
+	f, repo := setup(t)
+	f.SetHandle("OakAssistant")
+	pr := addPull(f, forge.PullRequest{RequestedReviewers: []string{"dave", "oakassistant"}})
+	job := features.Job{ID: "j1", Mode: features.ModeSuggest, Subject: forge.PullSubject(pr.Number), HeadSHA: pr.HeadSHA}
+
+	if _, err := New().Publish(t.Context(), f, repo, job, json.RawMessage(reviewJSON), true); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.Calls("RemoveReviewRequest"); n != 0 {
+		t.Fatalf("a dry run removed %d review requests", n)
+	}
+
+	prev, err := New().Publish(t.Context(), f, repo, job, json.RawMessage(reviewJSON), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.GetPull(t.Context(), repoA, pr.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.RequestedReviewers, []string{"dave"}) {
+		t.Errorf("requested reviewers = %v, want only dave", got.RequestedReviewers)
+	}
+	if slices.ContainsFunc(prev.Notes, func(n string) bool { return strings.Contains(n, "review request") }) {
+		t.Errorf("notes = %v", prev.Notes)
+	}
+
+	// A failure does not undo the review; it is only a note.
+	f.FailNext("RemoveReviewRequest", forge.ErrForbidden)
+	job.HeadSHA = "sha2"
+	f.PushPull(repoA, pr.Number, "sha2")
+	f.UpdatePull(repoA, pr.Number, func(p *forge.PullRequest) { p.RequestedReviewers = append(p.RequestedReviewers, "OakAssistant") })
+	prev, err = New().Publish(t.Context(), f, repo, job, json.RawMessage(reviewJSON), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !prev.Posted || !slices.ContainsFunc(prev.Notes, func(n string) bool { return strings.Contains(n, "review request for OakAssistant") }) {
+		t.Errorf("posted = %v, notes = %v", prev.Posted, prev.Notes)
+	}
+}
+
+// Nothing is written to a pull request that does not ask the handle.
+func TestPublishLeavesOtherRequestsAlone(t *testing.T) {
+	f, repo := setup(t)
+	f.SetHandle("OakAssistant")
+	pr := addPull(f, forge.PullRequest{RequestedReviewers: []string{"dave"}})
+	job := features.Job{ID: "j1", Mode: features.ModeSuggest, Subject: forge.PullSubject(pr.Number), HeadSHA: pr.HeadSHA}
+	if _, err := New().Publish(t.Context(), f, repo, job, json.RawMessage(reviewJSON), false); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.Calls("RemoveReviewRequest"); n != 0 {
+		t.Errorf("RemoveReviewRequest called %d times although the handle was not requested", n)
+	}
+}
+
+// A request for a head whose review is over gets no second review, so the
+// request is taken off instead of staying open; while the job is still on
+// its way, Publish will do that.
+func TestRequestForAReviewedHeadIsCleared(t *testing.T) {
+	f, repo := setup(t)
+	f.SetHandle("OakAssistant")
+	pr := addPull(f, forge.PullRequest{RequestedReviewers: []string{"dave", "oakassistant"}})
+	requested := forge.Event{Kind: forge.EventPullReviewRequested, Repo: repoA, Subject: forge.PullSubject(pr.Number), Pull: &pr}
+
+	New().TriggerExists(t.Context(), f, repo, requested, false)
+	opened := requested
+	opened.Kind = forge.EventPullOpened
+	New().TriggerExists(t.Context(), f, repo, opened, true)
+	if n := f.Calls("RemoveReviewRequest"); n != 0 {
+		t.Fatalf("%d requests removed for a job that still runs or an event that asks nothing", n)
+	}
+
+	New().TriggerExists(t.Context(), f, repo, requested, true)
+	got, err := f.GetPull(t.Context(), repoA, pr.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.RequestedReviewers, []string{"dave"}) {
+		t.Errorf("requested reviewers = %v, want only dave", got.RequestedReviewers)
+	}
+}
+
+func TestPublishWithoutHandleLeavesRequests(t *testing.T) {
+	f, repo := setup(t)
+	pr := addPull(f, forge.PullRequest{RequestedReviewers: []string{"dave"}})
+	job := features.Job{ID: "j1", Mode: features.ModeSuggest, Subject: forge.PullSubject(pr.Number), HeadSHA: pr.HeadSHA}
+	if _, err := New().Publish(t.Context(), f, repo, job, json.RawMessage(reviewJSON), false); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.Calls("RemoveReviewRequest"); n != 0 {
+		t.Errorf("RemoveReviewRequest called %d times without a handle", n)
 	}
 }
 
@@ -737,7 +853,7 @@ func TestDefaultOptions(t *testing.T) {
 	if err := json.Unmarshal(New().Info().DefaultOptions, &got); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"review_drafts": false, "request_changes": true, "inline_min_severity": "minor",
+	want := map[string]any{"auto_review": false, "review_drafts": false, "request_changes": true, "inline_min_severity": "minor",
 		"max_inline_comments": float64(15), "instructions": "", "comment_template": "", "summary_template": ""}
 	if len(got) != len(want) {
 		t.Fatalf("defaults = %v, want %v", got, want)

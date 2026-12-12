@@ -298,3 +298,32 @@ func (c *Client) ListOpenPulls(ctx context.Context, repo forge.Repo) ([]forge.Pu
 	}
 	return out, res.truncated, nil
 }
+
+// ListOpenIssues implements forge.Forge. The issues listing includes pull
+// requests, which count against the page cap but are dropped, so a
+// repository with many open pull requests reaches the cap with fewer
+// issues.
+func (c *Client) ListOpenIssues(ctx context.Context, repo forge.Repo) ([]forge.Issue, bool, error) {
+	v := url.Values{"state": {"open"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {strconv.Itoa(perPage)}}
+	r, err := c.repoRequest(ctx, repo, permIssuesRead, http.MethodGet, repoPath(repo)+"/issues?"+v.Encode(), nil)
+	if err != nil {
+		return nil, false, err
+	}
+	out := []forge.Issue{}
+	res, err := c.paginate(ctx, r, maxListPages, func(body []byte) (bool, error) {
+		var items []ghIssue
+		if err := json.Unmarshal(body, &items); err != nil {
+			return false, err
+		}
+		for _, it := range items {
+			if !it.isPull() {
+				out = append(out, it.issue())
+			}
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, res.truncated, nil
+}

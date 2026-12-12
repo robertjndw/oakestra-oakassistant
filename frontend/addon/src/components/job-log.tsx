@@ -1,13 +1,12 @@
 import {
   Button,
+  cn,
   CopyButton,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
   downloadText,
+  focusRingClassName,
+  SectionCard,
   SourceTag,
+  TabCount,
   Tabs,
   TabsContent,
   TabsList,
@@ -50,13 +49,14 @@ function useFollow(dependency: unknown) {
   return { ref, onScroll };
 }
 
-const scrollRegion = 'oas:max-h-[60vh] oas:overflow-auto oas:rounded-md oas:border oas:bg-muted/40 oas:p-3 oas:font-mono oas:text-xs';
+const scrollRegion = cn('oas:max-h-[60vh] oas:overflow-auto oas:rounded-lg oas:border oas:bg-muted/40 oas:p-3 oas:font-mono oas:text-xs', focusRingClassName);
 
 function EventList({ job }: { job: JobDetail }) {
   const follow = useFollow(job.events.length);
   if (job.events.length === 0) return <p className="oas:text-sm oas:text-muted-foreground">Nothing has been recorded yet.</p>;
   return (
-    // Focusable so keyboard users can scroll a long log.
+    // Focusable so keyboard users can scroll a long log; the rule does not know scroll regions.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <div {...follow} tabIndex={0} role="region" aria-label="Events" className={scrollRegion}>
       <ol className="oas:grid oas:grid-cols-[auto_auto_1fr] oas:gap-x-3 oas:gap-y-1.5">
         {job.events.map((event) => {
@@ -78,6 +78,8 @@ function EventList({ job }: { job: JobDetail }) {
 
 function CallList({ calls }: { calls: TranscriptCall[] }) {
   return (
+    // Focusable so keyboard users can scroll a long list; the rule does not know scroll regions.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <div tabIndex={0} role="region" aria-label="Tool calls" className={scrollRegion}>
       <ol className="oas:grid oas:grid-cols-[auto_auto_1fr] oas:gap-x-3 oas:gap-y-1">
         {calls.map((call, i) => (
@@ -101,61 +103,41 @@ function CallList({ calls }: { calls: TranscriptCall[] }) {
 }
 
 /**
- * Server and runner events plus the agent's tool calls. A dialog rather than part of the sheet:
- * a log needs the width, and it is mostly read when a job went wrong.
+ * Server and runner events plus the agent's tool calls, as a section of the job's page. It is not
+ * collapsed: the log is what people open a failed or a running job for.
  */
-export function JobLogDialog({
-  job,
-  calls,
-  title,
-  onClose,
-}: {
-  job: JobDetail;
-  calls: TranscriptCall[];
-  title: string;
-  onClose: () => void;
-}) {
+export function JobLog({ job, calls }: { job: JobDetail; calls: TranscriptCall[] }) {
   const text = logText(job, calls);
   const tools = (
-    <div className="oas:flex oas:gap-2">
-      <CopyButton value={text} label="Copy log" text="Copy" variant="outline" />
+    <>
+      <CopyButton value={text} label="Copy log" text="Copy" variant="outline" size="sm" />
       <Button type="button" variant="outline" size="sm" aria-label="Download log" onClick={() => downloadText(`oakassistant-job-${job.id}.log`, text)}>
         <DownloadIcon aria-hidden /> Download
       </Button>
-    </div>
+    </>
   );
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="oas:sm:max-w-4xl">
-        <DialogHeader>
-          <DialogTitle>Log</DialogTitle>
-          <DialogDescription>
-            {title}, #{job.subject.number}. Times count from when the job was created ({formatTime(job.created_at)}).
-          </DialogDescription>
-        </DialogHeader>
-        {calls.length > 0 ? (
-          <Tabs defaultValue="events" className="oas:min-w-0">
-            <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
-              <TabsList>
-                <TabsTrigger value="events">Events ({job.events.length})</TabsTrigger>
-                <TabsTrigger value="calls">Tool calls ({calls.length})</TabsTrigger>
-              </TabsList>
-              {tools}
-            </div>
-            <TabsContent value="events">
-              <EventList job={job} />
-            </TabsContent>
-            <TabsContent value="calls">
-              <CallList calls={calls} />
-            </TabsContent>
-          </Tabs>
-        ) : (
-          <div className="oas:min-w-0 oas:space-y-2">
-            <div className="oas:flex oas:justify-end">{tools}</div>
+    <SectionCard title="Log" description={`Times count from when the job was created (${formatTime(job.created_at)}).`} actions={tools}>
+      {calls.length > 0 ? (
+        <Tabs defaultValue="events" className="oas:min-w-0">
+          <TabsList>
+            <TabsTrigger value="events">
+              Events <TabCount count={job.events.length} />
+            </TabsTrigger>
+            <TabsTrigger value="calls">
+              Tool calls <TabCount count={calls.length} />
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="events">
             <EventList job={job} />
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+          </TabsContent>
+          <TabsContent value="calls">
+            <CallList calls={calls} />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        <EventList job={job} />
+      )}
+    </SectionCard>
   );
 }

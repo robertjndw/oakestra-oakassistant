@@ -3,15 +3,23 @@
 // carries, and how a review result is posted. The prompt and the result
 // schema live in featurekit, which the runner shares.
 //
-// Triggers: a pull request that is opened, reopened, marked ready for
-// review, gets a new head commit or requests the bot as reviewer. Drafts
-// are skipped unless the option review_drafts is true, and pull requests
-// opened by the bot itself are always skipped. A "/oak review" comment on
-// a pull request from a user with write access (forge.CanCommand) also
-// triggers, for drafts too; the comment gets an "eyes" reaction so its
+// Triggers: by default only when someone asks for a review. A review
+// request for the bot (on GitHub through the connection's handle,
+// forge.Forge.Handle, since an App cannot be requested) triggers, and so
+// does a "/oak review" (or "@handle review") comment on a pull request
+// from a user with write access (forge.CanCommand); both work on drafts.
+// With the option auto_review a pull request is also reviewed when it is
+// opened, reopened, marked ready for review or gets a new head commit,
+// and then drafts are skipped unless review_drafts is true. Pull requests
+// opened by the bot itself are always skipped. The command's comment gets
+// an "eyes" reaction so its
 // author sees it was picked up. The dedupe key ends in the head SHA, so a
 // pull request is reviewed at most once per head commit; a command on a
-// head whose review failed runs it again.
+// head whose review failed runs it again, and so does a review request
+// (Trigger.Rerun); the request stays under the flood caps all the same,
+// since its event does not name who asked. A request for a head whose job
+// has ended starts nothing, so TriggerExists takes the handle's request
+// off the pull request instead of leaving it open.
 //
 // Prepare re-reads the pull request: a closed one, or one whose head moved
 // on (a newer job covers that head), cancels the job. The runner gets the
@@ -39,6 +47,10 @@
 // forge folded. One review per head SHA, never an approval. The verdict is
 // REQUEST_CHANGES only in apply mode with the option request_changes (on
 // by default) and a forge that supports it; suggest always comments.
+// After a real publish the handle's review request is taken off the pull
+// request when it is there (the bot reviewed, not the handle), so a new
+// request after new commits asks again; a failure there is only a note,
+// and a pull request that does not ask the handle is not written to.
 //
 // The summary and every finding's title and body go through
 // features.SafeText and paths are code spans with marker openers broken.
@@ -62,7 +74,7 @@
 // template without one of them gets it appended. A stored template that
 // no longer validates falls back to the default with a note.
 //
-// Options (repo_features.options): {"review_drafts": false,
+// Options (repo_features.options): {"auto_review": false, "review_drafts": false,
 // "request_changes": true, "inline_min_severity": "minor",
 // "max_inline_comments": 15, "instructions": "", "comment_template": "",
 // "summary_template": ""}; an absent key means its default.

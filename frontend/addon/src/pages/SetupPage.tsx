@@ -6,17 +6,21 @@ import {
   Badge,
   Button,
   cn,
-  PageHeader,
+  focusRingClassName,
+  Page,
   Progress,
-  QueryErrorAlert,
-  Skeleton,
+  QueryState,
+  rowHoverClassName,
+  Stack,
+  StatusBadge,
+  type StatusTone,
 } from '@oakestra/ui';
 import { CheckIcon, ChevronDownIcon, CircleCheckIcon, InfoIcon, LockIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { type SetupStep, useIsAdmin, useSetup } from '../api';
-import { GitHubAppStep, GitHubInstallStep } from './setup/github-steps';
+import { GitHubAppReturn, GitHubAppStep, GitHubInstallStep } from './setup/github-steps';
 import { EnvironmentStep, type StepProps, StepStatus } from './setup/parts';
 import { DecisionModelStep, LLMStep, RepositoryStep, TestRunStep } from './setup/work-steps';
 
@@ -37,11 +41,11 @@ function StepBody(props: StepProps) {
   return Body ? <Body {...props} /> : <StepStatus step={props.step} />;
 }
 
-const STATUS_LABEL: Record<SetupStep['status'], string> = {
-  done: 'Done',
-  todo: 'To do',
-  failing: 'Needs attention',
-  blocked: 'Locked',
+const STATUS: Record<SetupStep['status'], { label: string; tone: StatusTone }> = {
+  done: { label: 'Done', tone: 'success' },
+  todo: { label: 'To do', tone: 'neutral' },
+  failing: { label: 'Needs attention', tone: 'destructive' },
+  blocked: { label: 'Locked', tone: 'neutral' },
 };
 
 const MARKER =
@@ -50,7 +54,7 @@ const MARKER =
 function StepMarker({ step, index }: { step: SetupStep; index: number }) {
   if (step.status === 'done') {
     return (
-      <span className={cn(MARKER, 'oas:border-success oas:bg-success oas:text-white')} aria-hidden>
+      <span className={cn(MARKER, 'oas:border-success oas:bg-success oas:text-success-foreground')} aria-hidden>
         <CheckIcon className="oas:size-4" />
       </span>
     );
@@ -107,19 +111,18 @@ function StepCard({
       </span>
       {step.optional && step.status !== 'done' ? <Badge variant="outline">Optional</Badge> : null}
       {step.optional && step.status === 'todo' ? null : (
-        <Badge variant={step.status === 'done' ? 'success' : step.status === 'failing' ? 'destructive' : 'neutral'}>
-          {STATUS_LABEL[step.status]}
-        </Badge>
+        <StatusBadge tone={STATUS[step.status].tone}>{STATUS[step.status].label}</StatusBadge>
       )}
     </>
   );
   return (
     <li
-      className={cn('oas:rounded-lg oas:border oas:bg-card', locked && 'oas:bg-muted/40 oas:text-muted-foreground', open && 'oas:shadow-xs')}
+      className={cn('oas:rounded-lg oas:border oas:bg-card oas:shadow-xs', locked && 'oas:bg-muted/40 oas:text-muted-foreground')}
       data-step={step.id}
       data-status={step.status}
     >
-      <h3>
+      {/* Steps sit right below the page title, so they are its second level. */}
+      <h2>
         {locked ? (
           <div className="oas:flex oas:items-center oas:gap-3 oas:p-4" aria-disabled="true">
             {heading}
@@ -127,19 +130,22 @@ function StepCard({
         ) : (
           <button
             type="button"
-            className="oas:flex oas:w-full oas:items-center oas:gap-3 oas:rounded-lg oas:p-4 oas:focus-visible:ring-2 oas:focus-visible:ring-ring/40 oas:focus-visible:outline-none"
+            className={cn('oas:flex oas:w-full oas:items-center oas:gap-3 oas:rounded-lg oas:p-4', rowHoverClassName, focusRingClassName)}
             aria-expanded={open}
             aria-controls={panelId}
             onClick={onToggle}
           >
             {heading}
-            <ChevronDownIcon className={cn('oas:size-4 oas:shrink-0 oas:transition-transform', open && 'oas:rotate-180')} aria-hidden />
+            <ChevronDownIcon
+              className={cn('oas:size-4 oas:shrink-0 oas:text-muted-foreground oas:transition-transform oas:duration-200', open && 'oas:rotate-180')}
+              aria-hidden
+            />
           </button>
         )}
-      </h3>
+      </h2>
       {open && !locked ? (
         <div id={panelId} className="oas:space-y-4 oas:border-t oas:px-4 oas:py-4 oas:sm:pl-14">
-          <p className="oas:max-w-prose oas:text-sm">{step.description}</p>
+          <p className="oas:max-w-readable oas:text-sm">{step.description}</p>
           <StepBody step={step} admin={admin} onDone={onDone} />
         </div>
       ) : null}
@@ -147,41 +153,27 @@ function StepCard({
   );
 }
 
-export function SetupPage() {
-  const setup = useSetup();
-  const admin = useIsAdmin();
+function SetupSteps({
+  steps,
+  complete,
+  admin,
+  pinned,
+  setPinned,
+}: {
+  steps: SetupStep[];
+  complete: boolean;
+  admin: boolean;
+  pinned: string | null;
+  setPinned: (id: string | null) => void;
+}) {
   const path = useAddonPath();
-  // The step the person opened by hand ('' for none); until then the first step that is not done
-  // is open.
-  const [pinned, setPinned] = useState<string | null>(null);
-
-  const header = <PageHeader title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked." />;
-  if (setup.isError) {
-    return (
-      <div className="oas:space-y-6">
-        {header}
-        <QueryErrorAlert title="Could not load the setup checklist" error={setup.error} onRetry={() => void setup.refetch()} />
-      </div>
-    );
-  }
-  if (!setup.data) {
-    return (
-      <div className="oas:space-y-6">
-        {header}
-        <Skeleton className="oas:h-64 oas:w-full" />
-      </div>
-    );
-  }
-
-  const { steps, complete } = setup.data;
   // An optional step never counts and is never opened for the person; they open it when they want it.
   const required = steps.filter((s) => !s.optional);
   const doneCount = required.filter((s) => s.status === 'done').length;
   const openId = pinned ?? required.find((s) => s.status !== 'done')?.id ?? null;
 
   return (
-    <div className="oas:space-y-6">
-      {header}
+    <Stack>
       {!admin ? (
         <Alert variant="info">
           <InfoIcon aria-hidden />
@@ -203,7 +195,7 @@ export function SetupPage() {
       ) : null}
       <div className="oas:space-y-1.5">
         <p className="oas:text-sm oas:font-medium" aria-live="polite">
-          {doneCount} of {required.length} steps done
+          {doneCount}/{required.length} steps done
         </p>
         <Progress value={(doneCount / Math.max(1, required.length)) * 100} aria-label="Setup progress" />
       </div>
@@ -220,6 +212,25 @@ export function SetupPage() {
           />
         ))}
       </ol>
-    </div>
+    </Stack>
+  );
+}
+
+export function SetupPage() {
+  const setup = useSetup();
+  const admin = useIsAdmin();
+  // The step the person opened by hand ('' for none); until then the first step that is not done
+  // is open.
+  const [pinned, setPinned] = useState<string | null>(null);
+
+  return (
+    <Page title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked.">
+      <GitHubAppReturn admin={admin} />
+      <QueryState query={setup} skeleton="list" errorTitle="Could not load the setup checklist">
+        {({ steps, complete }) => (
+          <SetupSteps steps={steps} complete={complete} admin={admin} pinned={pinned} setPinned={setPinned} />
+        )}
+      </QueryState>
+    </Page>
   );
 }

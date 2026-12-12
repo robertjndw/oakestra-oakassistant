@@ -102,15 +102,19 @@ func issueEvents(st *pollState, repo forge.Repo, is forge.Issue) (evs []forge.Ev
 	return []forge.Event{{Kind: kind, Repo: repo, Subject: forge.IssueSubject(is.Number), Issue: &cp, At: is.UpdatedAt}}, seen, false
 }
 
-func requests(p forge.PullRequest, self string) bool {
-	return self != "" && slices.ContainsFunc(p.RequestedReviewers, func(l string) bool { return strings.EqualFold(l, self) })
+// requests reports whether p asks any of asked (the bot and its handle)
+// for a review.
+func requests(p forge.PullRequest, asked []string) bool {
+	return slices.ContainsFunc(p.RequestedReviewers, func(l string) bool {
+		return slices.ContainsFunc(asked, func(a string) bool { return a != "" && strings.EqualFold(l, a) })
+	})
 }
 
 // pullEvents is issueEvents for pull requests. One change can cause
 // several events (a push that also requests the bot's review).
-func pullEvents(st *pollState, repo forge.Repo, p forge.PullRequest, self string) (evs []forge.Event, seen pullSeen, dup bool) {
+func pullEvents(st *pollState, repo forge.Repo, p forge.PullRequest, asked []string) (evs []forge.Event, seen pullSeen, dup bool) {
 	open := p.State == forge.StateOpen
-	seen = pullSeen{Updated: store.Millis(p.UpdatedAt), Open: open, Head: p.HeadSHA, Draft: p.Draft, Requested: requests(p, self)}
+	seen = pullSeen{Updated: store.Millis(p.UpdatedAt), Open: open, Head: p.HeadSHA, Draft: p.Draft, Requested: requests(p, asked)}
 	prev, ok := st.Pulls.Seen[p.Number]
 	if ok && prev == seen {
 		return nil, seen, true

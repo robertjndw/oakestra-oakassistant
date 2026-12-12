@@ -356,12 +356,15 @@ func (p *Poller) saveState(ctx context.Context, id string, st *pollState, now ti
 
 // run is one poll of one repository.
 type run struct {
-	p         *Poller
-	r         forge.Repository
-	f         forge.Forge
-	st        *pollState
-	log       *slog.Logger
-	self      string
+	p    *Poller
+	r    forge.Repository
+	f    forge.Forge
+	st   *pollState
+	log  *slog.Logger
+	self string
+	// asked are the logins a review request reaches the bot through: its
+	// own and the connection's handle.
+	asked     []string
 	truncated bool
 	warning   string
 }
@@ -384,6 +387,7 @@ func (x *run) do(ctx context.Context) error {
 		return fmt.Errorf("bot identity: %w", err)
 	}
 	x.self = self.Login
+	x.asked = []string{self.Login, x.f.Handle()}
 	defer x.st.prune(x.p.o.Now())
 	if err := x.issues(ctx); err != nil {
 		return fmt.Errorf("issues: %w", err)
@@ -418,7 +422,7 @@ func (x *run) baseline(ctx context.Context) error {
 	st.Comments = commentStream{Cursor: cursor}
 	for _, pr := range pulls {
 		st.Pulls.Seen[pr.Number] = pullSeen{Updated: store.Millis(pr.UpdatedAt), Open: true, Head: pr.HeadSHA,
-			Draft: pr.Draft, Requested: requests(pr, self.Login)}
+			Draft: pr.Draft, Requested: requests(pr, []string{self.Login, x.f.Handle()})}
 	}
 	*x.st = st
 	if truncated {
@@ -525,7 +529,7 @@ func (x *run) pulls(ctx context.Context) error {
 		s.Seen = map[int]pullSeen{}
 	}
 	for _, pr := range page.Items {
-		evs, seen, dup := pullEvents(x.st, x.r.Repo, pr, x.self)
+		evs, seen, dup := pullEvents(x.st, x.r.Repo, pr, x.asked)
 		if !dup {
 			if err := x.deliver(ctx, evs); err != nil {
 				s.ETag = ""

@@ -2,12 +2,15 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -65,11 +68,30 @@ func newEnvWith(t *testing.T, mode config.AdminAuthMode, in *auth.Introspector, 
 	factory := forge.NewFactory(forges, map[forge.Kind]forge.Driver{forge.KindGitHub: keyDriver{forgetest.Driver(fake)}}, nil, nil)
 	a := New(Options{
 		DB: db, Forges: forges, Factory: factory, AuthMode: mode, Introspector: in, Features: reg,
-		AppRegistrationURL: func(base, org string) (string, error) {
+		AppRegistrationURL: func(base, org, name string, public bool) (string, error) {
 			if org == "bad org" {
 				return "", errors.New("org must be a GitHub organization login")
 			}
-			return base + "/register?org=" + org, nil
+			return base + "/register?org=" + org + "&name=" + name + "&public=" + strconv.FormatBool(public), nil
+		},
+		AppManifest: func(base, org, name string, public bool, redirect, state string) (forge.AppRegistration, error) {
+			if org == "bad org" {
+				return forge.AppRegistration{}, errors.New("org must be a GitHub organization login")
+			}
+			return forge.AppRegistration{URL: base + "/new?org=" + org + "&state=" + state,
+				Manifest: `{"name":"` + name + `","public":` + strconv.FormatBool(public) + `,"redirect_url":"` + redirect + `"}`}, nil
+		},
+		// The code names the answer: "spent" is one the forge refuses,
+		// "down" a forge that cannot be reached, anything else an App
+		// whose id is the code.
+		ConvertAppManifest: func(_ context.Context, _, code string) (forge.RegisteredApp, error) {
+			switch code {
+			case "spent":
+				return forge.RegisteredApp{}, fmt.Errorf("convert: %w", forge.ErrNotFound)
+			case "down":
+				return forge.RegisteredApp{}, errors.New("dial tcp: connection refused")
+			}
+			return forge.RegisteredApp{AppID: code, Slug: "oak-" + code, Name: "OakAssistant", PrivateKey: []byte(testKey)}, nil
 		},
 	})
 	return &testEnv{t: t, h: a.Handler(), db: db, fake: fake, forges: forges, factory: factory}
@@ -195,6 +217,8 @@ func TestAuth(t *testing.T) {
 		{"user reads repositories", http.MethodGet, Prefix + "/repositories", "", jwt("bob"), http.StatusOK},
 		{"user creates connection", http.MethodPost, Prefix + "/connections", conn, jwt("bob"), http.StatusForbidden},
 		{"user asks for app url", http.MethodGet, Prefix + "/connections/github-app-url", "", jwt("bob"), http.StatusForbidden},
+		{"user starts an app manifest", http.MethodPost, Prefix + "/connections/github-app-manifest", `{"redirect_url":"https://dash.example/setup"}`, jwt("bob"), http.StatusForbidden},
+		{"user completes an app manifest", http.MethodPost, Prefix + "/connections/github-app-manifest/complete", `{"code":"1","state":"x"}`, jwt("bob"), http.StatusForbidden},
 		{"user syncs", http.MethodPost, Prefix + "/connections/c_x/sync", "", jwt("bob"), http.StatusForbidden},
 		{"user deletes repository", http.MethodDelete, Prefix + "/repositories/r_x", "", jwt("bob"), http.StatusForbidden},
 		{"admin creates connection", http.MethodPost, Prefix + "/connections", conn, jwt("alice"), http.StatusCreated},

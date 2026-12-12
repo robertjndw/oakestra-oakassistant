@@ -22,6 +22,11 @@ type Forge interface {
 	// Self is the account the connection acts as. Its comments, reviews
 	// and review requests are recognised by this login.
 	Self(ctx context.Context) (User, error)
+	// Handle is the login of the ordinary account that stands in for Self
+	// where the forge only accepts accounts, "" for none: a review request
+	// or a "@handle" command naming it reaches the bot. The connection
+	// never acts as it.
+	Handle() string
 	// Discover lists the accounts and repositories the connection can see,
 	// refreshing any cached installation data.
 	Discover(ctx context.Context) (Discovery, error)
@@ -45,6 +50,11 @@ type Forge interface {
 	// page cap (truncated reports when it was hit). The poller uses it once
 	// per repository to learn the head of every open pull request.
 	ListOpenPulls(ctx context.Context, repo Repo) (pulls []PullRequest, truncated bool, err error)
+	// ListOpenIssues returns the open issues (never pull requests), newest
+	// first, up to the page cap (truncated reports when it was hit). It is
+	// the listing behind a backfill, which covers what existed before the
+	// first poll.
+	ListOpenIssues(ctx context.Context, repo Repo) (issues []Issue, truncated bool, err error)
 
 	GetIssue(ctx context.Context, repo Repo, number int) (Issue, error)
 	GetPull(ctx context.Context, repo Repo, number int) (PullRequest, error)
@@ -94,6 +104,9 @@ type Forge interface {
 	// PostReview posts r on pull request number unless the bot already
 	// reviewed r.HeadSHA. It never approves.
 	PostReview(ctx context.Context, repo Repo, number int, r Review) (PostedReview, error)
+	// RemoveReviewRequest takes login off the requested reviewers of pull
+	// request number. It succeeds when login was not requested.
+	RemoveReviewRequest(ctx context.Context, repo Repo, number int, login string) error
 	// UpsertComment edits the bot's comment carrying marker on s, or posts
 	// a new one. marker is a short key such as "oakassistant:pr_review";
 	// see MarkerText.

@@ -197,6 +197,10 @@ func newHarness(t *testing.T, llmTurns []agenttest.Turn, opts ...harnessOpt) *ha
 	if err := h.reg.SetModes(t.Context(), db, h.repo.ID, map[string]features.Mode{features.PRReview: features.ModeApply}); err != nil {
 		t.Fatal(err)
 	}
+	// The harness feeds pull request events and expects jobs from them.
+	if err := h.reg.SetOptions(t.Context(), db, h.repo.ID, features.PRReview, json.RawMessage(`{"auto_review":true}`)); err != nil {
+		t.Fatal(err)
+	}
 
 	handler := http.Handler(http.NotFoundHandler())
 	h.pub = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))

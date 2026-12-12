@@ -1,505 +1,348 @@
+import { Button, DisabledReason, FormSection, Input, SettingRow, Textarea, plural } from '@oakestra/ui';
 import {
-  Button,
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-  Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-  Textarea,
-} from '@oakestra/ui';
+  ListField,
+  NumberField,
+  SegmentedField,
+  SelectField,
+  SwitchField,
+  TextareaField,
+  TextField,
+} from '@oakestra/ui/form';
 import { PlusIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useFieldArray, useFormContext, useFormState, useWatch } from 'react-hook-form';
+import { z } from 'zod';
 
 import type { Feature, FeatureOptions, Mode } from '../api';
-
-type Values = FeatureOptions;
-type Change = (key: string, value: unknown) => void;
+import { MODE_HELP, MODE_LABELS } from '../lib';
+import { DepthField, SeverityLine } from './depth-picker';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sortKeys = (o: FeatureOptions): FeatureOptions => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
 
 /** Every key at its default, then the stored ones on top: what the backend actually uses. */
-export const effectiveOptions = (defaults: FeatureOptions | undefined, stored: FeatureOptions | undefined): Values => ({
+export const effectiveOptions = (defaults: FeatureOptions | undefined, stored: FeatureOptions | undefined): FeatureOptions => ({
   ...defaults,
   ...stored,
 });
 
 /**
- * What to send for a feature the person edited: nothing when the options still equal what is
- * stored, `null` when they are back at the defaults, else only the keys that differ from the
- * defaults. Leaving defaults out lets them follow the backend if it ever changes them.
+ * What to send for a feature's options: nothing when they still equal what is stored, `null`
+ * when they are back at the defaults, else only the keys that differ from the defaults. Leaving
+ * defaults out lets them follow the backend if it ever changes them.
  */
-export function optionsPatch(
-  defaults: FeatureOptions | undefined,
-  stored: FeatureOptions | undefined,
-  draft: Values | undefined,
-): FeatureOptions | null | undefined {
-  if (!draft) return undefined;
+export function optionsPatch(defaults: FeatureOptions | undefined, stored: FeatureOptions | undefined, draft: FeatureOptions): FeatureOptions | null | undefined {
   const base = effectiveOptions(defaults, undefined);
   if (same(sortKeys(draft), sortKeys(effectiveOptions(defaults, stored)))) return undefined;
   const diff = Object.fromEntries(Object.entries(draft).filter(([k, v]) => !same(v, base[k])));
   return Object.keys(diff).length === 0 ? null : diff;
 }
 
-function sortKeys(o: Values): Values {
-  return Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
-}
+type Kind = 'boolean' | 'number' | 'list' | 'map' | 'text' | 'textarea' | 'select';
 
-interface FieldSpec {
+interface Spec {
   key: string;
   label: string;
   help: string;
+  kind: Kind;
   /** Only has an effect while the feature is in Apply mode. */
   applyOnly?: boolean;
-  /** `depth` has its own toggle above the collapsed options, so it is not rendered here. */
-  kind: 'boolean' | 'number' | 'list' | 'map' | 'text' | 'textarea' | 'select' | 'depth';
-  step?: number;
   min?: number;
   max?: number;
-  /** textarea: rows shown, the backend's length limit, and a hint of what empty means. */
-  rows?: number;
+  /** text and textarea: the backend's length limit; map: per instruction. */
   maxLength?: number;
   /** map: the most rows the backend takes. */
   maxEntries?: number;
   placeholder?: string;
-  /** select only. */
   options?: { value: string; label: string }[];
 }
 
-const SPECS: Record<string, FieldSpec[]> = {
+/** A collapsed group of options under a feature, named for what the options are about. */
+interface Group {
+  id: string;
+  title: string;
+  specs: Spec[];
+}
+
+const SEVERITIES = [
+  { value: 'critical', label: 'Critical' },
+  { value: 'major', label: 'Major' },
+  { value: 'minor', label: 'Minor' },
+  { value: 'nit', label: 'Nit' },
+];
+
+// `depth` of issue triage is not here: it is a choice next to the mode, not a rarely used option.
+const GROUPS: Record<string, Group[]> = {
   pr_review: [
-    { key: 'review_drafts', kind: 'boolean', label: 'Review draft pull requests', help: 'Also review pull requests that are still marked as draft.' },
     {
-      key: 'request_changes',
-      kind: 'boolean',
-      applyOnly: true,
-      label: 'Allow "Request changes"',
-      help: 'Lets the assistant mark a review as "Request changes" when it finds problems. Switched off, it only comments.',
-    },
-    {
-      key: 'inline_min_severity',
-      kind: 'select',
-      label: 'Inline comments from severity',
-      help: 'Findings below this severity are listed in a collapsed section of the review summary instead of on the line.',
-      options: [
-        { value: 'critical', label: 'Critical' },
-        { value: 'major', label: 'Major' },
-        { value: 'minor', label: 'Minor' },
-        { value: 'nit', label: 'Nit' },
+      id: 'review',
+      title: 'Review',
+      specs: [
+        { key: 'auto_review', kind: 'boolean', label: 'Review every pull request automatically', help: 'Reviews a pull request when it is opened, reopened, marked ready or gets new commits. Switched off, a review only starts when someone asks: by requesting the assistant account as reviewer, with a "/oak review" comment, or with Run now.' },
+        { key: 'review_drafts', kind: 'boolean', label: 'Review draft pull requests automatically', help: 'With automatic reviews on, also review pull requests that are still marked as draft. A review someone asks for runs on a draft either way.' },
+        { key: 'request_changes', kind: 'boolean', applyOnly: true, label: 'Allow "Request changes"', help: 'Lets the assistant mark a review as "Request changes" when it finds problems. Switched off, it only comments.' },
+        { key: 'inline_min_severity', kind: 'select', label: 'Inline comments from severity', help: 'Findings below this severity are listed in a collapsed section of the review summary instead of on the line.', options: SEVERITIES },
+        { key: 'max_inline_comments', kind: 'number', min: 0, max: 25, label: 'Maximum inline comments', help: 'Further findings, least severe first, move to the collapsed section.' },
+        { key: 'instructions', kind: 'textarea', maxLength: 4000, label: 'Review instructions', help: 'Given to the model for every review of this repository: what to focus on or skip, tone, or the language to write in.' },
       ],
     },
     {
-      key: 'max_inline_comments',
-      kind: 'number',
-      min: 0,
-      max: 25,
-      step: 1,
-      label: 'Maximum inline comments',
-      help: 'Further findings, least severe first, move to the collapsed section.',
-    },
-    {
-      key: 'instructions',
-      kind: 'textarea',
-      rows: 4,
-      maxLength: 4000,
-      label: 'Review instructions',
-      help: 'Free text given to the model for every review of this repository, for example what to focus on or skip, tone, or the language to write in. At most 4000 characters.',
-    },
-    {
-      key: 'comment_template',
-      kind: 'textarea',
-      rows: 5,
-      maxLength: 2000,
-      placeholder: '**{{severity}}: {{title}}**\n\n{{body}}\n\n{{suggestion}}',
-      label: 'Finding template',
-      help: 'Layout of each finding, as an inline comment and in the review summary. Placeholders: {{severity}}, {{title}}, {{body}}, {{suggestion}}, {{path}}, {{lines}}. {{suggestion}} must be on a line of its own. Empty uses the built-in layout. At most 2000 characters.',
-    },
-    {
-      key: 'summary_template',
-      kind: 'textarea',
-      rows: 5,
-      maxLength: 4000,
-      placeholder: '**OakAssistant review** of {{sha}} · {{stats}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}',
-      label: 'Review summary template',
-      help: 'Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout. At most 4000 characters.',
+      id: 'templates',
+      title: 'Templates',
+      specs: [
+        { key: 'comment_template', kind: 'textarea', maxLength: 2000, placeholder: '**{{severity}}: {{title}}**\n\n{{body}}\n\n{{suggestion}}', label: 'Finding template', help: 'Layout of each finding. Placeholders: {{severity}}, {{title}}, {{body}}, {{suggestion}}, {{path}}, {{lines}}. {{suggestion}} must be on a line of its own. Empty uses the built-in layout.' },
+        { key: 'summary_template', kind: 'textarea', maxLength: 4000, placeholder: '**OakAssistant review** of {{sha}} · {{stats}}\n\n{{summary}}\n\n{{verdict_note}}\n\n{{findings}}', label: 'Review summary template', help: 'Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout.' },
+      ],
     },
   ],
   issue_triage: [
-    { key: 'depth', kind: 'depth', label: 'Depth', help: '' },
     {
-      key: 'label_allowlist',
-      kind: 'list',
-      label: 'Only these labels',
-      help: 'Labels the assistant may choose, separated by commas. Leave empty to allow every label of the repository. Use this or the list below, not both.',
-    },
-    {
-      key: 'label_denylist',
-      kind: 'list',
-      label: 'Never these labels',
-      help: 'Labels the assistant must never choose, separated by commas. Leave empty to forbid none.',
-    },
-    {
-      key: 'label_instructions',
-      kind: 'map',
-      maxEntries: 100,
-      maxLength: 500,
-      label: 'Label instructions',
-      help: 'Say when a label applies, for labels whose description is missing or vague. The assistant reads it next to the description. Up to 100 labels, 500 characters each.',
-    },
-    { key: 'max_labels', kind: 'number', min: 0, max: 10, step: 1, label: 'Most labels per issue', help: 'A whole number from 0 to 10. 0 means no labels at all.' },
-    { key: 'assign', kind: 'boolean', applyOnly: true, label: 'Assign someone', help: 'Lets the assistant assign the person it finds most likely to fit.' },
-    {
-      key: 'issue_type',
-      kind: 'boolean',
-      applyOnly: true,
-      label: 'Set the issue type',
-      help: 'Gives an issue without a type the GitHub issue type that fits, such as Bug or Feature. Repositories whose owner has no issue types are left alone.',
-    },
-    {
-      key: 'needs_info_label',
-      kind: 'text',
-      applyOnly: true,
-      maxLength: 100,
-      label: 'Label for bugs that lack information',
-      help: 'Added to bug reports that lack steps, versions or logs. The label must already exist. It does not count toward the label limit. Leave empty to turn it off.',
-    },
-    {
-      key: 'comment',
-      kind: 'select',
-      applyOnly: true,
-      label: 'Triage comment',
-      help: 'Whether the assistant posts its triage comment. Only when needed posts it for duplicates, missing information or labels it was unsure about, or when it changed nothing. Never only sets labels, the assignee and the type.',
-      options: [
-        { value: 'always', label: 'Always' },
-        { value: 'when_needed', label: 'Only when needed' },
-        { value: 'never', label: 'Never' },
+      id: 'labels',
+      title: 'Labels',
+      specs: [
+        { key: 'label_allowlist', kind: 'list', label: 'Only these labels', help: 'Labels the assistant may choose. Leave empty to allow every label of the repository. Use this or the list below, not both.' },
+        { key: 'label_denylist', kind: 'list', label: 'Never these labels', help: 'Labels the assistant must never choose.' },
+        { key: 'label_instructions', kind: 'map', maxEntries: 100, maxLength: 500, label: 'Label instructions', help: 'Say when a label applies, for labels whose description is missing or vague. The assistant reads it next to the description.' },
+        { key: 'max_labels', kind: 'number', min: 0, max: 10, label: 'Most labels per issue', help: '0 means no labels at all.' },
       ],
     },
     {
-      key: 'min_confidence',
-      kind: 'number',
-      applyOnly: true,
-      min: 0,
-      max: 1,
-      step: 0.05,
-      label: 'Minimum confidence',
-      help: 'How sure the assistant must be before it assigns someone, sets labels or sets the issue type. A label the decision model chose is set when it is this sure of that label. 0.7 means 70 percent.',
+      id: 'apply',
+      title: 'Changes in Apply mode',
+      specs: [
+        { key: 'assign', kind: 'boolean', applyOnly: true, label: 'Assign someone', help: 'Lets the assistant assign the person it finds most likely to fit.' },
+        { key: 'issue_type', kind: 'boolean', applyOnly: true, label: 'Set the issue type', help: 'Gives an issue without a type the GitHub issue type that fits, such as Bug or Feature.' },
+        { key: 'needs_info_label', kind: 'text', applyOnly: true, maxLength: 100, label: 'Label for bugs that lack information', help: 'Added to bug reports that lack steps, versions or logs. The label must already exist. Leave empty to turn it off.' },
+        {
+          key: 'comment', kind: 'select', applyOnly: true, label: 'Triage comment',
+          help: 'Only when needed posts it for duplicates, missing information or labels it was unsure about, or when it changed nothing. Never only sets labels, the assignee and the type.',
+          options: [
+            { value: 'always', label: 'Always' },
+            { value: 'when_needed', label: 'Only when needed' },
+            { value: 'never', label: 'Never' },
+          ],
+        },
+        { key: 'min_confidence', kind: 'number', applyOnly: true, min: 0, max: 1, label: 'Minimum confidence', help: 'How sure the assistant must be before it assigns someone, sets labels or sets the issue type. 0.7 means 70 percent.' },
+      ],
     },
   ],
   bug_enrichment: [
     {
-      key: 'bug_label',
-      kind: 'text',
-      label: 'Label that starts a bug check',
-      help: 'An issue that gets this label is looked at as a bug report. Empty turns this off.',
-    },
-    {
-      key: 'reproduced_label',
-      kind: 'text',
-      applyOnly: true,
-      label: 'Label when the bug was reproduced',
-      help: 'Added after the assistant could reproduce the bug, if the repository has this label. Empty adds none.',
-    },
-    {
-      key: 'cannot_reproduce_label',
-      kind: 'text',
-      applyOnly: true,
-      label: 'Label when the bug was not reproduced',
-      help: 'Added after the assistant could not reproduce the bug, if the repository has this label. Empty adds none.',
+      id: 'labels',
+      title: 'Labels',
+      specs: [
+        { key: 'bug_label', kind: 'text', label: 'Label that starts a bug check', help: 'An issue that gets this label is looked at as a bug report. Empty turns this off.' },
+        { key: 'reproduced_label', kind: 'text', applyOnly: true, label: 'Label when the bug was reproduced', help: 'Added after the assistant could reproduce the bug, if the repository has this label. Empty adds none.' },
+        { key: 'cannot_reproduce_label', kind: 'text', applyOnly: true, label: 'Label when the bug was not reproduced', help: 'Added after the assistant could not reproduce the bug, if the repository has this label. Empty adds none.' },
+      ],
     },
   ],
 };
 
-/** A feature this UI does not know: edit the plain values its defaults list, nothing else. */
-function genericSpecs(values: Values): FieldSpec[] {
-  return Object.entries(values).flatMap(([key, value]): FieldSpec[] => {
+/** A feature this UI does not know: the plain values its defaults list, nothing else. */
+function groupsOf(feature: Feature): Group[] {
+  const known = GROUPS[feature.id];
+  if (known) return known.map((g) => ({ ...g, specs: g.specs.filter((s) => s.key in (feature.default_options ?? {})) })).filter((g) => g.specs.length > 0);
+  const specs = Object.entries(feature.default_options ?? {}).flatMap(([key, value]): Spec[] => {
     const kind = typeof value === 'boolean' ? 'boolean' : typeof value === 'number' ? 'number' : typeof value === 'string' ? 'text' : undefined;
     return kind ? [{ key, kind, label: key, help: '' }] : [];
   });
+  return specs.length > 0 ? [{ id: 'options', title: 'Options', specs }] : [];
 }
 
-const toList = (text: string) =>
-  text
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+const specsOf = (feature: Feature) => groupsOf(feature).flatMap((g) => g.specs);
 
-/**
- * A number box that keeps what is being typed ("0." on the way to "0.5") and reports only values
- * that are numbers.
- */
-function NumberInput({ id, value, spec, disabled, onValue }: { id: string; value: number; spec: FieldSpec; disabled?: boolean; onValue: (n: number) => void }) {
-  const [text, setText] = useState(String(value));
-  return (
-    <Input
-      id={id}
-      type="number"
-      inputMode="decimal"
-      className="oas:max-w-32"
-      min={spec.min}
-      max={spec.max}
-      step={spec.step}
-      value={text}
-      disabled={disabled}
-      onChange={(e) => {
-        setText(e.target.value);
-        if (e.target.value.trim() !== '' && Number.isFinite(Number(e.target.value))) onValue(Number(e.target.value));
-      }}
-      onBlur={() => setText(String(value))}
-    />
-  );
-}
-
-function ListInput({ id, value, disabled, onValue }: { id: string; value: string[]; disabled?: boolean; onValue: (list: string[]) => void }) {
-  const [text, setText] = useState(value.join(', '));
-  return (
-    <Input
-      id={id}
-      value={text}
-      disabled={disabled}
-      autoComplete="off"
-      spellCheck={false}
-      placeholder="for example: bug, docs"
-      onChange={(e) => {
-        setText(e.target.value);
-        onValue(toList(e.target.value));
-      }}
-    />
-  );
-}
-
-interface Row {
-  id: number;
+/** Label instructions are edited as rows, since a row without a name yet has no place in the map. */
+interface InstructionRow {
   name: string;
   text: string;
 }
 
-const toMap = (rows: Row[]) => Object.fromEntries(rows.filter((r) => r.name.trim() !== '').map((r) => [r.name.trim(), r.text]));
-
-/**
- * Rows of label name and instruction. The rows live here because a half-filled row (no name yet)
- * has no place in the saved object; only rows with a name are reported.
- */
-function MapInput({ id, label, value, spec, disabled, onValue }: { id: string; label: string; value: Record<string, string>; spec: FieldSpec; disabled?: boolean; onValue: (m: Record<string, string>) => void }) {
-  const next = useRef(0);
-  const [rows, setRows] = useState<Row[]>(() => Object.entries(value).map(([name, text]) => ({ id: next.current++, name, text })));
-  const update = (list: Row[]) => {
-    setRows(list);
-    onValue(toMap(list));
-  };
-  const edit = (rowId: number, patch: Partial<Row>) => update(rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)));
-  const full = rows.length >= (spec.maxEntries ?? Infinity);
-  return (
-    <div id={id} role="group" aria-label={label} className="oas:space-y-3">
-      {rows.map((row, i) => (
-        <div key={row.id} className="oas:flex oas:items-start oas:gap-2">
-          <div className="oas:grid oas:flex-1 oas:gap-2 sm:oas:grid-cols-[12rem_1fr]">
-            <Input
-              aria-label={`Label name ${i + 1}`}
-              value={row.name}
-              maxLength={100}
-              disabled={disabled}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="label"
-              onChange={(e) => edit(row.id, { name: e.target.value })}
-            />
-            <Textarea
-              aria-label={`Instruction for label ${i + 1}`}
-              rows={2}
-              maxLength={spec.maxLength}
-              value={row.text}
-              disabled={disabled}
-              placeholder="when this label applies"
-              onChange={(e) => edit(row.id, { text: e.target.value })}
-            />
-          </div>
-          <Button type="button" variant="ghost" size="icon" aria-label={`Remove label ${i + 1}`} disabled={disabled} onClick={() => update(rows.filter((r) => r.id !== row.id))}>
-            <Trash2Icon aria-hidden />
-          </Button>
-        </div>
-      ))}
-      {disabled ? null : (
-        <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => setRows([...rows, { id: next.current++, name: '', text: '' }])}>
-          <PlusIcon aria-hidden /> Add a label
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function OptionField({
-  spec,
-  idPrefix,
-  value,
-  disabled,
-  problem,
-  onChange,
-}: {
-  spec: FieldSpec;
-  idPrefix: string;
-  value: unknown;
-  disabled?: boolean;
-  problem?: string;
-  onChange: Change;
-}) {
-  const id = `${idPrefix}-${spec.key}`;
-  const help = (
-    <FieldDescription>
-      {spec.help}
-      {spec.applyOnly ? ' Only used in Apply mode.' : ''}
-    </FieldDescription>
-  );
-  if (spec.kind === 'boolean') {
-    return (
-      <Field orientation="horizontal" className="oas:items-start">
-        <Switch id={id} checked={value === true} disabled={disabled} onCheckedChange={(v) => onChange(spec.key, v)} />
-        <div className="oas:space-y-1">
-          <FieldLabel htmlFor={id}>{spec.label}</FieldLabel>
-          {help}
-        </div>
-      </Field>
-    );
+/** The form's shape of a feature's options: the effective values, label instructions as rows. */
+export function optionsToForm(feature: Feature, stored: FeatureOptions | undefined): FeatureOptions {
+  const values = effectiveOptions(feature.default_options, stored);
+  for (const spec of specsOf(feature)) {
+    if (spec.kind === 'map') {
+      const map = values[spec.key];
+      values[spec.key] = Object.entries(map && typeof map === 'object' && !Array.isArray(map) ? map : {}).map(([name, text]) => ({ name, text: String(text) }));
+    }
   }
+  return values;
+}
+
+/** Back to the backend's shape: rows to a map, empty list entries dropped. */
+export function optionsFromForm(feature: Feature, values: FeatureOptions): FeatureOptions {
+  const out = { ...values };
+  for (const spec of specsOf(feature)) {
+    const value = out[spec.key];
+    if (spec.kind === 'map' && Array.isArray(value)) {
+      out[spec.key] = Object.fromEntries((value as InstructionRow[]).filter((r) => r.name.trim() !== '').map((r) => [r.name.trim(), r.text]));
+    } else if (spec.kind === 'list' && Array.isArray(value)) {
+      out[spec.key] = (value as string[]).map((s) => s.trim()).filter(Boolean);
+    }
+  }
+  return out;
+}
+
+/** The checks of one feature's options; keys this UI does not know pass as they are. */
+export function optionsSchema(feature: Feature) {
+  const shape: Record<string, z.ZodType> = {};
+  for (const spec of specsOf(feature)) {
+    const max = spec.maxLength;
+    if (spec.kind === 'number') {
+      let n = z.number({ error: 'Enter a number.' });
+      if (spec.min !== undefined) n = n.min(spec.min, `At least ${spec.min}.`);
+      if (spec.max !== undefined) n = n.max(spec.max, `At most ${spec.max}.`);
+      shape[spec.key] = spec.max !== undefined && spec.max > 1 ? n.int('Enter a whole number.') : n;
+    } else if (spec.kind === 'boolean') shape[spec.key] = z.boolean();
+    else if (spec.kind === 'list') shape[spec.key] = z.array(z.string());
+    else if (spec.kind === 'map') {
+      shape[spec.key] = z.array(z.object({ name: z.string().max(100, 'At most 100 characters.'), text: z.string().max(max ?? 500, `At most ${max ?? 500} characters.`) })).max(spec.maxEntries ?? 100, `At most ${spec.maxEntries ?? 100} labels.`);
+    } else shape[spec.key] = max ? z.string().max(max, `At most ${max} characters.`) : z.string();
+  }
+  return z.looseObject(shape).superRefine((values, ctx) => {
+    const allow = values.label_allowlist;
+    const deny = values.label_denylist;
+    if (Array.isArray(allow) && Array.isArray(deny) && allow.some((s) => String(s).trim()) && deny.some((s) => String(s).trim())) {
+      ctx.addIssue({ code: 'custom', path: ['label_denylist'], message: 'Use either the allow list or the deny list, not both.' });
+    }
+  });
+}
+
+function OptionField({ spec, name, readOnly }: { spec: Spec; name: string; readOnly: boolean }) {
+  const props = { name, label: spec.label, description: `${spec.help}${spec.applyOnly ? ' Only used in Apply mode.' : ''}` };
+  switch (spec.kind) {
+    case 'boolean':
+      return <SwitchField {...props} />;
+    case 'number':
+      return <NumberField {...props} min={spec.min} max={spec.max} step={spec.max === 1 ? 0.05 : 1} />;
+    case 'list':
+      return <ListField {...props} itemLabel="label" mono />;
+    case 'map':
+      return <InstructionsField {...props} spec={spec} readOnly={readOnly} />;
+    case 'textarea':
+      return <TextareaField {...props} rows={4} maxLength={spec.maxLength} placeholder={spec.placeholder} mono={spec.key.endsWith('_template')} />;
+    case 'select':
+      return <SelectField {...props} options={spec.options ?? []} />;
+    default:
+      return <TextField {...props} maxLength={spec.maxLength} mono />;
+  }
+}
+
+/** Rows of label name and instruction. A rare enough shape that the shared fields have no map field. */
+function InstructionsField({ name, label, description, spec, readOnly }: { name: string; label: string; description: string; spec: Spec; readOnly: boolean }) {
+  const { register, control } = useFormContext();
+  const { fields, append, remove } = useFieldArray({ name, control });
+  const full = fields.length >= (spec.maxEntries ?? Infinity);
   return (
-    <Field data-invalid={!!problem}>
-      <FieldLabel htmlFor={id}>{spec.label}</FieldLabel>
-      {spec.kind === 'number' ? (
-        <NumberInput id={id} value={Number(value ?? 0)} spec={spec} disabled={disabled} onValue={(n) => onChange(spec.key, n)} />
-      ) : spec.kind === 'list' ? (
-        <ListInput id={id} value={Array.isArray(value) ? (value as string[]) : []} disabled={disabled} onValue={(l) => onChange(spec.key, l)} />
-      ) : spec.kind === 'map' ? (
-        <MapInput
-          id={id}
-          label={spec.label}
-          value={value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : {}}
-          spec={spec}
-          disabled={disabled}
-          onValue={(m) => onChange(spec.key, m)}
-        />
-      ) : spec.kind === 'textarea' ? (
-        <Textarea
-          id={id}
-          rows={spec.rows ?? 4}
-          maxLength={spec.maxLength}
-          value={typeof value === 'string' ? value : ''}
-          disabled={disabled}
-          placeholder={spec.placeholder}
-          spellCheck={false}
-          onChange={(e) => onChange(spec.key, e.target.value)}
-        />
-      ) : spec.kind === 'select' ? (
-        <Select value={typeof value === 'string' ? value : ''} onValueChange={(v) => onChange(spec.key, v)} disabled={disabled}>
-          <SelectTrigger id={id} className="oas:w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(spec.options ?? []).map((o) => (
-              <SelectItem key={o.value} value={o.value}>
-                {o.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : (
-        <Input
-          id={id}
-          value={typeof value === 'string' ? value : ''}
-          maxLength={spec.maxLength}
-          disabled={disabled}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => onChange(spec.key, e.target.value)}
-        />
+    <SettingRow label={label} description={description} control="below" readOnlyValue={readOnly ? (fields.length > 0 ? plural(fields.length, 'label') : '-') : undefined}>
+      {(controlProps) => (
+        <div role="group" aria-label={label} id={controlProps.id} className="oas:flex oas:flex-col oas:gap-2">
+          {fields.map((field, i) => (
+            <div key={field.id} className="oas:flex oas:items-start oas:gap-2">
+              <div className="oas:grid oas:flex-1 oas:gap-2 oas:sm:grid-cols-[12rem_1fr]">
+                <Input aria-label={`Label name ${i + 1}`} maxLength={100} autoComplete="off" spellCheck={false} placeholder="label" className="oas:font-mono" {...register(`${name}.${i}.name`)} />
+                <Textarea aria-label={`Instruction for label ${i + 1}`} rows={2} maxLength={spec.maxLength} placeholder="when this label applies" {...register(`${name}.${i}.text`)} />
+              </div>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove label ${i + 1}`} onClick={() => remove(i)}>
+                <Trash2Icon aria-hidden />
+              </Button>
+            </div>
+          ))}
+          <div>
+            <DisabledReason reason={full ? `At most ${spec.maxEntries ?? 0} labels.` : undefined}>
+              <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => append({ name: '', text: '' })}>
+                <PlusIcon aria-hidden /> Add label
+              </Button>
+            </DisabledReason>
+          </div>
+        </div>
       )}
-      {help}
-      <FieldError>{problem}</FieldError>
-    </Field>
+    </SettingRow>
+  );
+}
+
+/** "Defaults" or "2 changed", for the header of a closed group. */
+function GroupSummary({ feature, group }: { feature: Feature; group: Group }) {
+  const base = optionsToForm(feature, undefined);
+  const values = (useWatch({ name: `features.${feature.id}.options` }) ?? {}) as FeatureOptions;
+  const changed = group.specs.filter((s) => !same(values[s.key], base[s.key])).length;
+  return changed === 0 ? 'Defaults' : `${plural(changed, 'change')} from the defaults`;
+}
+
+function ModeHelp({ name }: { name: string }) {
+  const mode = useWatch({ name }) as Mode | undefined;
+  return mode ? MODE_HELP[mode] : null;
+}
+
+/**
+ * A 422 the backend gave for a feature's options as a whole ("label_allowlist and
+ * label_denylist cannot both be set"), shown under the mode where it cannot be missed even
+ * while the options are collapsed.
+ */
+function OptionsError({ id }: { id: string }) {
+  const { errors } = useFormState({ name: `features.${id}.options` });
+  const message = (errors.features as Record<string, { options?: { message?: string } }> | undefined)?.[id]?.options?.message;
+  return message ? (
+    <p role="alert" className="oas:text-sm oas:text-destructive">
+      {message}
+    </p>
+  ) : null;
+}
+
+function ResetOptions({ feature }: { feature: Feature }) {
+  const { setValue } = useFormContext();
+  const name = `features.${feature.id}.options`;
+  const base = optionsToForm(feature, undefined);
+  const values = (useWatch({ name }) ?? {}) as FeatureOptions;
+  const atDefaults = same(sortKeys(values), sortKeys(base));
+  return (
+    <DisabledReason reason={atDefaults ? 'Every option is at its default.' : undefined}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={atDefaults}
+        onClick={() => setValue(name, base, { shouldDirty: true, shouldValidate: true })}
+      >
+        <RotateCcwIcon aria-hidden /> Reset to defaults
+      </Button>
+    </DisabledReason>
   );
 }
 
 /**
- * The options of one feature in a collapsed "Options" section under its mode. The form shows the
- * effective value of every key (stored, else the default from the backend); the backend's own
- * validation message is shown at the form so nobody has to read JSON.
+ * One feature of a repository: its mode, the depth for triage, and its options in collapsed
+ * groups that say in their header whether anything differs from the defaults.
  */
-export function FeatureOptionsForm({
-  feature,
-  mode,
-  values,
-  error,
-  disabled,
-  idPrefix,
-  onChange,
-}: {
-  feature: Feature;
-  mode: Mode;
-  /** The effective options as edited so far. */
-  values: Values;
-  error?: string;
-  disabled?: boolean;
-  idPrefix: string;
-  onChange: (next: Values) => void;
-}) {
-  const defaults = feature.default_options ?? {};
-  // Remounts the inputs that keep their own text, so a reset shows the defaults.
-  const [epoch, setEpoch] = useState(0);
-  const known = SPECS[feature.id];
-  const specs = known ?? genericSpecs(values);
-  if (specs.length === 0) return null;
-  const atDefaults = same(sortKeys(values), sortKeys(defaults));
-  const set: Change = (key, value) => onChange({ ...values, [key]: value });
-  const bothLists =
-    feature.id === 'issue_triage' &&
-    ((values.label_allowlist as string[] | undefined)?.length ?? 0) > 0 &&
-    ((values.label_denylist as string[] | undefined)?.length ?? 0) > 0;
-
+export function FeatureSection({ feature, decisionModel, readOnly }: { feature: Feature; decisionModel?: string; readOnly: boolean }) {
+  const prefix = `features.${feature.id}`;
+  const groups = groupsOf(feature);
   return (
-    <details className="oas:rounded-md oas:border oas:bg-muted/30 oas:px-3 oas:py-2" open={error ? true : undefined}>
-      <summary className="oas:cursor-pointer oas:text-sm oas:font-medium">
-        Options
-        {atDefaults ? null : <span className="oas:font-normal oas:text-muted-foreground"> (changed from the defaults)</span>}
-      </summary>
-      <div className="oas:mt-3 oas:space-y-4" key={epoch}>
-        {mode === 'off' ? (
-          <p className="oas:text-sm oas:text-muted-foreground">This feature is off, so these options have no effect until you switch it on.</p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="oas:text-sm oas:text-destructive">
-            {error}
-          </p>
-        ) : null}
-        {specs.filter((spec) => spec.kind !== 'depth').map((spec) => (
-          <OptionField
-            key={spec.key}
-            spec={spec}
-            idPrefix={idPrefix}
-            value={values[spec.key]}
-            disabled={disabled}
-            problem={bothLists && spec.key === 'label_denylist' ? 'Use either the allow list or the deny list, not both.' : undefined}
-            onChange={set}
-          />
-        ))}
-        {disabled ? null : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={atDefaults}
-            onClick={() => {
-              onChange(effectiveOptions(defaults, undefined));
-              setEpoch((n) => n + 1);
-            }}
-          >
-            <RotateCcwIcon aria-hidden /> Reset to defaults
-          </Button>
-        )}
-      </div>
-    </details>
+    <FormSection id={`feature-${feature.id}`} title={feature.label} description={feature.description} actions={groups.length > 0 && !readOnly ? <ResetOptions feature={feature} /> : undefined}>
+      <SegmentedField
+        name={`${prefix}.mode`}
+        label="Mode"
+        description={<ModeHelp name={`${prefix}.mode`} />}
+        options={feature.modes.map((m) => ({ value: m, label: MODE_LABELS[m] }))}
+      />
+      <OptionsError id={feature.id} />
+      {feature.id === 'issue_triage' && feature.default_options && 'depth' in feature.default_options ? (
+        <DepthField name={`${prefix}.options.depth`} decisionModel={decisionModel} readOnly={readOnly} />
+      ) : null}
+      {feature.id === 'bug_enrichment' ? <SeverityLine decisionModel={decisionModel} /> : null}
+      {groups.map((group) => (
+        <FormSection
+          key={group.id}
+          id={`feature-${feature.id}-${group.id}`}
+          title={group.title}
+          collapsible
+          summary={<GroupSummary feature={feature} group={group} />}
+        >
+          {group.specs.map((spec) => (
+            <OptionField key={spec.key} spec={spec} name={`${prefix}.options.${spec.key}`} readOnly={readOnly} />
+          ))}
+        </FormSection>
+      ))}
+    </FormSection>
   );
 }

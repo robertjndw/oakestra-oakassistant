@@ -17,6 +17,8 @@ export interface Feature {
   default_options?: FeatureOptions;
   /** Steps (model turns) a job of this feature may take unless the settings say otherwise. */
   default_max_steps: number;
+  /** The feature can run on what a repository had before it was watched (`/backfill/{feature}`). */
+  backfill?: boolean;
 }
 
 /** A feature's options object. An absent key means the feature's default. */
@@ -44,10 +46,39 @@ export interface Connection {
   app_slug: string;
   /** Where the App is installed on GitHub; empty while unknown. */
   install_url: string;
+  /**
+   * Login of an ordinary account that stands in for the App's bot: people request it as reviewer
+   * or mention it ("@name review"). Empty for none.
+   */
+  handle: string;
   /** Unix milliseconds. */
   created_at: number;
   updated_at: number;
   last_error?: string;
+}
+
+/** What the setup page asks the backend to prepare a GitHub App registration for. */
+export interface GitHubAppManifestInput {
+  /** Organization that owns the App; empty for the signed-in GitHub account. */
+  org: string;
+  /** The App's name, unique across GitHub; left out for the backend's suggestion. */
+  name?: string;
+  /** Whether accounts other than the owner may install the App. */
+  public: boolean;
+  /** Left out for github.com. Ignored with `connection_id`, whose address counts. */
+  base_url?: string;
+  /** The dashboard page GitHub sends the browser back to. */
+  redirect_url: string;
+  /** The account that stands in for the App's bot; empty for none, left out to keep the connection's. */
+  handle?: string;
+  /** The connection whose App the new one replaces; left out to create a connection. */
+  connection_id?: string;
+}
+
+/** A form for the browser to post to GitHub: `manifest` is its one field. */
+export interface GitHubAppRegistration {
+  url: string;
+  manifest: string;
 }
 
 export interface ConnectionInput {
@@ -56,6 +87,8 @@ export interface ConnectionInput {
   app_id: string;
   /** Left out on an update to keep the stored key. */
   private_key?: string;
+  /** Empty for none. */
+  handle?: string;
 }
 
 export interface SyncedRepository {
@@ -331,6 +364,45 @@ export interface JobDetail extends Job {
 export interface JobFilter {
   repositoryId?: string;
   state?: JobState;
+}
+
+/** Where an existing issue stands for a backfill: only `new` and `failed` can be queued. */
+export type BackfillStatus = 'new' | 'failed' | 'active' | 'done';
+
+export interface BackfillItem {
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  labels: string[];
+  created_at: number;
+  status: BackfillStatus;
+  /** The job behind the status, absent for `new`. */
+  job_id?: string;
+}
+
+export interface BackfillPlan {
+  feature: string;
+  /** The repository's mode of the feature; `off` only takes dry runs. */
+  mode: Mode;
+  /** GitHub's listing stopped at its cap, so older issues are missing. */
+  truncated: boolean;
+  /** The most numbers one request may queue. */
+  max_batch: number;
+  /** Newest first. */
+  items: BackfillItem[];
+}
+
+export interface BackfillInput {
+  repositoryId: string;
+  feature: string;
+  numbers: number[];
+  dry_run: boolean;
+}
+
+export interface BackfillResult {
+  queued: Job[];
+  skipped: { number: number; reason: string }[];
 }
 
 export interface RunJobInput {
