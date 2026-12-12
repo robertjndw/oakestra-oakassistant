@@ -1,6 +1,5 @@
-import { Button, DisabledReason, FormSection, Input, SettingRow, Textarea, plural } from '@oakestra/ui';
+import { Button, DisabledReason, FormSection, SettingRow, Textarea, ToggleGroup, ToggleGroupItem, plural } from '@oakestra/ui';
 import {
-  ListField,
   NumberField,
   SegmentedField,
   SelectField,
@@ -9,12 +8,14 @@ import {
   TextField,
 } from '@oakestra/ui/form';
 import { PlusIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
-import { useFieldArray, useFormContext, useFormState, useWatch } from 'react-hook-form';
+import { useRef, useState } from 'react';
+import { get, useController, useFieldArray, useFormContext, useFormState, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
 import type { Feature, FeatureOptions, Mode } from '../api';
 import { MODE_HELP, MODE_LABELS } from '../lib';
 import { DepthField, SeverityLine } from './depth-picker';
+import { LabelMultiSelect, LabelNames, LabelSelect, LabelsRepository, useLabelSource } from './label-picker';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const sortKeys = (o: FeatureOptions): FeatureOptions => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
@@ -37,10 +38,12 @@ export function optionsPatch(defaults: FeatureOptions | undefined, stored: Featu
   return Object.keys(diff).length === 0 ? null : diff;
 }
 
-type Kind = 'boolean' | 'number' | 'list' | 'map' | 'text' | 'textarea' | 'select';
+type Kind = 'boolean' | 'number' | 'label' | 'labelScope' | 'map' | 'text' | 'textarea' | 'select';
 
 interface Spec {
   key: string;
+  /** labelScope: the key of the deny list; `key` is the allow list. Both are edited by one control. */
+  pair?: string;
   label: string;
   help: string;
   kind: Kind;
@@ -50,7 +53,7 @@ interface Spec {
   max?: number;
   /** text and textarea: the backend's length limit; map: per instruction. */
   maxLength?: number;
-  /** map: the most rows the backend takes. */
+  /** map: the most rows the backend takes; labelScope: the most labels in a list. */
   maxEntries?: number;
   placeholder?: string;
   options?: { value: string; label: string }[];
@@ -99,8 +102,7 @@ const GROUPS: Record<string, Group[]> = {
       id: 'labels',
       title: 'Labels',
       specs: [
-        { key: 'label_allowlist', kind: 'list', label: 'Only these labels', help: 'Labels the assistant may choose. Leave empty to allow every label of the repository. Use this or the list below, not both.' },
-        { key: 'label_denylist', kind: 'list', label: 'Never these labels', help: 'Labels the assistant must never choose.' },
+        { key: 'label_allowlist', pair: 'label_denylist', kind: 'labelScope', maxEntries: 100, label: 'Labels to choose from', help: 'Which of the repository\'s labels the assistant may put on an issue.' },
         { key: 'label_instructions', kind: 'map', maxEntries: 100, maxLength: 500, label: 'Label instructions', help: 'Say when a label applies, for labels whose description is missing or vague. The assistant reads it next to the description.' },
         { key: 'max_labels', kind: 'number', min: 0, max: 10, label: 'Most labels per issue', help: '0 means no labels at all.' },
       ],
@@ -111,7 +113,7 @@ const GROUPS: Record<string, Group[]> = {
       specs: [
         { key: 'assign', kind: 'boolean', applyOnly: true, label: 'Assign someone', help: 'Lets the assistant assign the person it finds most likely to fit.' },
         { key: 'issue_type', kind: 'boolean', applyOnly: true, label: 'Set the issue type', help: 'Gives an issue without a type the GitHub issue type that fits, such as Bug or Feature.' },
-        { key: 'needs_info_label', kind: 'text', applyOnly: true, maxLength: 100, label: 'Label for bugs that lack information', help: 'Added to bug reports that lack steps, versions or logs. The label must already exist. Leave empty to turn it off.' },
+        { key: 'needs_info_label', kind: 'label', applyOnly: true, label: 'Label for bugs that lack information', help: 'Added to bug reports that lack steps, versions or logs. No label turns it off.' },
         {
           key: 'comment', kind: 'select', applyOnly: true, label: 'Triage comment',
           help: 'Only when needed posts it for duplicates, missing information or labels it was unsure about, or when it changed nothing. Never only sets labels, the assignee and the type.',
@@ -130,9 +132,9 @@ const GROUPS: Record<string, Group[]> = {
       id: 'labels',
       title: 'Labels',
       specs: [
-        { key: 'bug_label', kind: 'text', label: 'Label that starts a bug check', help: 'An issue that gets this label is looked at as a bug report. Empty turns this off.' },
-        { key: 'reproduced_label', kind: 'text', applyOnly: true, label: 'Label when the bug was reproduced', help: 'Added after the assistant could reproduce the bug, if the repository has this label. Empty adds none.' },
-        { key: 'cannot_reproduce_label', kind: 'text', applyOnly: true, label: 'Label when the bug was not reproduced', help: 'Added after the assistant could not reproduce the bug, if the repository has this label. Empty adds none.' },
+        { key: 'bug_label', kind: 'label', label: 'Label that starts a bug check', help: 'An issue that gets this label is looked at as a bug report. No label turns this off.' },
+        { key: 'reproduced_label', kind: 'label', applyOnly: true, label: 'Label when the bug was reproduced', help: 'Added after the assistant could reproduce the bug.' },
+        { key: 'cannot_reproduce_label', kind: 'label', applyOnly: true, label: 'Label when the bug was not reproduced', help: 'Added after the assistant could not reproduce the bug.' },
       ],
     },
   ],
@@ -169,6 +171,8 @@ export function optionsToForm(feature: Feature, stored: FeatureOptions | undefin
   return values;
 }
 
+const names = (value: unknown): string[] => (Array.isArray(value) ? value.map((s) => String(s).trim()).filter(Boolean) : []);
+
 /** Back to the backend's shape: rows to a map, empty list entries dropped. */
 export function optionsFromForm(feature: Feature, values: FeatureOptions): FeatureOptions {
   const out = { ...values };
@@ -176,8 +180,10 @@ export function optionsFromForm(feature: Feature, values: FeatureOptions): Featu
     const value = out[spec.key];
     if (spec.kind === 'map' && Array.isArray(value)) {
       out[spec.key] = Object.fromEntries((value as InstructionRow[]).filter((r) => r.name.trim() !== '').map((r) => [r.name.trim(), r.text]));
-    } else if (spec.kind === 'list' && Array.isArray(value)) {
-      out[spec.key] = (value as string[]).map((s) => s.trim()).filter(Boolean);
+    } else if (spec.kind === 'labelScope') {
+      for (const key of [spec.key, spec.pair]) if (key && Array.isArray(out[key])) out[key] = names(out[key]);
+    } else if (spec.kind === 'label' && typeof value === 'string') {
+      out[spec.key] = value.trim();
     }
   }
   return out;
@@ -194,8 +200,10 @@ export function optionsSchema(feature: Feature) {
       if (spec.max !== undefined) n = n.max(spec.max, `At most ${spec.max}.`);
       shape[spec.key] = spec.max !== undefined && spec.max > 1 ? n.int('Enter a whole number.') : n;
     } else if (spec.kind === 'boolean') shape[spec.key] = z.boolean();
-    else if (spec.kind === 'list') shape[spec.key] = z.array(z.string());
-    else if (spec.kind === 'map') {
+    else if (spec.kind === 'labelScope') {
+      const most = spec.maxEntries ?? 100;
+      for (const key of [spec.key, spec.pair]) if (key) shape[key] = z.array(z.string()).max(most, `At most ${most} labels.`);
+    } else if (spec.kind === 'map') {
       shape[spec.key] = z.array(z.object({ name: z.string().max(100, 'At most 100 characters.'), text: z.string().max(max ?? 500, `At most ${max ?? 500} characters.`) })).max(spec.maxEntries ?? 100, `At most ${spec.maxEntries ?? 100} labels.`);
     } else shape[spec.key] = max ? z.string().max(max, `At most ${max} characters.`) : z.string();
   }
@@ -203,7 +211,7 @@ export function optionsSchema(feature: Feature) {
     const allow = values.label_allowlist;
     const deny = values.label_denylist;
     if (Array.isArray(allow) && Array.isArray(deny) && allow.some((s) => String(s).trim()) && deny.some((s) => String(s).trim())) {
-      ctx.addIssue({ code: 'custom', path: ['label_denylist'], message: 'Use either the allow list or the deny list, not both.' });
+      ctx.addIssue({ code: 'custom', path: ['label_allowlist'], message: 'Use either the allow list or the deny list, not both.' });
     }
   });
 }
@@ -215,8 +223,10 @@ function OptionField({ spec, name, readOnly }: { spec: Spec; name: string; readO
       return <SwitchField {...props} />;
     case 'number':
       return <NumberField {...props} min={spec.min} max={spec.max} step={spec.max === 1 ? 0.05 : 1} />;
-    case 'list':
-      return <ListField {...props} itemLabel="label" mono />;
+    case 'label':
+      return <LabelField {...props} readOnly={readOnly} />;
+    case 'labelScope':
+      return <LabelScopeField {...props} pairName={`${name.slice(0, name.lastIndexOf('.'))}.${spec.pair ?? ''}`} max={spec.maxEntries} readOnly={readOnly} />;
     case 'map':
       return <InstructionsField {...props} spec={spec} readOnly={readOnly} />;
     case 'textarea':
@@ -228,10 +238,160 @@ function OptionField({ spec, name, readOnly }: { spec: Spec; name: string; readO
   }
 }
 
-/** Rows of label name and instruction. A rare enough shape that the shared fields have no map field. */
+interface FieldProps {
+  name: string;
+  label: string;
+  description: string;
+  readOnly: boolean;
+}
+
+/** One label of the repository, or none. */
+function LabelField({ name, label, description, readOnly }: FieldProps) {
+  const { control } = useFormContext();
+  const { field, fieldState } = useController({ name, control });
+  const source = useLabelSource();
+  const value = typeof field.value === 'string' ? field.value : '';
+  return (
+    <SettingRow
+      label={label}
+      description={description}
+      error={fieldState.error?.message}
+      dirty={fieldState.isDirty}
+      controlWidth="md"
+      readOnlyValue={readOnly ? <LabelNames names={value ? [value] : []} /> : undefined}
+    >
+      {(controlProps) => <LabelSelect {...controlProps} aria-labelledby={`${controlProps.id}-label`} value={value} onChange={field.onChange} onBlur={field.onBlur} source={source} />}
+    </SettingRow>
+  );
+}
+
+type Scope = 'all' | 'allow' | 'deny';
+
+const SCOPES: { value: Scope; label: string; help: string; readOnly: string }[] = [
+  { value: 'all', label: 'Every label', help: 'The assistant may choose any label of the repository.', readOnly: 'Every label' },
+  { value: 'allow', label: 'Only selected', help: 'The assistant may only choose the labels below.', readOnly: 'Only' },
+  { value: 'deny', label: 'All but selected', help: 'The assistant may choose any label except the ones below.', readOnly: 'Every label except' },
+];
+
+/**
+ * The allow list and the deny list as one choice, since the backend takes only one of them:
+ * every label, only the selected ones, or all but the selected ones.
+ */
+function LabelScopeField({ name, pairName, label, description, max, readOnly }: FieldProps & { pairName: string; max?: number }) {
+  const { control, setValue } = useFormContext();
+  const [allowValue, denyValue] = useWatch({ control, name: [name, pairName] }) as [unknown, unknown];
+  const { errors, defaultValues } = useFormState({ control, name: [name, pairName] });
+  const source = useLabelSource();
+  const allow = names(allowValue);
+  const deny = names(denyValue);
+  // The lists cannot tell "only selected, nothing selected yet" from "every label", so the choice
+  // is kept here while both are empty.
+  const [pending, setPending] = useState<Scope>(() => (allow.length > 0 ? 'allow' : deny.length > 0 ? 'deny' : 'all'));
+  const scope: Scope = allow.length > 0 ? 'allow' : deny.length > 0 ? 'deny' : pending;
+  const selected = scope === 'allow' ? allow : scope === 'deny' ? deny : [];
+  // Going to "Every label" and back gives the selection back.
+  const kept = useRef<string[]>([]);
+
+  const write = (next: Scope, list: string[]) => {
+    const options = { shouldDirty: true, shouldValidate: true };
+    setValue(name, next === 'allow' ? list : [], options);
+    setValue(pairName, next === 'deny' ? list : [], options);
+  };
+  const changeScope = (next: Scope) => {
+    if (scope !== 'all') kept.current = selected;
+    setPending(next);
+    write(next, kept.current);
+  };
+  const changeSelected = (list: string[]) => {
+    kept.current = list;
+    write(scope, list);
+  };
+
+  const current = SCOPES.find((s) => s.value === scope);
+  const messageOf = (path: string) => {
+    const found: unknown = get(errors, path);
+    return typeof found === 'object' && found !== null && 'message' in found && typeof found.message === 'string' ? found.message : undefined;
+  };
+  const error = messageOf(name) ?? messageOf(pairName);
+  const dirty = !same(allow, names(get(defaultValues, name))) || !same(deny, names(get(defaultValues, pairName)));
+  return (
+    <SettingRow
+      label={label}
+      description={description}
+      error={error}
+      dirty={dirty}
+      control="below"
+      readOnlyValue={
+        readOnly ? (
+          <span className="oas:inline-flex oas:flex-wrap oas:items-center oas:gap-1.5">
+            {current?.readOnly}
+            {selected.length > 0 ? <LabelNames names={selected} /> : null}
+          </span>
+        ) : undefined
+      }
+    >
+      {(controlProps) => (
+        <div className="oas:space-y-3">
+          <div>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              id={controlProps.id}
+              aria-labelledby={`${controlProps.id}-label`}
+              aria-describedby={controlProps['aria-describedby']}
+              aria-invalid={controlProps['aria-invalid']}
+              value={scope}
+              onValueChange={(next) => {
+                if (next) changeScope(next as Scope);
+              }}
+            >
+              {SCOPES.map((s) => (
+                <ToggleGroupItem key={s.value} value={s.value} className="oas:flex-none oas:px-3">
+                  {s.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </div>
+          <p className="oas:text-sm oas:text-muted-foreground">
+            {scope !== 'all' && selected.length === 0 ? 'Nothing is selected yet, so every label can still be chosen.' : current?.help}
+          </p>
+          {scope === 'all' ? null : (
+            <div role="group" aria-label={scope === 'allow' ? 'Labels the assistant may choose' : 'Labels the assistant never chooses'}>
+              <LabelMultiSelect value={selected} onChange={changeSelected} source={source} max={max} />
+            </div>
+          )}
+        </div>
+      )}
+    </SettingRow>
+  );
+}
+
+function InstructionLabel({ name, index, taken, defaultOpen }: { name: string; index: number; taken: readonly string[]; defaultOpen: boolean }) {
+  const { control } = useFormContext();
+  const { field } = useController({ name, control });
+  const source = useLabelSource();
+  const value = typeof field.value === 'string' ? field.value : '';
+  return (
+    <LabelSelect
+      value={value}
+      onChange={field.onChange}
+      onBlur={field.onBlur}
+      source={source}
+      exclude={taken}
+      placeholder="Choose a label"
+      defaultOpen={defaultOpen}
+      prefix={`Label ${index + 1}: `}
+    />
+  );
+}
+
+/** Rows of label and instruction. A rare enough shape that the shared fields have no map field. */
 function InstructionsField({ name, label, description, spec, readOnly }: { name: string; label: string; description: string; spec: Spec; readOnly: boolean }) {
   const { register, control } = useFormContext();
   const { fields, append, remove } = useFieldArray({ name, control });
+  const rows = (useWatch({ control, name }) ?? []) as InstructionRow[];
+  // The row that was just added opens its list, so adding a label takes one click.
+  const [added, setAdded] = useState<string>();
   const full = fields.length >= (spec.maxEntries ?? Infinity);
   return (
     <SettingRow label={label} description={description} control="below" readOnlyValue={readOnly ? (fields.length > 0 ? plural(fields.length, 'label') : '-') : undefined}>
@@ -239,9 +399,14 @@ function InstructionsField({ name, label, description, spec, readOnly }: { name:
         <div role="group" aria-label={label} id={controlProps.id} className="oas:flex oas:flex-col oas:gap-2">
           {fields.map((field, i) => (
             <div key={field.id} className="oas:flex oas:items-start oas:gap-2">
-              <div className="oas:grid oas:flex-1 oas:gap-2 oas:sm:grid-cols-[12rem_1fr]">
-                <Input aria-label={`Label name ${i + 1}`} maxLength={100} autoComplete="off" spellCheck={false} placeholder="label" className="oas:font-mono" {...register(`${name}.${i}.name`)} />
-                <Textarea aria-label={`Instruction for label ${i + 1}`} rows={2} maxLength={spec.maxLength} placeholder="when this label applies" {...register(`${name}.${i}.text`)} />
+              <div className="oas:grid oas:min-w-0 oas:flex-1 oas:gap-2 oas:sm:grid-cols-[14rem_1fr]">
+                <InstructionLabel
+                  name={`${name}.${i}.name`}
+                  index={i}
+                  taken={rows.filter((_, at) => at !== i).map((r) => r?.name ?? '').filter(Boolean)}
+                  defaultOpen={added !== undefined && i === fields.length - 1 && !rows[i]?.name}
+                />
+                <Textarea aria-label={`Instruction for label ${i + 1}`} rows={2} maxLength={spec.maxLength} placeholder="When this label applies" {...register(`${name}.${i}.text`)} />
               </div>
               <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove label ${i + 1}`} onClick={() => remove(i)}>
                 <Trash2Icon aria-hidden />
@@ -250,7 +415,16 @@ function InstructionsField({ name, label, description, spec, readOnly }: { name:
           ))}
           <div>
             <DisabledReason reason={full ? `At most ${spec.maxEntries ?? 0} labels.` : undefined}>
-              <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => append({ name: '', text: '' })}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={full}
+                onClick={() => {
+                  append({ name: '', text: '' }, { shouldFocus: false });
+                  setAdded(String(fields.length));
+                }}
+              >
                 <PlusIcon aria-hidden /> Add label
               </Button>
             </DisabledReason>
@@ -265,7 +439,7 @@ function InstructionsField({ name, label, description, spec, readOnly }: { name:
 function GroupSummary({ feature, group }: { feature: Feature; group: Group }) {
   const base = optionsToForm(feature, undefined);
   const values = (useWatch({ name: `features.${feature.id}.options` }) ?? {}) as FeatureOptions;
-  const changed = group.specs.filter((s) => !same(values[s.key], base[s.key])).length;
+  const changed = group.specs.filter((s) => [s.key, s.pair].some((key) => key !== undefined && !same(values[key], base[key]))).length;
   return changed === 0 ? 'Defaults' : `${plural(changed, 'change')} from the defaults`;
 }
 
@@ -289,7 +463,7 @@ function OptionsError({ id }: { id: string }) {
   ) : null;
 }
 
-function ResetOptions({ feature }: { feature: Feature }) {
+function ResetOptions({ feature, onReset }: { feature: Feature; onReset: () => void }) {
   const { setValue } = useFormContext();
   const name = `features.${feature.id}.options`;
   const base = optionsToForm(feature, undefined);
@@ -302,7 +476,10 @@ function ResetOptions({ feature }: { feature: Feature }) {
         variant="ghost"
         size="sm"
         disabled={atDefaults}
-        onClick={() => setValue(name, base, { shouldDirty: true, shouldValidate: true })}
+        onClick={() => {
+          setValue(name, base, { shouldDirty: true, shouldValidate: true });
+          onReset();
+        }}
       >
         <RotateCcwIcon aria-hidden /> Reset to defaults
       </Button>
@@ -314,11 +491,13 @@ function ResetOptions({ feature }: { feature: Feature }) {
  * One feature of a repository: its mode, the depth for triage, and its options in collapsed
  * groups that say in their header whether anything differs from the defaults.
  */
-export function FeatureSection({ feature, decisionModel, readOnly }: { feature: Feature; decisionModel?: string; readOnly: boolean }) {
+export function FeatureSection({ feature, repositoryId, decisionModel, readOnly }: { feature: Feature; repositoryId: string; decisionModel?: string; readOnly: boolean }) {
   const prefix = `features.${feature.id}`;
   const groups = groupsOf(feature);
+  // A reset remounts the option fields, so what they keep next to the form starts over with it.
+  const [resets, setResets] = useState(0);
   return (
-    <FormSection id={`feature-${feature.id}`} title={feature.label} description={feature.description} actions={groups.length > 0 && !readOnly ? <ResetOptions feature={feature} /> : undefined}>
+    <FormSection id={`feature-${feature.id}`} title={feature.label} description={feature.description} actions={groups.length > 0 && !readOnly ? <ResetOptions feature={feature} onReset={() => setResets((n) => n + 1)} /> : undefined}>
       <SegmentedField
         name={`${prefix}.mode`}
         label="Mode"
@@ -338,9 +517,12 @@ export function FeatureSection({ feature, decisionModel, readOnly }: { feature: 
           collapsible
           summary={<GroupSummary feature={feature} group={group} />}
         >
-          {group.specs.map((spec) => (
-            <OptionField key={spec.key} spec={spec} name={`${prefix}.options.${spec.key}`} readOnly={readOnly} />
-          ))}
+          {/* Read-only views show names only: the labels are read from GitHub for admins. */}
+          <LabelsRepository value={readOnly ? undefined : repositoryId}>
+            {group.specs.map((spec) => (
+              <OptionField key={`${spec.key}-${resets}`} spec={spec} name={`${prefix}.options.${spec.key}`} readOnly={readOnly} />
+            ))}
+          </LabelsRepository>
         </FormSection>
       ))}
     </FormSection>

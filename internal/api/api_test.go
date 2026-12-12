@@ -221,6 +221,7 @@ func TestAuth(t *testing.T) {
 		{"user completes an app manifest", http.MethodPost, Prefix + "/connections/github-app-manifest/complete", `{"code":"1","state":"x"}`, jwt("bob"), http.StatusForbidden},
 		{"user syncs", http.MethodPost, Prefix + "/connections/c_x/sync", "", jwt("bob"), http.StatusForbidden},
 		{"user deletes repository", http.MethodDelete, Prefix + "/repositories/r_x", "", jwt("bob"), http.StatusForbidden},
+		{"user lists a repository's labels", http.MethodGet, Prefix + "/repositories/r_x/labels", "", jwt("bob"), http.StatusForbidden},
 		{"admin creates connection", http.MethodPost, Prefix + "/connections", conn, jwt("alice"), http.StatusCreated},
 	}
 	for _, tt := range tests {

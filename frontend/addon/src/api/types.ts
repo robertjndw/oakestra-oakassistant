@@ -366,6 +366,14 @@ export interface JobFilter {
   state?: JobState;
 }
 
+/** A label of a repository as GitHub has it now. */
+export interface RepositoryLabel {
+  name: string;
+  /** Six hex digits without "#", or empty when the forge gave none. */
+  color: string;
+  description: string;
+}
+
 /** Where an existing issue stands for a backfill: only `new` and `failed` can be queued. */
 export type BackfillStatus = 'new' | 'failed' | 'active' | 'done';
 

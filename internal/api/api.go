@@ -134,6 +134,9 @@ func (a *API) Handler() http.Handler {
 	write("DELETE "+Prefix+"/repositories/{id}", a.deleteRepository)
 	write("POST "+Prefix+"/repositories/{id}/verify", a.verifyRepository)
 	mux.HandleFunc("GET "+Prefix+"/repositories/{id}/outcomes/{feature}", a.repositoryOutcomes)
+	// Admin only although it changes nothing: it reads the forge with the
+	// App's credentials, for pickers only admins can use.
+	write("GET "+Prefix+"/repositories/{id}/labels", a.repositoryLabels)
 	a.backfillRoutes(write)
 
 	a.llmRoutes(mux, write)

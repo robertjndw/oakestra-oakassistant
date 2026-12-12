@@ -6,6 +6,7 @@ import type {
   JobDetail,
   LLMEndpoint,
   Repository,
+  RepositoryLabel,
   Setup,
   SetupStep,
   TriageOutcomes,
@@ -193,6 +194,16 @@ export const triageOutcomes = (over: Partial<TriageOutcomes> = {}): TriageOutcom
     },
   },
   ...over,
+});
+
+export const repositoryLabels = (): { labels: RepositoryLabel[] } => ({
+  labels: [
+    { name: 'bug', color: 'd73a4a', description: "Something isn't working" },
+    { name: 'docs', color: '0075ca', description: 'Improvements or additions to documentation' },
+    { name: 'needs-info', color: 'fbca04', description: '' },
+    { name: 'perf', color: '', description: 'Speed and memory' },
+    { name: 'wontfix', color: 'ffffff', description: 'This will not be worked on' },
+  ],
 });
 
 export const backfillPlan = (over: Partial<BackfillPlan> = {}): BackfillPlan => ({

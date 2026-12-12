@@ -8,7 +8,7 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import type { Repository } from '../api';
-import { adminMe, backfillPlan, decisionModel, endpoint, features, job, memberMe, repository, setupFixture, triageOutcomes } from '../../test/fixtures';
+import { adminMe, backfillPlan, decisionModel, endpoint, features, job, memberMe, repository, repositoryLabels, setupFixture, triageOutcomes } from '../../test/fixtures';
 import { RepositoryPage } from './RepositoryPage';
 
 // The test host lends no router link to page components (the shell does), so page links get one here.
@@ -23,6 +23,7 @@ function renderRepository(routes: FakeRoutes, { tab, admin = true }: { tab?: str
     'GET /v1/setup': () => setupFixture({ oakestra: 'done' }, {}),
     'GET /v1/llm-endpoints': () => [endpoint()],
     'GET /v1/jobs': () => [],
+    'GET /v1/repositories/r1/labels': repositoryLabels,
     'PATCH /v1/repositories/r1': () => repository(),
     ...routes,
   });
@@ -277,18 +278,25 @@ describe('feature options', () => {
     });
   });
 
-  it('edits label instructions as rows and sends the map', async () => {
+  it('picks the labels of the instructions and of the needs-info setting from the repository', async () => {
     const { user, triage, patches } = await open();
     await openGroup(user, triage, 'Labels');
+    // A new row opens its list right away.
     await user.click(within(triage).getByRole('button', { name: 'Add label' }));
-    await user.type(within(triage).getByLabelText('Label name 1'), 'docs');
+    await user.click(await screen.findByRole('option', { name: /^docs/ }));
+    expect(within(triage).getByRole('button', { name: /^Label 1:\s*docs$/ })).toBeInTheDocument();
     await user.type(within(triage).getByLabelText('Instruction for label 1'), 'Only for README changes');
     await user.click(within(triage).getByRole('button', { name: 'Add label' }));
-    await user.type(within(triage).getByLabelText('Label name 2'), 'perf');
+    // A label that already has a row is not offered again.
+    expect(await screen.findByRole('option', { name: /^perf/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /^docs/ })).toBeNull();
+    await user.click(screen.getByRole('option', { name: /^perf/ }));
     await user.click(within(triage).getByRole('button', { name: 'Remove label 2' }));
-    expect(within(triage).queryByLabelText('Label name 2')).toBeNull();
+    expect(within(triage).queryByRole('button', { name: /^Label 2:/ })).toBeNull();
     await openGroup(user, triage, 'Changes in Apply mode');
-    await user.type(within(triage).getByLabelText('Label for bugs that lack information'), 'needs-info');
+    await user.click(within(triage).getByLabelText('Label for bugs that lack information'));
+    await user.click(await screen.findByRole('option', { name: /^needs-info/ }));
+    expect(within(triage).getByLabelText('Label for bugs that lack information')).toHaveTextContent('needs-info');
     await user.click(save());
     await waitFor(() => expect(patches()).toHaveLength(1));
     const body = patches()[0]?.body as { features: Record<string, unknown> };
@@ -298,17 +306,56 @@ describe('feature options', () => {
     });
   });
 
-  it('refuses both an allow list and a deny list before sending anything', async () => {
+  it('keeps one list of labels, as the allow list or the deny list', async () => {
     const { user, triage, patches } = await open();
     await openGroup(user, triage, 'Labels');
-    const row = (label: string) => within(within(triage).getByText(label).closest('[data-slot="setting-row"]') as HTMLElement);
-    await user.click(row('Only these labels').getByText('Add label'));
-    await user.type(row('Only these labels').getByLabelText('label 1'), 'bug');
-    await user.click(row('Never these labels').getByText('Add label'));
-    await user.type(row('Never these labels').getByLabelText('label 1'), 'wontfix');
+    const scope = within(triage).getByRole('radiogroup', { name: 'Labels to choose from' });
+    expect(within(scope).getByRole('radio', { name: 'Every label' })).toBeChecked();
+    await user.click(within(scope).getByRole('radio', { name: 'Only selected' }));
+    expect(within(triage).getByText('Nothing is selected yet, so every label can still be chosen.')).toBeInTheDocument();
+    await user.click(within(triage).getByRole('button', { name: 'Choose labels' }));
+    await user.click(await screen.findByRole('option', { name: /^bug/ }));
+    await user.click(screen.getByRole('option', { name: /^wontfix/ }));
+    await user.keyboard('{Escape}');
+    const chosen = within(within(triage).getByRole('group', { name: 'Labels the assistant may choose' }));
+    // The pill carries the colour the label has on GitHub.
+    // eslint-disable-next-line oakestra/no-inline-color
+    expect(chosen.getByText('bug').closest('[data-slot="label-chip"]')).toHaveStyle({ backgroundColor: '#d73a4a' });
+    await user.click(chosen.getByRole('button', { name: 'Remove wontfix' }));
+    await user.click(within(scope).getByRole('radio', { name: 'All but selected' }));
+    expect(within(within(triage).getByRole('group', { name: 'Labels the assistant never chooses' })).getByText('bug')).toBeInTheDocument();
     await user.click(save());
-    expect(await within(triage).findByText('Use either the allow list or the deny list, not both.')).toBeInTheDocument();
-    expect(patches()).toHaveLength(0);
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const body = patches()[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.issue_triage).toEqual({ mode: 'apply', options: { label_denylist: ['bug'], min_confidence: 0.9 } });
+  });
+
+  it('marks a stored label the repository no longer has', async () => {
+    const { user, triage } = await open(
+      withRepository({ features: { issue_triage: { mode: 'apply', options: { label_allowlist: ['Bug', 'gone'] } } } }),
+    );
+    await openGroup(user, triage, 'Labels');
+    expect(within(triage).getByRole('radio', { name: 'Only selected' })).toBeChecked();
+    // Matched without case, shown as the repository spells it.
+    expect(await within(triage).findByText('bug')).toBeInTheDocument();
+    expect(await within(triage).findByText('One of these is not a label of this repository any more and has no effect.')).toBeInTheDocument();
+    expect(within(triage).getByTitle('gone: not a label of this repository')).toBeInTheDocument();
+  });
+
+  it('takes a typed label name while GitHub cannot be asked', async () => {
+    const { user, triage, patches } = await open({
+      'GET /v1/repositories/r1/labels': () => json({ error: { code: 'unavailable', message: 'The forge could not be reached.' } }, { status: 502 }),
+    });
+    await openGroup(user, triage, 'Changes in Apply mode');
+    await user.click(within(triage).getByLabelText('Label for bugs that lack information'));
+    expect(await screen.findByText('The labels could not be loaded')).toBeInTheDocument();
+    expect(screen.getByText('The forge could not be reached.')).toBeInTheDocument();
+    await user.type(screen.getByRole('combobox', { name: 'Filter labels' }), 'needs-info');
+    await user.click(screen.getByRole('option', { name: 'Use "needs-info"' }));
+    await user.click(save());
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const body = patches()[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.issue_triage).toEqual({ mode: 'apply', options: { needs_info_label: 'needs-info', min_confidence: 0.9 } });
   });
 
   it('sends the triage comment setting when it is off its default', async () => {
@@ -328,7 +375,7 @@ describe('feature options', () => {
     const { user, triage } = await open(withRepository({ features: { issue_triage: { mode: 'apply', options: { label_instructions: many } } } }));
     expect(within(triage).getByRole('button', { name: /^Labels/ })).toHaveTextContent('1 change from the defaults');
     await openGroup(user, triage, 'Labels');
-    expect(within(triage).getByLabelText('Label name 1')).toHaveValue('l0');
+    expect(within(triage).getByRole('button', { name: /^Label 1:\s*l0$/ })).toBeInTheDocument();
     expect(within(triage).getByRole('button', { name: 'Add label' })).toBeDisabled();
   });
 

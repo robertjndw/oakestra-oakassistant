@@ -30,6 +30,7 @@ import type {
   ProbeModelsResult,
   Repository,
   RepositoryCreate,
+  RepositoryLabel,
   RepositoryPatch,
   RunJobInput,
   Settings,
@@ -126,6 +127,8 @@ export function createClient(json: AddonClient) {
       get<BackfillPlan>(`/v1/repositories/${enc(repositoryId)}/backfill/${enc(feature)}`, signal),
     backfill: ({ repositoryId, feature, ...body }: BackfillInput) =>
       post<BackfillResult>(`/v1/repositories/${enc(repositoryId)}/backfill/${enc(feature)}`, body),
+    repositoryLabels: (repositoryId: string, signal?: AbortSignal) =>
+      get<{ labels: RepositoryLabel[] }>(`/v1/repositories/${enc(repositoryId)}/labels`, signal).then((r) => r.labels),
     retryJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/retry`),
     cancelJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/cancel`),
 
@@ -455,6 +458,21 @@ export const useBackfillPlan = (repositoryId: string, feature: string, enabled: 
     staleTime: 0,
     gcTime: 30_000,
     refetchOnWindowFocus: false,
+    retry: false,
+  });
+};
+
+/**
+ * The repository's labels for the pickers. Every fetch reads GitHub, so it is not repeated within
+ * a minute and not retried: the picker shows the failure with a button to try again.
+ */
+export const useRepositoryLabels = (repositoryId: string | undefined, enabled = true) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('labels', repositoryId ?? ''),
+    queryFn: ({ signal }) => client.repositoryLabels(repositoryId ?? '', signal),
+    enabled: enabled && Boolean(repositoryId),
+    staleTime: 60_000,
     retry: false,
   });
 };

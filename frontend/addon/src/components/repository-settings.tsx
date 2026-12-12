@@ -237,7 +237,7 @@ export function RepositorySettings({
   return (
     <SettingsForm form={form} errorTitle="Could not save the repository" readOnly={!admin} readOnlyNotice="Only an administrator can change these settings.">
       <TabWatcher tab={tab} features={features} onTab={onTab} onStatus={onStatus} />
-      {feature ? <FeatureSection key={feature.id} feature={feature} decisionModel={decisionModel} readOnly={!admin} /> : null}
+      {feature ? <FeatureSection key={feature.id} feature={feature} repositoryId={repository.id} decisionModel={decisionModel} readOnly={!admin} /> : null}
       {tab === GENERAL_TAB ? (
         <FormSection id="polling" title="Polling and model" description="How often GitHub is asked for news, and which model does the work.">
           <PresetField

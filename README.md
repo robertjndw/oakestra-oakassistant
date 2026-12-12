@@ -404,6 +404,11 @@ Labels are only added when the repository already has them, and an issue that al
 assignee keeps it. Assignee candidates come from CODEOWNERS first, then from the model's
 suggestion, and must be assignable in the repository.
 
+In the dashboard the label options are pickers over the repository's own labels, in their GitHub
+colours, read through `GET /admin/v1/repositories/<id>/labels` (admin only, asks GitHub on each
+call). The allow list and the deny list are one choice there: every label, only the selected
+ones, or all but the selected ones.
+
 **Customising the review format.** `comment_template` and `summary_template` are plain text
 with `{{name}}` placeholders; every value is rendered and made safe by the server first, and a
 value is never expanded again. Placeholders for a finding (inline or in the body): `{{severity}}`,

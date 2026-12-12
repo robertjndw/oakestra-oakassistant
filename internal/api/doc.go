@@ -40,6 +40,9 @@
 //	                                        resets to {}), validated by the feature
 //	DELETE /repositories/{id}               admin; also deletes its feature modes and jobs
 //	POST   /repositories/{id}/verify        admin; {checks: [...]}
+//	GET    /repositories/{id}/labels        admin; {labels: [{name, color, description}]}
+//	                                        read from the forge now, sorted by name;
+//	                                        color is six hex digits or empty
 //	GET    /repositories/{id}/outcomes/{feature}?days=30
 //	                                        what became of the feature's published
 //	                                        results (days 1 to 365, by publish time):

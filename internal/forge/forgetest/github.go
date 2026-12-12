@@ -462,6 +462,28 @@ func (g *GitHub) SetBranch(full, name, sha string, isDefault bool) {
 	}
 }
 
+// defaultLabels are the colour and description GitHub gives the labels of
+// a new repository, so a demo against the fake shows them as people know
+// them.
+var defaultLabels = map[string][2]string{
+	"bug":              {"d73a4a", "Something isn't working"},
+	"documentation":    {"0075ca", "Improvements or additions to documentation"},
+	"duplicate":        {"cfd3d7", "This issue or pull request already exists"},
+	"enhancement":      {"a2eeef", "New feature or request"},
+	"good first issue": {"7057ff", "Good for newcomers"},
+	"help wanted":      {"008672", "Extra attention is needed"},
+	"invalid":          {"e4e669", "This doesn't seem right"},
+	"question":         {"d876e3", "Further information is requested"},
+	"wontfix":          {"ffffff", "This will not be worked on"},
+}
+
+func labelJSON(name string) map[string]string {
+	if d, ok := defaultLabels[strings.ToLower(name)]; ok {
+		return map[string]string{"name": name, "color": d[0], "description": d[1]}
+	}
+	return map[string]string{"name": name, "color": "ededed"}
+}
+
 // SetLabels sets the repository's labels.
 func (g *GitHub) SetLabels(full string, names ...string) {
 	g.mu.Lock()
@@ -1002,7 +1024,7 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 		if g.need(c, "issues", "read") {
 			items := []any{}
 			for _, l := range r.labels {
-				items = append(items, map[string]string{"name": l, "color": "ededed"})
+				items = append(items, labelJSON(l))
 			}
 			g.paginate(c.w, c.r, items)
 		}
