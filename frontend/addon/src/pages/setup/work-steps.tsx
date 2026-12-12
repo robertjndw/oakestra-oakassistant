@@ -6,6 +6,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { isActiveJob, useFeatures, useJob, useLLMEndpoints, useRepositories } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { JobPreview } from '../../components/job-preview';
+import { LabelsRepository } from '../../components/label-picker';
 import { decisionHealth } from '../../components/decision-model-card';
 import { DecisionModelDialog } from '../../components/decision-model-dialog';
 import { LLMEndpointForm } from '../../components/llm-endpoint-form';
@@ -163,7 +164,9 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
                   </span>
                 </Inline>
                 {detail.state === 'done' && detail.preview ? (
-                  <JobPreview preview={detail.preview} dryRun decisions={decisionsOf(detail.result)} headingLevel={3} forge={forge} />
+                  <LabelsRepository value={detail.repository_id}>
+                    <JobPreview preview={detail.preview} dryRun decisions={decisionsOf(detail.result)} headingLevel={3} forge={forge} />
+                  </LabelsRepository>
                 ) : null}
                 {detail.state === 'done' && !detail.preview ? (
                   <Alert variant="info">

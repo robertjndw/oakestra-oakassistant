@@ -21,6 +21,7 @@ import { useParams } from 'react-router';
 import { type JobDetail, isActiveJob, useCancelJob, useFeatures, useIsAdmin, useJob, useRepositories, useRetryJob } from '../api';
 import { JobLog, toolCallsOf } from '../components/job-log';
 import { JobPreview } from '../components/job-preview';
+import { LabelsRepository } from '../components/label-picker';
 import {
   decidedFields,
   decisionTime,
@@ -59,6 +60,7 @@ export function JobCrumb({ params }: AddonCrumbProps) {
 function JobBody({ job }: { job: JobDetail }) {
   const decisions = decisionsOf(job.result);
   const { name: forge } = useRepositoryWording(job.repository_id);
+  const admin = useIsAdmin();
   const fast = decisions?.depth === 'fast';
   // Fast or Thorough is only known from the result's decisions block. Until the result is in,
   // show the decision model the job got at launch.
@@ -158,7 +160,10 @@ function JobBody({ job }: { job: JobDetail }) {
 
       {job.preview ? (
         <SectionCard title={job.dry_run ? 'What would have been posted' : 'What was posted'}>
-          <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} forge={forge} />
+          {/* Only admins may read the labels, and their colours, from the forge. */}
+          <LabelsRepository value={admin ? job.repository_id : undefined}>
+            <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} forge={forge} />
+          </LabelsRepository>
         </SectionCard>
       ) : null}
 

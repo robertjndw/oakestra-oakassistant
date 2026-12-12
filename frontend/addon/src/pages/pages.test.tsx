@@ -21,6 +21,7 @@ import {
   memberMe,
   PEM,
   repository,
+  repositoryLabels,
   setupFixture,
 } from '../../test/fixtures';
 import addon from '../index';
@@ -720,6 +721,33 @@ describe('JobPage', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeTruthy();
     expect(await screen.findByText('Pull request review on oakestra/oakestra')).toBeTruthy();
     expect(screen.getByText('39/80 steps, 706.8K/5.8M tokens')).toBeTruthy();
+  });
+
+  it('shows the posted labels in the repository colours, and plain to a non-admin', async () => {
+    const preview = { kind: 'comment' as const, body: 'Triage', posted: true, labels: ['bug', 'scope/scheduling'], issue_type: 'Feature' };
+    const routes = (admin: boolean) => ({
+      ...common(admin),
+      'GET /v1/repositories': () => [repository()],
+      'GET /v1/repositories/r1/labels': repositoryLabels,
+      'GET /v1/jobs/j1': () => jobDetail({ state: 'done', preview }),
+    });
+    const { backend, calls: made } = createBackend(routes(true));
+    const { unmount } = renderJob(backend);
+    const posted = within(await screen.findByRole('region', { name: 'What was posted' }));
+    // The colour the label has on the forge, not a theme token.
+    // eslint-disable-next-line oakestra/no-inline-color
+    await waitFor(() => expect(posted.getByText('bug').closest('[data-slot="label-chip"]')).toHaveStyle({ backgroundColor: '#d73a4a' }));
+    // A label the repository no longer has keeps its name, without a colour or a warning.
+    expect(posted.getByText('scope/scheduling').closest('[data-slot="label-chip"]')?.getAttribute('style')).toBeNull();
+    expect(posted.getByText('Feature').closest('[data-slot="label-chip"]')).toBeTruthy();
+    unmount();
+
+    const member = createBackend(routes(false));
+    renderJob(member.backend);
+    const plain = within(await screen.findByRole('region', { name: 'What was posted' }));
+    expect(plain.getByText('bug').closest('[data-slot="label-chip"]')?.getAttribute('style')).toBeNull();
+    expect(calls(member.calls, 'GET', '/v1/repositories/r1/labels')).toHaveLength(0);
+    expect(calls(made, 'GET', '/v1/repositories/r1/labels')).toHaveLength(1);
   });
 
   it('says so when the job does not exist and leads back to the list', async () => {

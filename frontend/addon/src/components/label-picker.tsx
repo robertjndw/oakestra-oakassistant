@@ -64,14 +64,29 @@ function Chosen({ name, source, onRemove }: { name: string; source: LabelSource;
   );
 }
 
-/** Label names as pills without colours, for people who may look but not change. */
-export function LabelNames({ names }: { names: readonly string[] }) {
+/**
+ * Label names as pills, coloured when a `LabelsRepository` above names the repository (admins
+ * only, the colours come from the forge). Names the repository doesn't have stay plain and get
+ * no warning, since these labels were already set.
+ */
+export function LabelNames({ names, className }: { names: readonly string[]; className?: string }) {
+  const repositoryId = useContext(RepositoryIdContext);
   if (names.length === 0) return '-';
+  // Without a repository nothing is fetched, so views outside one need no query client.
+  return repositoryId ? <ColouredNames names={names} className={className} /> : <Names names={names} className={className} />;
+}
+
+function ColouredNames({ names, className }: { names: readonly string[]; className?: string }) {
+  return <Names names={names} className={className} find={useLabelSource().find} />;
+}
+
+function Names({ names, className, find }: { names: readonly string[]; className?: string; find?: LabelSource['find'] }) {
   return (
-    <span className="oas:inline-flex oas:flex-wrap oas:gap-1.5">
-      {names.map((name) => (
-        <LabelChip key={name} name={name} />
-      ))}
+    <span className="oas:inline-flex oas:max-w-full oas:flex-wrap oas:gap-1.5">
+      {names.map((name) => {
+        const label = find?.(name);
+        return <LabelChip key={name} name={label?.name ?? name} color={label?.color} className={className} />;
+      })}
     </span>
   );
 }

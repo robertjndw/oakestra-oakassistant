@@ -3,7 +3,6 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-  Badge,
   Button,
   Checkbox,
   cn,
@@ -29,6 +28,7 @@ import { type BackfillItem, type BackfillPlan, type BackfillResult, useBackfill,
 import { safeHref } from '../lib';
 import { upperFirst, useRepositoryWording } from '../platforms';
 import { BackendErrorAlert } from './backend-error';
+import { LabelNames, LabelsRepository } from './label-picker';
 
 type Filter = 'todo' | 'unlabeled';
 
@@ -85,27 +85,29 @@ export function BulkRun({
     );
   }
   return (
-    <BulkPicker
-      forge={forge}
-      // A fresh plan (after a retry) starts a fresh selection, so nothing stale is queued.
-      key={plan.dataUpdatedAt}
-      plan={plan.data}
-      verb={VERBS[feature] ?? 'Run on'}
-      pending={backfill.isPending}
-      error={backfill.error}
-      onCancel={onCancel}
-      onSubmit={(numbers, dryRun) =>
-        backfill.mutate(
-          { repositoryId, feature, numbers, dry_run: dryRun },
-          {
-            onSuccess: (res) => {
-              setDryRunResult(dryRun);
-              setResult(res);
+    <LabelsRepository value={repositoryId}>
+      <BulkPicker
+        forge={forge}
+        // A fresh plan (after a retry) starts a fresh selection, so nothing stale is queued.
+        key={plan.dataUpdatedAt}
+        plan={plan.data}
+        verb={VERBS[feature] ?? 'Run on'}
+        pending={backfill.isPending}
+        error={backfill.error}
+        onCancel={onCancel}
+        onSubmit={(numbers, dryRun) =>
+          backfill.mutate(
+            { repositoryId, feature, numbers, dry_run: dryRun },
+            {
+              onSuccess: (res) => {
+                setDryRunResult(dryRun);
+                setResult(res);
+              },
             },
-          },
-        )
-      }
-    />
+          )
+        }
+      />
+    </LabelsRepository>
   );
 }
 
@@ -344,11 +346,7 @@ function IssueRow({
             {item.author ? `${item.author}, ` : ''}
             <RelativeTime value={item.created_at} />
           </span>
-          {item.labels.slice(0, MAX_LABELS).map((l) => (
-            <Badge key={l} variant="outline" className="oas:font-normal">
-              {l}
-            </Badge>
-          ))}
+          {item.labels.length > 0 ? <LabelNames names={item.labels.slice(0, MAX_LABELS)} className="oas:h-5 oas:px-2 oas:font-normal" /> : null}
           {item.labels.length > MAX_LABELS ? <span>+{item.labels.length - MAX_LABELS}</span> : null}
         </div>
       </div>

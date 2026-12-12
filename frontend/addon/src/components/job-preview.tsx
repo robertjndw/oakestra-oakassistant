@@ -2,7 +2,6 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-  Badge,
   captionClassName,
   cn,
   Fact,
@@ -18,21 +17,11 @@ import { CircleCheckIcon, ExternalLinkIcon, MessageSquareOffIcon, ShieldCheckIco
 import type { Decisions, Preview } from '../api';
 import { formatPercent, inlineLinkClassName, safeHref } from '../lib';
 import { upperFirst } from '../platforms/wording';
+import { LabelChip } from './label-chip';
+import { LabelNames } from './label-picker';
 import { type Bar, byProbability, ProbabilityBars } from './probability-bars';
 
 type HeadingLevel = 2 | 3 | 4 | 5 | 6;
-
-function BadgeList({ items }: { items: string[] }) {
-  return (
-    <span className="oas:inline-flex oas:flex-wrap oas:gap-1">
-      {items.map((item) => (
-        <Badge key={item} variant="secondary">
-          {item}
-        </Badge>
-      ))}
-    </span>
-  );
-}
 
 const VERDICTS: Record<string, string> = {
   comment: 'Comment only',
@@ -87,6 +76,7 @@ function DecisionProbabilities({ decisions, headingLevel }: { decisions: Decisio
 /**
  * What a job wrote to the forge, or would have written on a dry run, laid out the way it appears
  * there. The notice on top says which of the two it is, because that is the first thing to know.
+ * Labels take the repository's colours when a `LabelsRepository` above names it.
  */
 export function JobPreview({
   preview,
@@ -186,13 +176,19 @@ export function JobPreview({
 
       <FactList>
         <Fact label={dryRun ? 'Labels it would set' : 'Labels'}>
-          {preview.labels && preview.labels.length > 0 ? <BadgeList items={preview.labels} /> : undefined}
+          {preview.labels && preview.labels.length > 0 ? <LabelNames names={preview.labels} /> : undefined}
         </Fact>
         <Fact label={dryRun ? 'Assignee it would set' : 'Assignees'}>
-          {preview.assignees && preview.assignees.length > 0 ? <BadgeList items={preview.assignees} /> : undefined}
+          {preview.assignees && preview.assignees.length > 0 ? (
+            <span className="oas:inline-flex oas:max-w-full oas:flex-wrap oas:gap-1.5">
+              {preview.assignees.map((login) => (
+                <LabelChip key={login} name={login} />
+              ))}
+            </span>
+          ) : undefined}
         </Fact>
         <Fact label={dryRun ? 'Issue type it would set' : 'Issue type set'}>
-          {preview.issue_type ? <Badge variant="secondary">{preview.issue_type}</Badge> : undefined}
+          {preview.issue_type ? <LabelChip name={preview.issue_type} /> : undefined}
         </Fact>
       </FactList>
       {decisions ? <DecisionProbabilities decisions={decisions} headingLevel={headingLevel} /> : null}
