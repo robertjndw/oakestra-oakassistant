@@ -162,12 +162,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  '@oakestra/api': file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-api-0.1.0.tgz
-  '@oakestra/dashboard-sdk': file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-dashboard-sdk-0.1.0.tgz
-  '@oakestra/ui': file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-ui-0.1.0.tgz
-  '@oakestra/eslint-config': file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-eslint-config-0.1.0.tgz
-
 importers:
 
   .:
@@ -176,11 +170,11 @@ importers:
         specifier: ^7.0.10
         version: 7.0.12(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7)
       '@oakestra/dashboard-sdk':
-        specifier: file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-dashboard-sdk-0.1.0.tgz
-        version: file:../../../dashboard-v2/.local-packages/oakestra-dashboard-sdk-0.1.0.tgz(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))
+        specifier: ^0.1.1
+        version: 0.1.1(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))
       '@oakestra/ui':
-        specifier: file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-ui-0.1.0.tgz
-        version: file:../../../dashboard-v2/.local-packages/oakestra-ui-0.1.0.tgz(@hookform/resolvers@7.0.12(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7))(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)(tailwindcss@4.3.5)(use-sync-external-store@1.7.0(react@19.3.1))
+        specifier: ^0.1.1
+        version: 0.1.1(@hookform/resolvers@7.0.12(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7))(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)(tailwindcss@4.3.5)(use-sync-external-store@1.7.0(react@19.3.1))
       '@tanstack/react-query':
         specifier: ^5.105.1
         version: 5.108.7(@types/react@19.3.3)(react@19.3.1)
@@ -207,8 +201,8 @@ importers:
         specifier: ^1.23.7
         version: 1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))
       '@oakestra/eslint-config':
-        specifier: file:/Users/robertjandow/Documents/Development/Oakestra/dashboard-v2/.local-packages/oakestra-eslint-config-0.1.0.tgz
-        version: file:../../../dashboard-v2/.local-packages/oakestra-eslint-config-0.1.0.tgz(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(eslint@9.39.5(jiti@2.7.0)(supports-color@7.2.0))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))
+        specifier: ^0.1.1
+        version: 0.1.1(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(eslint@9.39.5(jiti@2.7.0)(supports-color@7.2.0))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.5(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))
@@ -629,13 +623,11 @@ packages:
     peerDependencies:
       vite: ^5.1.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
 
-  '@oakestra/api@file:../../../dashboard-v2/.local-packages/oakestra-api-0.1.0.tgz':
-    resolution: {integrity: sha512-tuOeZqEROARDCf53rWIXQ1cVF8ABQFqUPJetUJV4aFMXvQpdn7/O0ppqczLzWCrErpaFvKMQ7PMNGq1kyuLo1A==, tarball: file:../../../dashboard-v2/.local-packages/oakestra-api-0.1.0.tgz}
-    version: 0.1.0
+  '@oakestra/api@0.1.1':
+    resolution: {integrity: sha512-D30DdgloJ4xPHlkeSRiN4ewpVBSCGn9JwPGdIEf6Wl9C9+Cp6PYorJ4h/aghH96ZLo0xEujM2xFBWCl0SB3oxQ==, tarball: https://npm.pkg.github.com/download/@oakestra/api/0.1.1/0d1fc22295118b6e970254f2d83f7dd8c03f7ef2}
 
-  '@oakestra/dashboard-sdk@file:../../../dashboard-v2/.local-packages/oakestra-dashboard-sdk-0.1.0.tgz':
-    resolution: {integrity: sha512-+VvlMUG6Wf4hL7/EI3KWboECDKXMRDhqUrSeZsZnh1fjlm1vOkuHH34cCmIWqRvPVEAbaxg3ON16N2D+uCgfGg==, tarball: file:../../../dashboard-v2/.local-packages/oakestra-dashboard-sdk-0.1.0.tgz}
-    version: 0.1.0
+  '@oakestra/dashboard-sdk@0.1.1':
+    resolution: {integrity: sha512-ADf7k07impllbV4AaqIBS2BGZFiEzvJ1y82xNt+DxZik8hMn1yQyvPiQRmfRL1WFPuOFLGZbVBGaCBP1c/3oUA==, tarball: https://npm.pkg.github.com/download/@oakestra/dashboard-sdk/0.1.1/41ae03652201ab88490ad66f3d8edb00417b2ebb}
     peerDependencies:
       '@module-federation/vite': ^1.25.1
       '@tanstack/react-query': ^5.0.0
@@ -645,38 +637,20 @@ packages:
       react-router: ^8.0.0
       vite: ^8.4.0
       vitest: '>=3.0.0'
-    peerDependenciesMeta:
-      '@module-federation/vite':
-        optional: true
-      '@testing-library/jest-dom':
-        optional: true
-      '@testing-library/react':
-        optional: true
-      vite:
-        optional: true
-      vitest:
-        optional: true
 
-  '@oakestra/eslint-config@file:../../../dashboard-v2/.local-packages/oakestra-eslint-config-0.1.0.tgz':
-    resolution: {integrity: sha512-BESUlbKCUI35CyccvNRn8qAh862iRLJAFSNdl65cnTAoEsLOdJ+X/5+aBHQW6Zd/IFn6m7rVaZCY+ONg1Fm7EA==, tarball: file:../../../dashboard-v2/.local-packages/oakestra-eslint-config-0.1.0.tgz}
-    version: 0.1.0
+  '@oakestra/eslint-config@0.1.1':
+    resolution: {integrity: sha512-Nn7R4cUQXNKcv/YhavxPWkWr/XoohjJOZOj9eHSY97WtWPH7UaX8Gr4xmegmw2HMzFxQUnT0fmThrMSeuK2Rgw==, tarball: https://npm.pkg.github.com/download/@oakestra/eslint-config/0.1.1/cec0c605daf8603064ae113bbd1c8db073610784}
     peerDependencies:
       eslint: ^9.39.0
 
-  '@oakestra/ui@file:../../../dashboard-v2/.local-packages/oakestra-ui-0.1.0.tgz':
-    resolution: {integrity: sha512-/8/RenwNqOZg+oxFrtYFXftVL8SYksMd5elWOm+LLAYn6YGXMwNTAG9zNw9lhpySl90p7V5M0rfF4c3/n1nG2Q==, tarball: file:../../../dashboard-v2/.local-packages/oakestra-ui-0.1.0.tgz}
-    version: 0.1.0
+  '@oakestra/ui@0.1.1':
+    resolution: {integrity: sha512-wiygepPdVhAw0B263EFwjSzniq6uZCbfREFHAOZEzWS1aHs/hp/ewRSuXz2yKm0F9EoXzK8WjZVEBmqooCM6zg==, tarball: https://npm.pkg.github.com/download/@oakestra/ui/0.1.1/2101d1ba2440f4bd1a988e9e0edddae4b1a384a4}
     peerDependencies:
       '@hookform/resolvers': ^7.0.0
       react: ^19.0.0
       react-dom: ^19.0.0
       react-hook-form: ^7.50.0
       tailwindcss: ^4.0.0
-    peerDependenciesMeta:
-      '@hookform/resolvers':
-        optional: true
-      react-hook-form:
-        optional: true
 
   '@oxc-project/types@0.161.0':
     resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
@@ -3820,30 +3794,29 @@ snapshots:
       - utf-8-validate
       - vue-tsc
 
-  '@oakestra/api@file:../../../dashboard-v2/.local-packages/oakestra-api-0.1.0.tgz':
+  '@oakestra/api@0.1.1':
     dependencies:
       '@standard-schema/spec': 1.1.0
       openapi-fetch: 0.17.0
       semver: 7.8.6
       zod: 4.6.7
 
-  '@oakestra/dashboard-sdk@file:../../../dashboard-v2/.local-packages/oakestra-dashboard-sdk-0.1.0.tgz(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))':
+  '@oakestra/dashboard-sdk@0.1.1(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))':
     dependencies:
-      '@oakestra/api': file:../../../dashboard-v2/.local-packages/oakestra-api-0.1.0.tgz
-      '@tanstack/react-query': 5.108.7(@types/react@19.3.3)(react@19.3.1)
-      react: 19.3.1
-      react-router: 8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-    optionalDependencies:
       '@module-federation/vite': 1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))
+      '@oakestra/api': 0.1.1
+      '@tanstack/react-query': 5.108.7(@types/react@19.3.3)(react@19.3.1)
       '@testing-library/jest-dom': 8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))
       '@testing-library/react': 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react: 19.3.1
+      react-router: 8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       vite: 8.4.2(@types/node@24.19.4)(jiti@2.7.0)
       vitest: 5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))
 
-  '@oakestra/eslint-config@file:../../../dashboard-v2/.local-packages/oakestra-eslint-config-0.1.0.tgz(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(eslint@9.39.5(jiti@2.7.0)(supports-color@7.2.0))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))':
+  '@oakestra/eslint-config@0.1.1(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(eslint@9.39.5(jiti@2.7.0)(supports-color@7.2.0))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))':
     dependencies:
       '@eslint/js': 9.39.5
-      '@oakestra/dashboard-sdk': file:../../../dashboard-v2/.local-packages/oakestra-dashboard-sdk-0.1.0.tgz(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))
+      '@oakestra/dashboard-sdk': 0.1.1(@module-federation/vite@1.26.0(typescript@6.0.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))))(@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0))(vitest@5.1.2(@types/node@24.19.4)(jsdom@30.1.3)(vite@8.4.2(@types/node@24.19.4)(jiti@2.7.0)))
       eslint: 9.39.5(jiti@2.7.0)(supports-color@7.2.0)
       eslint-plugin-jsx-a11y: 6.10.2(eslint@9.39.5(jiti@2.7.0)(supports-color@7.2.0))
       eslint-plugin-react-hooks: 7.1.1(eslint@9.39.5(jiti@2.7.0)(supports-color@7.2.0))(supports-color@7.2.0)
@@ -3862,11 +3835,12 @@ snapshots:
       - vite
       - vitest
 
-  '@oakestra/ui@file:../../../dashboard-v2/.local-packages/oakestra-ui-0.1.0.tgz(@hookform/resolvers@7.0.12(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7))(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)(tailwindcss@4.3.5)(use-sync-external-store@1.7.0(react@19.3.1))':
+  '@oakestra/ui@0.1.1(@hookform/resolvers@7.0.12(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7))(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)(tailwindcss@4.3.5)(use-sync-external-store@1.7.0(react@19.3.1))':
     dependencies:
       '@dagrejs/dagre': 3.1.4
       '@fontsource-variable/geist': 5.3.1
       '@fontsource-variable/geist-mono': 5.3.1
+      '@hookform/resolvers': 7.0.12(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7)
       '@standard-schema/spec': 1.1.0
       '@tanstack/react-table': 9.3.1(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/geojson': 7946.0.16
@@ -3879,14 +3853,12 @@ snapshots:
       radix-ui: 1.8.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
+      react-hook-form: 7.93.0(@types/react@19.3.3)(react@19.3.1)
       recharts: 3.11.3(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)
       sonner: 2.0.8(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       tailwind-merge: 3.7.3
       tailwindcss: 4.3.5
       tw-animate-css: 1.4.0
-    optionalDependencies:
-      '@hookform/resolvers': 7.0.12(@standard-schema/spec@1.1.0)(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7)
-      react-hook-form: 7.93.0(@types/react@19.3.3)(react@19.3.1)
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'

@@ -8,6 +8,8 @@
 #
 # 1. In a dashboard-v2 checkout:   docker compose -f compose.dev.yml up -d --build
 # 2. Here:                         docker compose up -d --build        (or: make up)
+#    The UI build pulls @oakestra/* from GitHub Packages, so set NODE_AUTH_TOKEN to a token
+#    with read:packages: NODE_AUTH_TOKEN=$(gh auth token) make up
 # 3. Open http://localhost:8080, log in as Admin / Admin, open "OakAssistant".
 #
 # Every service joins the dashboard's network, so service names double as DNS names there; they
@@ -95,8 +97,7 @@ services:
   addonui-oakassistant:
     build:
       context: ./frontend/addon
-      additional_contexts:
-        dashboard: ${DASHBOARD_DIR:-../dashboard-v2}
+      secrets: [npm_token]
       args:
         ADDON_NAME: oakassistant
     image: oas-addon-ui:${OAS_IMAGE_TAG:-dev}
@@ -134,3 +135,7 @@ networks:
   default:
     name: ${DASHBOARD_NETWORK:-oakestra-dashboard-dev_default}
     external: true
+
+secrets:
+  npm_token:
+    environment: NODE_AUTH_TOKEN

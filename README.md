@@ -852,8 +852,9 @@ publishing) but not GitHub's or a model's real behaviour; the same flows also ru
 
 **With the dashboard** (`compose.yaml`): start the dashboard's dev stack first
 (`docker compose -f compose.dev.yml up -d --build` in `../dashboard-v2`), then `make up`. The
-compose file builds the UI against `../dashboard-v2` (`DASHBOARD_DIR` changes it), joins the
-dashboard's network and registers the addon at the dashboard's mock addons manager. Open
+UI build pulls `@oakestra/*` from GitHub Packages, which needs a token with `read:packages`:
+`NODE_AUTH_TOKEN=$(gh auth token) make up`. The compose file joins the dashboard's network and
+registers the addon at the dashboard's mock addons manager. Open
 <http://localhost:8080> and log in as `Admin` / `Admin`.
 
 **Without Docker:**

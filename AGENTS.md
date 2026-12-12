@@ -20,10 +20,13 @@ docker build --target server .    # or --target fakeoak, --target runner, --targ
 docker run --rm -e OAS_JOB_TOKEN=selfcheck-secret oas-runner oas-runner -selfcheck   # privilege drop, run tool, limits (Linux only)
 ```
 
-Frontend (`frontend/addon`, depends on the published `@oakestra/dashboard-sdk`, `@oakestra/ui`
-and `@oakestra/eslint-config`): `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm build`.
-The build must report no `oakestra-addon:classes` issues. The CI job and the UI Dockerfile still
-check out dashboard-v2 at `DASHBOARD_REF`.
+Frontend (`frontend/addon`, depends on `@oakestra/dashboard-sdk`, `@oakestra/ui` and
+`@oakestra/eslint-config` from GitHub Packages): `pnpm install && pnpm typecheck && pnpm lint &&
+pnpm test && pnpm build`. The build must report no `oakestra-addon:classes` issues. The registry
+needs a token even for public packages, and pnpm ignores credentials in the repo's `.npmrc`, so put
+`//npm.pkg.github.com/:_authToken=<token with read:packages>` in `~/.npmrc`. The UI image gets it
+as the build secret `npm_token` (compose reads `NODE_AUTH_TOKEN`). Never commit `overrides` that
+point at local packages to `pnpm-workspace.yaml`.
 
 Tools (golangci-lint, govulncheck) are pinned in `tools/go.mod` and run via
 `go tool -modfile=tools/go.mod`; never add them to the root `go.mod`.
@@ -94,7 +97,6 @@ compose.yaml          demo next to the dashboard dev stack (UI, mock addons mana
 compose.standalone.yaml  fake Oakestra (exec mode), fake forge and model, server; what deploy/smoke.sh targets
 Dockerfile            targets server, runner, fakeoak, fakeoak-exec (runner image + fake, for compose),
                       fakeforge (Alpine with git for http-backend)
-DASHBOARD_REF         dashboard-v2 commit CI builds the UI against
 ```
 
 Keep `oakestra-addon.json`, `deploy/env.example` and the README's configuration tables in step
