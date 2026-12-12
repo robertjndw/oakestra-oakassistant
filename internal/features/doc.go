@@ -23,6 +23,13 @@
 // List also fills Info.DefaultMaxSteps from the feature's kit, so the
 // Settings page shows the steps a job gets without repeating them.
 //
+// A Trigger is Manual when a person with the right to it asked (a comment
+// command, the admin API): it is not capped and may rerun a failed or
+// cancelled job of the same key. Rerun gives only the second half to a
+// trigger that stays capped. A Feature may implement ExistingJobObserver
+// to hear about a trigger of its own that started nothing because its job
+// exists.
+//
 // A Feature may implement Backfiller to run on what a repository already
 // had before it was watched; List sets Info.Backfill for those, which is
 // what makes the UI offer it. Package jobs filters the candidates and

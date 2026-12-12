@@ -188,6 +188,22 @@ type Trigger struct {
 	// It may rerun a failed or cancelled job with the same key; automatic
 	// triggers never touch an existing job.
 	Manual bool
+	// Rerun lets a trigger that is not Manual rerun a failed or cancelled
+	// job with the same key all the same: an explicit request whose sender
+	// the event does not name, so it stays under the flood caps (a review
+	// request).
+	Rerun bool
+}
+
+// ExistingJobObserver is an optional interface of a Feature that wants to
+// hear when one of its triggers started nothing because the job for its
+// key exists already.
+type ExistingJobObserver interface {
+	// TriggerExists is called from the Sink for such a trigger. finished
+	// is true when the existing job has ended, so nothing more will be
+	// published for it. It has no result: whatever it does is a courtesy
+	// that must not hold up the event.
+	TriggerExists(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, finished bool)
 }
 
 // Job is a feature's view of one job row.

@@ -228,6 +228,16 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Text people see (`repositories.last_error`, a connection's `last_error`, job `error`) is a sentence
   (`forge.PlainError`, `forge.ConnectionProblem`), never a raw forge, transport or LLM error.
 - Runner containers never get a forge write token; the server publishes.
+- A pull request is reviewed only when someone asks (a review request, a comment command, a
+  manual run) unless the repository's `auto_review` option is on. A review request works on
+  drafts and may rerun a failed review of the same head, but stays under the caps for automatic
+  jobs, because its event does not say who asked.
+- A connection's handle (`connections.handle`) is only a login: a review request or a line-start
+  `@handle` command naming it reaches the bot. The handle's request is removed after a real
+  review, and when it asks for a head whose review job has ended; a pull request that does not
+  ask the handle is never written to for this. The addon never acts as that account and stores
+  no credential for it. Assigning it starts nothing (a future fix-issue feature is meant to
+  trigger on that).
 - Forge tokens are minted per repository with the minimal permissions of the call; write
   tokens only for publishing. The bot never approves a pull request and posts at most one
   review per head SHA.

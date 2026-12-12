@@ -46,10 +46,39 @@ export interface Connection {
   app_slug: string;
   /** Where the App is installed on GitHub; empty while unknown. */
   install_url: string;
+  /**
+   * Login of an ordinary account that stands in for the App's bot: people request it as reviewer
+   * or mention it ("@name review"). Empty for none.
+   */
+  handle: string;
   /** Unix milliseconds. */
   created_at: number;
   updated_at: number;
   last_error?: string;
+}
+
+/** What the setup page asks the backend to prepare a GitHub App registration for. */
+export interface GitHubAppManifestInput {
+  /** Organization that owns the App; empty for the signed-in GitHub account. */
+  org: string;
+  /** The App's name, unique across GitHub; left out for the backend's suggestion. */
+  name?: string;
+  /** Whether accounts other than the owner may install the App. */
+  public: boolean;
+  /** Left out for github.com. Ignored with `connection_id`, whose address counts. */
+  base_url?: string;
+  /** The dashboard page GitHub sends the browser back to. */
+  redirect_url: string;
+  /** The account that stands in for the App's bot; empty for none, left out to keep the connection's. */
+  handle?: string;
+  /** The connection whose App the new one replaces; left out to create a connection. */
+  connection_id?: string;
+}
+
+/** A form for the browser to post to GitHub: `manifest` is its one field. */
+export interface GitHubAppRegistration {
+  url: string;
+  manifest: string;
 }
 
 export interface ConnectionInput {
@@ -58,6 +87,8 @@ export interface ConnectionInput {
   app_id: string;
   /** Left out on an update to keep the stored key. */
   private_key?: string;
+  /** Empty for none. */
+  handle?: string;
 }
 
 export interface SyncedRepository {

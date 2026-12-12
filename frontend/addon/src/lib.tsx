@@ -120,6 +120,41 @@ export function forgeWebUrl(apiBaseUrl: string): string {
 /** Settings page of the user's GitHub Apps, the closest page to "Install App" without the App's slug. */
 export const githubAppsUrl = (apiBaseUrl: string): string => `${forgeWebUrl(apiBaseUrl)}/settings/apps`;
 
+/** GitHub's limit for the name of an App. */
+export const MAX_APP_NAME = 34;
+
+/**
+ * The App name suggested for an organization, as the backend derives it when none is sent:
+ * App names are unique across GitHub, and the organization's own name in front makes one that
+ * is most likely free.
+ */
+export function suggestedAppName(org: string): string {
+  const suffix = '-oakassistant';
+  const login = org.trim();
+  if (!login) return '';
+  return `${login.slice(0, MAX_APP_NAME - suffix.length).replace(/-+$/, '')}${suffix}`;
+}
+
+/**
+ * Leaves the page with a form POST to `url`. GitHub's App registration takes its settings only
+ * this way, and in this tab, so that it can send the person back here afterwards.
+ */
+export function postForm(url: string, fields: Record<string, string>): void {
+  const form = document.createElement('form');
+  form.method = 'post';
+  form.action = url;
+  form.hidden = true;
+  for (const [name, value] of Object.entries(fields)) {
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = name;
+    input.value = value;
+    form.append(input);
+  }
+  document.body.append(form);
+  form.submit();
+}
+
 export function readFileText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

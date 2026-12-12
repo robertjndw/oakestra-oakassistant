@@ -49,7 +49,9 @@
 // state_reason (GHIssue.StateReason, or CloseIssue) and comments serve
 // their reactions counts (GHComment.Up and Down, or SetCommentReactions).
 // TokenCan lets a git server in front of it check installation tokens the
-// way GitHub does for git over HTTP.
+// way GitHub does for git over HTTP. ManifestCode issues a code of the App
+// manifest flow, and POST /app-manifests/{code}/conversions answers it
+// once, without credentials, with the fake's App and key.
 // Like GitHub, it answers 422 to a review whose comment is not on a
 // new-side line of the patches given to SetFiles or whose range crosses a
 // hunk (a pull request without SetFiles is not checked); RejectInline and

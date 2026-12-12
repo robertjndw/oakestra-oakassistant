@@ -125,10 +125,12 @@ func TestTriageCommand(t *testing.T) {
 		{"quoted", "writer", "> /oak triage", false, false, false, false},
 		{"on a pull request", "writer", "/oak triage", true, false, false, false},
 		{"closed issue", "writer", "/oak triage", false, true, false, false},
+		{"mention of the handle", "writer", "@OakAssistant triage", false, false, true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f, repo := setup(t)
+			f.SetHandle("OakAssistant")
 			s := forge.IssueSubject(f.AddIssue(repoA, "alice", "Crash", "").Number)
 			if _, err := f.UpsertComment(t.Context(), repoA, s, Marker, "old triage"); err != nil {
 				t.Fatal(err)
@@ -536,10 +538,12 @@ func TestPrepareDepth(t *testing.T) {
 		{"thorough command, any case and punctuation", `{"depth":"fast"}`, "/oak triage Thorough!", featurekit.DepthThorough, 0.7},
 		{"other words are not thorough", `{}`, "/oak triage please", featurekit.DepthFast, 0.7},
 		{"quoted thorough is not a command", `{}`, "> /oak triage thorough", featurekit.DepthFast, 0.7},
+		{"thorough through the handle", `{}`, "@OakAssistant, triage thorough", featurekit.DepthThorough, 0.7},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f, repo := setup(t)
+			f.SetHandle("OakAssistant")
 			f.SetDefaultBranch(repoA, forge.Branch{Name: "main", SHA: "cafe"})
 			is := f.AddIssue(repoA, "alice", "Crash", "boom")
 			job := features.Job{ID: "j1", Feature: features.IssueTriage, Mode: features.ModeSuggest,

@@ -48,6 +48,34 @@ func TestConnectionCRUD(t *testing.T) {
 	e.call(http.MethodGet, Prefix+"/connections/"+c.ID, "", http.StatusNotFound, nil)
 }
 
+func TestConnectionHandle(t *testing.T) {
+	e := newEnv(t, config.AdminAuthNone, nil)
+	var c connectionJSON
+	e.call(http.MethodPost, Prefix+"/connections", `{"name":"gh","app_id":"1","private_key":`+mustJSON(testKey)+`,"handle":" @OakAssistant "}`, http.StatusCreated, &c)
+	if c.Handle != "OakAssistant" {
+		t.Fatalf("handle = %q", c.Handle)
+	}
+	// Changing only the handle needs no key and keeps the App.
+	e.call(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"handle":"acme-oak"}`, http.StatusOK, &c)
+	if c.Handle != "acme-oak" || c.AppID != "1" || !c.HasPrivateKey {
+		t.Fatalf("patched = %+v", c)
+	}
+	e.call(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"name":"renamed"}`, http.StatusOK, &c)
+	if c.Handle != "acme-oak" {
+		t.Fatalf("a rename dropped the handle: %+v", c)
+	}
+	e.call(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"handle":""}`, http.StatusOK, &c)
+	if c.Handle != "" {
+		t.Fatalf("handle not cleared: %+v", c)
+	}
+	for _, bad := range []string{"two people", "@a @b", "-dash", strings.Repeat("a", 101)} {
+		code, raw := e.do(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"handle":`+mustJSON(bad)+`}`, "")
+		if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "handle: ") {
+			t.Errorf("handle %q = %d %s", bad, code, raw)
+		}
+	}
+}
+
 func TestConnectionValidation(t *testing.T) {
 	e := newEnv(t, config.AdminAuthNone, nil)
 	e.createConnection("taken")
@@ -176,10 +204,12 @@ func TestGitHubAppURL(t *testing.T) {
 		want  int
 		url   string
 	}{
-		{"", 200, defaultGitHubAPI + "/register?org="},
-		{"?org=oakestra", 200, defaultGitHubAPI + "/register?org=oakestra"},
-		{"?org=oakestra&base_url=https://ghe.example/api/v3/", 200, "https://ghe.example/api/v3/register?org=oakestra"},
+		{"", 200, defaultGitHubAPI + "/register?org=&name=&public=false"},
+		{"?org=oakestra", 200, defaultGitHubAPI + "/register?org=oakestra&name=&public=false"},
+		{"?public=true&name=%20acme-bot%20", 200, defaultGitHubAPI + "/register?org=&name=acme-bot&public=true"},
+		{"?org=oakestra&base_url=https://ghe.example/api/v3/", 200, "https://ghe.example/api/v3/register?org=oakestra&name=&public=false"},
 		{"?base_url=ftp://x", 422, ""},
+		{"?public=maybe", 422, ""},
 		{"?org=bad%20org", 422, ""},
 	}
 	for _, tt := range tests {

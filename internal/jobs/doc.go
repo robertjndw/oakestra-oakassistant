@@ -115,6 +115,9 @@
 // Enqueue's transaction; a trigger over a cap is skipped and comes back to
 // the poller as a *forge.SkippedEvent, which shows as a warning on the
 // repository.
+// A trigger whose job exists starts nothing, unless it is manual or marked
+// Rerun and that job failed or was cancelled, which requeues it; a feature
+// that implements features.ExistingJobObserver is told about the others.
 //
 // # Backfill
 //

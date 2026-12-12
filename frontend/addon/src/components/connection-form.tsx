@@ -29,6 +29,7 @@ export function ConnectionForm({
   const [name, setName] = useState(connection?.name ?? 'GitHub App');
   const [appId, setAppId] = useState(connection?.app_id ?? '');
   const [baseUrl, setBaseUrl] = useState(connection?.base_url ?? '');
+  const [handle, setHandle] = useState(connection?.handle ?? '');
   const [key, setKey] = useState('');
   const [fileName, setFileName] = useState('');
   const [localError, setLocalError] = useState<{ field: string; message: string }>();
@@ -71,6 +72,7 @@ export function ConnectionForm({
         input: {
           name: name.trim(),
           app_id: appId.trim(),
+          handle: handle.trim(),
           ...(baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
           ...(trimmedKey ? { private_key: trimmedKey } : {}),
         },
@@ -97,7 +99,7 @@ export function ConnectionForm({
       <FieldGroup className="oas:gap-4">
         <BackendErrorAlert
           title="Could not save the connection"
-          error={formLevelError(save.error, 'name', 'app_id', 'base_url', 'private_key')}
+          error={formLevelError(save.error, 'name', 'app_id', 'handle', 'base_url', 'private_key')}
         />
         <Field data-invalid={!!error('name')}>
           <FieldLabel htmlFor={id('name')}>Connection name</FieldLabel>
@@ -164,6 +166,12 @@ export function ConnectionForm({
           />
           <FieldError>{error('private_key')}</FieldError>
         </Field>
+        <HandleField
+          id={id('handle')}
+          value={handle}
+          onChange={setHandle}
+          error={error('handle')}
+        />
         <details className="oas:text-sm" // A base_url error must not hide in a closed section.
         open={(!!connection && baseUrl !== '' && !baseUrl.startsWith('https://api.github.com')) || !!error('base_url')}>
           <summary className={cn('oas:w-fit oas:cursor-pointer oas:rounded-sm oas:font-medium', focusRingClassName)}>Using GitHub Enterprise Server?</summary>
@@ -196,5 +204,47 @@ export function ConnectionForm({
         ) : null}
       </div>
     </form>
+  );
+}
+
+/**
+ * The optional account that stands in for the App's bot. GitHub lets nobody request a review from
+ * an App, so people request (or mention) this account instead.
+ */
+export function HandleField({
+  id,
+  value,
+  onChange,
+  error,
+  placeholder = 'OakAssistant',
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  error?: string;
+  placeholder?: string;
+}) {
+  return (
+    <Field data-invalid={!!error}>
+      <FieldLabel htmlFor={id}>Assistant account (optional)</FieldLabel>
+      <Input
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={placeholder}
+        className="oas:max-w-xs"
+        aria-invalid={!!error}
+        aria-describedby={`${id}-hint`}
+      />
+      <FieldDescription id={`${id}-hint`}>
+        The login of a normal GitHub account people can request as a reviewer, or mention with "@name review", to reach the App. GitHub does not
+        let anyone request a review from an App, so this account stands in for it. Give it read access to the repositories. OakAssistant only
+        stores the name and never signs in as the account. Use an account made for this, never a person's: after each review OakAssistant
+        takes this account's review request off the pull request. Leave empty if you have none.
+      </FieldDescription>
+      <FieldError>{error}</FieldError>
+    </Field>
   );
 }

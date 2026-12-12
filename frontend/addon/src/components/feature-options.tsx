@@ -77,7 +77,8 @@ const GROUPS: Record<string, Group[]> = {
       id: 'review',
       title: 'Review',
       specs: [
-        { key: 'review_drafts', kind: 'boolean', label: 'Review draft pull requests', help: 'Also review pull requests that are still marked as draft.' },
+        { key: 'auto_review', kind: 'boolean', label: 'Review every pull request automatically', help: 'Reviews a pull request when it is opened, reopened, marked ready or gets new commits. Switched off, a review only starts when someone asks: by requesting the assistant account as reviewer, with a "/oak review" comment, or with Run now.' },
+        { key: 'review_drafts', kind: 'boolean', label: 'Review draft pull requests automatically', help: 'With automatic reviews on, also review pull requests that are still marked as draft. A review someone asks for runs on a draft either way.' },
         { key: 'request_changes', kind: 'boolean', applyOnly: true, label: 'Allow "Request changes"', help: 'Lets the assistant mark a review as "Request changes" when it finds problems. Switched off, it only comments.' },
         { key: 'inline_min_severity', kind: 'select', label: 'Inline comments from severity', help: 'Findings below this severity are listed in a collapsed section of the review summary instead of on the line.', options: SEVERITIES },
         { key: 'max_inline_comments', kind: 'number', min: 0, max: 25, label: 'Maximum inline comments', help: 'Further findings, least severe first, move to the collapsed section.' },

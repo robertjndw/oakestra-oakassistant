@@ -8,10 +8,25 @@
 //	GET    /features                        the feature list with modes, default_options
 //	                                        and default_max_steps
 //	GET    /connections                     list (bare array)
-//	POST   /connections                     admin; {name, kind, base_url, app_id, private_key}
-//	GET    /connections/github-app-url      admin; ?org=&base_url= -> {url}
+//	POST   /connections                     admin; {name, kind, base_url, app_id, private_key,
+//	                                        handle}; handle is the optional account that
+//	                                        stands in for the App's bot ("@" is dropped)
+//	GET    /connections/github-app-url      admin; ?org=&name=&base_url=&public= -> {url}: the
+//	                                        pre-filled form for creating the App by hand
+//	POST   /connections/github-app-manifest admin; {org, name, public, base_url, redirect_url,
+//	                                        connection_id, handle} -> {url, manifest}: the form the
+//	                                        browser posts to GitHub (field "manifest");
+//	                                        handle "" removes a replaced connection's,
+//	                                        left out it stays;
+//	                                        without name the App is "<org>-oakassistant",
+//	                                        or "OakAssistant" without an org
+//	POST   /connections/github-app-manifest/complete
+//	                                        admin; {code, state} from the address GitHub
+//	                                        sent the browser back to -> the connection,
+//	                                        201 when created, 200 when one was replaced
 //	GET    /connections/{id}
-//	PATCH  /connections/{id}                admin; any of name, base_url, app_id, private_key
+//	PATCH  /connections/{id}                admin; any of name, base_url, app_id, private_key,
+//	                                        handle ("" removes it; needs no key)
 //	DELETE /connections/{id}                admin; 409 while it has repositories
 //	POST   /connections/{id}/sync           admin; rediscover installations and list
 //	                                        the repositories the App sees
@@ -145,6 +160,22 @@
 // and "" until the forge reported the App's slug (verify, sync and polling
 // learn it). The github_install setup step puts the install URL into its
 // action ({kind: github_app_install, label, url}) once it is known.
+//
+// The two github-app-manifest routes are GitHub's App manifest flow. The
+// first one draws a state, remembers it (in memory, for two hours, at most
+// 32 at a time) with the forge address and the connection to replace, and
+// answers with the form; redirect_url comes from the UI, the only side
+// that knows the dashboard's address, and has to be an http(s) URL on the
+// request's Origin when the browser sent one, since whoever receives the
+// redirect receives the code. With connection_id the connection's own
+// base_url counts and its App id and key are replaced (installations and
+// slug start over); without, a connection named after the App is created
+// (with the App id appended when the name is taken). The second route
+// accepts only a state this server handed out, once: a code the forge
+// refuses spends it (422), a forge that cannot be reached keeps it for
+// another try (502). The forge's answer goes to the connection store and
+// the slug with it, so install_url is known at once; the key is in no
+// response and no log line.
 //
 // Secrets never leave: a connection shows has_private_key, never the key or
 // its sealed form. A stored secret (a connection's private key, an endpoint's

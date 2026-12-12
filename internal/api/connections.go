@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -36,6 +38,7 @@ type connectionJSON struct {
 	BaseURL       string           `json:"base_url"`
 	AppID         string           `json:"app_id"`
 	AppSlug       string           `json:"app_slug"`
+	Handle        string           `json:"handle"`
 	InstallURL    string           `json:"install_url"`
 	HasPrivateKey bool             `json:"has_private_key"`
 	Installations map[string]int64 `json:"installations"`
@@ -51,7 +54,7 @@ func (a *API) connectionJSON(c forge.Connection) connectionJSON {
 	}
 	return connectionJSON{
 		ID: c.ID, Kind: c.Kind, Name: c.Name, BaseURL: c.BaseURL, AppID: c.AppID,
-		AppSlug: c.AppSlug, InstallURL: a.opts.Factory.InstallURL(c), HasPrivateKey: c.HasPrivateKey, Installations: inst,
+		AppSlug: c.AppSlug, Handle: c.Handle, InstallURL: a.opts.Factory.InstallURL(c), HasPrivateKey: c.HasPrivateKey, Installations: inst,
 		CreatedAt: store.Millis(c.CreatedAt), UpdatedAt: store.Millis(c.UpdatedAt),
 		LastError: a.opts.Factory.LastError(c.ID),
 	}
@@ -85,6 +88,7 @@ type createConnectionBody struct {
 	BaseURL    string     `json:"base_url"`
 	AppID      string     `json:"app_id"`
 	PrivateKey string     `json:"private_key"`
+	Handle     string     `json:"handle"`
 }
 
 func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +103,11 @@ func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
 		BaseURL:    normalizeBaseURL(cmp.Or(strings.TrimSpace(b.BaseURL), defaultGitHubAPI)),
 		AppID:      strings.TrimSpace(b.AppID),
 		PrivateKey: []byte(strings.TrimSpace(b.PrivateKey)),
+		Handle:     normalizeHandle(b.Handle),
+	}
+	if err := validateHandle(in.Handle); err != nil {
+		httpx.WriteError(w, r, err)
+		return
 	}
 	if err := a.validateConnection(in.Name, in.Kind, in.BaseURL, in.AppID, in.PrivateKey, true); err != nil {
 		httpx.WriteError(w, r, err)
@@ -120,6 +129,7 @@ type updateConnectionBody struct {
 	BaseURL    *string `json:"base_url"`
 	AppID      *string `json:"app_id"`
 	PrivateKey *string `json:"private_key"`
+	Handle     *string `json:"handle"`
 }
 
 func (a *API) updateConnection(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +159,14 @@ func (a *API) updateConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.PrivateKey != nil {
 		p.PrivateKey = []byte(strings.TrimSpace(*b.PrivateKey))
+	}
+	if b.Handle != nil {
+		handle := normalizeHandle(*b.Handle)
+		if err := validateHandle(handle); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		p.Handle = &handle
 	}
 	// The stored key signs requests to whatever host the connection names,
 	// so moving it to another host needs the key typed again; otherwise an
@@ -217,6 +235,22 @@ func (a *API) validateConnection(name string, kind forge.Kind, baseURL, appID st
 }
 
 func normalizeBaseURL(s string) string { return strings.TrimRight(s, "/") }
+
+// handleRe is loose on purpose: it keeps out what cannot be a login on any
+// forge (spaces, mentions of several people, markup). Nothing stricter is
+// needed: the handle is only compared with logins the forge reports, so
+// one that is no login there matches nobody.
+var handleRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+
+// normalizeHandle takes the handle as people write it, "@name" included.
+func normalizeHandle(s string) string { return strings.TrimPrefix(strings.TrimSpace(s), "@") }
+
+func validateHandle(handle string) error {
+	if handle != "" && !handleRe.MatchString(handle) {
+		return fieldError("handle", "must be the login of one account, such as OakAssistant")
+	}
+	return nil
+}
 
 // sameOrigin reports whether two URLs share scheme, host and port, the
 // unit a stored secret is bound to. A missing port is the scheme's default.
@@ -365,7 +399,15 @@ func (a *API) githubAppURL(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, fieldError("base_url", "must be an http(s) URL such as %s", defaultGitHubAPI))
 		return
 	}
-	u, err := a.opts.AppRegistrationURL(base, strings.TrimSpace(r.URL.Query().Get("org")))
+	public := false
+	if v := r.URL.Query().Get("public"); v != "" {
+		var err error
+		if public, err = strconv.ParseBool(v); err != nil {
+			httpx.WriteError(w, r, fieldError("public", "must be true or false"))
+			return
+		}
+	}
+	u, err := a.opts.AppRegistrationURL(base, strings.TrimSpace(r.URL.Query().Get("org")), strings.TrimSpace(r.URL.Query().Get("name")), public)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.Unprocessable("%s", err.Error()))
 		return

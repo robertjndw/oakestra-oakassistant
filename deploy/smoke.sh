@@ -373,7 +373,7 @@ acall POST /repositories "$(jq -nc --arg c "$fconn" --arg f "$full_name" --arg e
   '{connection_id: $c, full_name: $f, poll_interval_seconds: 15, llm_endpoint_id: $e}')"
 expect 201 "POST /repositories (fake forge)"
 frepo=$(jq -r .id <<<"$body")
-acall PATCH "/repositories/$frepo" '{"features":{"pr_review":{"mode":"suggest"},"issue_triage":{"mode":"suggest"},"bug_enrichment":{"mode":"suggest"}}}'
+acall PATCH "/repositories/$frepo" '{"features":{"pr_review":{"mode":"suggest","options":{"auto_review":true}},"issue_triage":{"mode":"suggest"},"bug_enrichment":{"mode":"suggest"}}}'
 expect 200 "setting every feature to suggest"
 jq -e '.features | all(.[]; .mode == "suggest")' <<<"$body" >/dev/null || fail "features are not all in suggest: $body"
 

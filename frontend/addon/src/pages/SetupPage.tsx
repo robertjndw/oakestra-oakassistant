@@ -20,7 +20,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { type SetupStep, useIsAdmin, useSetup } from '../api';
-import { GitHubAppStep, GitHubInstallStep } from './setup/github-steps';
+import { GitHubAppReturn, GitHubAppStep, GitHubInstallStep } from './setup/github-steps';
 import { EnvironmentStep, type StepProps, StepStatus } from './setup/parts';
 import { DecisionModelStep, LLMStep, RepositoryStep, TestRunStep } from './setup/work-steps';
 
@@ -225,6 +225,7 @@ export function SetupPage() {
 
   return (
     <Page title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked.">
+      <GitHubAppReturn admin={admin} />
       <QueryState query={setup} skeleton="list" errorTitle="Could not load the setup checklist">
         {({ steps, complete }) => (
           <SetupSteps steps={steps} complete={complete} admin={admin} pinned={pinned} setPinned={setPinned} />

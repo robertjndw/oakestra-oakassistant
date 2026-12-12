@@ -1,7 +1,26 @@
 // Package github implements forge.Forge for GitHub.com and GitHub
 // Enterprise Server through a GitHub App with its webhook switched off.
-// Driver plugs it into forge.NewFactory; AppRegistrationURL builds the
-// pre-filled App registration page for the setup checklist.
+// Driver plugs it into forge.NewFactory. For the setup checklist,
+// AppManifest builds the form of GitHub's App manifest flow and
+// ConvertManifest exchanges the code that flow ends with for the App's id
+// and key; AppRegistrationURL builds the pre-filled registration page for
+// creating the App by hand.
+//
+// # Registering the App
+//
+// The manifest is posted by the admin's browser as the form field
+// "manifest" to <web base>/settings/apps/new?state=... (or
+// /organizations/<org>/settings/apps/new): name (AppName: the one given,
+// else "<org>-oakassistant" cut to GitHub's 34 characters, since App names
+// are unique across GitHub), homepage, description,
+// redirect_url, public, default_permissions (the four VerifyConnection
+// checks), no events, and hook_attributes with active false. GitHub shows
+// one page and redirects the browser to redirect_url with ?code=&state=.
+// POST <api>/app-manifests/<code>/conversions, sent without credentials,
+// answers once within an hour with id, slug, name and pem. A 404 or 422
+// there is forge.ErrNotFound (the code is spent); the code is checked to
+// be a plain token before it goes into the path, and neither it nor the
+// answer's body ends up in an error.
 //
 // # Authentication
 //
@@ -169,9 +188,16 @@
 // PATCH /issues/{n} taking the issue
 // type's name in "type" with issues:write, and the issue's "type" object
 // carrying it in "name"; that an App's bot cannot be requested as a
-// reviewer (so Capabilities.ReviewRequests is false); and the App
+// reviewer (so Capabilities.ReviewRequests is only true with a handle);
+// DELETE .../pulls/{n}/requested_reviewers with {"reviewers": [login]}
+// under pull_requests:write answering 200 also for a login that was not
+// requested; and the App
 // registration URL parameters (name, description, url, public,
-// webhook_active and <permission>=<level>). The JWT claims, Link
+// webhook_active and <permission>=<level>); and of the manifest flow, that
+// hook_attributes with active false and a URL is accepted with no events,
+// that the state query parameter of the form's action is echoed on the
+// redirect, that the page lets the person change the name and that names
+// are limited to 34 characters, and the 201 answer's id, slug, name and pem fields. The JWT claims, Link
 // pagination, review posting and the 422 fallback follow the reference
 // implementations.
 package github

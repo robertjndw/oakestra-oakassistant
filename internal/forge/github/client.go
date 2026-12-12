@@ -70,9 +70,10 @@ func (driver) New(c forge.Connection, privateKey []byte, s forge.Settings) (forg
 }
 
 type parsed struct {
-	api   string
-	appID string
-	key   *rsa.PrivateKey
+	api    string
+	appID  string
+	key    *rsa.PrivateKey
+	handle string
 }
 
 func parseConnection(c forge.Connection, privateKey []byte) (parsed, error) {
@@ -85,11 +86,15 @@ func parseConnection(c forge.Connection, privateKey []byte) (parsed, error) {
 	if n, err := strconv.ParseInt(appID, 10, 64); err != nil || n <= 0 {
 		return parsed{}, errors.New("app_id: must be the numeric App ID from the App's settings page")
 	}
+	// The handle is only ever compared with logins GitHub reports, so one
+	// that is no GitHub login matches nobody instead of making the
+	// connection unusable.
+	handle := strings.TrimSpace(c.Handle)
 	key, err := parsePrivateKey(privateKey)
 	if err != nil {
 		return parsed{}, err
 	}
-	return parsed{api: base, appID: appID, key: key}, nil
+	return parsed{api: base, appID: appID, key: key, handle: handle}, nil
 }
 
 // Client is the GitHub implementation of forge.Forge for one GitHub App
@@ -102,6 +107,7 @@ type Client struct {
 	api      string
 	appID    string
 	key      *rsa.PrivateKey
+	handle   string
 	hc       *http.Client
 	save     func(context.Context, map[string]int64) error
 	log      *slog.Logger
@@ -145,7 +151,7 @@ func New(c forge.Connection, privateKey []byte, s forge.Settings) (*Client, erro
 	for k, v := range c.Installations {
 		inst[strings.ToLower(k)] = v
 	}
-	return &Client{connID: c.ID, slug: c.AppSlug, saveSlug: s.SaveAppSlug, api: p.api, appID: p.appID, key: p.key, hc: hc, save: s.SaveInstallations,
+	return &Client{connID: c.ID, slug: c.AppSlug, saveSlug: s.SaveAppSlug, api: p.api, appID: p.appID, key: p.key, handle: p.handle, hc: hc, save: s.SaveInstallations,
 		log: log, now: time.Now, inst: inst, tokens: map[string]cachedToken{}, blocked: map[int64]*forge.RateLimitError{},
 		bodyCap: maxBody}, nil
 }
@@ -168,11 +174,15 @@ func defaultHTTPClient() *http.Client {
 func (c *Client) Kind() forge.Kind { return forge.KindGitHub }
 
 // Capabilities implements forge.Forge. GitHub does not let anyone request
-// a review from an App's bot account, so ReviewRequests stays off.
+// a review from an App's bot account, so review requests only work through
+// the handle, an ordinary account people can request.
 func (c *Client) Capabilities() forge.Capabilities {
 	return forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
-		RepoScopedTokens: true, ConditionalRequests: true, Reactions: true}
+		RepoScopedTokens: true, ConditionalRequests: true, Reactions: true, ReviewRequests: c.handle != ""}
 }
+
+// Handle implements forge.Forge.
+func (c *Client) Handle() string { return c.handle }
 
 // request is one REST call. url is absolute (pagination links) or a path
 // below the API base.

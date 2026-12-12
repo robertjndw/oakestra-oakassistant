@@ -5,7 +5,7 @@ import { TooltipProvider } from '@oakestra/ui';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router';
 import { ADDON_ID } from 'virtual:oakestra-addon';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   adminMe,
@@ -42,6 +42,11 @@ const renderJob = (backend: FakeBackend, id = 'j1') =>
     </TooltipProvider>,
     { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/jobs/:jobId`, route: `/addons/${ADDON_ID}/jobs/${id}` },
   );
+
+/** Shows the query of the address, for pages that clean it up. */
+function Search() {
+  return <output aria-label="Search">{useLocation().search}</output>;
+}
 
 /** Shows where the router is, for pages that navigate away. */
 function Location() {
@@ -197,6 +202,225 @@ describe('SetupPage', () => {
       app_id: '12345',
       private_key: PEM.trim(),
     });
+  });
+
+  it('posts the App manifest to GitHub, public for an assistant account and private for an organization', async () => {
+    const posted: { action: string; manifest: string }[] = [];
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
+      posted.push({ action: this.action, manifest: new FormData(this).get('manifest') as string });
+    });
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/connections': () => [],
+      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://github.com/settings/apps/new?state=s1', manifest: '{"name":"OakAssistant"}' }),
+    });
+    const user = userEvent.setup();
+    try {
+      render(<SetupPage />, backend);
+      const create = await screen.findByRole('button', { name: 'Create the GitHub App on GitHub' });
+
+      // Nothing to derive a name from for an account we do not know, so the person gives one.
+      await user.click(screen.getByLabelText('A GitHub account made for the assistant'));
+      expect(create.hasAttribute('disabled')).toBe(true);
+      await user.type(screen.getByLabelText('App name'), 'acme-reviewer');
+      await user.click(create);
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toEqual({ action: 'https://github.com/settings/apps/new?state=s1', manifest: '{"name":"OakAssistant"}' });
+      const first = calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body as Record<string, unknown>;
+      // The assistant account owns the App under its own name, so it is the handle too.
+      expect(first).toMatchObject({
+        org: '',
+        name: 'acme-reviewer',
+        public: true,
+        handle: 'acme-reviewer',
+        redirect_url: `${window.location.origin}${window.location.pathname}`,
+      });
+      expect(first.connection_id).toBeUndefined();
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
+  it('sends the assistant account typed for an organization App', async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined);
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/connections': () => [],
+      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://github.com/organizations/oakestra/settings/apps/new?state=s4', manifest: '{}' }),
+    });
+    const user = userEvent.setup();
+    try {
+      render(<SetupPage />, backend);
+      const create = await screen.findByRole('button', { name: 'Create the GitHub App on GitHub' });
+      await user.type(screen.getByLabelText('Organization'), 'oakestra');
+      const handle = document.getElementById('gh-app-create-handle') as HTMLInputElement;
+      expect(handle.value).toBe('');
+      await user.type(handle, '@OakAssistant');
+      await user.click(create);
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toMatchObject({ org: 'oakestra', handle: '@OakAssistant' });
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
+  it('does not offer an App name that is no login as the assistant account', async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined);
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/connections': () => [],
+      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://github.com/settings/apps/new?state=s4', manifest: '{}' }),
+    });
+    const user = userEvent.setup();
+    try {
+      render(<SetupPage />, backend);
+      await user.click(await screen.findByLabelText('A GitHub account made for the assistant'));
+      await user.type(screen.getByLabelText('App name'), 'Acme Review Bot');
+      // The by-hand form further down has a field of the same name.
+      expect((document.getElementById('gh-app-create-handle') as HTMLInputElement).value).toBe('');
+      await user.click(screen.getByRole('button', { name: 'Create the GitHub App on GitHub' }));
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toMatchObject({ name: 'Acme Review Bot', handle: '' });
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
+  it('asks for a private App of the organization and takes the address of an Enterprise Server', async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined);
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/connections': () => [],
+      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://ghe.example/organizations/oakestra/settings/apps/new?state=s2', manifest: '{}' }),
+    });
+    const user = userEvent.setup();
+    try {
+      render(<SetupPage />, backend);
+      const create = await screen.findByRole('button', { name: 'Create the GitHub App on GitHub' });
+      // The organization is the default owner, and its name gives the App's.
+      expect(screen.getByLabelText('The organization that holds the repositories (recommended)').getAttribute('aria-checked')).toBe('true');
+      expect(create.hasAttribute('disabled')).toBe(true);
+      await user.type(screen.getByLabelText('Organization'), 'oakestra');
+      expect(screen.getByLabelText<HTMLInputElement>('App name').value).toBe('oakestra-oakassistant');
+      await user.type(screen.getAllByLabelText('API address')[0] as HTMLElement, 'https://ghe.example/api/v3');
+      await user.click(create);
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toMatchObject({
+        org: 'oakestra',
+        name: 'oakestra-oakassistant',
+        public: false,
+        base_url: 'https://ghe.example/api/v3',
+      });
+      // An empty handle is sent as such: on a connection that has one, it removes it.
+      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toHaveProperty('handle', '');
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
+  it('replaces the App of the connection that exists instead of adding a second one', async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined);
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', github_app: 'failing' }),
+      'GET /v1/connections': () => [connection({ id: 'c7', base_url: 'https://ghe.example/api/v3' })],
+      'POST /v1/connections/github-app-manifest': () => ({ url: 'https://ghe.example/settings/apps/new?state=s3', manifest: '{}' }),
+    });
+    const user = userEvent.setup();
+    try {
+      render(<SetupPage />, backend);
+      await user.type(await screen.findByLabelText('Organization'), 'oakestra');
+      await user.click(screen.getByRole('button', { name: 'Create a new GitHub App on GitHub' }));
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+      expect(calls(made, 'POST', '/v1/connections/github-app-manifest')[0]?.body).toMatchObject({
+        connection_id: 'c7',
+        base_url: 'https://ghe.example/api/v3',
+      });
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
+  it('finishes the App when GitHub sends the browser back, then verifies the step and cleans the address', async () => {
+    let verified = false;
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/setup': () =>
+        setupFixture({ oakestra: 'done', public_url: 'done', github_app: verified ? 'done' : 'todo', github_install: verified ? 'todo' : 'blocked' }),
+      'GET /v1/connections': () => (verified ? [connection()] : []),
+      'POST /v1/connections/github-app-manifest/complete': () => new Response(JSON.stringify(connection({ name: 'OakAssistant' })), { status: 201 }),
+      'POST /v1/setup/:step/verify': () => {
+        verified = true;
+        return { ...setupFixture({ github_app: 'done' }).steps[2] };
+      },
+    });
+    renderInHost(
+      <TooltipProvider>
+        <SetupPage />
+        <Search />
+      </TooltipProvider>,
+      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/setup`, route: `/addons/${ADDON_ID}/setup?code=c0de&state=return-1&tab=x` },
+    );
+
+    await waitFor(() => expect(screen.getByText('3/7 steps done')).toBeTruthy());
+    expect(calls(made, 'POST', '/v1/connections/github-app-manifest/complete')).toHaveLength(1);
+    expect(calls(made, 'POST', '/v1/connections/github-app-manifest/complete')[0]?.body).toEqual({ code: 'c0de', state: 'return-1' });
+    const trail = made.map((c) => `${c.method} ${c.path}`);
+    expect(trail.indexOf('POST /v1/setup/github_app/verify')).toBeGreaterThan(trail.indexOf('POST /v1/connections/github-app-manifest/complete'));
+    expect(screen.getByLabelText('Search').textContent).toBe('?tab=x');
+  });
+
+  it('keeps the code in the address when GitHub could not be reached, and drops a code that is spent', async () => {
+    let status = 502;
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/connections': () => [],
+      'POST /v1/connections/github-app-manifest/complete': () =>
+        status === 502
+          ? errorResponse(502, 'unavailable', 'GitHub created the App, but OakAssistant could not fetch its key from GitHub.')
+          : errorResponse(422, 'unprocessable', 'GitHub no longer accepts the code it sent back.'),
+    });
+    const user = userEvent.setup();
+    renderInHost(
+      <TooltipProvider>
+        <SetupPage />
+        <Search />
+      </TooltipProvider>,
+      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/setup`, route: `/addons/${ADDON_ID}/setup?code=c0de&state=return-2` },
+    );
+
+    expect(await screen.findByText(/could not fetch its key/)).toBeTruthy();
+    expect(screen.getByLabelText('Search').textContent).toBe('?code=c0de&state=return-2');
+
+    status = 422;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/no longer accepts the code/)).toBeTruthy();
+    expect(calls(made, 'POST', '/v1/connections/github-app-manifest/complete')).toHaveLength(2);
+    await waitFor(() => expect(screen.getByLabelText('Search').textContent).toBe(''));
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('still opens the pre-filled form for someone who creates the App by hand', async () => {
+    const queries: URLSearchParams[] = [];
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/connections': () => [],
+      'GET /v1/connections/github-app-url': (req) => {
+        queries.push(req.query);
+        return { url: 'https://github.com/settings/apps/new' };
+      },
+    });
+    const user = userEvent.setup();
+    render(<SetupPage />, backend);
+    await user.type(await screen.findByLabelText('Organization'), 'oakestra');
+    await user.clear(screen.getByLabelText('App name'));
+    await user.type(screen.getByLabelText('App name'), 'Oakestra Review');
+    await user.click(screen.getByRole('button', { name: "Open GitHub's form in a new tab" }));
+    await waitFor(() => expect(queries).toHaveLength(1));
+    expect(queries[0]?.get('public')).toBe('false');
+    expect(queries[0]?.get('org')).toBe('oakestra');
+    expect(queries[0]?.get('name')).toBe('Oakestra Review');
+    expect(await screen.findByRole('link', { name: 'GitHub did not open? Use this link.' })).toBeTruthy();
   });
 
   it('refuses a file that is not a private key before calling the backend', async () => {

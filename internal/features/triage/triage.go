@@ -302,11 +302,11 @@ func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repos
 // Prepare without a column of its own; each comment is its own job (the
 // dedupe key is the comment), so a plain and a thorough command never
 // collapse into one.
-func (f *Feature) thoroughCommand(ev forge.Event) bool {
+func (f *Feature) thoroughCommand(ev forge.Event, handle string) bool {
 	if ev.Kind != forge.EventCommentCreated || ev.Comment == nil {
 		return false
 	}
-	cmd, ok := forge.ParseCommand(ev.Comment.Body, f.Trigger)
+	cmd, ok := forge.ParseCommandFor(ev.Comment.Body, f.Trigger, handle)
 	if !ok || cmd.Name != CommandName {
 		return false
 	}
@@ -390,7 +390,7 @@ func (f *Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	threshold := opts.minConfidence()
 	in := featurekit.TriageInputs{Labels: []featurekit.LabelInfo{}, Assignable: []string{}, Codeowners: codeowners,
 		MaxLabels: opts.maxLabels(), Depth: opts.depth(), MinConfidence: &threshold}
-	if f.thoroughCommand(job.Event) {
+	if f.thoroughCommand(job.Event, fg.Handle()) {
 		in.Depth = featurekit.DepthThorough
 	}
 	eligible := opts.eligibleLabels(labels)

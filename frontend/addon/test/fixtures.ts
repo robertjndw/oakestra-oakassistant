@@ -21,6 +21,7 @@ export const features = (): Feature[] => [
     description: 'Reviews each new head commit of a pull request.',
     modes: ['off', 'suggest', 'apply'],
     default_options: {
+      auto_review: false,
       review_drafts: false,
       request_changes: true,
       inline_min_severity: 'minor',
@@ -88,6 +89,7 @@ export const connection = (over: Partial<Connection> = {}): Connection => ({
   installations: { oakestra: 1 },
   app_slug: '',
   install_url: '',
+  handle: '',
   created_at: Date.now() - 3_600_000,
   updated_at: Date.now() - 3_600_000,
   ...over,

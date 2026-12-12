@@ -113,9 +113,10 @@ Job states: `queued -> launching -> running -> publishing -> done`, and from any
   as a normal user and owns every job service it creates.
 - Worker nodes that can pull `ghcr.io/robertjndw/oakestra-oakassistant-runner` (amd64 and arm64
   are published) and reach github.com (or your GitHub Enterprise host) over HTTPS.
-- A GitHub account that may create a GitHub App: your personal account, or owner rights in the
-  organization that should own it. You do not need to have built a GitHub App before; the setup
-  checklist walks you through it.
+- An owner for the GitHub App. We recommend the organization that holds the repositories, which
+  needs an owner of it or a member with the "GitHub App manager" role. Your personal account, or
+  a GitHub account made for the assistant when one App should serve several accounts, work too.
+  You do not need to have built a GitHub App before; the setup checklist walks you through it.
 - An OpenAI-compatible model server reachable from the root orchestrator, with a model that
   supports tool calling (see [Model endpoints](#model-endpoints)).
 
@@ -194,32 +195,76 @@ addon started" for the rest.
    the root host; it cannot prove that every worker can reach it, so keep the firewall rule from
    the install in mind.
 
-3. **Create the GitHub App.** The button opens GitHub's "new App" page with everything filled in:
-   the name, the webhook switched off, and the permissions Issues: read and write, Pull requests:
-   read and write, Contents: read, Metadata: read. Give it a free name if GitHub says
-   "OakAssistant" is taken, press "Create GitHub App", copy the App ID from the top of the next
-   page, create a key under "Credentials" > "Key pairs" > "New key" and paste the App ID and the whole `.pem`
-   file into the form. For GitHub Enterprise Server, set the connection's API address
-   (`https://<host>/api/v3`). The check signs in as the App and lists any of the four permissions
-   that is missing by name.
+3. **Create the GitHub App.** First choose who owns it:
 
-   The App is created private, and GitHub only lets a private App be installed on the account
-   that owns it. If your repositories live in an organization, enter its name in "Organization"
-   before pressing the button, so the organization owns the App. Creating an App for an
-   organization needs an owner of it or a member with the "GitHub App manager" role; the App's
-   settings are then under the organization's Settings > Developer settings > GitHub Apps
-   instead of your own.
+   | Owner | App | Installable on |
+   | --- | --- | --- |
+   | The organization that holds the repositories (recommended) | private | that organization only |
+   | A GitHub account made for the assistant | public | any account, for one App that serves several organizations |
+   | Your personal account | private | your own repositories only |
 
-   Already created the App under your personal account? Move it instead of starting over: on the
-   App's settings page open "Advanced" > "Transfer ownership" and enter the organization. The
-   transfer waits until an owner of the organization accepts it; the App ID, the key and the
-   connection in OakAssistant stay as they are.
+   An App owned by the organization needs no extra GitHub account and can be installed nowhere
+   else; creating it needs an owner of the organization or a member with the "GitHub App
+   manager" role. GitHub installs a private App only on the account that owns it, which is why
+   an App owned by an assistant account is created public. Public means anyone could install
+   it; that does no harm, because nothing runs on a repository until an admin adds it in
+   OakAssistant, but such repositories do show up in the repository picker. Whoever owns it,
+   what the App posts appears as the App's bot, `<app name>[bot]`.
+
+   **Assistant account (optional).** GitHub lets nobody request a review from an App or
+   mention it, so people cannot pick the App in a pull request's "Reviewers" box. Give the
+   step a normal GitHub account that stands in for it, and requesting that account as a
+   reviewer starts a review (see [Triggers](#features)), and `@account review` works like
+   `/oak review`. The account needs read access to the repositories (as an organization member
+   or an outside collaborator with read), or GitHub does not offer it as a reviewer.
+   OakAssistant only stores its login: it never signs in as the account and holds no password
+   or token for it. With an assistant account as the App's owner it is filled in for you when
+   the App carries the account's name; for the other owners create one if you want reviewer
+   requests, for example `acme-oakassistant`. It can be changed later on the
+   Connections page. Assigning the account to an issue starts nothing (yet).
+
+   App names are unique across GitHub and may not be another account's login, unless that
+   account is the one creating the App. The setup page therefore suggests
+   `<organization>-oakassistant` for an organization (cut to GitHub's limit of 34 characters)
+   and asks you for a name for the other owners; for an assistant account, sign in to GitHub as
+   that account first and give the App the account's name.
+
+   The button sends you to GitHub with the App's settings (GitHub's App manifest flow): the
+   name, the webhook switched off, whether it is public, and the permissions Issues: read and
+   write, Pull requests: read and write, Contents: read, Metadata: read. GitHub shows one page;
+   change the name there if it says the name is taken and press "Create GitHub App". GitHub
+   then sends your browser back to the setup page with a one-time code, and OakAssistant
+   exchanges it with GitHub for the App ID and a private key, which it stores encrypted. You
+   copy nothing, and the key never passes through your clipboard or downloads folder. GitHub
+   does not have to reach the addon for this, only your browser does, so it works behind a
+   firewall. For GitHub Enterprise
+   Server, open "Using GitHub Enterprise Server?" first and enter the API address
+   (`https://<host>/api/v3`). The check signs in as the App and lists any of the four
+   permissions that is missing by name.
+
+   Every OakAssistant instance has an App of its own. One App shared by all instances is not
+   possible without a service in the middle: an App has one private key, and whoever holds it
+   can act on every repository the App is installed on.
+
+   If the way back fails (the code is good once and for an hour, and the registration is
+   forgotten when the addon restarts or after two hours), press the button again, and delete
+   the App of the failed attempt on GitHub. To use an App you already have, or to create one
+   by hand, open "Have an App already, or prefer to enter the App ID and key by hand?": it
+   takes the App ID from the top of the App's page and the `.pem` file from "Credentials" >
+   "Key pairs" > "New key", and offers GitHub's pre-filled "new App" form for the by-hand path.
+
+   Already created the App somewhere else? Move it instead of starting over: on the App's
+   settings page open "Advanced" > "Transfer ownership" and enter the account that should own
+   it. The transfer waits until that account accepts it; the App ID, the key and the connection
+   in OakAssistant stay as they are. When a private App moves to an assistant account, also
+   choose "Make public" under "Advanced", or it cannot be installed on your organization.
 
 4. **Install the App on your repositories.** On the App's settings page choose "Install App",
-   pick the account and select the repositories (or all). Only the account that owns the App is
-   offered (see above), and installing it on an organization needs an owner of that
-   organization: a member can only send a request, which waits for an owner's approval. The
-   check passes when at least one installation exists and names the repositories the App can see.
+   pick the account that holds the repositories and select them (or all). For a private App
+   GitHub only offers the account that owns it (see above). Installing it on an organization
+   needs an owner of that organization: a member can only send a request, which waits for an
+   owner's approval. The check passes when at least one installation exists and names the
+   repositories the App can see.
 
 5. **Connect a language model.** Enter the base URL of an OpenAI-compatible server (usually
    ending in `/v1`), the model name and, if needed, an API key. The check asks for the model list
@@ -258,9 +303,18 @@ Each feature has a mode per repository. New repositories start with every featur
 
 **Triggers.**
 
-- Pull request review: a pull request is opened, reopened, marked ready for review or gets a new
-  head commit. Drafts are skipped unless `review_drafts` is on, and pull requests opened by the
-  App itself are always skipped. One review per head commit, at most.
+- Pull request review: only when someone asks, unless `auto_review` is on. Asking is a
+  "/oak review" comment (or "@account review") from someone with write access, "Run now" in
+  the dashboard, or requesting the connection's assistant account (see setup step 3) as a
+  reviewer; all three work on drafts too. With `auto_review` on, a pull request is also
+  reviewed when it is opened, reopened, marked ready for review or gets a new head commit;
+  drafts are then skipped unless `review_drafts` is on. Pull requests opened by the App itself
+  are never reviewed, and there is one review per head commit, at most. Once the review is
+  posted, the assistant account's review request is taken off the pull request, because the App
+  reviewed and not the account; request it again after new commits for another review. A
+  request on a commit that was already reviewed starts no second review and is taken off as
+  well; one on a commit whose review failed runs it again. Review requests count against the
+  caps for automatic jobs, since GitHub does not say who asked.
 - Issue triage: an issue is opened or reopened, unless the App opened it or already triaged it.
   An issue gets one automatic triage job however often it is reopened; `/oak triage` asks again.
   Issues that were open before the repository was added are not triaged by themselves: use
@@ -279,6 +333,10 @@ demand, also for drafts and for issues that were already handled:
 | `/oak triage` | on an issue |
 | `/oak triage thorough` | on an issue; that one triage reads the code even when the repository's depth is `fast` |
 | `/oak enrich` | on an issue |
+
+With an assistant account, a mention of it at the start of a line works in place of `/oak`:
+`@OakAssistant review`, `@OakAssistant, triage thorough`. A mention later in a sentence is not a
+command.
 
 Commands count only from users with write access to the repository, only at the start of a line
 and not inside code blocks or quotes, never from the App itself, and only while the feature is
@@ -320,7 +378,8 @@ what happened during the run:
 
 | Feature | Option | Default | Meaning |
 | --- | --- | --- | --- |
-| `pr_review` | `review_drafts` | `false` | also review draft pull requests |
+| `pr_review` | `auto_review` | `false` | review every pull request when it is opened, reopened, marked ready or gets new commits; off, only when someone asks |
+| `pr_review` | `review_drafts` | `false` | with `auto_review`, also review draft pull requests |
 | `pr_review` | `request_changes` | `true` | in `apply` mode, the review may request changes when the model's verdict asks for it |
 | `pr_review` | `inline_min_severity` | `"minor"` | least severe finding placed on a line (`critical`, `major`, `minor`, `nit`); less severe ones go to the collapsed section |
 | `pr_review` | `max_inline_comments` | `15` | at most this many inline comments, 0 to 25; 0 puts every finding in the body |
@@ -869,8 +928,10 @@ through `features.Builtin(...)`. The UI renders modes and options from `GET /adm
 - GitHub installation tokens are cached and shared by the jobs of a repository for their
   lifetime (about an hour); a read-only clone token handed to one job stays valid that long.
 - Reproduction has no CPU limit, and memory is bounded only by the best-effort watchdog.
-- Requesting the App as a reviewer does not trigger a review: the GitHub driver assumes an App's
-  bot cannot be requested as a reviewer (not verified against GitHub).
+- Requesting the App itself as a reviewer is not possible on GitHub (as far as the driver
+  assumes; not verified), hence the assistant account. That GitHub only offers accounts with
+  read access as reviewers, and that removing a review request that is not there answers 200,
+  have not been checked against GitHub either.
 - A pull request that is not among the open pull requests seen at the first poll (more than the
   page cap) reports its first later push as an update; closed items are forgotten 30 days after
   their last change; a repository that was disabled catches up on what changed in between when

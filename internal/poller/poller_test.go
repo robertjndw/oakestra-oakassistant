@@ -170,6 +170,12 @@ func TestEvents(t *testing.T) {
 		{"review requested from the bot", func() {
 			e.fake.UpdatePull(repoA, old.Number, func(p *forge.PullRequest) { p.RequestedReviewers = []string{"Oak-Bot[bot]"} })
 		}, []forge.EventKind{forge.EventPullReviewRequested}, nil},
+		{"review requested from the handle", func() {
+			e.fake.SetHandle("OakAssistant")
+			p := e.fake.AddPull(repoA, forge.PullRequest{Title: "handle", HeadSHA: "d1"})
+			e.poll(t)
+			e.fake.UpdatePull(repoA, p.Number, func(p *forge.PullRequest) { p.RequestedReviewers = []string{"oakassistant"} })
+		}, []forge.EventKind{forge.EventPullReviewRequested}, nil},
 		{"review requested from someone else", func() {
 			e.fake.UpdatePull(repoA, old.Number, func(p *forge.PullRequest) { p.RequestedReviewers = []string{"dave"} })
 		}, []forge.EventKind{forge.EventPullUpdated}, nil},

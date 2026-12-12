@@ -22,12 +22,14 @@ var Epoch = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 // API or through the Forge methods advances its clock by one second, so
 // updated_at values are distinct and ordered without sleeping.
 type Fake struct {
-	mu    sync.Mutex
-	self  forge.User
-	caps  forge.Capabilities
-	now   time.Time
-	repos map[string]*repoState
-	next  int64 // comment and review ids
+	mu   sync.Mutex
+	self forge.User
+	caps forge.Capabilities
+	// handle is what Handle reports; SetHandle sets it.
+	handle string
+	now    time.Time
+	repos  map[string]*repoState
+	next   int64 // comment and review ids
 
 	// AppSlug is what the fake reports as its App's slug through the
 	// Driver's SaveAppSlug, once Self, Discover or VerifyConnection ran.
@@ -437,6 +439,20 @@ func (f *Fake) Kind() forge.Kind { return forge.KindGitHub }
 
 // Capabilities implements forge.Forge.
 func (f *Fake) Capabilities() forge.Capabilities { return f.caps }
+
+// SetHandle sets the login Handle reports, "" for none.
+func (f *Fake) SetHandle(login string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.handle = login
+}
+
+// Handle implements forge.Forge.
+func (f *Fake) Handle() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.handle
+}
 
 // Self implements forge.Forge.
 func (f *Fake) Self(context.Context) (forge.User, error) {
@@ -952,6 +968,29 @@ func (f *Fake) PostReview(_ context.Context, r forge.Repo, n int, rv forge.Revie
 	rs.reviews[n] = append(rs.reviews[n], PostedReview{ID: f.next, Author: f.self.Login, HeadSHA: rv.HeadSHA,
 		Verdict: rv.Verdict, Body: body, Comments: inline})
 	return forge.PostedReview{URL: url, Body: body, Inline: inline, Folded: folded}, nil
+}
+
+// RemoveReviewRequest implements forge.Forge.
+func (f *Fake) RemoveReviewRequest(_ context.Context, r forge.Repo, n int, login string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("RemoveReviewRequest"); err != nil {
+		return err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return err
+	}
+	p, ok := rs.pulls[n]
+	if !ok {
+		return fmt.Errorf("pull request %d: %w", n, forge.ErrNotFound)
+	}
+	kept := slices.DeleteFunc(slices.Clone(p.RequestedReviewers), func(l string) bool { return strings.EqualFold(l, login) })
+	if len(kept) != len(p.RequestedReviewers) {
+		p.RequestedReviewers = kept
+		p.UpdatedAt = f.tick()
+	}
+	return nil
 }
 
 // UpsertComment implements forge.Forge.

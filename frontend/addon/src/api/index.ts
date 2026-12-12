@@ -18,6 +18,8 @@ import type {
   ConnectionInput,
   DecisionVerifyResult,
   Feature,
+  GitHubAppManifestInput,
+  GitHubAppRegistration,
   Job,
   JobDetail,
   JobFilter,
@@ -77,8 +79,17 @@ export function createClient(json: AddonClient) {
     verifyStep: (id: string) => post<SetupStep>(`/v1/setup/${enc(id)}/verify`),
 
     connections: (signal?: AbortSignal) => get<Connection[]>('/v1/connections', signal),
-    githubAppUrl: (org: string, baseUrl?: string) =>
-      get<{ url: string }>('/v1/connections/github-app-url', undefined, { org: org.trim(), base_url: baseUrl }),
+    githubAppUrl: (org: string, name: string, isPublic: boolean, baseUrl?: string) =>
+      get<{ url: string }>('/v1/connections/github-app-url', undefined, {
+        org: org.trim(),
+        name: name.trim() || undefined,
+        public: String(isPublic),
+        base_url: baseUrl,
+      }),
+    githubAppManifest: (input: GitHubAppManifestInput) =>
+      post<GitHubAppRegistration>('/v1/connections/github-app-manifest', input),
+    completeGitHubApp: (code: string, state: string) =>
+      post<Connection>('/v1/connections/github-app-manifest/complete', { code, state }),
     createConnection: (input: ConnectionInput) => post<Connection>('/v1/connections', input),
     updateConnection: (id: string, input: Partial<ConnectionInput>) =>
       patch<Connection>(`/v1/connections/${enc(id)}`, input),
@@ -305,8 +316,18 @@ export const useVerifyStep = () =>
   });
 
 export const useGitHubAppUrl = () =>
-  useApiMutation((c, v: { org: string; baseUrl?: string }) => c.githubAppUrl(v.org, v.baseUrl), {
+  useApiMutation((c, v: { org: string; name: string; isPublic: boolean; baseUrl?: string }) => c.githubAppUrl(v.org, v.name, v.isPublic, v.baseUrl), {
     invalidate: [],
+  });
+
+export const useGitHubAppManifest = () =>
+  useApiMutation((c, input: GitHubAppManifestInput) => c.githubAppManifest(input), { invalidate: [] });
+
+/** Hands GitHub's one-time code to the backend, which fetches the App's ID and key and stores them. */
+export const useCompleteGitHubApp = () =>
+  useApiMutation((c, v: { code: string; state: string }) => c.completeGitHubApp(v.code, v.state), {
+    invalidate: ['connections', 'discovery'],
+    success: (connection) => `GitHub App ${connection.name} connected`,
   });
 
 export const useSaveConnection = () =>

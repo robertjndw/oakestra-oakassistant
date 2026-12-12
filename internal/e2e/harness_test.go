@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -196,6 +197,10 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 	}
 	e.reg = features.Builtin(prreview.New(), triage.New(), enrich.New())
 	if err := e.reg.SetModes(ctx, db, e.repo.ID, modes); err != nil {
+		t.Fatal(err)
+	}
+	// These tests open a pull request and expect its review to follow.
+	if err := e.reg.SetOptions(ctx, db, e.repo.ID, features.PRReview, json.RawMessage(`{"auto_review":true}`)); err != nil {
 		t.Fatal(err)
 	}
 

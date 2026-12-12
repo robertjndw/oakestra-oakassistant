@@ -40,6 +40,10 @@ type Connection struct {
 	// AppSlug is the App's URL slug as the forge reported it, "" until
 	// the App's identity was fetched once.
 	AppSlug string
+	// Handle is the login of an ordinary account that stands in for the
+	// App's bot where a forge only accepts accounts (review requests,
+	// mentions), "" for none. The addon never acts as it.
+	Handle string
 	// Installations maps an account login to its installation id, as
 	// last discovered.
 	Installations map[string]int64
@@ -56,6 +60,7 @@ type ConnectionInput struct {
 	BaseURL    string
 	AppID      string
 	PrivateKey []byte
+	Handle     string
 }
 
 // ConnectionPatch changes a connection; nil fields stay as they are.
@@ -64,6 +69,7 @@ type ConnectionPatch struct {
 	BaseURL    *string
 	AppID      *string
 	PrivateKey []byte // nil keeps the key
+	Handle     *string
 }
 
 // Repository is a stored repository. Its poll_state belongs to the poller
@@ -124,13 +130,13 @@ func NewStore(db *store.DB, box *store.SecretBox) *Store {
 // another connection does not open there.
 func keyAAD(id string) string { return "connections.private_key:" + id }
 
-const connectionCols = `id, name, kind, base_url, app_id, app_slug, private_key != '', installation_ids, created_at, updated_at`
+const connectionCols = `id, name, kind, base_url, app_id, app_slug, handle, private_key != '', installation_ids, created_at, updated_at`
 
 func scanConnection(row interface{ Scan(...any) error }) (Connection, error) {
 	var c Connection
 	var kind, inst string
 	var created, updated int64
-	if err := row.Scan(&c.ID, &c.Name, &kind, &c.BaseURL, &c.AppID, &c.AppSlug, &c.HasPrivateKey, &inst, &created, &updated); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &kind, &c.BaseURL, &c.AppID, &c.AppSlug, &c.Handle, &c.HasPrivateKey, &inst, &created, &updated); err != nil {
 		return Connection{}, err
 	}
 	c.Kind = Kind(kind)
@@ -149,9 +155,9 @@ func (s *Store) CreateConnection(ctx context.Context, in ConnectionInput) (Conne
 	id := store.NewID(store.PrefixConnection)
 	now := store.Millis(s.now())
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO connections (id, name, kind, base_url, app_id, private_key, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, in.Name, string(in.Kind), in.BaseURL, in.AppID, s.box.Seal(in.PrivateKey, keyAAD(id)), now, now)
+		`INSERT INTO connections (id, name, kind, base_url, app_id, handle, private_key, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, in.Name, string(in.Kind), in.BaseURL, in.AppID, in.Handle, s.box.Seal(in.PrivateKey, keyAAD(id)), now, now)
 	if err != nil {
 		return Connection{}, mapConstraint(err)
 	}
@@ -208,6 +214,9 @@ func (s *Store) UpdateConnection(ctx context.Context, id string, p ConnectionPat
 		}
 		if p.AppID != nil {
 			add("app_id", *p.AppID)
+		}
+		if p.Handle != nil {
+			add("handle", *p.Handle)
 		}
 		if p.PrivateKey != nil {
 			add("private_key", s.box.Seal(p.PrivateKey, keyAAD(id)))

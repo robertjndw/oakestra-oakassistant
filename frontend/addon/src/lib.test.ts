@@ -11,6 +11,8 @@ import {
   previewSummary,
   splitEvent,
   usageLine,
+  MAX_APP_NAME,
+  suggestedAppName,
 } from './lib';
 
 describe('Go durations', () => {
@@ -121,5 +123,17 @@ describe('job overview', () => {
     expect(jobDuration({ created_at: created, started_at: created + 200 }, created + 65_000)).toBe('Running for 1 min 5 s');
     expect(jobDuration({ created_at: created, started_at: created + 4_000, finished_at: created + 184_000 }, 0)).toBe('3 min 0 s, after waiting 4 s');
     expect(jobDuration({ created_at: created, finished_at: created + 5_000 }, 0)).toBeUndefined();
+  });
+});
+
+describe('suggestedAppName', () => {
+  it('puts the organization in front and stays within the limit of GitHub', () => {
+    expect(suggestedAppName('')).toBe('');
+    expect(suggestedAppName(' acme ')).toBe('acme-oakassistant');
+    const long = suggestedAppName('a'.repeat(39));
+    expect(long).toBe(`${'a'.repeat(21)}-oakassistant`);
+    expect(long).toHaveLength(MAX_APP_NAME);
+    // A cut that ends on a hyphen does not double it; the backend derives the same name.
+    expect(suggestedAppName(`${'a'.repeat(20)}-bcdef`)).toBe(`${'a'.repeat(20)}-oakassistant`);
   });
 });

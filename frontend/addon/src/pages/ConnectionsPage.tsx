@@ -45,7 +45,7 @@ import { InstallLink } from '../components/install-link';
 import { SetupBanner } from '../components/setup-banner';
 
 // Module scope: this feeds the row model and must keep its identity.
-const searchValue = (connection: Connection) => `${connection.name} ${connection.base_url} ${connection.app_id}`;
+const searchValue = (connection: Connection) => `${connection.name} ${connection.base_url} ${connection.app_id} ${connection.handle}`;
 
 function ConnectionDialog({ connection, onClose }: { connection?: Connection; onClose: () => void }) {
   const verify = useVerifyConnection();
@@ -107,6 +107,7 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
             {connection.base_url}
           </span>
           <span>App ID {connection.app_id}</span>
+          {connection.handle ? <span title="Request this account as a reviewer to reach the App">Reviewer account @{connection.handle}</span> : null}
           <span>
             Added <RelativeTime value={connection.created_at} />
           </span>

@@ -46,7 +46,7 @@ type Enqueue struct {
 
 // Enqueue creates the job for e unless its dedupe key exists. The same
 // trigger twice is a no-op that returns the existing job. A manual
-// trigger whose job failed or was cancelled requeues that row instead
+// trigger (or one marked Rerun) whose job failed or was cancelled requeues that row instead
 // (the next launch bumps its attempt). A dry run always gets a new row:
 // it must never stand in for the real job of the same trigger.
 func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool, err error) {
@@ -94,7 +94,7 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 			return err
 		case err != nil:
 			return err
-		case e.Trigger.Manual && (State(state) == StateFailed || State(state) == StateCancelled):
+		case (e.Trigger.Manual || e.Trigger.Rerun) && (State(state) == StateFailed || State(state) == StateCancelled):
 			created = true
 			return requeue(ctx, tx, id, store.Millis(now))
 		default:

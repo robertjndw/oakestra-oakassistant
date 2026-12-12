@@ -98,7 +98,11 @@ func run() error {
 		LLM: endpoints, Oakestra: oak, Poller: p, PublicURL: cfg.PublicURL,
 		Features: registry, Jobs: jobMgr, TestRuns: jobMgr,
 		AppRegistrationURL: github.AppRegistrationURL,
-		AuthMode:           cfg.AdminAuth, Introspector: introspector, Logger: logger,
+		AppManifest:        github.AppManifest,
+		ConvertAppManifest: func(ctx context.Context, baseURL, code string) (forge.RegisteredApp, error) {
+			return github.ConvertManifest(ctx, nil, baseURL, code)
+		},
+		AuthMode: cfg.AdminAuth, Introspector: introspector, Logger: logger,
 	})
 
 	// Both listeners, the poller and the job loop share one context: whichever stops

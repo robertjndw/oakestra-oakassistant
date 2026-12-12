@@ -116,6 +116,14 @@ func (c *Client) sendReview(ctx context.Context, repo forge.Repo, base, headSHA,
 	return out, err
 }
 
+// RemoveReviewRequest implements forge.Forge. GitHub answers 200 for a
+// login that was not requested, so only a pull request it cannot find
+// fails.
+func (c *Client) RemoveReviewRequest(ctx context.Context, repo forge.Repo, number int, login string) error {
+	return c.repoDo(ctx, repo, permPullsWrite, http.MethodDelete,
+		repoPath(repo)+"/pulls/"+strconv.Itoa(number)+"/requested_reviewers", map[string][]string{"reviewers": {login}}, nil)
+}
+
 // UpsertComment implements forge.Forge.
 func (c *Client) UpsertComment(ctx context.Context, repo forge.Repo, s forge.Subject, marker, body string) (forge.Comment, error) {
 	if err := forge.ValidMarker(marker); err != nil {

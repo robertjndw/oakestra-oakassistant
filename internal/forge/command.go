@@ -27,7 +27,25 @@ func ParseCommand(body, trigger string) (Command, bool) {
 	if trigger == "" {
 		trigger = DefaultTrigger
 	}
-	re := commandRe(trigger)
+	return parseCommand(body, trigger, false)
+}
+
+// ParseCommandFor is ParseCommand that also takes a mention of handle
+// (Forge.Handle) in place of the trigger: "@handle review" works like
+// "/oak review", and so does "@handle, review", the way people write to
+// someone. "" handle only takes the trigger.
+func ParseCommandFor(body, trigger, handle string) (Command, bool) {
+	if cmd, ok := ParseCommand(body, trigger); ok {
+		return cmd, true
+	}
+	if handle == "" {
+		return Command{}, false
+	}
+	return parseCommand(body, "@"+handle, true)
+}
+
+func parseCommand(body, trigger string, mention bool) (Command, bool) {
+	re := commandRe(trigger, mention)
 	inFence := false
 	for line := range strings.SplitSeq(body, "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -51,16 +69,26 @@ func ParseCommand(body, trigger string) (Command, bool) {
 
 // commandRes caches the compiled pattern per trigger: ParseCommand runs
 // for every polled comment, and a deployment uses one trigger or a few.
-var commandRes sync.Map // trigger -> *regexp.Regexp
+var commandRes sync.Map // commandKey -> *regexp.Regexp
 
-func commandRe(trigger string) *regexp.Regexp {
-	if v, ok := commandRes.Load(trigger); ok {
+type commandKey struct {
+	trigger string
+	mention bool
+}
+
+func commandRe(trigger string, mention bool) *regexp.Regexp {
+	key := commandKey{trigger, mention}
+	if v, ok := commandRes.Load(key); ok {
 		if re, ok := v.(*regexp.Regexp); ok {
 			return re
 		}
 	}
-	re := regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(trigger) + `(?:\s+(\S+)(.*))?$`)
-	commandRes.Store(trigger, re)
+	sep := `\s+`
+	if mention {
+		sep = `[,:]?\s+`
+	}
+	re := regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(trigger) + `(?:` + sep + `(\S+)(.*))?$`)
+	commandRes.Store(key, re)
 	return re
 }
 
