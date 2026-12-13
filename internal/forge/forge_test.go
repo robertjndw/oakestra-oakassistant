@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -232,6 +233,58 @@ func TestTriggerID(t *testing.T) {
 	for _, tt := range tests {
 		if got := tt.ev.TriggerID(); got != tt.want {
 			t.Errorf("TriggerID = %q, want %q", got, tt.want)
+		}
+	}
+}
+
+func TestValidFilePath(t *testing.T) {
+	for _, p := range []string{"a.txt", "dir/sub/file.go", ".github/workflows/ci.yml", "a..b", ".gitignore", "x/.gitkeep"} {
+		if err := ValidFilePath(p); err != nil {
+			t.Errorf("ValidFilePath(%q) = %v, want nil", p, err)
+		}
+	}
+	for _, p := range []string{"", "/etc/passwd", "../x", "a/../b", "a/./b", "a//b", "a/", ".git", "sub/.Git/config",
+		`a\b`, "a\x00b", "a\nb"} {
+		if err := ValidFilePath(p); !errors.Is(err, ErrInvalid) {
+			t.Errorf("ValidFilePath(%q) = %v, want ErrInvalid", p, err)
+		}
+	}
+}
+
+func TestValidBranchName(t *testing.T) {
+	for _, b := range []string{"main", "oakassistant/issue-7", "feature_x.y"} {
+		if err := ValidBranchName(b); err != nil {
+			t.Errorf("ValidBranchName(%q) = %v, want nil", b, err)
+		}
+	}
+	for _, b := range []string{"", "-x", "/x", "x/", "a..b", "a//b", "a@{1}", "@", "x.lock", "x.", "a b", "a~1", "a^", "a:b",
+		"a?", "a*", "a[", `a\b`, "a/.hidden"} {
+		if err := ValidBranchName(b); !errors.Is(err, ErrInvalid) {
+			t.Errorf("ValidBranchName(%q) = %v, want ErrInvalid", b, err)
+		}
+	}
+}
+
+func TestNewCommitValidate(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	ok := NewCommit{Branch: "fix", ParentSHA: sha, Message: "m", Files: []FileChange{{Path: "a", Mode: ModeFile}, {Path: "b", Deleted: true}}}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("Validate = %v", err)
+	}
+	bad := map[string]func(c *NewCommit){
+		"short parent": func(c *NewCommit) { c.ParentSHA = "abc" },
+		"no message":   func(c *NewCommit) { c.Message = " " },
+		"no files":     func(c *NewCommit) { c.Files = nil },
+		"same path":    func(c *NewCommit) { c.Files = append(c.Files, FileChange{Path: "a", Mode: ModeFile}) },
+		"symlink":      func(c *NewCommit) { c.Files[0].Mode = "120000" },
+		"too many":     func(c *NewCommit) { c.Files = make([]FileChange, MaxCommitFiles+1) },
+	}
+	for name, change := range bad {
+		c := ok
+		c.Files = append([]FileChange{}, ok.Files...)
+		change(&c)
+		if err := c.Validate(); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: Validate = %v, want ErrInvalid", name, err)
 		}
 	}
 }

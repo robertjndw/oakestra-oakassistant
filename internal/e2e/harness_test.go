@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features/enrich"
+	"github.com/robertjndw/oakestra-oakassistant/internal/features/fixissue"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features/prreview"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features/triage"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -102,6 +104,21 @@ func withDecide(fn func(agenttest.DecideRequest) agenttest.DecideTurn) envOpt {
 	return func(c *envCfg) { c.decide = fn }
 }
 
+// runGit runs git in dir with stdin and the user's configuration kept out.
+func runGit(ctx context.Context, dir, stdin string, env []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@x", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@x")
+	cmd.Env = append(cmd.Env, env...)
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %v: %w\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // gitRepo creates a repository whose main branch has main.go with one line
 // and whose feature branch adds two functions to it.
 func gitRepo(t *testing.T) (dir, base, head string) {
@@ -109,15 +126,11 @@ func gitRepo(t *testing.T) (dir, base, head string) {
 	dir = t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
-			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@x", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@x")
-		out, err := cmd.CombinedOutput()
+		out, err := runGit(t.Context(), dir, "", nil, args...)
 		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
+			t.Fatal(err)
 		}
-		return strings.TrimSpace(string(out))
+		return out
 	}
 	write := func(content string) {
 		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(content), 0o644); err != nil {
@@ -153,6 +166,7 @@ type env struct {
 	oakF    *oakestratest.Fake
 	llm     *agenttest.Server
 	logs    *lockedBuffer
+	src     string // the repository the runner clones
 	base    string // main's head commit
 	head    string // the feature branch's head commit
 	runErrs chan error
@@ -169,7 +183,7 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 	ctx := t.Context()
 	e := &env{t: t, logs: &lockedBuffer{}, runErrs: make(chan error, 8)}
 	src, base, head := gitRepo(t)
-	e.base, e.head = base, head
+	e.src, e.base, e.head = src, base, head
 
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -183,6 +197,11 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 	e.db = db
 	e.repos = forge.NewStore(db, box)
 	e.fake = forgetest.New("oak-bot[bot]")
+	// The bot's commits become real ones in the repository the runner
+	// clones, so a later job can check out what an earlier one committed.
+	e.fake.OnCommit = func(_ forge.Repo, c forgetest.FakeCommit) (string, error) {
+		return commitInRepo(ctx, src, t.TempDir(), c)
+	}
 	e.fake.AddRepo(repoA)
 	e.fake.SetDefaultBranch(repoA, forge.Branch{Name: "main", SHA: base})
 	fg := localForge{Fake: e.fake, cloneURL: "file://" + src}
@@ -196,7 +215,12 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.reg = features.Builtin(prreview.New(), triage.New(), enrich.New())
+	// Fix issue runs on the forge's clock, which reactions and plan expiry
+	// are compared with.
+	e.reg = features.Builtin(prreview.New(), triage.New(), enrich.New(), &fixissue.Feature{DB: db, Now: e.fake.Now})
+	if _, ok := modes[features.FixIssue]; !ok {
+		modes[features.FixIssue] = features.ModeOff
+	}
 	if err := e.reg.SetModes(ctx, db, e.repo.ID, modes); err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +285,43 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 		e.t.Fatal(err)
 	}
 	return e
+}
+
+// commitInRepo makes c a real commit in the repository at dir, with the
+// same parent and the files it changes, points c.Branch at it and returns
+// its id. The index lives in scratch, so the repository's own checkout is
+// untouched.
+func commitInRepo(ctx context.Context, dir, scratch string, c forgetest.FakeCommit) (string, error) {
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(scratch, "index")}
+	git := func(stdin string, args ...string) (string, error) { return runGit(ctx, dir, stdin, env, args...) }
+	if _, err := git("", "read-tree", c.Parent); err != nil {
+		return "", err
+	}
+	for _, f := range c.Changed {
+		if f.Deleted {
+			if _, err := git("", "update-index", "--force-remove", "--", f.Path); err != nil {
+				return "", err
+			}
+			continue
+		}
+		blob, err := git(string(f.Content), "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		if _, err := git("", "update-index", "--add", "--cacheinfo", f.Mode+","+blob+","+f.Path); err != nil {
+			return "", err
+		}
+	}
+	tree, err := git("", "write-tree")
+	if err != nil {
+		return "", err
+	}
+	sha, err := git("", "commit-tree", tree, "-p", c.Parent, "-m", c.Message)
+	if err != nil {
+		return "", err
+	}
+	_, err = git("", "update-ref", "refs/heads/"+c.Branch, sha)
+	return sha, err
 }
 
 // poll advances the forge clock and polls once.

@@ -25,6 +25,21 @@
 // command requeueing a finished job) sets retry_base to the current
 // attempt, so a person retrying gets the full budget again.
 //
+// Every move into a terminal state goes through execEnding (setStateIf for
+// the tick and the job API, Cancel, startTokenReused). When it moved a row
+// into failed or cancelled, a feature that implements
+// features.JobEndObserver is told once the transaction is committed
+// (jobEnded, ended.go): in a goroutine of its own tracked like the outcome
+// step, with a detached context and a one minute timeout, so neither the
+// tick nor an admin's cancel request waits on the forge and no transaction
+// is open while the feature writes. It re-reads the row and gives up when
+// the job is a dry run, is no longer failed or cancelled (retried
+// meanwhile), the feature is off, or another real job of the feature on
+// the same subject is still live; otherwise JobEnded gets the job, the
+// repository's current mode and the stored error. Errors are logged only.
+// A failure that goes back to queued is no terminal move and tells
+// nothing. The call is not durable: a crash right after the move loses it.
+//
 // # Services
 //
 // One service per attempt, named ServiceName(job id, attempt): a
@@ -55,7 +70,9 @@
 // A job's limits are derived once, when the queued step launches it
 // (jobLimits in limits.go), and stored in jobs.limits:
 //
-//   - steps: the job_max_steps setting, else the feature kit's default
+//   - steps: the job_max_steps setting (per feature, whatever the
+//     phase), else the feature kit's default for the job's phase
+//     (featurekit.StepsFor)
 //   - output cap per request: 8192 tokens, 32768 for a model the endpoint
 //     lists with the reasoning feature (its thinking counts against the
 //     cap), and never more than a quarter of the window
@@ -118,6 +135,18 @@
 // A trigger whose job exists starts nothing, unless it is manual or marked
 // Rerun and that job failed or was cancelled, which requeues it; a feature
 // that implements features.ExistingJobObserver is told about the others.
+// Trigger.Phase is stored in jobs.phase and handed back as Job.Phase and
+// jobapi.Spec.Phase; a non-empty Trigger.Author replaces the event's author
+// for the flood caps and the stored author.
+//
+// Sink.Polled is the poller's after-poll hook (poller.PollObserver): every
+// implemented feature that is not off and implements features.Watcher is
+// asked for the jobs that are due, which are enqueued like Handle's
+// without an event (event {}), manual ones uncapped and the others as
+// automatic with Trigger.Author as the author. A flood cap skip comes back
+// as a *forge.SkippedEvent, a transient forge error of Watch is returned
+// for the poller to log, and other Watch errors are only logged: the next
+// poll asks again, and nothing of the poller's cursors depends on it.
 //
 // # Backfill
 //
@@ -139,6 +168,23 @@
 // publishing validates again, then calls Feature.Publish with the
 // repository's current mode (off cancels). A dry run stores the preview
 // and writes nothing to the forge.
+//
+// # Changes
+//
+// An editing job (tool set edit or edit_run) uploads the files it changed
+// with POST /internal/v1/jobs/{id}/changes (serveChanges, changes.go)
+// before its result: session token, only while the job is running and
+// before its result was accepted, a body of at most
+// jobapi.MaxChangesBytes. The server checks only the shape (base_sha set,
+// paths that pass jobapi.CheckChangePath and appear once, a known mode or
+// a deletion without content); which paths may be written and how many is
+// for the feature's Publish, which gets the stored set as
+// features.Job.Changes (nil when nothing was uploaded). The set is kept in
+// job_changes, one row per job, replaced by a later upload. The queued step
+// deletes it before launching another attempt (automatic or manual retry),
+// and every move to a terminal state deletes it in the same transaction
+// (execEnding), so file contents never outlive the job. They are never
+// logged; the job event only counts the files.
 //
 // After a real publish, the preview's FollowUps are queued as new jobs on
 // the same subject with parent_job_id set (see package features for the
@@ -172,14 +218,20 @@
 // never recorded as job events. Outcomes reads a repository's window for
 // the admin API from the database only.
 //
-// # Issue jobs
+// # Issue jobs and tool sets
 //
 // Issue features pin the checkout to the default branch head (a SHA in
-// the spec). Only an issue job whose feature asks for the run tool on a
-// repository with reproduction enabled gets the reproduction commands and
-// the run limits (half the job timeout for all commands, at most ten
-// minutes each); a pull request job never does, whatever its feature asks
-// for, so code from a fork is never run. Whether the runner actually
+// the spec). The tool set a job gets is grantToolSet of the one its
+// feature's Prepare asked for: read_only_run only for an issue job on a
+// repository with reproduction enabled; edit as asked (what it changes
+// reaches the forge only through Publish); edit_run only with reproduction
+// enabled and on an issue or a pull request whose head is in the
+// repository itself, else edit; anything else read_only. read_only_run and
+// edit_run carry the reproduction commands and the run limits (half the
+// job timeout for all commands, at most ten minutes each), so code from a
+// fork is never run. Limits.MaxChangedFiles comes from
+// Prepared.MaxChangedFiles. The clone token is read-only whatever the tool
+// set: the server commits. Whether the runner actually
 // offered the run tool and how often it was called comes from the
 // runner's transcript (features.Job.Runner), not from the model's result.
 //

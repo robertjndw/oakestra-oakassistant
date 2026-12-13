@@ -84,3 +84,83 @@ func TestClientSpecWithoutSessionTokenFails(t *testing.T) {
 		t.Errorf("token = %q", c.Token())
 	}
 }
+
+func TestCheckChangePath(t *testing.T) {
+	tests := []struct {
+		path string
+		ok   bool
+	}{
+		{"a.txt", true},
+		{"dir/sub/a b.txt", true},
+		{".github/workflows/ci.yml", true},
+		{".gitignore", true},
+		{"docs/.gitkeep", true},
+		{"ünïcode/日本.md", true},
+		{"", false},
+		{"/etc/passwd", false},
+		{"../a", false},
+		{"a/../b", false},
+		{"a/./b", false},
+		{"a//b", false},
+		{"a/", false},
+		{".git/config", false},
+		{"sub/.git/hooks/pre-commit", false},
+		{".GIT/config", false},
+		{"sub/.Git", false},
+		{`a\b`, false},
+		{"a\x00b", false},
+		{"a\nb", false},
+		{"a\x7fb", false},
+		{"bad\xffutf8", false},
+		{strings.Repeat("a/", 2100) + "b", false},
+	}
+	for _, tt := range tests {
+		if err := CheckChangePath(tt.path); (err == nil) != tt.ok {
+			t.Errorf("CheckChangePath(%q) = %v, want ok %v", tt.path, err, tt.ok)
+		}
+	}
+}
+
+func TestPostChanges(t *testing.T) {
+	var fails atomic.Int32
+	fails.Store(1)
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/internal/v1/jobs/j_1/changes" || r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("request = %s %s %q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+		}
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		if fails.Add(-1) >= 0 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if strings.Contains(string(raw), "twice") {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":{"message":"changes were already posted"}}`)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "j_1", "tok", nil)
+	cs := ChangeSet{BaseSHA: "abc", Files: []FileChange{
+		{Path: "a.txt", Mode: ModeFile, Content: []byte("hi\n")},
+		{Path: "old.txt", Deleted: true},
+	}}
+	if err := c.PostChanges(t.Context(), cs); err != nil {
+		t.Fatalf("changes after one 502: %v", err)
+	}
+	want := `{"base_sha":"abc","files":[{"path":"a.txt","mode":"100644","content":"aGkK"},{"path":"old.txt","deleted":true}]}`
+	if len(bodies) != 2 || bodies[1] != want {
+		t.Errorf("bodies = %q", bodies)
+	}
+	// An empty set is a list, so the server can tell it from a missing one.
+	if err := c.PostChanges(t.Context(), ChangeSet{BaseSHA: "abc"}); err != nil || bodies[2] != `{"base_sha":"abc","files":[]}` {
+		t.Errorf("empty change set: %v %q", err, bodies[2])
+	}
+	err := c.PostChanges(t.Context(), ChangeSet{BaseSHA: "twice"})
+	if se, ok := errors.AsType[*StatusError](err); !ok || se.Status != http.StatusConflict || len(bodies) != 4 {
+		t.Errorf("a refused change set: %v after %d requests", err, len(bodies))
+	}
+}

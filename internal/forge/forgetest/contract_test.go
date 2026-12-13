@@ -63,3 +63,27 @@ func (e *fakeEnv) Reviews(number int) []ReviewRecord {
 }
 
 func TestFakeContract(t *testing.T) { Contract(t, newFakeEnv) }
+
+func (e *fakeEnv) Grant(login string) { e.f.SetPermission(e.repo, login, forge.PermissionWrite) }
+
+func (e *fakeEnv) React(commentID int64, login string, r forge.Reaction) {
+	e.f.React(e.repo, commentID, login, r)
+}
+
+func (e *fakeEnv) AddReview(number int, author, state, body string) int64 {
+	return e.f.AddFeedback(e.repo, number, forge.Feedback{Kind: forge.FeedbackReview, Author: author, State: state, Body: body}).ID
+}
+
+func (e *fakeEnv) AddInlineComment(number int, author, path string, line int, body string, inReplyTo int64) int64 {
+	return e.f.AddFeedback(e.repo, number, forge.Feedback{Kind: forge.FeedbackInline, Author: author, Path: path, Line: line,
+		Body: body, InReplyTo: inReplyTo}).ID
+}
+
+func (e *fakeEnv) FileAt(sha, path string) ([]byte, bool) {
+	c, ok := e.f.Commit(e.repo, sha)
+	if !ok {
+		return nil, false
+	}
+	fc, ok := c.Files[path]
+	return fc.Content, ok
+}

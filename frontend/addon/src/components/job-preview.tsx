@@ -23,6 +23,13 @@ import { type Bar, byProbability, ProbabilityBars } from './probability-bars';
 
 type HeadingLevel = 2 | 3 | 4 | 5 | 6;
 
+const PREVIEW_TITLES: Record<string, string> = {
+  review: 'Review',
+  plan: 'Plan',
+  pull: 'Pull request',
+  feedback: 'Feedback',
+};
+
 const VERDICTS: Record<string, string> = {
   comment: 'Comment only',
   request_changes: 'Requests changes',
@@ -148,7 +155,7 @@ export function JobPreview({
         headingLevel={headingLevel}
         title={
           <Inline gap="sm" align="baseline">
-            {preview.kind === 'review' ? 'Review' : 'Comment'}
+            {PREVIEW_TITLES[preview.kind] ?? 'Comment'}
             <MetaList className="oas:font-normal">
               {preview.verdict ? <span>{VERDICTS[preview.verdict] ?? preview.verdict}</span> : null}
               {preview.no_comment ? <span>Not posted</span> : null}
@@ -156,7 +163,10 @@ export function JobPreview({
           </Inline>
         }
       >
-        <div className="oas:rounded-lg oas:border oas:bg-muted/30 oas:p-3 oas:text-sm oas:whitespace-pre-wrap">{preview.body}</div>
+        <div className="oas:rounded-lg oas:border oas:bg-muted/30 oas:p-3 oas:text-sm">
+          {preview.title ? <p className="oas:mb-2 oas:font-semibold oas:break-words">{preview.title}</p> : null}
+          <div className="oas:whitespace-pre-wrap">{preview.body}</div>
+        </div>
       </Subsection>
 
       {preview.comments && preview.comments.length > 0 ? (
@@ -174,7 +184,30 @@ export function JobPreview({
         </Subsection>
       ) : null}
 
+      {preview.files && preview.files.length > 0 ? (
+        <Subsection title={`Changed files (${preview.files.length})`} headingLevel={headingLevel}>
+          <ul className="oas:space-y-1 oas:font-mono oas:text-xs">
+            {preview.files.map((f) => (
+              <li key={f.path} className="oas:break-all">
+                {f.path}
+                {f.deleted ? <span className="oas:font-sans oas:text-muted-foreground"> (deleted)</span> : null}
+              </li>
+            ))}
+          </ul>
+        </Subsection>
+      ) : null}
+
       <FactList>
+        {preview.branch ? (
+          <Fact label="Branch">
+            <InlineCode>{preview.branch}</InlineCode>
+          </Fact>
+        ) : null}
+        {preview.commit ? (
+          <Fact label="Commit">
+            <InlineCode>{preview.commit.slice(0, 7)}</InlineCode>
+          </Fact>
+        ) : null}
         <Fact label={dryRun ? 'Labels it would set' : 'Labels'}>
           {preview.labels && preview.labels.length > 0 ? <LabelNames names={preview.labels} /> : undefined}
         </Fact>

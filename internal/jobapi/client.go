@@ -76,9 +76,24 @@ func (c *Client) Token() string {
 // PostResult delivers the result. It retries transport failures and 5xx
 // answers a few times, because a lost result costs a whole agent run.
 func (c *Client) PostResult(ctx context.Context, r ResultEnvelope) error {
+	return c.postRetrying(ctx, RouteResult, r)
+}
+
+// PostChanges delivers the files an editing job changed, before its
+// result and at most once per attempt. It retries like PostResult: the
+// change set is the agent run's whole output.
+func (c *Client) PostChanges(ctx context.Context, cs ChangeSet) error {
+	if cs.Files == nil {
+		// An empty change set is still a list on the wire, not null.
+		cs.Files = []FileChange{}
+	}
+	return c.postRetrying(ctx, RouteChanges, cs)
+}
+
+func (c *Client) postRetrying(ctx context.Context, route string, body any) error {
 	var err error
 	for attempt := range 4 {
-		err = c.do(ctx, http.MethodPost, RouteResult, r, nil)
+		err = c.do(ctx, http.MethodPost, route, body, nil)
 		if se, ok := errors.AsType[*StatusError](err); err == nil || (ok && se.Status < 500) {
 			return err
 		}

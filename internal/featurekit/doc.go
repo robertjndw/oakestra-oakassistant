@@ -9,8 +9,8 @@
 // uses the same schema from here, so the runner's self-check and the
 // server's validation before publishing can never drift apart.
 //
-// Kits: pr_review (prreview.go), issue_triage (triage.go) and
-// bug_enrichment (enrich.go); issue.go has the issue rendering both issue
+// Kits: pr_review (prreview.go), issue_triage (triage.go),
+// bug_enrichment (enrich.go) and fix_issue (fixissue.go); issue.go has the issue rendering both issue
 // kits share, with the title, body and comments fenced as untrusted text.
 // Lists the server passes in (labels, assignable logins, CODEOWNERS, issue
 // titles) are fenced too: they come from the forge and can be written by
@@ -58,9 +58,21 @@
 // repository's admins, is trusted and goes in unfenced after the agent
 // notes, ranked above the default rules but never above the schema.
 //
+// The fix_issue kit (fixissue.go) is a PhasedKit: one schema with a phase
+// and the blocks plan, change and replies, and one prompt per phase, picked
+// by Spec.Phase. As in the review prompt the fixed rules sit in the system
+// prompt, each with its reason, and all three end with the same voice
+// rule. The issue, its comments, an earlier plan, a maintainer's change
+// request, the approved plan (model text made from an issue), the pull
+// request's text and every reviewer comment with its diff hunk are fenced;
+// the admins' instructions, protected paths and file limit are not. The
+// implement and feedback prompts describe the run tool only when the spec
+// asks for the edit tools with it and the runner offers it.
+//
 // Each kit names its default steps (DefaultMaxSteps): the server stores a
 // job's limits at launch from them (or the job_max_steps setting), and the
-// Settings page shows them through the features API.
+// Settings page shows them through the features API. A PhasedKit names
+// them per phase (PhaseMaxSteps, StepsFor).
 //
 // Adding a feature means a file here with its Kit (registered in kits)
 // and a package under internal/features implementing features.Feature.

@@ -27,6 +27,7 @@ func TestPlainError(t *testing.T) {
 		{"not installed", fmt.Errorf("%s: %w", rawUpstream, ErrNotInstalled), "not installed on the owner"},
 		{"not found", fmt.Errorf("%s: %w", rawUpstream, ErrNotFound), "not found or the connection cannot access"},
 		{"forbidden", fmt.Errorf("%s: %w", rawUpstream, ErrForbidden), "lacks a permission"},
+		{"conflict", fmt.Errorf("%s: %w", rawUpstream, ErrConflict), "branch changed"},
 		{"rate limit", fmt.Errorf("pull requests: %w", &RateLimitError{RetryAt: retry}), "rate limiting this server until 2030-01-02 15:04 UTC"},
 		{"deadline", fmt.Errorf("%s: %w", rawUpstream, context.DeadlineExceeded), "did not answer in time"},
 		{"canceled", context.Canceled, "interrupted"},

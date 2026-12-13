@@ -26,7 +26,8 @@ func TestRepositoryCRUD(t *testing.T) {
 		r.PlacementNode != "node-1" || r.Model != "qwen" || r.LastPolledAt != nil || r.CreatedAt == 0 {
 		t.Fatalf("created = %+v", r)
 	}
-	wantModes := map[string]features.Mode{"pr_review": "suggest", "issue_triage": "apply", "bug_enrichment": "suggest"}
+	wantModes := map[string]features.Mode{"pr_review": "suggest", "issue_triage": "apply", "bug_enrichment": "suggest",
+		"fix_issue": "suggest"}
 	checkModes(t, r, wantModes)
 
 	var got repositoryJSON
@@ -268,7 +269,7 @@ func TestRepositoryFeatureOptions(t *testing.T) {
 	// The feature list carries the defaults the UI shows.
 	var fs []features.Info
 	e.call(http.MethodGet, Prefix+"/features", "", http.StatusOK, &fs)
-	if len(fs) != 3 || fs[1].ID != features.IssueTriage || string(fs[1].DefaultOptions) != `{"limit":3}` {
+	if len(fs) != 4 || fs[1].ID != features.IssueTriage || string(fs[1].DefaultOptions) != `{"limit":3}` {
 		t.Fatalf("features = %+v", fs)
 	}
 }

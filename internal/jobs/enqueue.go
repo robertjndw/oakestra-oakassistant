@@ -30,7 +30,8 @@ type Enqueue struct {
 	Kind    forge.Kind
 	Feature string
 	Trigger features.Trigger
-	// Event is stored with the job; nil for manual jobs.
+	// Event is stored with the job; nil for manual jobs and for triggers
+	// a features.Watcher returned, which no event caused.
 	Event  *forge.Event
 	Mode   features.Mode
 	DryRun bool
@@ -39,7 +40,9 @@ type Enqueue struct {
 	// Automatic marks a trigger from public input (not a command of
 	// someone with write access, not an admin, not a follow-up); Author is
 	// whose issue, pull request or comment it was. A new automatic job is
-	// refused with a *forge.SkippedEvent over the flood caps.
+	// refused with a *forge.SkippedEvent over the flood caps. A non-empty
+	// Trigger.Author replaces Author, for the caps and the stored author
+	// alike: the trigger knows better who asked than the event does.
 	Automatic bool
 	Author    string
 }
@@ -50,6 +53,9 @@ type Enqueue struct {
 // (the next launch bumps its attempt). A dry run always gets a new row:
 // it must never stand in for the real job of the same trigger.
 func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool, err error) {
+	if e.Trigger.Author != "" {
+		e.Author = e.Trigger.Author
+	}
 	key := DedupeKey(e.Kind, e.Repo, e.Feature, e.Trigger.Subject.Number, e.Trigger.Key)
 	if e.DryRun {
 		key += "|dry|" + store.NewID("")
@@ -86,11 +92,11 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 			created = true
 			_, err = tx.ExecContext(ctx, `INSERT INTO jobs (id, repository_id, feature, dedupe_key, number, head_sha,
 				subject_kind, subject_title, subject_url, event, state, mode, dry_run, parent_job_id, state_since,
-				created_at, updated_at, author, automatic)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`,
+				created_at, updated_at, author, automatic, phase)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				id, e.Repo.ID, e.Feature, key, e.Trigger.Subject.Number, e.Trigger.HeadSHA, kind,
 				truncate(e.Trigger.Title, 300), truncate(e.Trigger.URL, 500), string(event), string(e.Mode), e.DryRun,
-				e.ParentJobID, store.Millis(now), store.Millis(now), store.Millis(now), truncate(e.Author, 100), e.Automatic)
+				e.ParentJobID, store.Millis(now), store.Millis(now), store.Millis(now), truncate(e.Author, 100), e.Automatic, truncate(e.Trigger.Phase, 32))
 			return err
 		case err != nil:
 			return err
@@ -185,13 +191,13 @@ func (m *Manager) Retry(ctx context.Context, id string) (Job, error) {
 // deleted by the next tick, like every ended job's.
 func (m *Manager) Cancel(ctx context.Context, id, reason string) (Job, error) {
 	now := store.Millis(m.now())
-	res, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET state = 'cancelled', error = ?, token_hash = '',
+	n, err := m.execEnding(ctx, id, StateCancelled, `UPDATE jobs SET state = 'cancelled', error = ?, token_hash = '',
 		finished_at = ?, state_since = ?, updated_at = ?
 		WHERE id = ? AND state IN ('queued', 'launching', 'running', 'publishing')`, reason, now, now, now, id)
 	if err != nil {
 		return Job{}, fmt.Errorf("jobs: cancel: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n == 0 {
 		j, err := getJob(ctx, m.o.DB, id)
 		if err != nil {
 			return Job{}, err

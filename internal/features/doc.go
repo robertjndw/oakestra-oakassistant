@@ -1,7 +1,7 @@
 // Package features owns the repo_features table and the feature registry.
 //
 // A Feature is the server side of one thing the addon does (pr_review,
-// issue_triage, bug_enrichment): which jobs an event creates (Triggers,
+// issue_triage, bug_enrichment, fix_issue): which jobs an event creates (Triggers,
 // ManualTrigger), what the runner's spec contains (Prepare), the result
 // schema, and how a result reaches the forge (Publish, also as a dry run
 // that only renders a Preview). The runner side of each feature (prompt
@@ -9,7 +9,7 @@
 // the runner binary can import; implementations here reuse its schema.
 //
 // Registry is the ordered set the UI renders at GET /admin/v1/features
-// and the admin API validates modes and options against. Builtin lists the three known
+// and the admin API validates modes and options against. Builtin lists the four known
 // features as Planned placeholders (listed, modes storable, no jobs) and
 // lets cmd replace them with implementations, so the ids, which
 // repo_features and jobs rows refer to, never change.
@@ -29,6 +29,33 @@
 // trigger that stays capped. A Feature may implement ExistingJobObserver
 // to hear about a trigger of its own that started nothing because its job
 // exists.
+//
+// A feature whose jobs come in kinds (fix_issue: plan, implement,
+// feedback) names the kind in Trigger.Phase; it is stored on the job and
+// comes back in Job.Phase, and the runner gets it in the spec. A
+// Trigger.Author names who asked when the event does not (the person who
+// approved a plan), for the flood caps and the job list. An editing job's
+// uploaded files reach Publish as Job.Changes, untrusted: the publisher
+// validates paths and sizes again. Prepared.ToolSet asks for the tools
+// (package jobs decides what is granted) and Prepared.MaxChangedFiles caps
+// an editing job's files.
+//
+// A Feature may implement Watcher for what the forge reports through no
+// event (reactions on a comment, feedback on a pull request): package jobs
+// calls Watch after every poll of a repository where the feature is not
+// off and enqueues the triggers it returns like those of an event.
+//
+// A Feature that keeps state of its own across jobs may implement
+// JobEndObserver: Publish never runs for a job that failed or was
+// cancelled, so package jobs calls JobEnded once when a real job moves into
+// failed or cancelled (not on a retry, not for a dry run, not while the
+// feature is off or another of its jobs on the subject is live), with the
+// job's stored error as a plain sentence. It is a courtesy beside the job's
+// state change, bounded by a timeout, and a reason may be the feature's
+// own Skip, so it must only act on state the job itself left behind.
+//
+// Preview.Title is a pull request's title (Kind "pull"); Body is then its
+// description alone.
 //
 // A Feature may implement Backfiller to run on what a repository already
 // had before it was watched; List sets Info.Backfill for those, which is

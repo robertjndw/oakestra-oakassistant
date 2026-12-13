@@ -48,11 +48,17 @@ func runGit(ctx context.Context, bin, dir string, args ...string) (string, error
 }
 
 func runGitRaw(ctx context.Context, bin, dir string, args ...string) (string, error) {
+	return runGitWith(ctx, bin, dir, nil, "", args...)
+}
+
+// runGitWith runs git with extra environment and stdin.
+func runGitWith(ctx context.Context, bin, dir string, env []string, stdin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	cmd.Env = gitEnv()
+	cmd.Env = append(gitEnv(), env...)
+	cmd.Stdin = strings.NewReader(stdin)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
@@ -147,6 +153,57 @@ func (g *repoGit) commit(ctx context.Context, branch, from, msg string, files ma
 func (g *repoGit) setRef(ctx context.Context, ref, sha string) error {
 	_, err := runGit(ctx, g.bin, g.bare, "update-ref", ref, sha)
 	return err
+}
+
+// commitTree makes c, a commit of the API fake's Git Data API, a real
+// commit of the bare repository: the same files and modes, parents and
+// message, built in an index of its own so the working clone is
+// untouched. It returns the new commit's id, under which the API fake then
+// stores c, so a runner can fetch by SHA exactly what the API reported.
+// Blob ids agree already (the API fake hashes blobs the way git does);
+// trees and commits do not, which is why the id comes from here.
+func (g *repoGit) commitTree(ctx context.Context, c forgetest.GHCommit) (string, error) {
+	index, err := os.CreateTemp("", "oas-fakeforge-index-")
+	if err != nil {
+		return "", err
+	}
+	name := index.Name()
+	_ = index.Close()
+	// git wants to create the index itself; an empty file is not one.
+	_ = os.Remove(name)
+	defer func() { _ = os.Remove(name) }()
+	env := []string{"GIT_INDEX_FILE=" + name}
+	git := func(stdin string, args ...string) (string, error) {
+		out, err := runGitWith(ctx, g.bin, g.bare, env, stdin, args...)
+		return strings.TrimSpace(out), err
+	}
+	var entries strings.Builder
+	for _, p := range slices.Sorted(maps.Keys(c.Files)) {
+		if err := safeRelPath(p); err != nil {
+			return "", err
+		}
+		blob, err := git(c.Files[p], "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		mode := c.Modes[p]
+		if mode == "" {
+			mode = "100644"
+		}
+		fmt.Fprintf(&entries, "%s %s\t%s\n", mode, blob, p)
+	}
+	if _, err := git(entries.String(), "update-index", "--add", "--index-info"); err != nil {
+		return "", err
+	}
+	tree, err := git("", "write-tree")
+	if err != nil {
+		return "", err
+	}
+	args := []string{"commit-tree", tree, "-m", c.Message}
+	for _, p := range c.Parents {
+		args = append(args, "-p", p)
+	}
+	return git("", args...)
 }
 
 func (g *repoGit) head(ctx context.Context, branch string) (string, error) {

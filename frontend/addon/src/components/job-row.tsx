@@ -4,7 +4,7 @@ import { ArrowRightIcon, ExternalLinkIcon, RotateCcwIcon, SquareIcon, ZapIcon } 
 import { Link } from 'react-router';
 
 import { type Job, isActiveJob, useCancelJob, useFeatures, useIsAdmin, useRetryJob } from '../api';
-import { formatCount, formatDuration, JobStateBadge, safeHref, usageLine } from '../lib';
+import { formatCount, formatDuration, JOB_PHASE_LABELS, JobStateBadge, safeHref, usageLine } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
 /** How long the job ran, or has been running; 0 before it started. */
@@ -79,6 +79,7 @@ export function JobRow({ job, repository }: { job: Job; repository?: string }) {
         </ItemTitle>
         <MetaList size="xs">
           <span>{features.data?.find((f) => f.id === job.feature)?.label ?? job.feature}</span>
+          {job.phase && JOB_PHASE_LABELS[job.phase] ? <span>{JOB_PHASE_LABELS[job.phase]}</span> : null}
           {repository ? <span>{repository}</span> : null}
           <RelativeTime value={job.created_at} />
           {job.dry_run ? <span>Dry run</span> : null}

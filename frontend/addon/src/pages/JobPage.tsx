@@ -27,6 +27,7 @@ import {
   decisionTime,
   decisionsOf,
   jobDuration,
+  JOB_PHASE_LABELS,
   JobStateBadge,
   MODE_LABELS,
   plural,
@@ -209,6 +210,7 @@ export function JobPage() {
         job ? (
           <>
             <JobStateBadge state={job.state} />
+            {job.phase && JOB_PHASE_LABELS[job.phase] ? <span>{JOB_PHASE_LABELS[job.phase]}</span> : null}
             {job.dry_run ? <span>Dry run</span> : null}
             {job.mode ? <span>{MODE_LABELS[job.mode]} mode</span> : null}
             {job.attempt > 1 ? <span>Attempt {job.attempt}</span> : null}

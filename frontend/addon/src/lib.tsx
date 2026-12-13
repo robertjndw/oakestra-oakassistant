@@ -63,6 +63,13 @@ export const MODE_HELP: Record<Mode, string> = {
   apply: 'Posts its findings and also makes the changes it suggests, such as setting labels or an assignee.',
 };
 
+/** The step of a fix_issue job; other features have no phase. */
+export const JOB_PHASE_LABELS: Record<string, string> = {
+  plan: 'Plan',
+  implement: 'Implement',
+  feedback: 'Feedback',
+};
+
 export const JOB_STATE_LABELS: Record<JobState, string> = {
   queued: 'Waiting',
   launching: 'Starting',

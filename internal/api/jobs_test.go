@@ -149,11 +149,12 @@ func TestJobViewLimitsAndErrorKind(t *testing.T) {
 	e.call(http.MethodPost, Prefix+"/jobs", fmt.Sprintf(`{"repository_id":%q,"feature":"pr_review","number":%d}`, repo.ID, pr.Number),
 		http.StatusCreated, &j)
 	if code, raw := e.do(http.MethodGet, Prefix+"/jobs/"+j.ID, "", ""); code != http.StatusOK ||
-		strings.Contains(string(raw), `"limits"`) || strings.Contains(string(raw), `"error_kind"`) {
-		t.Fatalf("a queued job shows limits or an error kind: %d %s", code, raw)
+		strings.Contains(string(raw), `"limits"`) || strings.Contains(string(raw), `"error_kind"`) ||
+		strings.Contains(string(raw), `"phase"`) {
+		t.Fatalf("a queued job shows limits, an error kind or a phase: %d %s", code, raw)
 	}
 
-	if _, err := e.db.ExecContext(t.Context(), `UPDATE jobs SET state = 'failed', error_kind = 'steps',
+	if _, err := e.db.ExecContext(t.Context(), `UPDATE jobs SET state = 'failed', error_kind = 'steps', phase = 'implement',
 		limits = '{"max_steps":80,"token_ceiling":5800000,"request_ceiling":176,"context_tokens":64000,"max_completion_tokens":8192}',
 		transcript = '{"steps":80,"tool_calls":90,"prompt_tokens":1,"completion_tokens":2,"duration_ms":3}' WHERE id = ?`, j.ID); err != nil {
 		t.Fatal(err)
@@ -164,8 +165,8 @@ func TestJobViewLimitsAndErrorKind(t *testing.T) {
 	var detail jobDetailJSON
 	e.call(http.MethodGet, Prefix+"/jobs/"+j.ID, "", http.StatusOK, &detail)
 	for name, got := range map[string]jobJSON{"list": list[0], "detail": detail.jobJSON} {
-		if got.ErrorKind != "steps" || got.Limits == nil || *got.Limits != want || got.LLMUsage.Steps != 80 {
-			t.Errorf("%s: error_kind %q, limits %+v, steps %d", name, got.ErrorKind, got.Limits, got.LLMUsage.Steps)
+		if got.ErrorKind != "steps" || got.Limits == nil || *got.Limits != want || got.LLMUsage.Steps != 80 || got.Phase != "implement" {
+			t.Errorf("%s: error_kind %q, limits %+v, steps %d, phase %q", name, got.ErrorKind, got.Limits, got.LLMUsage.Steps, got.Phase)
 		}
 	}
 }

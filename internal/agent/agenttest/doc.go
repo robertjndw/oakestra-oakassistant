@@ -17,7 +17,13 @@
 // for the feature it recognises from the finish tool's required fields (a
 // review with one finding on the first added line of the diff and one on
 // a file outside it, a bug triage with one label and one assignee, a
-// static bug enrichment).
+// static bug enrichment). Fix issue is told apart by its "phase" field and
+// its phase by the prompt's "Phase: ..." line: the plan names DemoOptions'
+// AreaFile and a new test next to it, the implement phase reads, edits
+// (DemoFixLine), writes DemoFixTestFile and calls git_diff before it
+// finishes, and the feedback phase edits once more (DemoFeedbackLine) and
+// answers each item of the prompt by its id: the first inline one fixed,
+// the others with DemoAnswer.
 //
 // With Server.Decide set it also serves a decision model on /v1/systemone
 // and /v1/decisions, recording each request (DecideRequests) in a shape

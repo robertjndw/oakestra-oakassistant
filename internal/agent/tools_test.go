@@ -78,7 +78,7 @@ func TestSandboxEscapesRefusedByEveryFileTool(t *testing.T) {
 	// grep is built with and without ripgrep so both paths are covered.
 	tools := map[string]Tool{
 		"read_file": readFileTool(r), "list_dir": listDirTool(r), "grep(go)": grepTool(r, ""),
-		"git_diff": gitDiffTool(r), "git_log": gitLogTool(r), "git_blame": gitBlameTool(r),
+		"git_diff": gitDiffTool(r, false), "git_log": gitLogTool(r), "git_blame": gitBlameTool(r),
 	}
 	if rg := lookupRipgrep(); rg != "" {
 		tools["grep(rg)"] = grepTool(r, rg)
@@ -278,14 +278,14 @@ func TestGitTools(t *testing.T) {
 		want    string
 		wantErr string
 	}{
-		{name: "diff", tool: gitDiffTool(r), args: `{"base":"HEAD~1","head":"HEAD"}`, want: "+TWO"},
-		{name: "diff path", tool: gitDiffTool(r), args: `{"base":"HEAD~1","head":"HEAD","path":"sub"}`, want: "no differences"},
-		{name: "diff stat", tool: gitDiffTool(r), args: `{"base":"HEAD~1","head":"HEAD","stat_only":true}`, want: "a.txt"},
-		{name: "diff direct", tool: gitDiffTool(r), args: `{"base":"HEAD~1","head":"HEAD","merge_base":false}`, want: "-two"},
-		{name: "diff option as ref", tool: gitDiffTool(r), args: `{"base":"--output=/tmp/x","head":"HEAD"}`, wantErr: "not a valid ref"},
-		{name: "diff range as ref", tool: gitDiffTool(r), args: `{"base":"HEAD~1..HEAD","head":"HEAD"}`, wantErr: "not a valid ref"},
-		{name: "diff unknown ref", tool: gitDiffTool(r), args: `{"base":"nope","head":"HEAD"}`, wantErr: "git diff failed"},
-		{name: "diff needs refs", tool: gitDiffTool(r), args: `{}`, wantErr: "missing required"},
+		{name: "diff", tool: gitDiffTool(r, false), args: `{"base":"HEAD~1","head":"HEAD"}`, want: "+TWO"},
+		{name: "diff path", tool: gitDiffTool(r, false), args: `{"base":"HEAD~1","head":"HEAD","path":"sub"}`, want: "no differences"},
+		{name: "diff stat", tool: gitDiffTool(r, false), args: `{"base":"HEAD~1","head":"HEAD","stat_only":true}`, want: "a.txt"},
+		{name: "diff direct", tool: gitDiffTool(r, false), args: `{"base":"HEAD~1","head":"HEAD","merge_base":false}`, want: "-two"},
+		{name: "diff option as ref", tool: gitDiffTool(r, false), args: `{"base":"--output=/tmp/x","head":"HEAD"}`, wantErr: "not a valid ref"},
+		{name: "diff range as ref", tool: gitDiffTool(r, false), args: `{"base":"HEAD~1..HEAD","head":"HEAD"}`, wantErr: "not a valid ref"},
+		{name: "diff unknown ref", tool: gitDiffTool(r, false), args: `{"base":"nope","head":"HEAD"}`, wantErr: "git diff failed"},
+		{name: "diff needs refs", tool: gitDiffTool(r, false), args: `{}`, wantErr: "missing required"},
 		{name: "log", tool: gitLogTool(r), args: `{}`, want: "second"},
 		{name: "log limit", tool: gitLogTool(r), args: `{"limit":1}`, want: "second"},
 		{name: "log path", tool: gitLogTool(r), args: `{"path":"sub/b.go"}`, want: "first"},
@@ -325,14 +325,14 @@ func TestGitOutputCap(t *testing.T) {
 		}
 	}
 	r, _ := NewRoot(dir)
-	out, err := call(t, gitDiffTool(r), `{"base":"HEAD~1","head":"HEAD"}`)
+	out, err := call(t, gitDiffTool(r, false), `{"base":"HEAD~1","head":"HEAD"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(out) > maxGitOutput+100 || !strings.Contains(out, "bytes omitted") {
 		t.Fatalf("output is %d bytes, want it capped near %d", len(out), maxGitOutput)
 	}
-	out, err = call(t, gitDiffTool(r), `{"base":"HEAD~1","head":"HEAD","line_numbers":true}`)
+	out, err = call(t, gitDiffTool(r, false), `{"base":"HEAD~1","head":"HEAD","line_numbers":true}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func TestNumberDiff(t *testing.T) {
 func TestGitDiffLineNumbers(t *testing.T) {
 	dir := gitRepo(t)
 	r, _ := NewRoot(dir)
-	out, err := call(t, gitDiffTool(r), `{"base":"HEAD~1","head":"HEAD","line_numbers":true}`)
+	out, err := call(t, gitDiffTool(r, false), `{"base":"HEAD~1","head":"HEAD","line_numbers":true}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestGitDiffLineNumbers(t *testing.T) {
 			t.Errorf("numbered diff lacks %q:\n%s", want, out)
 		}
 	}
-	out, err = call(t, gitDiffTool(r), `{"base":"HEAD~1","head":"HEAD","line_numbers":true,"stat_only":true}`)
+	out, err = call(t, gitDiffTool(r, false), `{"base":"HEAD~1","head":"HEAD","line_numbers":true,"stat_only":true}`)
 	if err != nil || !strings.Contains(out, "a.txt") || strings.Contains(out, "    1 ") {
 		t.Errorf("stat_only with line_numbers = %q, %v", out, err)
 	}

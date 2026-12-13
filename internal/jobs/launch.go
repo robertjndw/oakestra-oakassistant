@@ -77,7 +77,14 @@ func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
 		cfg := res.Config
 		cfg.Model = res.Model
 		facts := m.modelFacts(ctx, cfg)
-		limits = jobLimits(j.Feature, rt.limits, facts.tokens, facts.reasoning)
+		limits = jobLimits(j.Feature, j.Phase, rt.limits, facts.tokens, facts.reasoning)
+	}
+	// The files of an earlier attempt must never be published as this
+	// one's, and nothing can upload while the job is queued, so they go
+	// before the launch or the launch waits.
+	if _, err := m.o.DB.ExecContext(ctx, `DELETE FROM job_changes WHERE job_id = ?`, j.ID); err != nil {
+		m.log.Warn("jobs: cannot delete the last attempt's changes; will try again", "job", j.ID, "err", err)
+		return false
 	}
 	attempt := j.Attempt + 1
 	name := ServiceName(j.ID, attempt)

@@ -11,9 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
@@ -44,11 +42,18 @@ const (
 var (
 	seedLabels     = []string{"bug", "enhancement", "documentation", "question", "good first issue"}
 	seedIssueTypes = []string{"Task", "Bug", "Feature"}
-	seedPeople     = map[string]string{"alice": "admin", "bob": "write", "carol": "triage"}
+	seedPeople     = map[string]string{"alice": "admin", "bob": "write", "carol": "triage", Handle: "read"}
 )
 
 // Codeowner owns the Go files in the seeded CODEOWNERS.
 const Codeowner = "bob"
+
+// Handle is the seeded account a connection can name as its handle
+// (PATCH /admin/v1/connections/{id} {"handle": "oakhelper"}): assigning it
+// to an issue hands the issue to fix issue. It is a collaborator with read
+// access, which is what GitHub needs to accept it as an assignee, and the
+// fake never acts as it.
+const Handle = "oakhelper"
 
 // Options configure a Server.
 type Options struct {
@@ -130,6 +135,16 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		return nil, err
 	}
 	s.http = newGitHTTP(s.gh, bin, root)
+	// What the bot commits and pushes through the Git Data API becomes real
+	// in the bare repository, so a later job's runner fetches it over git.
+	// The hooks outlive New, so they must not end with its context.
+	hookCtx := context.WithoutCancel(ctx)
+	s.gh.OnCommit = func(_ string, c forgetest.GHCommit) (string, error) {
+		return s.git.commitTree(hookCtx, c)
+	}
+	s.gh.OnBranch = func(_ string, name, sha string) error {
+		return s.git.setRef(hookCtx, "refs/heads/"+name, sha)
+	}
 
 	s.llm = agenttest.NewServer()
 	s.llm.Models = []string{o.Model}
@@ -324,11 +339,8 @@ func (s *Server) Comment(n int, login, role, body string) (int64, error) {
 	if s.gh.Issue(full, n).Number == 0 {
 		return 0, fmt.Errorf("#%d does not exist", n)
 	}
-	if role != "" && role != "none" {
-		if !slices.Contains([]string{"admin", "maintain", "write", "triage", "read"}, role) {
-			return 0, fmt.Errorf("permission %q is not one of admin, maintain, write, triage, read, none", role)
-		}
-		s.gh.SetCollaborator(full, strings.ToLower(login), role)
+	if err := s.asUser(login, role); err != nil {
+		return 0, err
 	}
 	return s.gh.AddComment(full, n, login, body), nil
 }

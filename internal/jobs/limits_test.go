@@ -68,7 +68,7 @@ func TestJobLimits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := jobLimits(tt.feature, tt.s, tt.window, tt.reason); got != tt.want {
+			if got := jobLimits(tt.feature, "", tt.s, tt.window, tt.reason); got != tt.want {
 				t.Errorf("jobLimits = %+v, want %+v", got, tt.want)
 			}
 		})

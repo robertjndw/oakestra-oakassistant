@@ -35,6 +35,24 @@ type Env interface {
 	AddComment(s forge.Subject, author, body string) int64
 	// PushHead moves pull request number to a new head commit.
 	PushHead(number int, headSHA string)
+
+	// Grant gives login write access to Repo, so it can be asked for a
+	// review.
+	Grant(login string)
+	// React adds login's reaction to conversation comment commentID.
+	React(commentID int64, login string, r forge.Reaction)
+	// AddReview submits a review of pull request number by author with
+	// state (forge.ReviewCommented, ReviewChangesRequested or
+	// ReviewApproved) and body, and returns its id.
+	AddReview(number int, author, state, body string) int64
+	// AddInlineComment adds an inline review comment by author on line of
+	// path in pull request number, a reply in that thread when inReplyTo is
+	// set, and returns its id.
+	AddInlineComment(number int, author, path string, line int, body string, inReplyTo int64) int64
+	// FileAt returns the content of path in commit sha, false when the
+	// commit has no such file. The suite only asks about commits the forge
+	// under test made.
+	FileAt(sha, path string) ([]byte, bool)
 }
 
 // Clock is an optional ability of an Env: moving the double's clock
@@ -130,6 +148,15 @@ func Contract(t *testing.T, newEnv func(t *testing.T) Env) {
 		{"TextClipped", contractClipped},
 		{"CloneCredentials", contractClone},
 		{"Failures", contractFailures},
+		{"GetBranch", contractGetBranch},
+		{"CommitFiles", contractCommitFiles},
+		{"CommitFilesRefusals", contractCommitRefusals},
+		{"OpenPull", contractOpenPull},
+		{"RequestReviewers", contractRequestReviewers},
+		{"ListCommentReactions", contractCommentReactions},
+		{"ListPullFeedback", contractPullFeedback},
+		{"ReplyFeedback", contractReplyFeedback},
+		{"ReactInline", contractReactInline},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

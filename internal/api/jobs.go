@@ -59,15 +59,18 @@ type llmUsageJSON struct {
 // jobJSON follows the frontend's Job type; the fields after finished_at
 // are extras the type does not declare yet.
 type jobJSON struct {
-	ID           string         `json:"id"`
-	RepositoryID string         `json:"repository_id"`
-	Feature      string         `json:"feature"`
-	Subject      jobSubjectJSON `json:"subject"`
-	State        jobs.State     `json:"state"`
-	Error        string         `json:"error,omitempty"`
-	CreatedAt    int64          `json:"created_at"`
-	StartedAt    *int64         `json:"started_at,omitempty"`
-	FinishedAt   *int64         `json:"finished_at,omitempty"`
+	ID           string `json:"id"`
+	RepositoryID string `json:"repository_id"`
+	Feature      string `json:"feature"`
+	// Phase names the kind of job of a feature whose jobs come in several
+	// (fix_issue: plan, implement, feedback), so the UI can label it.
+	Phase      string         `json:"phase,omitempty"`
+	Subject    jobSubjectJSON `json:"subject"`
+	State      jobs.State     `json:"state"`
+	Error      string         `json:"error,omitempty"`
+	CreatedAt  int64          `json:"created_at"`
+	StartedAt  *int64         `json:"started_at,omitempty"`
+	FinishedAt *int64         `json:"finished_at,omitempty"`
 
 	DryRun  bool          `json:"dry_run"`
 	Mode    features.Mode `json:"mode,omitempty"`
@@ -109,7 +112,7 @@ func jobView(j jobs.Job) jobJSON {
 		lim = &j.Limits
 	}
 	return jobJSON{
-		ID: j.ID, RepositoryID: j.RepositoryID, Feature: j.Feature,
+		ID: j.ID, RepositoryID: j.RepositoryID, Feature: j.Feature, Phase: j.Phase,
 		Subject: jobSubjectJSON{Kind: j.SubjectKind, Number: j.Number, Title: j.SubjectTitle, URL: j.SubjectURL},
 		State:   j.State, Error: j.Error, CreatedAt: store.Millis(j.CreatedAt),
 		StartedAt: optMillis(j.StartedAt), FinishedAt: optMillis(j.FinishedAt),

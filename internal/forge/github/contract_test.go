@@ -19,8 +19,7 @@ type contractEnv struct {
 func newContractEnv(t *testing.T) forgetest.Env {
 	t.Helper()
 	g := fakeWithRepo()
-	// Write tokens (CloneCredentials with readOnly false) need it.
-	g.Permissions["contents"] = "write"
+	g.SetBranch(repo.FullName(), "main", "1111111111111111111111111111111111111111", true)
 	return &contractEnv{env: newEnv(t, g), full: repo.FullName(), now: base}
 }
 
@@ -79,3 +78,29 @@ func (e *contractEnv) Reviews(number int) []forgetest.ReviewRecord {
 }
 
 func TestContract(t *testing.T) { forgetest.Contract(t, newContractEnv) }
+
+func (e *contractEnv) Grant(login string) { e.g.SetCollaborator(e.full, login, "write") }
+
+func (e *contractEnv) React(commentID int64, login string, r forge.Reaction) {
+	e.g.ReactAs(e.full, commentID, login, string(r))
+}
+
+func (e *contractEnv) AddReview(number int, author, state, body string) int64 {
+	event := map[string]string{forge.ReviewCommented: "COMMENT", forge.ReviewChangesRequested: "REQUEST_CHANGES",
+		forge.ReviewApproved: "APPROVE"}[state]
+	return e.g.AddReviewAs(e.full, number, author, event, body)
+}
+
+func (e *contractEnv) AddInlineComment(number int, author, path string, line int, body string, inReplyTo int64) int64 {
+	return e.g.AddReviewComment(e.full, number, forgetest.GHPullComment{User: author, Path: path, Line: line, Body: body,
+		DiffHunk: "@@ -0,0 +1,2 @@", InReplyTo: inReplyTo})
+}
+
+func (e *contractEnv) FileAt(sha, path string) ([]byte, bool) {
+	c, ok := e.g.GitCommit(e.full, sha)
+	if !ok {
+		return nil, false
+	}
+	content, ok := c.Files[path]
+	return []byte(content), ok
+}

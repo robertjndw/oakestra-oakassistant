@@ -658,6 +658,7 @@ describe('JobsPage', () => {
     expect(await screen.findByRole('link', { name: '#42 Fix the scheduler' })).toBeTruthy();
     expect(screen.getByText('Pull request review')).toBeTruthy();
     expect(screen.getByText('Dry run')).toBeTruthy();
+    expect(screen.queryByText('Plan')).toBeNull();
     expect(screen.getByText('Done')).toBeTruthy();
     expect(screen.getByText('4.8K tokens').getAttribute('title')).toBe('5/80 steps, 4.8K tokens');
     expect(screen.getByText(/^1 min 30 s$/)).toBeTruthy();
@@ -721,6 +722,17 @@ describe('JobPage', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeTruthy();
     expect(await screen.findByText('Pull request review on oakestra/oakestra')).toBeTruthy();
     expect(screen.getByText('39/80 steps, 706.8K/5.8M tokens')).toBeTruthy();
+  });
+
+  it('shows the phase of a fix issue job next to its feature', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository()],
+      'GET /v1/jobs/j1': () => jobDetail({ feature: 'fix_issue', phase: 'implement' }),
+    });
+    renderJob(backend);
+    expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeTruthy();
+    expect(await screen.findByText('Implement')).toBeTruthy();
   });
 
   it('shows the posted labels in the repository colours, and plain to a non-admin', async () => {

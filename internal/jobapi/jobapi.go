@@ -2,10 +2,12 @@ package jobapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Environment of a job service. Nothing else is put there.
@@ -26,6 +28,9 @@ const (
 	// RouteLLM is the base of the OpenAI-compatible proxy; the runner's
 	// llm.Client uses PathPrefix + id + RouteLLM as its base URL.
 	RouteLLM = "/llm/v1"
+	// RouteChanges takes the files an editing job changed (POST, session
+	// token), at most once per job attempt and before the result.
+	RouteChanges = "/changes"
 )
 
 // Size caps the server enforces.
@@ -33,6 +38,9 @@ const (
 	MaxResultBytes = 1 << 20
 	MaxEventBytes  = 1 << 10
 	MaxEvents      = 200
+	// MaxChangesBytes bounds the body of POST changes. The runner collects
+	// at most 4 MiB of file content, which base64 makes a third larger.
+	MaxChangesBytes = 6 << 20
 )
 
 // JobURL is the base URL of one job's routes.
@@ -48,6 +56,13 @@ const (
 	// ToolSetRun adds the run tool, for reproduction jobs. The runner only
 	// offers it when it can run commands as a separate user.
 	ToolSetRun = "read_only_run"
+	// ToolSetEdit adds edit_file, write_file and delete_file to the
+	// read-only tools. The runner posts what changed through RouteChanges
+	// before a completed result.
+	ToolSetEdit = "edit"
+	// ToolSetEditRun is ToolSetEdit plus the run tool, on one working tree.
+	// A runner that cannot separate commands offers the edit tools alone.
+	ToolSetEditRun = "edit_run"
 )
 
 // Subject kinds.
@@ -68,6 +83,9 @@ type Spec struct {
 	// with the result.
 	Mode   string `json:"mode"`
 	DryRun bool   `json:"dry_run,omitempty"`
+	// Phase is the step of a feature that runs as several jobs (for
+	// example plan, implement, feedback); the feature defines the values.
+	Phase string `json:"phase,omitempty"`
 	// Model is the resolved model; the proxy enforces it whatever the
 	// runner sends.
 	Model    string    `json:"model"`
@@ -153,7 +171,13 @@ type Limits struct {
 	RunTimeoutSeconds int `json:"run_timeout_seconds,omitempty"`
 	RunBudgetSeconds  int `json:"run_budget_seconds,omitempty"`
 	RunMemoryMB       int `json:"run_memory_mb,omitempty"`
+	// MaxChangedFiles caps the files an editing job may change, add or
+	// delete; zero takes the runner's default of DefaultMaxChangedFiles.
+	MaxChangedFiles int `json:"max_changed_files,omitempty"`
 }
+
+// DefaultMaxChangedFiles applies when Limits.MaxChangedFiles is zero.
+const DefaultMaxChangedFiles = 20
 
 // Reproduction is set when the repository enabled reproduction.
 type Reproduction struct {
@@ -186,6 +210,10 @@ const (
 	ErrorWorkspace     = "workspace"
 	ErrorInvalidResult = "invalid_result"
 	ErrorAgent         = "agent"
+	// ErrorChanges: the agent finished, but what it changed cannot be
+	// handed over (too many or too large files, a symbolic link, a path
+	// that cannot be committed). Detail names the file and the limit.
+	ErrorChanges = "changes"
 )
 
 // ResultEnvelope is the body of POST result.
@@ -211,6 +239,9 @@ type Transcript struct {
 	// offered because the spec asked for it and the runner's privilege
 	// separation was active.
 	RunTool bool `json:"run_tool,omitempty"`
+	// ChangedFiles is set by the runner, not the model: the number of
+	// files in the change set it posted before this result.
+	ChangedFiles int `json:"changed_files,omitempty"`
 }
 
 // Call is one tool call of the transcript.
@@ -219,6 +250,68 @@ type Call struct {
 	Tool  string `json:"tool"`
 	Args  string `json:"args,omitempty"`
 	Error bool   `json:"error,omitempty"`
+}
+
+// Git file modes a FileChange can carry.
+const (
+	ModeFile       = "100644"
+	ModeExecutable = "100755"
+)
+
+// FileChange is one file of a ChangeSet: its whole new content and mode,
+// or Deleted. Path is relative to the repository root with forward
+// slashes (see CheckChangePath).
+type FileChange struct {
+	Path string `json:"path"`
+	// Mode is ModeFile or ModeExecutable; empty for a deleted file.
+	Mode    string `json:"mode,omitempty"`
+	Content []byte `json:"content,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
+// ChangeSet is the body of POST changes: every file that differs from the
+// commit BaseSHA (the one the runner checked out) in the job's working
+// tree, ignored files left out. An empty Files is a valid change set; the
+// server decides what a job that changed nothing means.
+type ChangeSet struct {
+	BaseSHA string       `json:"base_sha"`
+	Files   []FileChange `json:"files"`
+}
+
+// maxChangePathBytes is PATH_MAX, the longest path git itself handles.
+const maxChangePathBytes = 4096
+
+// CheckChangePath reports why p cannot be the path of a FileChange: it
+// must be a clean relative path with forward slashes, valid UTF-8 without
+// control characters or backslashes, and no segment may be .git in any
+// letter case (case-insensitive filesystems would open the repository's
+// own .git through it). Runner and server apply the same rule, the server
+// because it trusts nothing a runner sends.
+func CheckChangePath(p string) error {
+	switch {
+	case p == "":
+		return errors.New("the path is empty")
+	case len(p) > maxChangePathBytes:
+		return fmt.Errorf("the path is longer than %d bytes", maxChangePathBytes)
+	case !utf8.ValidString(p):
+		return errors.New("the path is not valid UTF-8")
+	case strings.HasPrefix(p, "/"):
+		return errors.New("the path is absolute")
+	}
+	for _, r := range p {
+		if r == '\\' || r < 0x20 || r == 0x7f {
+			return errors.New("the path contains a backslash or a control character")
+		}
+	}
+	for seg := range strings.SplitSeq(p, "/") {
+		switch {
+		case seg == "" || seg == "." || seg == "..":
+			return errors.New("the path is not a clean relative path")
+		case strings.EqualFold(seg, ".git"):
+			return errors.New("the path goes through a .git directory")
+		}
+	}
+	return nil
 }
 
 // Event is the body of POST events.

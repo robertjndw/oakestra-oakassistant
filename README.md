@@ -13,6 +13,9 @@ repositories with the help of a language model you choose:
   searches open and closed issues for duplicates, and can add a needs-info label to bugs.
 - **Bug enrichment**: answers bug reports with what is missing, the files and commits it
   suspects and a reproduction recipe, and, if you allow it, tries to reproduce the bug.
+- **Fix issue**: turns an issue into a small pull request. It posts a short plan first, waits for
+  a maintainer's thumbs-up, then writes the change, opens the pull request and answers its review
+  comments.
 
 It is built for private networks: it asks GitHub for changes instead of receiving webhooks, so it
 needs no public URL and no inbound connection from the internet. Every job runs as its own
@@ -20,8 +23,8 @@ short-lived container on one of your Oakestra worker nodes, and the model is any
 OpenAI-compatible API, for example the
 [Oakestra OpenAI API addon](https://github.com/robertjndw/oakestra-openai-api).
 
-What it does **not** do: it never approves or merges pull requests, never pushes code, never
-removes labels, never creates labels or invents users, never acts on repositories you did not add,
+What it does **not** do: it never approves or merges pull requests, never pushes code except the
+one branch of a fix you approved, never removes labels, never creates labels or invents users, never acts on repositories you did not add,
 and never processes the backlog that existed before you added a repository. Only GitHub is
 supported today (github.com and GitHub Enterprise Server through a GitHub App).
 
@@ -221,7 +224,8 @@ addon started" for the rest.
    or token for it. With an assistant account as the App's owner it is filled in for you when
    the App carries the account's name; for the other owners create one if you want reviewer
    requests, for example `acme-oakassistant`. It can be changed later on the
-   Connections page. Assigning the account to an issue starts nothing (yet).
+   Connections page. Assigning the account to an issue starts Fix issue, and `@account fix` works
+   like `/oak fix`.
 
    App names are unique across GitHub and may not be another account's login, unless that
    account is the one creating the App. The setup page therefore suggests
@@ -231,7 +235,7 @@ addon started" for the rest.
 
    The button sends you to GitHub with the App's settings (GitHub's App manifest flow): the
    name, the webhook switched off, whether it is public, and the permissions Issues: read and
-   write, Pull requests: read and write, Contents: read, Metadata: read. GitHub shows one page;
+   write, Pull requests: read and write, Contents: read and write, Metadata: read. GitHub shows one page;
    change the name there if it says the name is taken and press "Create GitHub App". GitHub
    then sends your browser back to the setup page with a one-time code, and OakAssistant
    exchanges it with GitHub for the App ID and a private key, which it stores encrypted. You
@@ -241,6 +245,13 @@ addon started" for the rest.
    Server, open "Using GitHub Enterprise Server?" first and enter the API address
    (`https://<host>/api/v3`). The check signs in as the App and lists any of the four
    permissions that is missing by name.
+
+   Contents: Read and write is only needed for Fix issue, and only to make the one commit and
+   branch of an approved fix. An App created before Fix issue existed has Contents read-only: the
+   check still passes and says that fixing issues needs more. To enable it, open the App's
+   settings > "Permissions & events", set Contents to "Read and write" and save; then the owner
+   of each installation accepts the new permission. Until then plans are posted and the other features work as before, and
+   Fix issue stops at the commit with a message that names "Contents: Read and write".
 
    Every OakAssistant instance has an App of its own. One App shared by all instances is not
    possible without a service in the middle: an App has one private key, and whoever holds it
@@ -293,11 +304,11 @@ addon started" for the rest.
 
 Each feature has a mode per repository. New repositories start with every feature in `suggest`.
 
-| Mode | Pull request review | Issue triage | Bug enrichment |
-| --- | --- | --- | --- |
-| `off` | no jobs | no jobs | no jobs |
-| `suggest` | posts the review as a comment | posts or updates one comment, changes nothing else | posts or updates one comment, changes nothing else |
-| `apply` | may also request changes (option `request_changes`) | also adds the labels and assigns the top candidate | also adds the `reproduced` or `cannot-reproduce` label |
+| Mode | Pull request review | Issue triage | Bug enrichment | Fix issue |
+| --- | --- | --- | --- | --- |
+| `off` | no jobs | no jobs | no jobs | no jobs |
+| `suggest` | posts the review as a comment | posts or updates one comment, changes nothing else | posts or updates one comment, changes nothing else | posts the plan as one comment and stops there |
+| `apply` | may also request changes (option `request_changes`) | also adds the labels and assigns the top candidate | also adds the `reproduced` or `cannot-reproduce` label | also builds approved plans: branch, pull request, review feedback |
 
 ![A repository's settings with an Off, Suggest and Apply switch and an options panel for each feature](docs/images/repo-sheet.png)
 
@@ -323,6 +334,10 @@ Each feature has a mode per repository. New repositories start with every featur
   not `off`).
 - Bug enrichment: an open issue carries the bug label (`bug_label`, default `bug`) when it is
   opened, reopened or updated, or triage asked for it. An issue gets one automatic enrichment.
+- Fix issue: someone assigns the connection's assistant account (or the App) to an open issue, or
+  comments `/oak fix` (see "Fix issue" below). Nothing starts by itself on a new issue.
+  Assignments count against the caps for automatic jobs, since the event does not say who
+  assigned.
 
 **Comment commands.** A comment whose line starts with one of these runs the feature again on
 demand, also for drafts and for issues that were already handled:
@@ -333,9 +348,12 @@ demand, also for drafts and for issues that were already handled:
 | `/oak triage` | on an issue |
 | `/oak triage thorough` | on an issue; that one triage reads the code even when the repository's depth is `fast` |
 | `/oak enrich` | on an issue |
+| `/oak fix [note]` | on an issue: plan a fix (with a note, revise the plan); on the bot's pull request: ask for changes |
+| `/oak approve` | on an issue whose plan waits: approve it, same as a thumbs-up |
+| `/oak stop` | on the issue or the pull request: end the run |
 
 With an assistant account, a mention of it at the start of a line works in place of `/oak`:
-`@OakAssistant review`, `@OakAssistant, triage thorough`. A mention later in a sentence is not a
+`@OakAssistant review`, `@OakAssistant, triage thorough`, `@OakAssistant fix`. A mention later in a sentence is not a
 command.
 
 Commands count only from users with write access to the repository, only at the start of a line
@@ -399,6 +417,17 @@ what happened during the run:
 | `bug_enrichment` | `bug_label` | `"bug"` | label that starts an enrichment; `""` turns the label trigger off |
 | `bug_enrichment` | `reproduced_label` | `"reproduced"` | added in `apply` mode after a reproduced verdict; `""` turns it off |
 | `bug_enrichment` | `cannot_reproduce_label` | `"cannot-reproduce"` | added in `apply` mode after a not reproduced verdict; `""` turns it off |
+| `fix_issue` | `require_approval` | `true` | wait for an approval before writing code; off, the change starts right after the plan is posted |
+| `fix_issue` | `approvers` | `[]` | logins that may approve, revise, stop and give feedback (they need write access anyway); empty is everyone with write access |
+| `fix_issue` | `draft` | `true` | open the pull request as a draft |
+| `fix_issue` | `request_review` | `true` | ask whoever approved the plan to review the pull request |
+| `fix_issue` | `pr_labels` | `[]` | labels set on the pull request, those the repository has |
+| `fix_issue` | `branch_prefix` | `"oakassistant/"` | the branch is `<prefix>issue-<number>` |
+| `fix_issue` | `max_changed_files` | `20` | most files one change may touch, 1 to 100; more and nothing is committed |
+| `fix_issue` | `max_feedback_rounds` | `5` | review feedback rounds the bot handles per pull request, 0 to 20; then it hands over |
+| `fix_issue` | `protected_paths` | `[".github/"]` | path prefixes the bot never changes, whatever the model does |
+| `fix_issue` | `plan_expiry_days` | `14` | an unapproved plan is stopped after this many days, 1 to 90 |
+| `fix_issue` | `instructions` | `""` | guidance for the plan and the code (at most 4000 characters) |
 
 Labels are only added when the repository already has them, and an issue that already has an
 assignee keeps it. Assignee candidates come from CODEOWNERS first, then from the model's
@@ -459,6 +488,61 @@ automatic triage. A batch can also be a dry run, which works while triage is `of
 it is `GET /admin/v1/repositories/<id>/backfill/issue_triage` for the list and `POST` to the same
 path with `{"numbers": [12, 15], "dry_run": false}` to queue.
 
+**Fix issue.** A maintainer hands an issue to the bot and stays in charge of what lands:
+
+1. Assign the assistant account to the issue, or comment `/oak fix` (with a note if you want to
+   steer it). The bot posts one short plan.
+2. Approve with a thumbs-up on the plan or `/oak approve`. Write a different plan with
+   `/oak fix <change>`, or end it with `/oak stop`.
+3. The bot writes the change and opens a pull request on `oakassistant/issue-<n>` that closes the
+   issue, as a draft, asking you to review.
+4. Review as usual. Comments from approvers get a fix commit and a thumbs-up, or a reply of two
+   sentences at most when the bot disagrees or cannot tell. `/oak fix <change>` on the pull
+   request works too.
+5. Merging or closing the pull request ends the run. After `max_feedback_rounds` the bot says so
+   once and leaves the rest to people.
+
+The plan comment is the one place to look: its last line always says where the run stands
+(waiting for approval, working, the pull request, or why it stopped and how to retry). A retry
+after a closed pull request uses a new branch (`oakassistant/issue-<n>-2`), never the old one.
+
+Only people with write access can steer a run (narrowed by `approvers`), and a thumbs-up counts
+only when it comes after the plan's current text. In `suggest` mode only the plan is posted. The
+plan comment is one comment that is edited in place:
+
+```text
+**OakAssistant plan**
+
+Reject expired tokens in the session check instead of treating them as anonymous.
+
+1. `auth/session.go`: return ErrExpired when the token's expiry is in the past
+2. `auth/session_test.go`: add a case for an expired token
+
+**Open question:** Should an expired token also be revoked on the server?
+
+👍 to start · `/oak fix <change>` to revise · `/oak stop` to cancel
+```
+
+The pull request description:
+
+```text
+Closes #12
+
+Expired session tokens are now rejected with ErrExpired.
+
+- Session.Check returns ErrExpired before the signature is verified
+- Adds a test for an expired token
+
+Tested: `go test ./...` passed
+
+`/oak fix <change>` or a review to ask for changes · `/oak stop` to end
+```
+
+Tests run only where the repository has [reproduction](#reproduction-mode) switched on with a
+test command; otherwise the description says "Not run: no test command configured". The line
+follows what the runner really did, not what the model claims. The title is a Conventional
+Commit subject and the commit message refers to the issue.
+
 **Accuracy.** A week after a triage is posted (not a dry run), the server checks once what
 people did with it: labels kept or removed, suggested labels someone added, labels people added
 that triage missed, whether the assignee and issue type stayed, whether the issue was closed as a
@@ -474,7 +558,8 @@ repository), and a cluster or cluster and node the repository's jobs must run on
 ## Reproduction mode
 
 Reproduction is off by default and switched on per repository (`reproduction_enabled`, plus a
-`setup_command` and a `test_command`). It only affects bug enrichment on issues. With it on, the
+`setup_command` and a `test_command`). It affects bug enrichment on issues and Fix issue, whose
+implementing jobs use the same setting to test the change they wrote. With it on, the
 runner first runs the `setup_command` once, with the container's network, to install what the
 tests need; then the model gets a `run` tool for the test command and other shell commands, without
 network access, to try to reproduce the bug. The setup's exit status and the end of its output are
@@ -483,7 +568,8 @@ part of the prompt, and the comment carries a verdict and a trimmed log.
 How it is contained:
 
 - The checkout is the default branch head, never pull request or fork code. Pull request jobs never
-  get the run tool.
+  get the run tool, except Fix issue's feedback jobs, which run on the bot's own branch of the
+  repository (never a fork).
 - The runner image starts as root only to drop privileges. The runner continues as uid 10001;
   commands run as a uid of their own per job (20000 to 59999) in their own copy of the checkout,
   with a scrubbed environment (no job token, no `OAS_*`, nothing that looks like a credential), a
@@ -662,7 +748,7 @@ Runtime settings live in the database and are changed on the Settings page (admi
 | `default_poll_interval` | `1m0s` | 15s to 24h | poll interval of repositories without their own |
 | `job_timeout` | `30m` | 1m to 24h | wall clock of one job, from the runner start to its result |
 | `job_launch_timeout` | `10m` | 1m to 2h | from claiming a job to its container running |
-| `job_max_steps` | `{}` | 5 to 500 per feature | steps (model turns) of a job, `{"pr_review": 120}`; a feature not named uses its default: `pr_review` 80, `issue_triage` 25, `bug_enrichment` 60 |
+| `job_max_steps` | `{}` | 5 to 500 per feature | steps (model turns) of a job, `{"pr_review": 120}`; a feature not named uses its default: `pr_review` 80, `issue_triage` 25, `bug_enrichment` 60, `fix_issue` 40 to plan, 100 to implement and 60 for feedback (a value set here applies to all three) |
 | `job_token_budget` | unset | 1000 to 50000000 | optional token ceiling per job, enforced by the proxy; unset derives steps times (context tokens plus the per-call output cap), so it cannot run out before the steps do; the request ceiling is always steps times 2 plus 16 |
 | `job_memory_mb` | `2048` | 128 to 1048576 | memory the job service asks Oakestra for (scheduling), and the base of the run tool memory watchdog cap |
 | `runner_image` | `OAS_RUNNER_IMAGE` | | the job container image |
@@ -691,7 +777,22 @@ column and row, so a value copied into another row does not decrypt.
 **Tokens are narrow.** Every GitHub call uses an installation token minted for one repository
 and only the permissions of that call. Runner containers only get a read-only contents token for
 the checkout, passed to git through the environment and dropped after the checkout; it never
-reaches the disk or `.git/config`. Publishing happens in the server.
+reaches the disk or `.git/config`. Publishing happens in the server. The only token with
+`contents: write` is the one the server mints to make a fix's commit.
+
+**How a fix leaves the runner.** A Fix issue job that edits code has file tools for the checkout
+(replace text, write or delete a file; never `.git`, never through a symbolic link) and, with
+reproduction on, the sandboxed `run` tool. It cannot commit or push. After it finishes, the
+runner compares the tree with the commit it checked out and uploads the files that differ, as
+data, over the job API: plain files only (a symbolic link, device or nested repository stops the
+job), at most 512 KiB per file, 4 MiB in all and `max_changed_files` files. The server checks the
+set again before writing: not empty, built on the commit the plan was made for, safe paths,
+nothing under `protected_paths`, within the file limit. Only then does it make one commit on the
+run's own branch and open the pull request. The bot never merges, never force pushes and never
+writes to the default branch or to any branch its run did not create; a branch that moved under
+it is never overwritten. A poisoned issue can still make it write a
+bad change, so a person reviews and merges, which is why plans are approved and pull requests
+open as drafts.
 
 **Per-job tokens.** The job service's environment holds a random start token per job attempt.
 It is good for exactly one `GET spec`, which swaps it, in one guarded database update, for a
@@ -732,7 +833,8 @@ or comment, suggest wrong labels or assignees, and, with reproduction on, run co
 sandbox described above. What it cannot do: get a write token or the model key, write to GitHub
 except through the server's checks (labels must exist in the repository, assignees must be
 assignable, nothing is ever removed, no approvals, at most one review per head commit), notify
-people through `@mentions`, or touch another repository. Pull request code is read, never run.
+people through `@mentions`, or touch another repository. Pull request code is read, never run,
+except the bot's own branch when it answers review feedback with reproduction on.
 
 **The addon definition.** The Oakestra addons engine stores the manifest's `environment` in the
 addon definition, and in the engine versions checked so far serves definitions without
@@ -816,7 +918,7 @@ generates at start, installation tokens narrowed and enforced per repository and
 ETags), git over HTTP for one seeded repository (`demo-org/app`, a small Go project with history
 and a CODEOWNERS file), a scripted OpenAI-compatible model under `/v1` and a control API under
 `/__fake` that hands out the App id, private key and model key and opens issues and pull
-requests, pushes commits and comments as any user; see `cmd/oas-fakeforge/doc.go`. To use it by
+requests, pushes commits, comments, reacts, assigns, reviews and merges as any user; see `cmd/oas-fakeforge/doc.go`. To use it by
 hand, create a GitHub connection with base URL `http://oas-fakeforge:10040/api/v3`, the App id as
 its `app_id` and the private key as its secret, both from `curl -s http://127.0.0.1:10031/__fake/app`, and an LLM endpoint with base URL
 `http://oas-fakeforge:10040/v1`, that file's `model_api_key` and model `fake-model`, plus the
@@ -921,7 +1023,12 @@ packages test against; its `Driver` is a minimal token-style adapter. See "Addin
 Schema, prompt over the checkout, registered in `featurekit.go`), the server half into
 `internal/features/<id>` implementing `features.Feature` (`Triggers`, `ManualTrigger`, `Prepare`,
 `ResultSchema`, `ValidateOptions`, `Publish` with dry run), and optionally `features.Backfiller`
-to run on existing items. Register it in `cmd/oas-server`
+to run on existing items. A feature whose jobs come in kinds names the kind in `Trigger.Phase`
+(stored in `jobs.phase`, handed to the runner in the spec) and uses a `featurekit.PhasedKit` for
+a prompt per phase. One that must notice what the forge reports through no event (a reaction, a
+review) implements `features.Watcher`; `Watch` runs after each poll. A feature that changes code
+asks for an editing tool set in `Prepared.ToolSet` and commits in `Publish` from the uploaded
+change set (`Job.Changes`), never in the runner; `internal/features/fixissue` is the example. Register it in `cmd/oas-server`
 through `features.Builtin(...)`. The UI renders modes and options from `GET /admin/v1/features`.
 `AGENTS.md` lists the import rules that keep the runner free of server code and secrets.
 
@@ -961,6 +1068,9 @@ through `features.Builtin(...)`. The UI renders modes and options from `GET /adm
   page cap) reports its first later push as an update; closed items are forgotten 30 days after
   their last change; a repository that was disabled catches up on what changed in between when
   it is enabled again.
+- Fix issue's commits, branches and pull requests are tested against the fake forge only, like the
+  rest; the Git Data API details are listed in `internal/forge/github/doc.go` among the
+  behaviours not yet checked against GitHub.
 - Only GitHub is implemented.
 
 See [AGENTS.md](AGENTS.md) for the code layout, conventions and invariants.

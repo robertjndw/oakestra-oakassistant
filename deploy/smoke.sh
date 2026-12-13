@@ -18,7 +18,11 @@
 # review per head with an inline comment, a "/oak review" from a user without write access starts
 # nothing, an issue gets a Fast triage by the decision model (no agent run) and the bug enrichment
 # follow-up, and triage in apply mode sets the label and one assignee through the language model
-# after the fake decision model was switched off (the fallback). At the end no job service may be left on the fake
+# after the fake decision model was switched off (the fallback). Fix issue then runs in apply mode: assigning
+# the connection's handle gets a plan, a thumbs-up by a user without write access does nothing and one by a
+# writer gets a pull request from a real commit on oakassistant/issue-N, an inline comment and a review get a
+# feedback commit, a thumbs-up and a reply, and "/oak stop" ends the run; a second run by "/oak fix" and "/oak
+# approve" ends when its pull request is merged. At the end no job service may be left on the fake
 # Oakestra, and neither the App's private key, the model key, a job token nor an installation
 # token may appear in the server's log or in the job processes' output (the fake Oakestra's log).
 #
@@ -146,11 +150,11 @@ done
 
 acall GET /features
 expect 200 "GET /features"
-[ "$(jq -c '[.[].id]' <<<"$body")" = '["pr_review","issue_triage","bug_enrichment"]' ] ||
+[ "$(jq -c '[.[].id]' <<<"$body")" = '["pr_review","issue_triage","bug_enrichment","fix_issue"]' ] ||
   fail "unexpected feature list: $body"
 jq -e 'all(.[]; .modes == ["off","suggest","apply"] and (.default_options | type == "object"))' <<<"$body" >/dev/null ||
   fail "features lack modes or default options: $body"
-step "features: pr_review, issue_triage, bug_enrichment with off/suggest/apply"
+step "features: pr_review, issue_triage, bug_enrichment, fix_issue with off/suggest/apply"
 
 acall GET /settings
 expect 200 "GET /settings"
@@ -207,7 +211,7 @@ step "platforms: GitHub with app_id, a multiline private_key and registration"
 acall GET "/connections/registration-url?kind=github&org=smoke-org"
 expect 200 "GET /connections/registration-url"
 url=$(jq -r '.url' <<<"$body")
-for part in "/organizations/smoke-org/settings/apps/new?" webhook_active=false issues=write pull_requests=write contents=read metadata=read; do
+for part in "/organizations/smoke-org/settings/apps/new?" webhook_active=false issues=write pull_requests=write contents=write metadata=read; do
   grep -qF "$part" <<<"$url" || fail "App registration URL lacks $part: $url"
 done
 step "GitHub App registration link is pre-filled (webhook off, four permissions)"
@@ -264,7 +268,7 @@ no_secrets "GET /llm-endpoints"
 acall POST /repositories "$(jq -nc --arg c "$connection" '{connection_id: $c, full_name: "smoke-org/app"}')"
 expect 201 "POST /repositories"
 repo=$(jq -r '.id' <<<"$body")
-jq -e '.features | keys == ["bug_enrichment","issue_triage","pr_review"] and all(.[]; .mode == "suggest")' <<<"$body" >/dev/null ||
+jq -e '.features | keys == ["bug_enrichment","fix_issue","issue_triage","pr_review"] and all(.[]; .mode == "suggest")' <<<"$body" >/dev/null ||
   fail "a new repository should list every feature in suggest mode: $body"
 acall PATCH "/repositories/$repo" '{"features":{"issue_triage":{"mode":"apply","options":{"max_labels":99}}}}'
 expect 422 "repository with out-of-range triage options"
@@ -387,7 +391,7 @@ acall POST /repositories "$(jq -nc --arg c "$fconn" --arg f "$full_name" --arg e
   '{connection_id: $c, full_name: $f, poll_interval_seconds: 15, llm_endpoint_id: $e}')"
 expect 201 "POST /repositories (fake forge)"
 frepo=$(jq -r .id <<<"$body")
-acall PATCH "/repositories/$frepo" '{"features":{"pr_review":{"mode":"suggest","options":{"auto_review":true}},"issue_triage":{"mode":"suggest"},"bug_enrichment":{"mode":"suggest"}}}'
+acall PATCH "/repositories/$frepo" '{"features":{"pr_review":{"mode":"suggest","options":{"auto_review":true}},"issue_triage":{"mode":"suggest"},"bug_enrichment":{"mode":"suggest"},"fix_issue":{"mode":"suggest"}}}'
 expect 200 "setting every feature to suggest"
 jq -e '.features | all(.[]; .mode == "suggest")' <<<"$body" >/dev/null || fail "features are not all in suggest: $body"
 
@@ -544,6 +548,110 @@ jq -e '(.result.decisions == null) and any(.events[]; .message | contains("The d
 fcall POST /decisions '{"enabled":true}'
 expect 200 "switching the fake decision model back on"
 step "issue #$issue2: the decision model did not answer, the language model triaged instead"
+
+# ---- Fix issue: plan, approval, pull request, review feedback, stop; a merge ends a second run ----
+
+handle=$(jq -r .handle <<<"$app")
+acall PATCH "/connections/$fconn" "$(jq -nc --arg h "$handle" '{handle: $h}')"
+expect 200 "setting the connection's handle"
+[ "$(jq -r .handle <<<"$body")" = "$handle" ] || fail "the handle was not stored: $body"
+# Triage and enrichment stay out of the way of the issues below.
+acall PATCH "/repositories/$frepo" '{"features":{"fix_issue":{"mode":"apply"},"issue_triage":{"mode":"off"},"bug_enrichment":{"mode":"off"}}}'
+expect 200 "switching fix issue to apply"
+step "fix issue: apply mode, handle $handle"
+
+# plan_body N: the last body is issue N and plan is its fix issue comment ("" without one).
+plan_body() {
+  fcall GET "/issues/$1"
+  plan=$(jq -r '[.comments[] | select(.body | contains("<!-- oakassistant:fix_issue"))][0] // {} | .body // ""' <<<"$body")
+  plan_id=$(jq -r '[.comments[] | select(.body | contains("<!-- oakassistant:fix_issue"))][0] // {} | .id // ""' <<<"$body")
+  [ "$status" = 200 ]
+}
+# plan_says N TEXT: issue N's plan comment contains TEXT.
+plan_says() { plan_body "$1" && grep -qF -- "$2" <<<"$plan"; }
+# fix_jobs PHASE: the number of fix issue jobs of that phase.
+fix_jobs() {
+  acall GET "/jobs?repository_id=$frepo"
+  jq --arg p "$1" '[.[] | select(.feature == "fix_issue" and .phase == $p)] | length' <<<"$body"
+}
+
+fcall POST /issues '{"title":"Add ignores overflow","body":"Add(math.MaxInt, 1) wraps around silently.","user":"erin"}'
+expect 201 "opening the issue to fix"
+fissue=$(jq -r .number <<<"$body")
+fcall POST "/issues/$fissue/assignees" "$(jq -nc --arg h "$handle" '{logins: [$h]}')"
+expect 200 "assigning the handle to issue #$fissue"
+wait_for "the plan on issue #$fissue" plan_says "$fissue" "OakAssistant plan"
+grep -qF '`calc.go`' <<<"$plan" && grep -qF "to start" <<<"$plan" || fail "unexpected plan on #$fissue: $plan"
+step "issue #$fissue: assigning $handle got a plan"
+
+fcall POST "/comments/$plan_id/reactions" '{"user":"carol","content":"+1"}'
+expect 201 "a thumbs-up by carol (triage)"
+two_polls
+wait_for "the jobs of $full_name to finish" settled
+[ "$(fix_jobs implement)" = 0 ] || fail "a thumbs-up without write access started the implementation: $body"
+step "issue #$fissue: a thumbs-up without write access starts nothing"
+
+fcall POST "/comments/$plan_id/reactions" '{"user":"bob","content":"+1"}'
+expect 201 "a thumbs-up by bob (write)"
+wait_for "a pull request for issue #$fissue" plan_says "$fissue" "Opened #"
+fpr=$(grep -oE 'Opened #[0-9]+' <<<"$plan" | head -1 | tr -dc 0-9)
+fbranch="oakassistant/issue-$fissue"
+fcall GET "/pulls/$fpr"
+expect 200 "GET the bot's pull request #$fpr"
+jq -e --arg b "$fbranch" --arg c "Closes #$fissue" '.head_ref == $b and .draft and (.body | startswith($c))
+  and (.user | endswith("[bot]")) and .requested_reviewers == ["bob"] and .title == "fix: handle the reported case"' <<<"$body" >/dev/null ||
+  fail "unexpected pull request #$fpr: $(jq -c '{head_ref, draft, user, title, body, requested_reviewers}' <<<"$body")"
+fhead1=$(jq -r .head_sha <<<"$body")
+fcall GET "/files?ref=$fbranch&path=calc.go"
+expect 200 "reading calc.go on $fbranch"
+jq -e '.content | contains("// Fixed as planned by the fake model.")' <<<"$body" >/dev/null || fail "calc.go was not edited: $body"
+fcall GET "/files?ref=$fhead1&path=fakefix_test.go"
+expect 200 "reading the new test on $fbranch"
+step "issue #$fissue: bob's thumbs-up got pull request #$fpr from $fbranch with the edit and a new test"
+
+fcall POST "/pulls/$fpr/review-comments" '{"user":"bob","path":"calc.go","line":3,"body":"Say in the comment what was fixed."}'
+expect 201 "an inline comment by bob"
+finline=$(jq -r .id <<<"$body")
+fcall POST "/pulls/$fpr/reviews" '{"user":"bob","event":"REQUEST_CHANGES","body":"Is the new test needed?"}'
+expect 201 "a review by bob"
+# answered: the inline comment has the bot's thumbs-up and the review its reply.
+answered() {
+  fcall GET "/pulls/$fpr"
+  [ "$status" = 200 ] && jq -e --arg r "review-comment-$finline:+1" '(.reactions | index($r)) != null
+    and any(.comments[]; .body | contains("The fake model keeps this as planned."))' <<<"$body" >/dev/null
+}
+wait_for "the answers to bob's review on #$fpr" answered
+fhead2=$(jq -r .head_sha <<<"$body")
+[ "$fhead2" != "$fhead1" ] || fail "the feedback job committed nothing to #$fpr"
+fcall GET "/files?ref=$fhead2&path=calc.go"
+jq -e '.content | contains("// Adjusted after review by the fake model.")' <<<"$body" >/dev/null || fail "the feedback commit lacks the edit: $body"
+step "pull request #$fpr: review feedback got a commit, a thumbs-up on the inline comment and a reply to the review"
+
+fcall POST /comments "$(jq -nc --argjson n "$fpr" '{number: $n, user: "bob", permission: "write", body: "/oak stop"}')"
+expect 201 "/oak stop on #$fpr"
+wait_for "the stop on issue #$fissue" plan_says "$fissue" "Stopped by \`bob\`"
+jq -e --arg h "$handle" '.assignees | index($h) == null' <<<"$body" >/dev/null || fail "the handle is still assigned to #$fissue: $body"
+fcall GET "/pulls/$fpr"
+[ "$(jq -r .state <<<"$body")" = open ] || fail "the stop closed #$fpr: $body"
+step "issue #$fissue: \"/oak stop\" ended the run, #$fpr stays open, $handle is unassigned"
+
+fcall POST /issues '{"title":"Sub ignores overflow","body":"Sub(math.MinInt, 1) wraps around silently.","user":"erin"}'
+expect 201 "opening a second issue to fix"
+fissue2=$(jq -r .number <<<"$body")
+fcall POST /comments "$(jq -nc --argjson n "$fissue2" '{number: $n, user: "bob", permission: "write", body: "/oak fix keep it small"}')"
+expect 201 "/oak fix on #$fissue2"
+wait_for "the plan on issue #$fissue2" plan_says "$fissue2" "OakAssistant plan"
+fcall POST /comments "$(jq -nc --argjson n "$fissue2" '{number: $n, user: "bob", permission: "write", body: "/oak approve"}')"
+expect 201 "/oak approve on #$fissue2"
+wait_for "a pull request for issue #$fissue2" plan_says "$fissue2" "Opened #"
+fpr2=$(grep -oE 'Opened #[0-9]+' <<<"$plan" | head -1 | tr -dc 0-9)
+fcall POST "/pulls/$fpr2/merge"
+expect 200 "merging #$fpr2"
+wait_for "the end of the run on issue #$fissue2" plan_says "$fissue2" "Merged in #$fpr2."
+step "issue #$fissue2: \"/oak fix\" and \"/oak approve\" got #$fpr2, and its merge ended the run"
+wait_for "the jobs of $full_name to finish" settled
+[ "$(fix_jobs plan) $(fix_jobs implement) $(fix_jobs feedback)" = "2 2 1" ] ||
+  fail "expected 2 plan, 2 implement and 1 feedback jobs: $(jq -c '[.[] | select(.feature == "fix_issue") | {phase, state, number: .subject.number}]' <<<"$body")"
 
 acall GET "/jobs?repository_id=$frepo"
 jq -e 'all(.[]; .state == "done")' <<<"$body" >/dev/null ||

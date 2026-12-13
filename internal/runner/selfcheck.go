@@ -100,6 +100,7 @@ func SelfCheck(ctx context.Context, w io.Writer, h Hardening, sb *Sandbox, workD
 	check("sandbox cannot write the runner's work dir", err != nil, firstLine(out))
 	if h.Separated {
 		runToolChecks(ctx, check, skip, sb, workDir, secret)
+		editChecks(ctx, check, sb, workDir, secret)
 		// After all the walks the run tool made: the read capability is
 		// effective on no thread.
 		eff := threadCaps("CapEff")

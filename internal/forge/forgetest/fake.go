@@ -34,6 +34,13 @@ type Fake struct {
 
 	// MaxItems caps polling pages; 0 means no cap. Set it before use.
 	MaxItems int
+	// OnCommit, when set, names the commits CommitFiles makes: it gets the
+	// commit without its SHA and returns the id to store it under. A test
+	// that serves a real repository to the runner uses it to make the same
+	// commit there, so the runner can fetch what the bot committed. It is
+	// called with the Fake locked and must not call back into it. Set it
+	// before use.
+	OnCommit func(r forge.Repo, c FakeCommit) (string, error)
 
 	failures     map[string][]error
 	rateLimited  time.Time
@@ -59,6 +66,18 @@ type repoState struct {
 	labelEvents []forge.LabelEvent
 	number      int
 	branch      forge.Branch
+
+	// The git side of fixing issues: commits made through CommitFiles by
+	// id (and in order), branch heads other than the default branch, the
+	// pull requests OpenPull opened, review feedback per pull request,
+	// people's reactions per conversation comment, and the bot's replies.
+	commits       map[string]*FakeCommit
+	commitOrder   []string
+	branches      map[string]string
+	opened        []int
+	feedback      map[int][]*forge.Feedback
+	userReactions map[int64][]forge.UserReaction
+	replies       []Reply
 }
 
 // PostedReview is a review the Fake received.
@@ -84,7 +103,8 @@ func New(self string) *Fake {
 	return &Fake{
 		self: forge.User{Login: self, Bot: true},
 		caps: forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
-			RepoScopedTokens: true, ConditionalRequests: true, ReviewRequests: true, Reactions: true, Suggestions: true},
+			RepoScopedTokens: true, ConditionalRequests: true, ReviewRequests: true, Reactions: true, Suggestions: true,
+			ReactionUsers: true, Commits: true, ReviewReplies: true},
 		now:         Epoch,
 		repos:       map[string]*repoState{},
 		failures:    map[string][]error{},
@@ -126,7 +146,9 @@ func (f *Fake) repo(r forge.Repo) *repoState {
 	rs, ok := f.repos[key]
 	if !ok {
 		rs = &repoState{issues: map[int]*forge.Issue{}, pulls: map[int]*forge.PullRequest{},
-			diffs: map[int]forge.Diff{}, perms: map[string]forge.Permission{}, reviews: map[int][]PostedReview{}}
+			diffs: map[int]forge.Diff{}, perms: map[string]forge.Permission{}, reviews: map[int][]PostedReview{},
+			commits: map[string]*FakeCommit{}, branches: map[string]string{}, feedback: map[int][]*forge.Feedback{},
+			userReactions: map[int64][]forge.UserReaction{}}
 		f.repos[key] = rs
 	}
 	return rs
@@ -434,7 +456,20 @@ func (f *Fake) enter(method string) error {
 func (f *Fake) Kind() forge.Kind { return Kind }
 
 // Capabilities implements forge.Forge.
-func (f *Fake) Capabilities() forge.Capabilities { return f.caps }
+func (f *Fake) Capabilities() forge.Capabilities {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.caps
+}
+
+// SetCapabilities replaces what Capabilities reports, for tests of callers
+// that degrade on a forge without some ability. The Fake's methods keep
+// working whatever it reports.
+func (f *Fake) SetCapabilities(c forge.Capabilities) {
+	f.mu.Lock()
+	f.caps = c
+	f.mu.Unlock()
+}
 
 // SetHandle sets the login Handle reports, "" for none.
 func (f *Fake) SetHandle(login string) {
@@ -963,6 +998,12 @@ func (f *Fake) PostReview(_ context.Context, r forge.Repo, n int, rv forge.Revie
 	f.tick()
 	rs.reviews[n] = append(rs.reviews[n], PostedReview{ID: f.next, Author: f.self.Login, HeadSHA: rv.HeadSHA,
 		Verdict: rv.Verdict, Body: body, Comments: inline})
+	state := forge.ReviewCommented
+	if rv.Verdict == forge.VerdictRequestChanges {
+		state = forge.ReviewChangesRequested
+	}
+	rs.feedback[n] = append(rs.feedback[n], &forge.Feedback{ID: f.next, Kind: forge.FeedbackReview, Author: f.self.Login,
+		Body: body, State: state, CommitSHA: rv.HeadSHA, URL: url, CreatedAt: f.now})
 	return forge.PostedReview{URL: url, Body: body, Inline: inline, Folded: folded}, nil
 }
 
@@ -1157,6 +1198,15 @@ func (f *Fake) AddReaction(_ context.Context, r forge.Repo, t forge.ReactionTarg
 	}
 	if err := f.subjectExists(rs, t.Subject); err != nil {
 		return err
+	}
+	switch {
+	case t.CommentID != 0 && t.Inline:
+		if f.inline(rs, t.Subject.Number, t.CommentID) == nil {
+			return fmt.Errorf("inline comment %d: %w", t.CommentID, forge.ErrNotFound)
+		}
+	case t.CommentID != 0:
+		rs.userReactions[t.CommentID] = append(rs.userReactions[t.CommentID],
+			forge.UserReaction{Login: f.self.Login, Reaction: re, At: f.now})
 	}
 	rs.reactions = append(rs.reactions, Reaction{Target: t, Reaction: re})
 	return nil

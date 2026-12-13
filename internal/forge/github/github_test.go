@@ -188,7 +188,10 @@ func TestTokenNarrowing(t *testing.T) {
 	pr := g.AddPull("acme/widgets", forgetest.GHPull{Title: "p", User: "dave", HeadSHA: "h1"})
 	is := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "i", User: "dave"})
 	g.SetCollaborator("acme/widgets", "dave", "write")
-	g.Permissions["contents"] = "write" // so the write clone token can be granted
+	const head = "2222222222222222222222222222222222222222"
+	g.SetBranch("acme/widgets", "main", head, true)
+	comment := g.AddComment("acme/widgets", is, "dave", "a plan")
+	inline := g.AddReviewComment("acme/widgets", pr, forgetest.GHPullComment{User: "dave", Path: "a.go", Line: 1, Body: "nit"})
 	e := newEnv(t, g)
 
 	type perm = map[string]string
@@ -225,6 +228,29 @@ func TestTokenNarrowing(t *testing.T) {
 			_, err := c.PostReview(t.Context(), repo, pr, forge.Review{HeadSHA: "h1", Verdict: forge.VerdictComment, Body: "ok"})
 			return err
 		}, []perm{{"pull_requests": "read"}, {"pull_requests": "write"}}},
+		{"branch", func(c *Client) error { _, err := c.GetBranch(t.Context(), repo, "main"); return err }, []perm{{"contents": "read"}}},
+		{"commit", func(c *Client) error {
+			_, err := c.CommitFiles(t.Context(), repo, forge.NewCommit{Branch: "oakassistant/x", ParentSHA: head, Message: "m",
+				Files: []forge.FileChange{{Path: "a.txt", Mode: forge.ModeFile, Content: []byte("a")}}})
+			return err
+		}, []perm{{"metadata": "read"}, {"contents": "write"}}},
+		{"open pull", func(c *Client) error {
+			_, err := c.OpenPull(t.Context(), repo, forge.NewPull{Title: "t", Head: "oakassistant/x", Base: "main"})
+			return err
+		}, []perm{{"pull_requests": "read"}, {"pull_requests": "write"}}},
+		{"request reviewers", func(c *Client) error {
+			return c.RequestReviewers(t.Context(), repo, pr, []string{"dave"})
+		}, []perm{{"pull_requests": "write"}}},
+		{"reactions", func(c *Client) error { _, err := c.ListCommentReactions(t.Context(), repo, comment); return err },
+			[]perm{{"issues": "read", "pull_requests": "read"}}},
+		{"feedback", func(c *Client) error { _, err := c.ListPullFeedback(t.Context(), repo, pr); return err },
+			[]perm{{"pull_requests": "read"}}},
+		{"reply", func(c *Client) error {
+			return c.ReplyFeedback(t.Context(), repo, pr, forge.Feedback{ID: inline, Kind: forge.FeedbackInline}, "done")
+		}, []perm{{"pull_requests": "write"}}},
+		{"react inline", func(c *Client) error {
+			return c.AddReaction(t.Context(), repo, forge.ReactionTarget{Subject: forge.PullSubject(pr), CommentID: inline, Inline: true}, forge.ReactionThumbsUp)
+		}, []perm{{"pull_requests": "write"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -821,7 +847,12 @@ func TestVerifyConnection(t *testing.T) {
 			delete(g.Permissions, "contents")
 			g.Permissions["issues"] = "read"
 		}, false, map[string]bool{forge.CheckCredentials: true, forge.CheckPermissions: false, forge.CheckInstallations: true},
-			"Issues: Read and write, Contents: Read-only"},
+			"Issues: Read and write, Contents: Read and write"},
+		// Apps registered before fixing issues have contents read-only;
+		// the other features keep working, so the check passes with a note.
+		{"contents read-only", func(g *forgetest.GitHub) { g.Permissions["contents"] = "read" }, false,
+			map[string]bool{forge.CheckCredentials: true, forge.CheckPermissions: true, forge.CheckInstallations: true},
+			"Fixing issues also needs Contents: Read and write"},
 		{"not installed", func(*forgetest.GitHub) {}, false,
 			map[string]bool{forge.CheckCredentials: true, forge.CheckPermissions: true, forge.CheckInstallations: false}, "not installed"},
 	}
@@ -859,15 +890,20 @@ func TestVerifyRepository(t *testing.T) {
 		name  string
 		setup func(g *forgetest.GitHub)
 		want  map[string]bool
+		note  bool // the installed check mentions that fixing issues is unavailable
 	}{
 		{"installed and readable", func(g *forgetest.GitHub) { g.AddInstallation("acme") },
-			map[string]bool{forge.CheckRepoInstalled: true, forge.CheckRepoReadable: true}},
+			map[string]bool{forge.CheckRepoInstalled: true, forge.CheckRepoReadable: true}, false},
+		{"installation without contents write", func(g *forgetest.GitHub) {
+			id := g.AddInstallation("acme")
+			g.SetInstallationPermissions(id, map[string]string{"issues": "write", "pull_requests": "write", "contents": "read", "metadata": "read"})
+		}, map[string]bool{forge.CheckRepoInstalled: true, forge.CheckRepoReadable: true}, true},
 		{"owner without installation", func(g *forgetest.GitHub) { g.AddInstallation("other") },
-			map[string]bool{forge.CheckRepoInstalled: false, forge.CheckRepoReadable: false}},
+			map[string]bool{forge.CheckRepoInstalled: false, forge.CheckRepoReadable: false}, false},
 		{"repository not selected", func(g *forgetest.GitHub) {
 			g.AddRepo("acme/other")
 			g.AddInstallation("acme", "acme/other")
-		}, map[string]bool{forge.CheckRepoInstalled: false, forge.CheckRepoReadable: false}},
+		}, map[string]bool{forge.CheckRepoInstalled: false, forge.CheckRepoReadable: false}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -880,6 +916,9 @@ func TestVerifyRepository(t *testing.T) {
 				t.Fatal(err)
 			}
 			checks(t, got, tt.want)
+			if note := strings.Contains(got[0].Message, "Fixing issues is not available"); note != tt.note {
+				t.Errorf("installed check %q: note about fixing issues = %v, want %v", got[0].Message, note, tt.note)
+			}
 		})
 	}
 }
@@ -916,7 +955,7 @@ func TestAppRegistrationURL(t *testing.T) {
 			wantName = tt.org + "-oakassistant"
 		}
 		for k, v := range map[string]string{"webhook_active": "false", "issues": "write", "pull_requests": "write",
-			"contents": "read", "metadata": "read", "name": wantName} {
+			"contents": "write", "metadata": "read", "name": wantName} {
 			if q.Get(k) != v {
 				t.Errorf("%s = %q, want %q", k, q.Get(k), v)
 			}
@@ -1390,5 +1429,97 @@ func TestStateReasonAndReactions(t *testing.T) {
 		if c.ID == id && c.Reactions != (forge.Reactions{Up: 3, Down: 1}) {
 			t.Errorf("polled reactions = %+v", c.Reactions)
 		}
+	}
+}
+
+// An App or installation without Contents: Read and write keeps every
+// other call working, and CommitFiles reports the missing permission as
+// forbidden rather than as an invalid request.
+func TestCommitFilesWithoutWriteAccess(t *testing.T) {
+	const head = "3333333333333333333333333333333333333333"
+	tests := []struct {
+		name  string
+		setup func(g *forgetest.GitHub, inst int64)
+	}{
+		{"app", func(g *forgetest.GitHub, _ int64) { g.Permissions["contents"] = "read" }},
+		{"installation", func(g *forgetest.GitHub, inst int64) {
+			g.SetInstallationPermissions(inst, map[string]string{"issues": "write", "pull_requests": "write", "contents": "read", "metadata": "read"})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := forgetest.NewGitHub()
+			g.SetNow(base)
+			g.AddRepo("acme/widgets")
+			inst := g.AddInstallation("acme")
+			g.SetBranch("acme/widgets", "main", head, true)
+			tt.setup(g, inst)
+			e := newEnv(t, g)
+			_, err := e.c.CommitFiles(t.Context(), repo, forge.NewCommit{Branch: "oakassistant/x", ParentSHA: head, Message: "m",
+				Files: []forge.FileChange{{Path: "a.txt", Mode: forge.ModeFile, Content: []byte("a")}}})
+			if !errors.Is(err, forge.ErrForbidden) || errors.Is(err, forge.ErrInvalid) {
+				t.Fatalf("CommitFiles = %v, want forge.ErrForbidden only", err)
+			}
+			if !strings.Contains(err.Error(), "Contents: Read and write") {
+				t.Errorf("error %q does not name the permission", err)
+			}
+			if msg := forge.PlainError(err); !strings.Contains(msg, "permission") {
+				t.Errorf("PlainError = %q, want it to point at a permission", msg)
+			}
+			for _, r := range g.Requests() {
+				if strings.Contains(r, "/git/") {
+					t.Errorf("request %s went out without write access", r)
+				}
+			}
+			if _, err := e.c.DefaultBranch(t.Context(), repo); err != nil {
+				t.Errorf("DefaultBranch without write access: %v", err)
+			}
+			if _, err := e.c.CloneCredentials(t.Context(), repo, true); err != nil {
+				t.Errorf("read-only clone without write access: %v", err)
+			}
+		})
+	}
+}
+
+// CommitFiles goes through the Git Data API: base64 blobs, a tree on the
+// parent's with null entries for deletions, a commit, and a ref that is
+// created, then moved without force.
+func TestCommitFilesRequests(t *testing.T) {
+	g := fakeWithRepo()
+	const head = "4444444444444444444444444444444444444444"
+	g.SetBranch("acme/widgets", "main", head, true)
+	g.SetContent("acme/widgets", "old.txt", "old")
+	e := newEnv(t, g)
+	first, err := e.c.CommitFiles(t.Context(), repo, forge.NewCommit{Branch: "oakassistant/issue-7", ParentSHA: head, Message: "Fix #7",
+		Files: []forge.FileChange{
+			{Path: "bin/tool", Mode: forge.ModeExecutable, Content: []byte{0, 1, 2, 0xff}},
+			{Path: "old.txt", Deleted: true},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := g.GitCommit("acme/widgets", first)
+	if !ok || c.Files["bin/tool"] != string([]byte{0, 1, 2, 0xff}) || c.Modes["bin/tool"] != forge.ModeExecutable || c.Message != "Fix #7" {
+		t.Errorf("commit = %+v, want the binary executable and the message", c)
+	}
+	if _, ok := c.Files["old.txt"]; ok || !slices.Equal(c.Parents, []string{head}) {
+		t.Errorf("commit = %+v, want old.txt deleted on top of %s", c, head)
+	}
+	before := len(g.Requests())
+	if _, err := e.c.CommitFiles(t.Context(), repo, forge.NewCommit{Branch: "oakassistant/issue-7", ParentSHA: first, Message: "More",
+		Files: []forge.FileChange{{Path: "a.txt", Mode: forge.ModeFile, Content: []byte("a")}}}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"GET /repos/acme/widgets",
+		"GET /repos/acme/widgets/branches/oakassistant/issue-7",
+		"GET /repos/acme/widgets/git/commits/" + first,
+		"POST /repos/acme/widgets/git/blobs",
+		"POST /repos/acme/widgets/git/trees",
+		"POST /repos/acme/widgets/git/commits",
+		"PATCH /repos/acme/widgets/git/refs/heads/oakassistant/issue-7",
+	}
+	if got := g.Requests()[before:]; !slices.Equal(got, want) {
+		t.Errorf("requests = %q, want %q", got, want)
 	}
 }

@@ -53,8 +53,15 @@ func errGit(p string) error {
 // root). The path may not exist; then its nearest existing parent decides.
 // The .git directory is refused: its config can hold clone credentials.
 func (r Root) Resolve(p string) (abs, rel string, err error) {
+	_, abs, rel, err = r.resolve(p)
+	return abs, rel, err
+}
+
+// resolve is Resolve that also returns the path as it was spelled, before
+// any symbolic link inside the checkout was followed.
+func (r Root) resolve(p string) (spelled, abs, rel string, err error) {
 	if strings.ContainsRune(p, 0) {
-		return "", "", argErrorf("path contains a NUL byte")
+		return "", "", "", argErrorf("path contains a NUL byte")
 	}
 	p = strings.TrimSpace(p)
 	if p == "" {
@@ -72,7 +79,7 @@ func (r Root) Resolve(p string) (abs, rel string, err error) {
 		}
 	}
 	if !within(r.dir, candidate) {
-		return "", "", errEscape(p)
+		return "", "", "", errEscape(p)
 	}
 
 	// Resolve symlinks on the longest existing prefix; the remainder does
@@ -85,32 +92,32 @@ func (r Root) Resolve(p string) (abs, rel string, err error) {
 			break
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return "", "", argErrorf("cannot resolve path %q: %v", p, err)
+			return "", "", "", argErrorf("cannot resolve path %q: %v", p, err)
 		}
 		if _, lerr := os.Lstat(prefix); lerr == nil {
 			// Exists but does not resolve: a dangling symlink, whose target
 			// could be anywhere.
-			return "", "", errEscape(p)
+			return "", "", "", errEscape(p)
 		}
 		parent := filepath.Dir(prefix)
 		if parent == prefix || !within(r.dir, parent) {
-			return "", "", errEscape(p)
+			return "", "", "", errEscape(p)
 		}
 		suffix = filepath.Join(filepath.Base(prefix), suffix)
 		prefix = parent
 	}
 	if !within(r.dir, abs) {
-		return "", "", errEscape(p)
+		return "", "", "", errEscape(p)
 	}
 	rel, err = filepath.Rel(r.dir, abs)
 	if err != nil {
-		return "", "", errEscape(p)
+		return "", "", "", errEscape(p)
 	}
 	rel = filepath.ToSlash(rel)
 	if rel == ".git" || strings.HasPrefix(rel, ".git/") {
-		return "", "", errGit(p)
+		return "", "", "", errGit(p)
 	}
-	return abs, rel, nil
+	return candidate, abs, rel, nil
 }
 
 func within(root, p string) bool {
@@ -122,4 +129,30 @@ func within(root, p string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// ResolveWrite is Resolve for a file a tool is about to change. On top of
+// Resolve's rules it refuses a path that reaches its file through a
+// symbolic link, also one that stays inside the checkout: an edit must
+// land in the file the model named, and what gets committed is that path.
+// It refuses every .git directory too, in any letter case, not only the
+// checkout's own: a nested one is another repository's, and on a
+// case-insensitive filesystem .GIT is the checkout's.
+func (r Root) ResolveWrite(p string) (abs, rel string, err error) {
+	spelled, abs, rel, err := r.resolve(p)
+	if err != nil {
+		return "", "", err
+	}
+	if rel == "." {
+		return "", "", argErrorf("path %q is the repository root, not a file", p)
+	}
+	for seg := range strings.SplitSeq(rel, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return "", "", argErrorf("path %q is inside a .git directory, which cannot be changed", p)
+		}
+	}
+	if spelled != abs {
+		return "", "", argErrorf("path %q goes through a symbolic link; name the real file instead", p)
+	}
+	return abs, rel, nil
 }

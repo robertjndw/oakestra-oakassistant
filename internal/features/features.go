@@ -37,6 +37,15 @@ const (
 	PRReview      = featurekit.PRReviewID
 	IssueTriage   = "issue_triage"
 	BugEnrichment = "bug_enrichment"
+	FixIssue      = featurekit.FixIssueID
+)
+
+// Phases of a fix_issue job (Trigger.Phase, Job.Phase, jobs.phase). Other
+// features leave the phase empty.
+const (
+	PhasePlan      = featurekit.PhasePlan
+	PhaseImplement = featurekit.PhaseImplement
+	PhaseFeedback  = featurekit.PhaseFeedback
 )
 
 // Info describes a feature for the UI.
@@ -81,6 +90,9 @@ var (
 		Modes:       AllModes()}
 	BugEnrichmentInfo = Info{ID: BugEnrichment, Label: "Bug enrichment",
 		Description: "Comments on bug reports with missing information, suspected files and commits, and, when reproduction is on, a reproduction verdict. apply also sets reproduced or cannot-reproduce labels.",
+		Modes:       AllModes()}
+	FixIssueInfo = Info{ID: FixIssue, Label: "Fix issue",
+		Description: "Assign the assistant account to an issue or comment /oak fix: it posts a short plan, and once a maintainer approves with a thumbs-up or /oak approve it opens a pull request and answers review feedback. suggest stops after the plan; apply writes the code.",
 		Modes:       AllModes()}
 )
 
@@ -151,6 +163,19 @@ type OutcomeChecker interface {
 	SummarizeOutcomes(outcomes []json.RawMessage) (json.RawMessage, error)
 }
 
+// Watcher is a Feature that waits for things the forge reports through no
+// event: who reacted to a comment, what reviewers wrote on a pull request.
+type Watcher interface {
+	// Watch is called after every poll of repo while the feature is not
+	// off there. It reads what it is waiting for (reactions on a plan,
+	// feedback on its pull request) and returns the jobs that are due. It
+	// must stay cheap: a bounded number of forge reads per waiting item,
+	// nothing when nothing waits. Triggers go through the normal dedupe
+	// path, so returning the same one on every poll is harmless. A
+	// transient forge error makes the caller try again on the next poll.
+	Watch(ctx context.Context, f forge.Forge, repo forge.Repository, mode Mode, options json.RawMessage) ([]Trigger, error)
+}
+
 // Backfiller is a Feature that can run on what a repository already had
 // before OakAssistant watched it. The poller's first poll emits nothing,
 // so without a backfill a feature only ever sees new items. The jobs
@@ -193,6 +218,13 @@ type Trigger struct {
 	// the event does not name, so it stays under the flood caps (a review
 	// request).
 	Rerun bool
+	// Phase is stored on the job and handed back in Job.Phase; a feature
+	// whose jobs come in kinds (fix_issue: plan, implement, feedback) names
+	// the kind here. Author overrides the event's author for the flood caps
+	// and the job list when the trigger knows better who asked (the person
+	// who approved a plan).
+	Phase  string
+	Author string
 }
 
 // ExistingJobObserver is an optional interface of a Feature that wants to
@@ -204,6 +236,26 @@ type ExistingJobObserver interface {
 	// published for it. It has no result: whatever it does is a courtesy
 	// that must not hold up the event.
 	TriggerExists(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, finished bool)
+}
+
+// JobEndObserver is an optional interface of a Feature that keeps state of
+// its own across jobs (fix_issue's runs) and must hear when a job ended
+// without publishing: Publish is never called for a job that failed,
+// timed out, was cancelled or ran out of steps, so without this hook the
+// feature would wait for it forever.
+type JobEndObserver interface {
+	// JobEnded is called once per move of a real (not dry run) job into
+	// failed or cancelled, after the move was committed, never for done and
+	// never for a failure that will be retried automatically. reason is the
+	// job's stored error: a plain sentence without secrets, possibly longer
+	// than a comment should quote, and possibly a SkipError reason the
+	// feature itself returned. job.Mode is the repository's current mode,
+	// which is never off (the call is left out then), and job.Changes is
+	// nil. It is a courtesy, bounded by a timeout: an error is only logged,
+	// and nothing calls it again after a crash or a failure. Package jobs
+	// leaves it out while another job of the feature on the same subject is
+	// still live, since that job will speak for the subject.
+	JobEnded(ctx context.Context, fg forge.Forge, repo forge.Repository, job Job, reason string) error
 }
 
 // Job is a feature's view of one job row.
@@ -230,6 +282,13 @@ type Job struct {
 	// PublishedAt is when the result was published; set only for
 	// CheckOutcome, zero everywhere else.
 	PublishedAt time.Time
+	// Phase is the Trigger.Phase the job was queued with.
+	Phase string
+	// Changes are the files the runner uploaded for this attempt, nil when
+	// it uploaded none; set for Publish only. They are data from a
+	// container that ran model-driven code: a publisher validates every
+	// path and size again before writing any of it.
+	Changes *jobapi.ChangeSet
 }
 
 // RunnerReport is what the runner process, not the model, reported about
@@ -241,6 +300,10 @@ type RunnerReport struct {
 	RunTool bool
 	// RunCalls counts the run tool calls the model made.
 	RunCalls int
+	// ChangedFiles is how many files the runner said it uploaded before
+	// the result. Job.Changes is what the server actually stored; a
+	// publisher that sees the two disagree knows an upload went missing.
+	ChangedFiles int
 }
 
 // FollowUp asks for a job of another feature on the same subject once a
@@ -276,13 +339,21 @@ type Prepared struct {
 	Refs    jobapi.Repo
 	Inputs  json.RawMessage
 	ToolSet string
+	// MaxChangedFiles caps the files an editing job may upload; 0 takes the
+	// runner's default.
+	MaxChangedFiles int
 }
 
 // Preview is what the publisher wrote, or would write on a dry run.
 type Preview struct {
-	// Kind is "review" or "comment".
-	Kind     string           `json:"kind"`
-	Verdict  string           `json:"verdict,omitempty"`
+	// Kind is "review", "comment", "plan" (fix_issue's plan comment),
+	// "pull" (a pull request it opened) or "feedback" (its answers to
+	// reviewers).
+	Kind    string `json:"kind"`
+	Verdict string `json:"verdict,omitempty"`
+	// Title is the pull request's title for Kind "pull"; Body is then its
+	// description alone.
+	Title    string           `json:"title,omitempty"`
 	Body     string           `json:"body"`
 	Comments []PreviewComment `json:"comments,omitempty"`
 	Labels   []string         `json:"labels,omitempty"`
@@ -309,6 +380,18 @@ type Preview struct {
 	// FollowUps are jobs of other features this result asks for; on a dry
 	// run they are only shown.
 	FollowUps []FollowUp `json:"follow_ups,omitempty"`
+	// Files are the paths a "pull" or "feedback" publish committed (or
+	// would commit), Branch the branch they went to and Commit the new
+	// commit; empty for everything else.
+	Files  []PreviewFile `json:"files,omitempty"`
+	Branch string        `json:"branch,omitempty"`
+	Commit string        `json:"commit,omitempty"`
+}
+
+// PreviewFile is one committed path of a Preview.
+type PreviewFile struct {
+	Path    string `json:"path"`
+	Deleted bool   `json:"deleted,omitempty"`
 }
 
 // PreviewComment is an inline comment of a review preview.
@@ -374,7 +457,7 @@ func NewRegistry(fs ...Feature) *Registry {
 // Builtin is the registry of the known features with planned placeholders
 // for each, followed by impls (which replace the placeholders).
 func Builtin(impls ...Feature) *Registry {
-	all := []Feature{Planned(PRReviewInfo), Planned(IssueTriageInfo), Planned(BugEnrichmentInfo)}
+	all := []Feature{Planned(PRReviewInfo), Planned(IssueTriageInfo), Planned(BugEnrichmentInfo), Planned(FixIssueInfo)}
 	return NewRegistry(append(all, impls...)...)
 }
 

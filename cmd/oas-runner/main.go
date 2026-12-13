@@ -32,6 +32,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == runner.SandboxExecCommand {
 		os.Exit(runner.SandboxExec(os.Args[2:]))
 	}
+	// The file tools' helper is started through that launcher, already
+	// confined and as the sandbox user; it has no job environment either.
+	if len(os.Args) > 1 && os.Args[1] == runner.SandboxToolCommand {
+		os.Exit(runner.SandboxTool(os.Args[2:]))
+	}
 	os.Exit(run())
 }
 

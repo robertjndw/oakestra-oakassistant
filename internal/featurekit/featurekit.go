@@ -69,6 +69,28 @@ type Kit interface {
 	DefaultMaxSteps() int
 }
 
+// PhasedKit is a Kit whose jobs come in phases that need different room
+// (planning reads, implementing edits and runs tests).
+type PhasedKit interface {
+	Kit
+	// PhaseMaxSteps is DefaultMaxSteps for one phase; an unknown phase
+	// gets DefaultMaxSteps.
+	PhaseMaxSteps(phase string) int
+}
+
+// StepsFor is the default steps of a job of feature id in phase, false
+// when the feature has no kit.
+func StepsFor(id, phase string) (int, bool) {
+	k, ok := kits[id]
+	if !ok {
+		return 0, false
+	}
+	if p, ok := k.(PhasedKit); ok && phase != "" {
+		return p.PhaseMaxSteps(phase), true
+	}
+	return k.DefaultMaxSteps(), true
+}
+
 var kits = map[string]Kit{}
 
 func register(k Kit) {
@@ -82,6 +104,7 @@ func init() {
 	register(prReviewKit{})
 	register(issueTriageKit{})
 	register(bugEnrichmentKit{})
+	register(fixIssueKit{})
 }
 
 // Lookup returns the kit of a feature.

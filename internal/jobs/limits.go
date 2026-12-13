@@ -61,19 +61,21 @@ type limitSettings struct {
 	tokenBudget int64
 }
 
-// jobLimits derives a job's limits from the feature, the settings, the
+// jobLimits derives a job's limits from the feature and phase, the settings, the
 // model's context window in tokens (0 when unknown) and whether the
 // endpoint lists it as a reasoning model. Compaction keeps each
 // prompt under ContextTokens, so a step costs at most ContextTokens plus
 // MaxCompletionTokens and the derived token ceiling cannot be reached
 // before the steps run out; only a model that keeps failing or an endpoint
 // that counts differently hits it.
-func jobLimits(feature string, s limitSettings, window int64, reasoning bool) Limits {
+func jobLimits(feature, phase string, s limitSettings, window int64, reasoning bool) Limits {
+	// job_max_steps is per feature, not per phase: a person who raises it
+	// wants every job of the feature to get the room.
 	steps := s.maxSteps[feature]
 	if steps <= 0 {
 		steps = fallbackMaxSteps
-		if k, ok := featurekit.Lookup(feature); ok {
-			steps = k.DefaultMaxSteps()
+		if n, ok := featurekit.StepsFor(feature, phase); ok {
+			steps = n
 		}
 	}
 	output := int64(maxCompletionTokens)
@@ -125,7 +127,7 @@ func (m *Manager) limitsOf(ctx context.Context, j Job) Limits {
 		cfg.Model = res.Model
 		facts = m.modelFacts(ctx, cfg)
 	}
-	l := jobLimits(j.Feature, m.runtime(ctx).limits, facts.tokens, facts.reasoning)
+	l := jobLimits(j.Feature, j.Phase, m.runtime(ctx).limits, facts.tokens, facts.reasoning)
 	if _, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET limits = ?, updated_at = ? WHERE id = ? AND limits = ''`,
 		encodeLimits(l), store.Millis(m.now()), j.ID); err != nil {
 		m.log.Warn("jobs: cannot store the job's limits", "job", j.ID, "err", err)

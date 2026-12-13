@@ -3,8 +3,11 @@
 // at /<owner>/<repo>.git, a scripted OpenAI-compatible model server under
 // /v1 and an unauthenticated control API under /__fake. Together with
 // oas-fakeoak in exec mode it lets the server run pull request reviews,
-// issue triage and bug enrichment end to end through real runner
-// processes, without GitHub or a model; deploy/smoke.sh does exactly that.
+// issue triage, bug enrichment and fix issue end to end through real
+// runner processes, without GitHub or a model; deploy/smoke.sh does
+// exactly that. The bot's commits through the Git Data API become real
+// commits and branches of the served repository, so a feedback job's
+// runner fetches the bot's own pull request.
 //
 // Wiring the server to it (service name oas-fakeforge, port 10040):
 //
@@ -15,6 +18,10 @@
 //	             model_api_key and default_model model from GET /__fake/app;
 //	             decision_model from there as the endpoint's decision model
 //	repository   <owner>/<repo>, demo-org/app by default
+//	handle       optional: PATCH the connection with {"handle": handle}
+//	             from GET /__fake/app (oakhelper, a seeded collaborator);
+//	             assigning it to an issue (POST /__fake/issues/{n}/assignees)
+//	             asks fix issue for a plan
 //
 // The App key and the model key are generated at every start and are only
 // handed out by GET /__fake/app, so publish the port on loopback only.
