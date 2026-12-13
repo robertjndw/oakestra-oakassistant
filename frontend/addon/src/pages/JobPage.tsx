@@ -198,9 +198,10 @@ export function JobPage() {
     <Page
       title={
         job ? (
-          <>
+          // One element: the page heading is a flex row, which would drop the space between two.
+          <span>
             <span className="oas:font-normal oas:text-muted-foreground oas:tabular-nums">#{job.subject.number}</span> {job.subject.title}
-          </>
+          </span>
         ) : undefined
       }
       fallbackTitle={job ? `#${job.subject.number} ${job.subject.title}` : 'Job'}
