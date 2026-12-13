@@ -15,20 +15,13 @@ import {
 import { CircleCheckIcon, ExternalLinkIcon, MessageSquareOffIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
 
 import type { Decisions, Preview } from '../api';
-import { formatPercent, inlineLinkClassName, safeHref } from '../lib';
+import { PREVIEW_TITLES, formatPercent, inlineLinkClassName, safeHref } from '../lib';
 import { upperFirst } from '../platforms/wording';
 import { LabelChip } from './label-chip';
 import { LabelNames } from './label-picker';
 import { type Bar, byProbability, ProbabilityBars } from './probability-bars';
 
 type HeadingLevel = 2 | 3 | 4 | 5 | 6;
-
-const PREVIEW_TITLES: Record<string, string> = {
-  review: 'Review',
-  plan: 'Plan',
-  pull: 'Pull request',
-  feedback: 'Feedback',
-};
 
 const VERDICTS: Record<string, string> = {
   comment: 'Comment only',

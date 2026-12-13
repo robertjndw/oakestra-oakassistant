@@ -700,9 +700,9 @@ describe('fix issue', () => {
     return { ...host, fix: await section('Fix issue') };
   };
 
-  it('says how it is started and describes its own modes', async () => {
+  it('names the commands and describes its own modes', async () => {
     const { user, fix } = await open();
-    expect(within(fix).getByText(/comment "\/oak fix"/)).toBeInTheDocument();
+    expect(within(fix).getByText(/"\/oak stop" to end a run/)).toBeInTheDocument();
     expect(within(fix).getByText('Posts a plan and, once approved, opens a pull request and answers review feedback.')).toBeInTheDocument();
     await user.click(within(fix).getByRole('radio', { name: 'Suggest' }));
     expect(within(fix).getByText('Posts a plan on the issue and stops.')).toBeInTheDocument();

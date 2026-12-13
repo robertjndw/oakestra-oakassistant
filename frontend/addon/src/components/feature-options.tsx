@@ -196,9 +196,9 @@ const MODE_HELP_BY_FEATURE: Record<string, Partial<Record<Mode, string>>> = {
   },
 };
 
-/** How a feature is started, shown on its tab. */
+/** Commands the feature's description does not name, shown on its tab. */
 const USAGE: Record<string, string> = {
-  fix_issue: 'Assign the assistant account to an issue or comment "/oak fix". Approve the plan with a thumbs-up or "/oak approve"; "/oak stop" ends it.',
+  fix_issue: 'Comment "/oak fix <change>" to have a plan revised, and "/oak stop" to end a run.',
 };
 
 const specsOf = (feature: Feature) => groupsOf(feature).flatMap((g) => g.specs);
