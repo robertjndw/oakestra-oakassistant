@@ -335,7 +335,9 @@ type PreviousRun struct {
 type Prepared struct {
 	Subject  jobapi.Subject
 	Comments []jobapi.Comment
-	// Refs: HeadSHA, HeadRef, BaseSHA, BaseRef, DefaultRef.
+	// Refs: HeadSHA, HeadRef, BaseSHA, BaseRef, DefaultRef, DefaultSHA.
+	// The jobs package fills in the default branch where a feature left
+	// DefaultSHA empty.
 	Refs    jobapi.Repo
 	Inputs  json.RawMessage
 	ToolSet string

@@ -61,7 +61,7 @@ func (c IssueContext) Subject() jobapi.Subject {
 // Refs pin the checkout to the default branch head as it is now, so the
 // job looks at one commit even if the branch moves while it runs.
 func (c IssueContext) Refs() jobapi.Repo {
-	return jobapi.Repo{HeadSHA: c.Branch.SHA, HeadRef: c.Branch.Name, DefaultRef: c.Branch.Name}
+	return jobapi.Repo{HeadSHA: c.Branch.SHA, HeadRef: c.Branch.Name, DefaultRef: c.Branch.Name, DefaultSHA: c.Branch.SHA}
 }
 
 // IssueEligible reports whether an issue event may start an automatic job:

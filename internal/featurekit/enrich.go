@@ -142,7 +142,7 @@ func (bugEnrichmentKit) DefaultMaxSteps() int { return 60 }
 
 func (bugEnrichmentKit) Schema() json.RawMessage { return BugEnrichmentSchema() }
 
-func (bugEnrichmentKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error) {
+func (bugEnrichmentKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error) {
 	var in EnrichInputs
 	if err := decodeInputs(spec.Inputs, &in); err != nil {
 		return Prompt{}, err
@@ -190,7 +190,7 @@ func (bugEnrichmentKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace
 	default:
 		u.WriteString("\nThis is a static analysis: you cannot run code. Leave out reproduction.\n")
 	}
-	writeContext(&u, ws.Dir, spec.AgentNotes)
+	writeContext(ctx, &u, spec, ws)
 
 	u.WriteString("\n## Result\n\nCall finish once. The result becomes one comment on the issue. missing_information " +
 		"lists what the reporter should add, as short requests. The reproduction recipe is for a human: numbered " +

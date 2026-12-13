@@ -355,29 +355,29 @@ At most two sentences. Say what changed, or why not, with the concrete reason fr
 
 `
 
-func (fixIssueKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error) {
+func (fixIssueKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error) {
 	var in FixInputs
 	if err := decodeInputs(spec.Inputs, &in); err != nil {
 		return Prompt{}, err
 	}
 	switch spec.Phase {
 	case PhasePlan, "":
-		return Prompt{System: fixPlanSystem + fixVoice + agent.UntrustedNotice, User: fixPlanUser(spec, ws, in)}, nil
+		return Prompt{System: fixPlanSystem + fixVoice + agent.UntrustedNotice, User: fixPlanUser(ctx, spec, ws, in)}, nil
 	case PhaseImplement:
 		if in.Plan == nil {
 			return Prompt{}, fmt.Errorf("featurekit: an implement job needs the approved plan")
 		}
-		return Prompt{System: fixImplementSystem + fixVoice + agent.UntrustedNotice, User: fixImplementUser(spec, ws, in)}, nil
+		return Prompt{System: fixImplementSystem + fixVoice + agent.UntrustedNotice, User: fixImplementUser(ctx, spec, ws, in)}, nil
 	case PhaseFeedback:
 		if len(in.Feedback) == 0 {
 			return Prompt{}, fmt.Errorf("featurekit: a feedback job needs feedback to answer")
 		}
-		return Prompt{System: fixFeedbackSystem + fixVoice + agent.UntrustedNotice, User: fixFeedbackUser(spec, ws, in)}, nil
+		return Prompt{System: fixFeedbackSystem + fixVoice + agent.UntrustedNotice, User: fixFeedbackUser(ctx, spec, ws, in)}, nil
 	}
 	return Prompt{}, fmt.Errorf("featurekit: unknown fix_issue phase %q", spec.Phase)
 }
 
-func fixPlanUser(spec jobapi.Spec, ws Workspace, in FixInputs) string {
+func fixPlanUser(ctx context.Context, spec jobapi.Spec, ws Workspace, in FixInputs) string {
 	var u strings.Builder
 	fmt.Fprintf(&u, "# Plan a fix for issue #%d in %s\n\nPhase: plan.\n\n", spec.Subject.Number, spec.Repo.FullName)
 	writeIssue(&u, spec)
@@ -415,7 +415,7 @@ func fixPlanUser(spec jobapi.Spec, ws Workspace, in FixInputs) string {
 		"made here.\n", checkout(spec))
 	writeFixLimits(&u, in, "A change that needs more is too large for one plan: say so with cannot_plan.",
 		"Never plan a change to them; if the fix needs one, say so with cannot_plan.")
-	writeContext(&u, ws.Dir, spec.AgentNotes)
+	writeContext(ctx, &u, spec, ws)
 	writeFixInstructions(&u, in.Instructions, "plan")
 
 	u.WriteString("\n## Result\n\nCall finish once with phase \"plan\" and the plan block. ")
@@ -429,7 +429,7 @@ func fixPlanUser(spec jobapi.Spec, ws Workspace, in FixInputs) string {
 	return u.String()
 }
 
-func fixImplementUser(spec jobapi.Spec, ws Workspace, in FixInputs) string {
+func fixImplementUser(ctx context.Context, spec jobapi.Spec, ws Workspace, in FixInputs) string {
 	var u strings.Builder
 	fmt.Fprintf(&u, "# Implement the approved plan for issue #%d in %s\n\nPhase: implement.\n\n", spec.Subject.Number, spec.Repo.FullName)
 	u.WriteString("## The approved plan\n\nA maintainer approved this plan. Its wording came from an earlier job that read " +
@@ -444,7 +444,7 @@ func fixImplementUser(spec jobapi.Spec, ws Workspace, in FixInputs) string {
 	writeFixLimits(&u, in, "If the plan cannot be done within that, set blocked.",
 		"The server refuses a change that touches them; if the plan needs one, set blocked.")
 	writeFixTests(&u, spec, ws)
-	writeContext(&u, ws.Dir, spec.AgentNotes)
+	writeContext(ctx, &u, spec, ws)
 	writeFixInstructions(&u, in.Instructions, "implementation")
 
 	u.WriteString("\n## Result\n\nCall finish once with phase \"implement\" and the change block. When you set blocked, " +
@@ -452,7 +452,7 @@ func fixImplementUser(spec jobapi.Spec, ws Workspace, in FixInputs) string {
 	return u.String()
 }
 
-func fixFeedbackUser(spec jobapi.Spec, ws Workspace, in FixInputs) string {
+func fixFeedbackUser(ctx context.Context, spec jobapi.Spec, ws Workspace, in FixInputs) string {
 	var u strings.Builder
 	s := spec.Subject
 	fmt.Fprintf(&u, "# Answer review feedback on pull request #%d in %s\n\nPhase: feedback.\n\n", s.Number, spec.Repo.FullName)
@@ -524,7 +524,7 @@ func fixFeedbackUser(spec jobapi.Spec, ws Workspace, in FixInputs) string {
 	writeFixLimits(&u, in, "Decline what would need more.",
 		"The server refuses a commit that touches them, so decline a comment that asks for it and say that the path is protected.")
 	writeFixTests(&u, spec, ws)
-	writeContext(&u, ws.Dir, spec.AgentNotes)
+	writeContext(ctx, &u, spec, ws)
 	writeFixInstructions(&u, in.Instructions, "implementation")
 
 	u.WriteString("\n## Result\n\nCall finish once with phase \"feedback\" and the replies block: one entry per id above, " +

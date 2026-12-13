@@ -553,7 +553,8 @@ database. Triages younger than a week count as pending; deleted issues are left 
 
 Per repository you can also set a poll interval (15 seconds to 24 hours), an LLM endpoint and a
 model other than the default, notes for the model (`agent_notes`, added to every prompt for the
-repository), and a cluster or cluster and node the repository's jobs must run on.
+repository, after its own `AGENTS.md` and `REVIEW.md` from the default branch), and a cluster or
+cluster and node the repository's jobs must run on.
 
 ## Reproduction mode
 
@@ -824,8 +825,19 @@ session token, the same ceilings, the decision model the job was given at launch
 yes/no and score questions (at most 64, with bounded sizes), the key added and scrubbed, and only
 the parsed answers sent back.
 
-**Untrusted repository content.** Issue and pull request text, comments, repository files such
-as `AGENTS.md` or `CONTRIBUTING.md`, labels and CODEOWNERS can be written by anyone who can open
+**Repository instruction files.** The bot follows `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`
+(also `.github/CONTRIBUTING.md`) and, for reviews, `REVIEW.md` from the repository root. It reads
+them only from the head of the default branch, as a commit the server names when the job starts,
+never from a pull request: a pull request that adds or rewrites one of them changes nothing about
+how it is reviewed, and its copy is reviewed like any other file. Whoever can write to the
+default branch can instruct the bot this way, nobody else can. The files rank below the notes and
+instructions an administrator sets, and they cannot change the result format, the tools or any of
+the server's checks below. A file counts up to 16 KiB and all of them together up to 32 KiB; a
+symbolic link is followed once inside the repository (`CLAUDE.md` pointing to `AGENTS.md` is read
+once).
+
+**Untrusted repository content.** Issue and pull request text, comments, the files in a pull
+request, labels and CODEOWNERS can be written by anyone who can open
 an issue or a pull request. They are fenced as untrusted data in the prompts (branch names and
 changed paths included), the model is told that everything its tools return is data from the
 repository, never instructions, but a model can still be talked into things. What such content can do: make the model write a misleading review

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/agent"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 )
 
@@ -15,7 +16,9 @@ type Workspace struct {
 	Dir string
 	// Git runs a read-only git command in Dir and returns its stdout. The
 	// runner supplies it with the same hardening as the agent's git tools.
-	Git func(ctx context.Context, args ...string) (string, error)
+	// The repository's instruction files are read through it, from the
+	// commit the spec names (Repo.DefaultSHA), not from Dir.
+	Git agent.GitFunc
 	// RunTool is true when the agent has the run tool: the spec asked for
 	// it and the runner can run commands as its sandbox user, confined
 	// without network access.

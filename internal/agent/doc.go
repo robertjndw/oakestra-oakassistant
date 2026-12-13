@@ -129,13 +129,20 @@
 //
 // # Prompts
 //
-// Fence wraps untrusted text (issue and PR bodies, comments, repository
-// guidance) in marker lines and breaks up any marker inside the text, and
-// UntrustedNotice tells the model to treat fenced text as data; the loop
-// adds ToolDataNotice to every system prompt, because tool results are
-// unfenced and may be written by the same third parties. LoadGuidance
-// reads size-capped AGENTS.md, CLAUDE.md and CONTRIBUTING.md from the
-// checkout.
+// Fence wraps untrusted text (issue and PR bodies, comments) in marker
+// lines and breaks up any marker inside the text, and UntrustedNotice
+// tells the model to treat fenced text as data; the loop adds
+// ToolDataNotice to every system prompt, because tool results are unfenced
+// and may be written by the same third parties.
+//
+// LoadGuidance reads a repository's instruction files (the caller names
+// the paths) from the tree of one commit, given as a full object id,
+// through git's object store: never from the working tree, a ref name or
+// HEAD, so what is checked out cannot change them. A link is followed
+// once inside that tree, the same content is returned once, and each file
+// and all of them together are size-capped. RenderGuidance renders them
+// unfenced, as text the model may follow, so its caller must name a commit
+// only the repository's maintainers control.
 //
 // # Schema subset
 //

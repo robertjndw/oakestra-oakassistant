@@ -12,6 +12,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
@@ -242,6 +243,19 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 		},
 	}
 	spec.Repo = prep.Refs
+	if spec.Repo.DefaultSHA == "" {
+		// Jobs on a pull request check out its head, so the commit that
+		// holds the repository's instruction files has to be named here: the
+		// runner reads them from the default branch only.
+		def, err := fg.DefaultBranch(ctx, repo.Repo)
+		switch {
+		case err == nil:
+			spec.Repo.DefaultRef, spec.Repo.DefaultSHA = def.Name, def.SHA
+		case !errors.Is(err, forge.ErrNotFound):
+			m.o.Forges.Observe(repo.ConnectionID, err)
+			return jobapi.Spec{}, err
+		}
+	}
 	spec.Repo.FullName = repo.Repo.FullName()
 	spec.Repo.CloneURL, spec.Repo.CloneUsername, spec.Repo.CloneToken = creds.URL, creds.Username, creds.Token
 	spec.ToolSet = grantToolSet(prep.ToolSet, repo.Reproduce, prep.Subject)

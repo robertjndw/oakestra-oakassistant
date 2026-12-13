@@ -246,6 +246,11 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   that differ from its clone's HEAD (plain files only, size, count and walk caps; a link,
   device or nested repository ends the job) and posts them once as a `jobapi.ChangeSet` before
   the result. Over a cap nothing is uploaded and the job ends incomplete.
+- Repository instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, for reviews
+  `REVIEW.md`) are the only repository content a prompt shows unfenced, as text to follow. They
+  are read from the tree of `Spec.Repo.DefaultSHA` (the default branch's head, named by the
+  server) through git objects, never from the working tree, a ref name or a pull request's head
+  or base, and they rank below the admins' notes and instructions.
 - Results are validated against the feature's schema when posted and again before publishing;
   a job's stored `error` is plain language and never contains tokens, keys or raw upstream
   bodies.

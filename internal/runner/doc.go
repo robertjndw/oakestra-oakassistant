@@ -29,7 +29,9 @@
 // # Checkout
 //
 // Checkout runs git init, adds the credential-free clone URL and fetches
-// the head SHA, the base branch and base SHA shallowly (depth 100),
+// the head SHA, the base branch and base SHA, and the default branch's
+// head SHA (Repo.DefaultSHA, the one commit prompts read the repository's
+// instruction files from) shallowly (depth 100),
 // deepening by 500 and finally unshallowing until the merge base of head
 // and base is present, so a merge-base diff always works; blame and log
 // see the fetched history only. The read-only clone token is passed to

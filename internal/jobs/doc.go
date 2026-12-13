@@ -221,7 +221,11 @@
 // # Issue jobs and tool sets
 //
 // Issue features pin the checkout to the default branch head (a SHA in
-// the spec). The tool set a job gets is grantToolSet of the one its
+// the spec). Every spec names that head as Repo.DefaultSHA, the commit the
+// runner reads the repository's instruction files from; buildSpec asks the
+// forge for it where the feature's Prepare did not (jobs on a pull
+// request), and leaves it empty only when the forge knows no default
+// branch. The tool set a job gets is grantToolSet of the one its
 // feature's Prepare asked for: read_only_run only for an issue job on a
 // repository with reproduction enabled; edit as asked (what it changes
 // reaches the forge only through Publish); edit_run only with reproduction

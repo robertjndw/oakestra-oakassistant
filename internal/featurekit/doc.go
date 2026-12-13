@@ -2,7 +2,7 @@
 // share: the result schema and its Go type, the prompt inputs the server
 // prepares, and the prompt assembly the runner does over its checkout.
 //
-// It imports only agent (fencing, guidance files) and jobapi, never the
+// It imports only agent (fencing, instruction files) and jobapi, never the
 // store, the forge clients or the Oakestra client, so the runner image
 // stays free of server code and credentials. The server side of a feature
 // (triggers, Prepare, Publish) lives in internal/features/<feature> and
@@ -25,6 +25,19 @@
 // access) and says which network the model's commands have
 // (Workspace.RunNetwork: loopback only or none), so the model neither
 // reruns the setup nor tries to download.
+//
+// Instruction files (writeGuidance in issue.go): every prompt carries the
+// repository's AGENTS.md, CLAUDE.md and CONTRIBUTING.md, and the review
+// prompt REVIEW.md as well, as a "Repository instructions" section the
+// model follows. They are read from the tree of Spec.Repo.DefaultSHA, the
+// default branch's head as the server saw it, and from nowhere else: a
+// pull request's own copies in the checkout are content like any other
+// file, so its author cannot instruct the bot. Only people who can write
+// to the default branch can, which is why the files are not fenced. They
+// come before the admins' notes and instructions and rank below them, and
+// the prompt says they change neither the result format nor the tools nor
+// the handling of untrusted text. Each file is capped at 16 KiB and all
+// together at 32 KiB; a spec without DefaultSHA has no such section.
 //
 // Decisions (decide.go): issue_triage and bug_enrichment implement
 // Decider. Questions builds a decide request within jobapi's caps (one

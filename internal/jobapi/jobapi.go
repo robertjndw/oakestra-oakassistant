@@ -121,6 +121,12 @@ type Repo struct {
 	BaseRef string `json:"base_ref,omitempty"`
 	// DefaultRef is fetched when there is no head (issues).
 	DefaultRef string `json:"default_ref,omitempty"`
+	// DefaultSHA is the default branch's head as the server saw it. The
+	// repository's instruction files (AGENTS.md and the like) are read
+	// from this commit only, whatever is checked out, because a pull
+	// request's author controls its head but not the default branch.
+	// Empty means no instruction files.
+	DefaultSHA string `json:"default_sha,omitempty"`
 }
 
 // String hides the clone token, so a logged spec does not leak it.
