@@ -26,6 +26,10 @@ type JobService interface {
 	// Outcomes reads the checked outcomes of a repository's feature jobs
 	// published since a time; it never calls the forge.
 	Outcomes(ctx context.Context, repoID, feature string, since time.Time) (jobs.OutcomeWindow, error)
+	// PlanBackfill and Backfill run a feature on a repository's existing
+	// items; the plan reads the forge, Backfill queues jobs.
+	PlanBackfill(ctx context.Context, repositoryID, feature string) (jobs.BackfillPlan, error)
+	Backfill(ctx context.Context, req jobs.BackfillRequest) (jobs.BackfillResult, error)
 }
 
 func (a *API) jobRoutes(mux *http.ServeMux, write func(string, http.HandlerFunc)) {

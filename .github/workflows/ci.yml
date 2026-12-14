@@ -27,48 +27,35 @@ jobs:
       - run: make check
       - run: make vuln
 
-  # The addon UI links the dashboard's SDK and UI packages from source by the relative path
-  # ../../../dashboard-v2/packages/*, so both repositories are checked out side by side at the
-  # commit pinned in DASHBOARD_REF.
+  # @oakestra/* comes from GitHub Packages, which needs a token even for public packages.
+  # setup-node writes it to a user-level .npmrc because pnpm ignores credentials in the repo's.
   addon:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        working-directory: frontend/addon
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: oakestra-oakassistant
-
-      - id: ref
-        run: echo "ref=$(cat oakestra-oakassistant/DASHBOARD_REF)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@v7
-        with:
-          repository: oakestra/dashboard-v2
-          ref: ${{ steps.ref.outputs.ref }}
-          path: dashboard-v2
-          # A private dashboard repo needs a PAT with read access in DASHBOARD_REPO_TOKEN; the
-          # default token only covers this repo.
-          token: ${{ secrets.DASHBOARD_REPO_TOKEN || github.token }}
-
       - uses: pnpm/action-setup@v6
         with:
-          package_json_file: oakestra-oakassistant/frontend/addon/package.json
+          package_json_file: frontend/addon/package.json
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: |
-            dashboard-v2/pnpm-lock.yaml
-            oakestra-oakassistant/frontend/addon/pnpm-lock.yaml
-      - name: Install dashboard packages
-        working-directory: dashboard-v2
-        run: pnpm install --frozen-lockfile --filter "@oakestra/dashboard-sdk..." --filter "@oakestra/ui..."
-      - name: Addon checks
-        working-directory: oakestra-oakassistant/frontend/addon
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm typecheck
-          pnpm test
-          pnpm build
+          cache-dependency-path: frontend/addon/pnpm-lock.yaml
+          registry-url: https://npm.pkg.github.com
+          scope: "@oakestra"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
 
   # Manual only: brings up compose.standalone.yaml (fake Oakestra in exec mode and the server, no
   # dashboard) and runs deploy/smoke.sh against it.
@@ -122,23 +109,11 @@ jobs:
           - image: oakestra-oakassistant-addon-ui
             context: oakestra-oakassistant/frontend/addon
             file: oakestra-oakassistant/frontend/addon/Dockerfile
-            dashboard: true
+            npm: true
     steps:
       - uses: actions/checkout@v7
         with:
           path: oakestra-oakassistant
-
-      - id: ref
-        if: matrix.dashboard
-        run: echo "ref=$(cat oakestra-oakassistant/DASHBOARD_REF)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@v7
-        if: matrix.dashboard
-        with:
-          repository: oakestra/dashboard-v2
-          ref: ${{ steps.ref.outputs.ref }}
-          path: dashboard-v2
-          token: ${{ secrets.DASHBOARD_REPO_TOKEN || github.token }}
 
       # No QEMU: the Go images cross-compile on the runner, and the UI build is static files.
       - uses: docker/setup-buildx-action@v4
@@ -169,7 +144,8 @@ jobs:
           target: ${{ matrix.target }}
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
-          build-contexts: ${{ matrix.dashboard && 'dashboard=dashboard-v2' || '' }}
+          # packages: write also covers reading @oakestra/* for the UI image.
+          secrets: ${{ matrix.npm && format('NODE_AUTH_TOKEN={0}', secrets.GITHUB_TOKEN) || '' }}
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' }}
           tags: ${{ steps.meta.outputs.tags }}

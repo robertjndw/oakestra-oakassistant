@@ -1,7 +1,41 @@
-// Package github implements forge.Forge for GitHub.com and GitHub
-// Enterprise Server through a GitHub App with its webhook switched off.
-// Driver plugs it into forge.NewFactory; AppRegistrationURL builds the
-// pre-filled App registration page for the setup checklist.
+// Package github is the GitHub adapter: forge.Forge for GitHub.com and
+// GitHub Enterprise Server through a GitHub App with its webhook switched
+// off. Driver (kind Kind, "github") plugs it into forge.NewFactory and is
+// the only thing the core sees of it. Its Platform describes a connection
+// as a GitHub App: base URL https://api.github.com by default, one config
+// field app_id, the PEM private key as the multiline secret (key
+// private_key), and a handle. Driver also implements forge.Registrar with
+// GitHub's App manifest flow (AppManifest builds the form,
+// ConvertManifest exchanges the code for the App's id, slug and key,
+// AppRegistrationURL builds the pre-filled page for creating the App by
+// hand), forge.Installer (InstallURL, and Accounts from the cached
+// installations) and forge.Guide (the setup steps "Create the GitHub App"
+// and "Install the App on your repositories" and where in GitHub's
+// settings an error is fixed).
+//
+// The driver state (connections.driver_state) is {"slug": ...,
+// "installations": {login: id}}, either member left out while unknown. The
+// two are written from different calls, so each write goes through
+// forge.Settings.UpdateState as a read-modify-write that only changes its
+// own member. A changed base URL or App id resets the state in the store.
+// CompleteRegistration hands the slug over as the new connection's state,
+// so the install link works before the first call to GitHub.
+//
+// # Registering the App
+//
+// The manifest is posted by the admin's browser as the form field
+// "manifest" to <web base>/settings/apps/new?state=... (or
+// /organizations/<org>/settings/apps/new): name (AppName: the one given,
+// else "<org>-oakassistant" cut to GitHub's 34 characters, since App names
+// are unique across GitHub), homepage, description,
+// redirect_url, public, default_permissions (the four VerifyConnection
+// checks), no events, and hook_attributes with active false. GitHub shows
+// one page and redirects the browser to redirect_url with ?code=&state=.
+// POST <api>/app-manifests/<code>/conversions, sent without credentials,
+// answers once within an hour with id, slug, name and pem. A 404 or 422
+// there is forge.ErrNotFound (the code is spent); the code is checked to
+// be a plain token before it goes into the path, and neither it nor the
+// answer's body ends up in an error.
 //
 // # Authentication
 //
@@ -15,7 +49,8 @@
 //
 //	ListChangedIssues, GetIssue, ListLabels,
 //	ListAssignableUsers, ListIssueTypes,
-//	ListRecentIssues, SearchIssues,
+//	ListRecentIssues, ListOpenIssues,
+//	SearchIssues,
 //	ListLabelEvents, IssueLabelEvents   issues:read
 //	ListChangedPulls, ListOpenPulls,
 //	GetPull, GetPullDiff                pull_requests:read
@@ -32,21 +67,25 @@
 //
 // Tokens are cached per installation, repository and permission set and
 // retired five minutes before expires_at. Installation ids come from the
-// connection row (account login, case-insensitive); an unknown owner
+// driver state (account login, case-insensitive); an unknown owner
 // triggers GET /app/installations at most once a minute, and the result
-// is saved through forge.Settings.SaveInstallations. An owner without an
+// is saved through forge.Settings.UpdateState. An owner without an
 // installation yields forge.ErrNotInstalled.
 //
 // Self is GET /app with the JWT: the App acts as "<slug>[bot]". Whenever
 // /app is fetched (Self, VerifyConnection, and Discover while the slug is
 // unknown) a slug that differs from the stored one is saved through
-// forge.Settings.SaveAppSlug. The Driver's InstallURL is
+// forge.Settings.UpdateState. The Driver's InstallURL is
 // <web base>/apps/<slug>/installations/new, with the web base derived from
 // the API base like the registration link and clone URLs. Validate errors
 // start with the field they are about (private_key, app_id, base_url), as
 // the admin API's own validation messages do. A 403 that says the App or
 // installation is suspended unwraps to forge.ErrSuspended (also an
 // ErrForbidden).
+//
+// Capabilities report Suggestions (GitHub applies "```suggestion" blocks
+// on inline comments) and MaxCommentRunes 60000, under GitHub's 65536
+// characters. CloneCredentials names x-access-token as git's user name.
 //
 // # Requests and rate limits
 //
@@ -168,9 +207,16 @@
 // PATCH /issues/{n} taking the issue
 // type's name in "type" with issues:write, and the issue's "type" object
 // carrying it in "name"; that an App's bot cannot be requested as a
-// reviewer (so Capabilities.ReviewRequests is false); and the App
+// reviewer (so Capabilities.ReviewRequests is only true with a handle);
+// DELETE .../pulls/{n}/requested_reviewers with {"reviewers": [login]}
+// under pull_requests:write answering 200 also for a login that was not
+// requested; and the App
 // registration URL parameters (name, description, url, public,
-// webhook_active and <permission>=<level>). The JWT claims, Link
+// webhook_active and <permission>=<level>); and of the manifest flow, that
+// hook_attributes with active false and a URL is accepted with no events,
+// that the state query parameter of the form's action is echoed on the
+// redirect, that the page lets the person change the name and that names
+// are limited to 34 characters, and the 201 answer's id, slug, name and pem fields. The JWT claims, Link
 // pagination, review posting and the 422 fallback follow the reference
 // implementations.
 package github

@@ -12,13 +12,14 @@ import {
   SelectTrigger,
   SelectValue,
   Skeleton,
+  SubmitButton,
   Switch,
 } from '@oakestra/ui';
-import { LoaderCircleIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { type Job, useFeatures, useRepositories, useRunJob } from '../api';
 import { errorFor, formLevelError } from '../lib';
+import { useRepositoryWording } from '../platforms/wording';
 import { BackendErrorAlert } from './backend-error';
 
 /** Starts one job by hand on an issue or pull request. */
@@ -49,6 +50,8 @@ export function RunJobForm({
   const [localError, setLocalError] = useState<{ field: string; message: string }>();
   const id = (field: string) => `${idPrefix}-${field}`;
   const error = (field: string) => (localError?.field === field ? localError.message : errorFor(run.error, field));
+  const sole = repositories.data?.filter((r) => r.enabled);
+  const { name: forge } = useRepositoryWording(repository || (sole?.length === 1 ? sole[0]?.id : undefined));
 
   if (repositories.isPending || features.isPending) return <Skeleton className="oas:h-32 oas:w-full" />;
   if (repositories.isError || features.isError) {
@@ -135,18 +138,17 @@ export function RunJobForm({
               <FieldLabel htmlFor={id('dry-run')}>Dry run</FieldLabel>
               <FieldDescription>
                 {dryRun
-                  ? 'Nothing is posted to GitHub. You only see what would have been written.'
-                  : 'The result is posted to GitHub, as far as the mode of the feature allows.'}
+                  ? `Nothing is posted to ${forge}. You only see what would have been written.`
+                  : `The result is posted to ${forge}, as far as the mode of the feature allows.`}
               </FieldDescription>
             </div>
           </Field>
         )}
       </FieldGroup>
       <div className="oas:flex oas:gap-2">
-        <Button type="submit" disabled={run.isPending}>
-          {run.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-          {run.isPending ? 'Starting...' : submitLabel}
-        </Button>
+        <SubmitButton pending={run.isPending} pendingLabel="Starting...">
+          {submitLabel}
+        </SubmitButton>
         {onCancel ? (
           <Button type="button" variant="outline" onClick={onCancel} disabled={run.isPending}>
             Cancel

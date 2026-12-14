@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -29,41 +30,49 @@ var (
 	ErrUnknownLLMEndpoint = errors.New("forge: unknown LLM endpoint")
 )
 
-// Connection is a stored forge account. The private key never leaves the
-// Store except into a Driver; HasPrivateKey says whether one is set.
+// Connection is a stored forge account. The secret never leaves the Store
+// except into a Driver; HasSecret says whether one is set.
 type Connection struct {
 	ID      string
 	Name    string
 	Kind    Kind
 	BaseURL string
-	AppID   string
-	// AppSlug is the App's URL slug as the forge reported it, "" until
-	// the App's identity was fetched once.
-	AppSlug string
-	// Installations maps an account login to its installation id, as
-	// last discovered.
-	Installations map[string]int64
-	HasPrivateKey bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Config holds the admin-entered values of the platform's Fields,
+	// never nil once read from the Store.
+	Config map[string]string
+	// State is what the driver caches about the connection (for GitHub,
+	// the App's slug and installation ids), "{}" until it wrote any. Only
+	// the driver reads it; it is reset when BaseURL or Config change.
+	State json.RawMessage
+	// Handle is the login of an ordinary account that stands in for the
+	// bot where a forge only accepts accounts (review requests, mentions),
+	// "" for none. The addon never acts as it.
+	Handle    string
+	HasSecret bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
-// ConnectionInput creates a connection. PrivateKey is sealed before it is
-// written.
+// ConnectionInput creates a connection. Secret is sealed before it is
+// written; State is the driver's initial state, nil for none.
 type ConnectionInput struct {
-	Name       string
-	Kind       Kind
-	BaseURL    string
-	AppID      string
-	PrivateKey []byte
+	Name    string
+	Kind    Kind
+	BaseURL string
+	Config  map[string]string
+	Secret  []byte
+	Handle  string
+	State   json.RawMessage
 }
 
 // ConnectionPatch changes a connection; nil fields stay as they are.
+// Config replaces the whole map.
 type ConnectionPatch struct {
-	Name       *string
-	BaseURL    *string
-	AppID      *string
-	PrivateKey []byte // nil keeps the key
+	Name    *string
+	BaseURL *string
+	Config  *map[string]string
+	Secret  []byte // nil keeps the secret
+	Handle  *string
 }
 
 // Repository is a stored repository. Its poll_state belongs to the poller
@@ -120,38 +129,70 @@ func NewStore(db *store.DB, box *store.SecretBox) *Store {
 	return &Store{db: db, box: box, now: time.Now}
 }
 
-// keyAAD binds a sealed private key to its row, so a value copied into
-// another connection does not open there.
+// keyAAD binds a sealed secret to its row, so a value copied into another
+// connection does not open there. The column is still named private_key
+// (it held GitHub App keys before connections were platform-neutral)
+// because the name is part of the associated data: renaming it would stop
+// every stored secret from opening.
 func keyAAD(id string) string { return "connections.private_key:" + id }
 
-const connectionCols = `id, name, kind, base_url, app_id, app_slug, private_key != '', installation_ids, created_at, updated_at`
+const connectionCols = `id, name, kind, base_url, config, driver_state, handle, private_key != '', created_at, updated_at`
 
 func scanConnection(row interface{ Scan(...any) error }) (Connection, error) {
 	var c Connection
-	var kind, inst string
+	var kind, cfg, st string
 	var created, updated int64
-	if err := row.Scan(&c.ID, &c.Name, &kind, &c.BaseURL, &c.AppID, &c.AppSlug, &c.HasPrivateKey, &inst, &created, &updated); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &kind, &c.BaseURL, &cfg, &st, &c.Handle, &c.HasSecret, &created, &updated); err != nil {
 		return Connection{}, err
 	}
 	c.Kind = Kind(kind)
-	c.Installations = map[string]int64{}
-	if inst != "" {
-		if err := json.Unmarshal([]byte(inst), &c.Installations); err != nil {
-			return Connection{}, fmt.Errorf("forge: connection %s: installation_ids: %w", c.ID, err)
+	c.Config = map[string]string{}
+	if cfg != "" {
+		if err := json.Unmarshal([]byte(cfg), &c.Config); err != nil {
+			return Connection{}, fmt.Errorf("forge: connection %s: config: %w", c.ID, err)
 		}
 	}
+	c.State = json.RawMessage(cmp.Or(st, "{}"))
 	c.CreatedAt, c.UpdatedAt = store.FromMillis(created), store.FromMillis(updated)
 	return c, nil
 }
 
+// configText is the stored form of a Config: JSON with sorted keys, so
+// equal maps are equal text and the verification fingerprint is stable.
+func configText(m map[string]string) (string, error) {
+	if len(m) == 0 {
+		return "{}", nil
+	}
+	b, err := json.Marshal(m)
+	return string(b), err
+}
+
+func stateText(st json.RawMessage) (string, error) {
+	if len(st) == 0 {
+		return "{}", nil
+	}
+	if !json.Valid(st) {
+		return "", errors.New("forge: driver state is not JSON")
+	}
+	return string(st), nil
+}
+
 // CreateConnection stores a new connection.
 func (s *Store) CreateConnection(ctx context.Context, in ConnectionInput) (Connection, error) {
+	cfg, err := configText(in.Config)
+	if err != nil {
+		return Connection{}, err
+	}
+	st, err := stateText(in.State)
+	if err != nil {
+		return Connection{}, err
+	}
 	id := store.NewID(store.PrefixConnection)
 	now := store.Millis(s.now())
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO connections (id, name, kind, base_url, app_id, private_key, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, in.Name, string(in.Kind), in.BaseURL, in.AppID, s.box.Seal(in.PrivateKey, keyAAD(id)), now, now)
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO connections (id, name, kind, base_url, config, driver_state, handle, private_key, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, in.Name, string(in.Kind), in.BaseURL, cfg, st, in.Handle, s.box.Seal(in.Secret, keyAAD(id)), now, now)
 	if err != nil {
 		return Connection{}, mapConstraint(err)
 	}
@@ -188,39 +229,50 @@ func (s *Store) ListConnections(ctx context.Context) ([]Connection, error) {
 	return out, rows.Err()
 }
 
-// UpdateConnection applies p. A new private key is sealed for this row.
+// UpdateConnection applies p. A new secret is sealed for this row. A
+// change of the base URL or the config resets the driver state.
 func (s *Store) UpdateConnection(ctx context.Context, id string, p ConnectionPatch) (Connection, error) {
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		var exists int
-		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM connections WHERE id = ?`, id).Scan(&exists); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrConnectionNotFound
-			}
+		cur, err := scanConnection(tx.QueryRowContext(ctx, `SELECT `+connectionCols+` FROM connections WHERE id = ?`, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConnectionNotFound
+		}
+		if err != nil {
 			return err
 		}
 		sets, args := []string{}, []any{}
 		add := func(col string, v any) { sets = append(sets, col+" = ?"); args = append(args, v) }
+		reset := false
 		if p.Name != nil {
 			add("name", *p.Name)
 		}
 		if p.BaseURL != nil {
 			add("base_url", *p.BaseURL)
+			reset = reset || *p.BaseURL != cur.BaseURL
 		}
-		if p.AppID != nil {
-			add("app_id", *p.AppID)
+		if p.Config != nil {
+			cfg, err := configText(*p.Config)
+			if err != nil {
+				return err
+			}
+			add("config", cfg)
+			reset = reset || !maps.Equal(*p.Config, cur.Config)
 		}
-		if p.PrivateKey != nil {
-			add("private_key", s.box.Seal(p.PrivateKey, keyAAD(id)))
+		if p.Handle != nil {
+			add("handle", *p.Handle)
 		}
-		// Another App or host means other installations; rediscover them
-		// instead of minting tokens for ids that belong to the old App.
-		if p.BaseURL != nil || p.AppID != nil {
-			add("installation_ids", "{}")
-			add("app_slug", "")
+		if p.Secret != nil {
+			add("private_key", s.box.Seal(p.Secret, keyAAD(id)))
+		}
+		// Another host or other settings mean another account on the
+		// platform; what the driver cached (installation ids, a slug)
+		// belongs to the old one and would mint tokens for it.
+		if reset {
+			add("driver_state", "{}")
 		}
 		add("updated_at", store.Millis(s.now()))
 		args = append(args, id)
-		_, err := tx.ExecContext(ctx, `UPDATE connections SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+		_, err = tx.ExecContext(ctx, `UPDATE connections SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
 		return mapConstraint(err)
 	})
 	if err != nil {
@@ -250,39 +302,34 @@ func (s *Store) DeleteConnection(ctx context.Context, id string) error {
 	})
 }
 
-// SetInstallations replaces the cached installation ids. It does not bump
-// updated_at: the Factory rebuilds a Forge when updated_at changes, and
-// this write comes from that Forge's own discovery.
-func (s *Store) SetInstallations(ctx context.Context, id string, inst map[string]int64) error {
-	if inst == nil {
-		inst = map[string]int64{}
-	}
-	raw, err := json.Marshal(inst)
-	if err != nil {
-		return err
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE connections SET installation_ids = ? WHERE id = ?`, string(raw), id)
-	if err != nil {
-		return fmt.Errorf("forge: save installations: %w", err)
-	}
-	if k, _ := res.RowsAffected(); k == 0 {
-		return ErrConnectionNotFound
-	}
-	return nil
-}
-
-// SetAppSlug stores the App's slug. Like SetInstallations it leaves
-// updated_at alone, because the write comes from the Forge that is cached
-// under that version.
-func (s *Store) SetAppSlug(ctx context.Context, id, slug string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE connections SET app_slug = ? WHERE id = ?`, slug, id)
-	if err != nil {
-		return fmt.Errorf("forge: save app slug: %w", err)
-	}
-	if k, _ := res.RowsAffected(); k == 0 {
-		return ErrConnectionNotFound
-	}
-	return nil
+// UpdateState replaces the driver state of connection id with what fn
+// makes of the stored one, in one transaction, so the driver's writers
+// (installation ids, a slug) never lose each other's change. It does not
+// bump updated_at: the Factory rebuilds a Forge when updated_at changes,
+// and this write comes from that Forge itself.
+func (s *Store) UpdateState(ctx context.Context, id string, fn func(old json.RawMessage) (json.RawMessage, error)) error {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		var old string
+		err := tx.QueryRowContext(ctx, `SELECT driver_state FROM connections WHERE id = ?`, id).Scan(&old)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConnectionNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("forge: read driver state: %w", err)
+		}
+		next, err := fn(json.RawMessage(cmp.Or(old, "{}")))
+		if err != nil {
+			return err
+		}
+		st, err := stateText(next)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE connections SET driver_state = ? WHERE id = ?`, st, id); err != nil {
+			return fmt.Errorf("forge: save driver state: %w", err)
+		}
+		return nil
+	})
 }
 
 // ConnectionVerification is the stored outcome of a connection's last
@@ -290,8 +337,8 @@ func (s *Store) SetAppSlug(ctx context.Context, id, slug string) error {
 type ConnectionVerification struct {
 	Checks []Check
 	At     time.Time
-	// Current is false when the address, App id or key changed after the
-	// check, so the result describes settings that are gone.
+	// Current is false when the address, config or secret changed after
+	// the check, so the result describes settings that are gone.
 	Current bool
 }
 
@@ -302,17 +349,17 @@ type storedVerification struct {
 }
 
 // verificationConfig fingerprints what a check of the connection used. The
-// sealed key is enough to notice a new key without opening it.
+// sealed secret is enough to notice a new one without opening it.
 func verificationConfig(ctx context.Context, q store.Querier, id string) (string, error) {
-	var base, appID, sealed string
-	err := q.QueryRowContext(ctx, `SELECT base_url, app_id, private_key FROM connections WHERE id = ?`, id).Scan(&base, &appID, &sealed)
+	var base, cfg, sealed string
+	err := q.QueryRowContext(ctx, `SELECT base_url, config, private_key FROM connections WHERE id = ?`, id).Scan(&base, &cfg, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrConnectionNotFound
 	}
 	if err != nil {
 		return "", err
 	}
-	h := sha256.Sum256([]byte(base + "\x00" + appID + "\x00" + sealed))
+	h := sha256.Sum256([]byte(base + "\x00" + cfg + "\x00" + sealed))
 	return hex.EncodeToString(h[:]), nil
 }
 
@@ -320,7 +367,11 @@ func verificationConfig(ctx context.Context, q store.Querier, id string) (string
 // is the connection as it was read before the checks ran: when the row
 // changed since, the result is stored as stale right away.
 func (s *Store) RecordVerification(ctx context.Context, c Connection, checks []Check) error {
-	cfg := c.BaseURL + "\x00" + c.AppID
+	cfg, err := configText(c.Config)
+	if err != nil {
+		return err
+	}
+	cfg = c.BaseURL + "\x00" + cfg
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		current, err := verificationConfig(ctx, tx, c.ID)
 		if err != nil {
@@ -366,8 +417,8 @@ func (s *Store) LastVerification(ctx context.Context, id string) (v ConnectionVe
 	return ConnectionVerification{Checks: sv.Checks, At: store.FromMillis(sv.At), Current: sv.Config == current}, true, nil
 }
 
-// privateKey opens the sealed key of connection id.
-func (s *Store) privateKey(ctx context.Context, id string) ([]byte, error) {
+// secret opens the sealed secret of connection id.
+func (s *Store) secret(ctx context.Context, id string) ([]byte, error) {
 	var sealed string
 	err := s.db.QueryRowContext(ctx, `SELECT private_key FROM connections WHERE id = ?`, id).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -378,7 +429,7 @@ func (s *Store) privateKey(ctx context.Context, id string) ([]byte, error) {
 	}
 	key, err := s.box.Open(sealed, keyAAD(id))
 	if err != nil {
-		return nil, fmt.Errorf("forge: connection %s: private key: %w", id, err)
+		return nil, fmt.Errorf("forge: connection %s: secret: %w", id, err)
 	}
 	return key, nil
 }
@@ -579,11 +630,4 @@ func mapConstraint(err error) error {
 		return ErrDuplicate
 	}
 	return err
-}
-
-// cloneInstallations copies m so callers cannot change a cached map.
-func cloneInstallations(m map[string]int64) map[string]int64 {
-	out := make(map[string]int64, len(m))
-	maps.Copy(out, m)
-	return out
 }

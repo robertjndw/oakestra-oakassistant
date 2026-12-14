@@ -8,8 +8,9 @@
 //
 // Wiring the server to it (service name oas-fakeforge, port 10040):
 //
-//	connection   base_url http://oas-fakeforge:10040/api/v3, app_id and
-//	             private_key from GET /__fake/app
+//	connection   kind github, base_url http://oas-fakeforge:10040/api/v3,
+//	             config {"app_id": app_id} and secret private_key from
+//	             GET /__fake/app
 //	LLM endpoint base_url http://oas-fakeforge:10040/v1, api_key
 //	             model_api_key and default_model model from GET /__fake/app;
 //	             decision_model from there as the endpoint's decision model

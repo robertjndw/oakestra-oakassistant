@@ -1,6 +1,14 @@
-import { formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
+import { cn, focusRingClassName, formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
 
-import { BackendError, type Decisions, type Job, type JobState, type Mode, type Preview } from './api';
+import { type Decisions, fieldOf, type Job, type JobState, type Mode, type Preview } from './api';
+
+export { fieldOf };
+
+/**
+ * A link inside running text (alerts, field help). It keeps the colour of the text around it,
+ * because alerts tint their text, so the underline is what marks it as a link.
+ */
+export const inlineLinkClassName = cn('oas:rounded-sm oas:font-medium oas:underline oas:underline-offset-2', focusRingClassName);
 
 export function formatRelative(ms: number | null | undefined): string {
   return ms == null ? 'never' : formatRelativeTime(ms);
@@ -23,9 +31,9 @@ const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFracti
 export const formatCount = (n: number): string => (n < 1000 ? String(n) : compact.format(n));
 
 /**
- * "39 of 80 steps, 706.8K tokens", or with `ceiling` "706.8K of 5.8M tokens". Null while nothing is
+ * "39/80 steps, 706.8K tokens", or with `ceiling` "706.8K/5.8M tokens". Null while nothing is
  * known, so callers pick their own placeholder. Steps stay 0 until the runner delivered a result, and
- * a job that never launched has no limits; each part is left out then rather than shown as "0 of".
+ * a job that never launched has no limits; each part is left out then rather than shown as "0/80".
  */
 export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = false): string | null {
   const { steps, prompt_tokens, completion_tokens } = job.llm_usage;
@@ -33,11 +41,11 @@ export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = fals
   const parts: string[] = [];
   if (steps > 0) {
     const limit = job.limits?.max_steps;
-    parts.push(limit ? `${steps} of ${limit} ${limit === 1 ? 'step' : 'steps'}` : `${steps} ${steps === 1 ? 'step' : 'steps'}`);
+    parts.push(limit ? `${steps}/${limit} ${limit === 1 ? 'step' : 'steps'}` : `${steps} ${steps === 1 ? 'step' : 'steps'}`);
   }
   if (tokens > 0) {
     const max = job.limits?.token_ceiling;
-    parts.push(ceiling && max ? `${formatCount(tokens)} of ${formatCount(max)} tokens` : `${formatCount(tokens)} tokens`);
+    parts.push(ceiling && max ? `${formatCount(tokens)}/${formatCount(max)} tokens` : `${formatCount(tokens)} tokens`);
   }
   return parts.length > 0 ? parts.join(', ') : null;
 }
@@ -84,17 +92,6 @@ export function JobStateBadge({ state }: { state: JobState }) {
   );
 }
 
-/**
- * Validation answers read "field: message" (and the field may be nested, `features.pr_review`).
- * The part before the colon is the form field the text is about; returns undefined for any other
- * error so those stay with the form as a whole.
- */
-export function fieldOf(error: unknown): { field: string; message: string } | undefined {
-  if (!(error instanceof BackendError) || error.status !== 422) return undefined;
-  const match = /^([a-z][a-z0-9_.]*): (.+)$/s.exec(error.message);
-  return match ? { field: match[1] as string, message: match[2] as string } : undefined;
-}
-
 /** The error's message when it concerns `field`, else nothing. */
 export function errorFor(error: unknown, ...fields: string[]): string | undefined {
   const f = fieldOf(error);
@@ -107,27 +104,30 @@ export function formLevelError(error: unknown, ...fields: string[]): unknown {
 }
 
 /**
- * The web address of a forge's settings pages, derived from the API address: GitHub.com's API
- * lives on its own host, Enterprise Server serves it below /api/v3 on the same host.
+ * Leaves the page with a form POST to `url`. A forge's registration flow may take its settings only
+ * this way, and in this tab, so that it can send the person back here afterwards.
  */
-export function forgeWebUrl(apiBaseUrl: string): string {
-  try {
-    const url = new URL(apiBaseUrl);
-    if (url.hostname === 'api.github.com') return 'https://github.com';
-    return `${url.origin}`;
-  } catch {
-    return 'https://github.com';
+export function postForm(url: string, fields: Record<string, string>): void {
+  const form = document.createElement('form');
+  form.method = 'post';
+  form.action = url;
+  form.hidden = true;
+  for (const [name, value] of Object.entries(fields)) {
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = name;
+    input.value = value;
+    form.append(input);
   }
+  document.body.append(form);
+  form.submit();
 }
-
-/** Settings page of the user's GitHub Apps, the closest page to "Install App" without the App's slug. */
-export const githubAppsUrl = (apiBaseUrl: string): string => `${forgeWebUrl(apiBaseUrl)}/settings/apps`;
 
 export function readFileText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('The file could not be read.'));
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error('Could not read the file.'));
     reader.readAsText(file);
   });
 }
@@ -237,13 +237,13 @@ export function formatOffset(ms: number): string {
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 /** What a job wrote, in one line: "Review, 3 inline comments, posted". */
-export function previewSummary(preview: Preview, dryRun: boolean): string {
+export function previewSummary(preview: Preview, dryRun: boolean, forge = 'the forge'): string {
   const parts = [preview.kind === 'review' ? 'Review' : 'Comment'];
   if (preview.comments?.length) parts.push(plural(preview.comments.length, 'inline comment'));
   if (preview.labels?.length) parts.push(plural(preview.labels.length, 'label'));
   if (preview.assignees?.length) parts.push(plural(preview.assignees.length, 'assignee'));
   if (preview.posted && !dryRun) parts.push('posted');
-  else if (preview.already_posted) parts.push('already on GitHub from an earlier run');
+  else if (preview.already_posted) parts.push(`already on ${forge} from an earlier run`);
   else parts.push(dryRun ? 'not posted (dry run)' : 'not posted');
   return parts.join(', ');
 }

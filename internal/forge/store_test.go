@@ -2,12 +2,17 @@ package forge
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
+
+// testKind is any kind: the Store does not look at it.
+const testKind Kind = "github"
 
 func newStore(t *testing.T) (*Store, *store.DB) {
 	t.Helper()
@@ -27,11 +32,12 @@ func TestConnectionLifecycle(t *testing.T) {
 	s, db := newStore(t)
 	ctx := t.Context()
 	key := []byte("-----BEGIN RSA PRIVATE KEY-----\nsecret\n-----END RSA PRIVATE KEY-----\n")
-	c, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: KindGitHub, BaseURL: "https://api.github.com", AppID: "42", PrivateKey: key})
+	c, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: testKind, BaseURL: "https://api.github.com",
+		Config: map[string]string{"app_id": "42"}, Secret: key})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.HasPrivateKey || c.AppID != "42" || c.Kind != KindGitHub || len(c.Installations) != 0 {
+	if !c.HasSecret || c.Config["app_id"] != "42" || c.Kind != testKind || string(c.State) != "{}" {
 		t.Fatalf("created = %+v", c)
 	}
 	var sealed string
@@ -41,42 +47,42 @@ func TestConnectionLifecycle(t *testing.T) {
 	if bytes.Contains([]byte(sealed), []byte("secret")) {
 		t.Fatal("private key stored in clear")
 	}
-	if got, err := s.privateKey(ctx, c.ID); err != nil || !bytes.Equal(got, key) {
-		t.Fatalf("privateKey = %q, %v", got, err)
+	if got, err := s.secret(ctx, c.ID); err != nil || !bytes.Equal(got, key) {
+		t.Fatalf("secret = %q, %v", got, err)
 	}
 
-	if _, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: KindGitHub}); !errors.Is(err, ErrDuplicate) {
+	if _, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: testKind}); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("duplicate name: %v", err)
 	}
 
 	// A sealed key copied into another row must not open there.
-	other, err := s.CreateConnection(ctx, ConnectionInput{Name: "other", Kind: KindGitHub, BaseURL: "https://api.github.com"})
+	other, err := s.CreateConnection(ctx, ConnectionInput{Name: "other", Kind: testKind, BaseURL: "https://api.github.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE connections SET private_key = ? WHERE id = ?`, sealed, other.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.privateKey(ctx, other.ID); !errors.Is(err, store.ErrUnseal) {
+	if _, err := s.secret(ctx, other.ID); !errors.Is(err, store.ErrUnseal) {
 		t.Fatalf("copied key opened: %v", err)
 	}
 
-	if err := s.SetInstallations(ctx, c.ID, map[string]int64{"acme": 9}); err != nil {
+	if err := s.UpdateState(ctx, c.ID, setTo(`{"installations":{"acme":9}}`)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.GetConnection(ctx, c.ID)
-	if err != nil || got.Installations["acme"] != 9 || !got.UpdatedAt.Equal(c.UpdatedAt) {
-		t.Fatalf("after SetInstallations = %+v, %v", got, err)
+	if err != nil || string(got.State) != `{"installations":{"acme":9}}` || !got.UpdatedAt.Equal(c.UpdatedAt) {
+		t.Fatalf("after UpdateState = %+v, %v", got, err)
 	}
 
 	s.now = func() time.Time { return time.Now().Add(time.Hour) }
-	name, app := "renamed", "43"
-	upd, err := s.UpdateConnection(ctx, c.ID, ConnectionPatch{Name: &name, AppID: &app})
-	if err != nil || upd.Name != "renamed" || upd.AppID != "43" || len(upd.Installations) != 0 || !upd.UpdatedAt.After(c.UpdatedAt) {
-		t.Fatalf("update = %+v, %v (a new App id must drop the installations)", upd, err)
+	name, cfg := "renamed", map[string]string{"app_id": "43"}
+	upd, err := s.UpdateConnection(ctx, c.ID, ConnectionPatch{Name: &name, Config: &cfg})
+	if err != nil || upd.Name != "renamed" || upd.Config["app_id"] != "43" || string(upd.State) != "{}" || !upd.UpdatedAt.After(c.UpdatedAt) {
+		t.Fatalf("update = %+v, %v (a new config must drop the driver state)", upd, err)
 	}
-	if k, _ := s.privateKey(ctx, c.ID); !bytes.Equal(k, key) {
-		t.Fatal("update without a key changed the key")
+	if k, _ := s.secret(ctx, c.ID); !bytes.Equal(k, key) {
+		t.Fatal("update without a secret changed the secret")
 	}
 	if _, err := s.UpdateConnection(ctx, "c_missing", ConnectionPatch{Name: &name}); !errors.Is(err, ErrConnectionNotFound) {
 		t.Fatalf("update missing: %v", err)
@@ -106,7 +112,7 @@ func TestConnectionLifecycle(t *testing.T) {
 func TestRepositoryLifecycle(t *testing.T) {
 	s, db := newStore(t)
 	ctx := t.Context()
-	c, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: KindGitHub, BaseURL: "https://api.github.com"})
+	c, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: testKind, BaseURL: "https://api.github.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,45 +179,87 @@ func TestRepositoryLifecycle(t *testing.T) {
 	}
 }
 
-func TestAppSlugPersistence(t *testing.T) {
+func setTo(raw string) func(json.RawMessage) (json.RawMessage, error) {
+	return func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage(raw), nil }
+}
+
+func TestDriverStatePersistence(t *testing.T) {
 	s, _ := newStore(t)
 	ctx := t.Context()
-	c, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: KindGitHub, BaseURL: "https://api.github.com", AppID: "42"})
+	c, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: testKind, BaseURL: "https://api.github.com",
+		Config: map[string]string{"app_id": "42"}, State: json.RawMessage(`{"slug":"oak"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.AppSlug != "" {
-		t.Fatalf("new connection has slug %q", c.AppSlug)
+	if string(c.State) != `{"slug":"oak"}` {
+		t.Fatalf("created with state %s", c.State)
 	}
-	if err := s.SetAppSlug(ctx, c.ID, "oak"); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := s.GetConnection(ctx, c.ID)
-	if got.AppSlug != "oak" || !got.UpdatedAt.Equal(c.UpdatedAt) {
-		t.Fatalf("after SetAppSlug: slug %q, updated_at moved %v", got.AppSlug, !got.UpdatedAt.Equal(c.UpdatedAt))
-	}
-	if err := s.SetAppSlug(ctx, "c_missing", "x"); !errors.Is(err, ErrConnectionNotFound) {
+	if err := s.UpdateState(ctx, "c_missing", setTo("{}")); !errors.Is(err, ErrConnectionNotFound) {
 		t.Fatalf("unknown connection: %v", err)
 	}
-
-	// Renaming keeps the slug; pointing at another App or host drops it,
-	// because it belonged to the old one.
-	name := "renamed"
-	if got, _ = s.UpdateConnection(ctx, c.ID, ConnectionPatch{Name: &name}); got.AppSlug != "oak" {
-		t.Fatalf("rename dropped the slug: %q", got.AppSlug)
+	if err := s.UpdateState(ctx, c.ID, setTo("not json")); err == nil {
+		t.Fatal("state that is no JSON was stored")
 	}
-	app := "43"
-	if got, _ = s.UpdateConnection(ctx, c.ID, ConnectionPatch{AppID: &app}); got.AppSlug != "" {
-		t.Fatalf("new App id kept the slug %q", got.AppSlug)
+	boom := errors.New("boom")
+	if err := s.UpdateState(ctx, c.ID, func(json.RawMessage) (json.RawMessage, error) { return nil, boom }); !errors.Is(err, boom) {
+		t.Fatalf("fn error = %v", err)
+	}
+
+	// Two writers that each change their own member, as the GitHub adapter
+	// saves installations and its slug, keep both changes.
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			key := string(rune('a' + i))
+			err := s.UpdateState(ctx, c.ID, func(old json.RawMessage) (json.RawMessage, error) {
+				m := map[string]any{}
+				if err := json.Unmarshal(old, &m); err != nil {
+					return nil, err
+				}
+				m[key] = i
+				return json.Marshal(m)
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	got, _ := s.GetConnection(ctx, c.ID)
+	var m map[string]any
+	if err := json.Unmarshal(got.State, &m); err != nil || len(m) != 21 || m["slug"] != "oak" {
+		t.Fatalf("state after concurrent writers = %s (%v)", got.State, err)
+	}
+	if !got.UpdatedAt.Equal(c.UpdatedAt) {
+		t.Fatal("UpdateState moved updated_at")
+	}
+
+	// Renaming, a new secret and the same config again keep the state;
+	// another config or host drops it, because it belonged to the old one.
+	name, same := "renamed", map[string]string{"app_id": "42"}
+	for _, p := range []ConnectionPatch{{Name: &name}, {Secret: []byte("k")}, {Config: &same}} {
+		if got, _ = s.UpdateConnection(ctx, c.ID, p); len(got.State) <= 2 {
+			t.Fatalf("%+v dropped the state: %s", p, got.State)
+		}
+	}
+	other, base := map[string]string{"app_id": "43"}, "https://ghe.example/api/v3"
+	for _, p := range []ConnectionPatch{{Config: &other}, {BaseURL: &base}} {
+		if err := s.UpdateState(ctx, c.ID, setTo(`{"slug":"oak"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ = s.UpdateConnection(ctx, c.ID, p); string(got.State) != "{}" {
+			t.Fatalf("%+v kept the state %s", p, got.State)
+		}
 	}
 }
 
 // A connection's last self-check survives a restart and turns stale when
-// the address, App id or key it was made with change.
+// the address, config or secret it was made with change.
 func TestConnectionVerificationPersistence(t *testing.T) {
 	s, _ := newStore(t)
 	ctx := t.Context()
-	c, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: KindGitHub, BaseURL: "https://api.github.com", AppID: "42", PrivateKey: []byte("k1")})
+	c, err := s.CreateConnection(ctx, ConnectionInput{Name: "gh", Kind: testKind, BaseURL: "https://api.github.com",
+		Config: map[string]string{"app_id": "42"}, Secret: []byte("k1")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,8 +289,14 @@ func TestConnectionVerificationPersistence(t *testing.T) {
 	if v, _, _ := s.LastVerification(ctx, c.ID); !v.Current {
 		t.Fatal("a rename made the result stale")
 	}
-	base, app := "https://ghe.example/api/v3", "43"
-	for _, p := range []ConnectionPatch{{BaseURL: &base}, {AppID: &app}, {PrivateKey: []byte("k2")}} {
+	if err := s.UpdateState(ctx, c.ID, setTo(`{"slug":"oak"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := s.LastVerification(ctx, c.ID); !v.Current {
+		t.Fatal("a driver state write made the result stale")
+	}
+	base, cfg := "https://ghe.example/api/v3", map[string]string{"app_id": "43"}
+	for _, p := range []ConnectionPatch{{BaseURL: &base}, {Config: &cfg}, {Secret: []byte("k2")}} {
 		record()
 		if _, err := s.UpdateConnection(ctx, c.ID, p); err != nil {
 			t.Fatal(err)

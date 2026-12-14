@@ -81,6 +81,31 @@ func TestIssueTriggers(t *testing.T) {
 	}
 }
 
+// TestBackfillCandidates: every open issue but the bot's own, newest
+// first, under the automatic key, so a backfilled issue and its automatic
+// triage dedupe onto one job.
+func TestBackfillCandidates(t *testing.T) {
+	f, repo := setup(t)
+	old := f.AddIssue(repoA, "alice", "Old crash", "")
+	f.UpdateIssue(repoA, old.Number, func(i *forge.Issue) { i.Labels = []string{"bug"} })
+	f.AddIssue(repoA, bot, "Bot's own", "")
+	closed := f.AddIssue(repoA, "bob", "Done", "")
+	f.UpdateIssue(repoA, closed.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
+	fresh := f.AddIssue(repoA, "carol", "New idea", "")
+
+	got, truncated, err := New().BackfillCandidates(t.Context(), f, repo)
+	if err != nil || truncated {
+		t.Fatalf("BackfillCandidates = %v, %v", truncated, err)
+	}
+	if len(got) != 2 || got[0].Trigger.Subject.Number != fresh.Number || got[1].Trigger.Subject.Number != old.Number {
+		t.Fatalf("candidates = %+v", got)
+	}
+	c := got[1]
+	if c.Trigger.Key != KeyAutomatic || c.Trigger.Subject.Pull || c.Author != "alice" || len(c.Labels) != 1 || c.Trigger.Title != "Old crash" {
+		t.Errorf("candidate = %+v", c)
+	}
+}
+
 func TestTriageCommand(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -100,10 +125,12 @@ func TestTriageCommand(t *testing.T) {
 		{"quoted", "writer", "> /oak triage", false, false, false, false},
 		{"on a pull request", "writer", "/oak triage", true, false, false, false},
 		{"closed issue", "writer", "/oak triage", false, true, false, false},
+		{"mention of the handle", "writer", "@OakAssistant triage", false, false, true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f, repo := setup(t)
+			f.SetHandle("OakAssistant")
 			s := forge.IssueSubject(f.AddIssue(repoA, "alice", "Crash", "").Number)
 			if _, err := f.UpsertComment(t.Context(), repoA, s, Marker, "old triage"); err != nil {
 				t.Fatal(err)
@@ -511,10 +538,12 @@ func TestPrepareDepth(t *testing.T) {
 		{"thorough command, any case and punctuation", `{"depth":"fast"}`, "/oak triage Thorough!", featurekit.DepthThorough, 0.7},
 		{"other words are not thorough", `{}`, "/oak triage please", featurekit.DepthFast, 0.7},
 		{"quoted thorough is not a command", `{}`, "> /oak triage thorough", featurekit.DepthFast, 0.7},
+		{"thorough through the handle", `{}`, "@OakAssistant, triage thorough", featurekit.DepthThorough, 0.7},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f, repo := setup(t)
+			f.SetHandle("OakAssistant")
 			f.SetDefaultBranch(repoA, forge.Branch{Name: "main", SHA: "cafe"})
 			is := f.AddIssue(repoA, "alice", "Crash", "boom")
 			job := features.Job{ID: "j1", Feature: features.IssueTriage, Mode: features.ModeSuggest,

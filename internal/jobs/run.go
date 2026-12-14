@@ -382,7 +382,7 @@ func publishMessage(err error) string {
 	case errors.Is(err, forge.ErrNotFound):
 		return "The issue or pull request could not be found on the forge any more."
 	case errors.Is(err, forge.ErrForbidden), errors.Is(err, forge.ErrUnauthorized), errors.Is(err, forge.ErrNotInstalled):
-		return "The forge refused the write: the App lacks a permission or is not installed on the repository."
+		return "The forge refused the write: the connection lacks a permission or is not installed on the repository."
 	case errors.Is(err, forge.ErrInvalid):
 		return "The forge refused the result as invalid."
 	case errors.As(err, &perm):

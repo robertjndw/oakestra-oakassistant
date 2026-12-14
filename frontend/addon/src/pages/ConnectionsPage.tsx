@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  captionClassName,
   ConfirmDialog,
   Dialog,
   DialogContent,
@@ -8,23 +9,33 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  EmptyState,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemTitle,
+  MetaList,
+  Page,
+  QueryState,
+  RelativeTime,
+  RowMenu,
+  Stack,
   StatusBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from '@oakestra/ui';
-import { PlugIcon, PlusIcon } from 'lucide-react';
+import { DataList } from '@oakestra/ui/data-table';
+import { PencilIcon, PlugIcon, PlusIcon, SearchIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
   type Check,
   type Connection,
+  errorText,
   useConnections,
   useDeleteConnection,
   useIsAdmin,
+  usePlatforms,
   useSyncConnection,
   useVerifyConnection,
 } from '../api';
@@ -32,31 +43,35 @@ import { BackendErrorAlert } from '../components/backend-error';
 import { CheckDialog, CheckList, PendingStatus } from '../components/checks';
 import { ConnectionForm } from '../components/connection-form';
 import { InstallLink } from '../components/install-link';
-import { ListPage } from '../components/list-page';
-import { formatRelative } from '../lib';
+import { SetupBanner } from '../components/setup-banner';
+import { upperFirst, useWording } from '../platforms/wording';
+
+// Module scope: this feeds the row model and must keep its identity.
+const searchValue = (connection: Connection) => `${connection.name} ${connection.base_url} ${Object.values(connection.config).join(' ')} ${connection.handle}`;
 
 function ConnectionDialog({ connection, onClose }: { connection?: Connection; onClose: () => void }) {
+  const { identity, name } = useWording(connection?.kind);
   const verify = useVerifyConnection();
   const [checks, setChecks] = useState<Check[]>();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="oas:max-h-[90vh] oas:overflow-y-auto oas:sm:max-w-xl">
+      <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>{connection ? `Edit ${connection.name}` : 'Add a GitHub App connection'}</DialogTitle>
+          <DialogTitle>{connection ? `Edit ${connection.name}` : 'Add connection'}</DialogTitle>
           <DialogDescription>
-            A connection is the GitHub App OakAssistant works as. Saving it also checks it with GitHub.
+            A connection is the {identity} OakAssistant works as. Saving it also checks it with {name}.
           </DialogDescription>
         </DialogHeader>
         {checks ? (
-          <div className="oas:space-y-4">
+          <Stack>
             <CheckList checks={checks} />
             <DialogFooter>
               <Button onClick={onClose}>Close</Button>
             </DialogFooter>
-          </div>
+          </Stack>
         ) : (
           <>
-            <BackendErrorAlert title="The check could not be run" error={verify.error} />
+            <BackendErrorAlert title="Could not run the check" error={verify.error} />
             <ConnectionForm
               idPrefix="conn"
               connection={connection}
@@ -76,65 +91,78 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
   const verify = useVerifyConnection();
   const sync = useSyncConnection();
   const remove = useDeleteConnection();
-  const accounts = Object.keys(connection.installations);
+  const { name, identity } = useWording(connection.kind);
+  const platforms = usePlatforms();
+  const { accounts } = connection;
+  const facts = (platforms.data?.find((p) => p.kind === connection.kind)?.fields ?? []).filter((f) => connection.config[f.key]);
   const close = () => setDialog(undefined);
 
   return (
-    <TableRow>
-      <TableCell className="oas:font-medium">{connection.name}</TableCell>
-      <TableCell className="oas:text-muted-foreground">{connection.base_url}</TableCell>
-      <TableCell className="oas:text-muted-foreground">{connection.app_id}</TableCell>
-      <TableCell>
-        {accounts.length > 0 ? (
-          <div className="oas:flex oas:flex-wrap oas:gap-1">
-            {accounts.map((a) => (
-              <Badge key={a} variant="secondary">
-                {a}
-              </Badge>
-            ))}
-          </div>
-        ) : (
-          <div className="oas:space-y-1 oas:text-sm">
-            <span className="oas:block oas:text-muted-foreground">Not installed yet</span>
-            {connection.install_url ? <InstallLink installUrl={connection.install_url} baseUrl={connection.base_url} /> : null}
-          </div>
-        )}
-      </TableCell>
-      <TableCell>
-        {connection.last_error ? (
-          <div className="oas:max-w-xs oas:space-y-1">
+    <Item>
+      <ItemContent>
+        <ItemTitle>
+          {connection.name}
+          {connection.last_error ? (
             <StatusBadge tone="destructive">Problem</StatusBadge>
-            <p className="oas:text-xs oas:break-words oas:whitespace-normal oas:text-muted-foreground">{connection.last_error}</p>
-          </div>
-        ) : (
-          <StatusBadge tone="success">No problem reported</StatusBadge>
-        )}
-        <p className="oas:mt-1 oas:text-xs oas:text-muted-foreground">Added {formatRelative(connection.created_at)}</p>
-      </TableCell>
-      <TableCell>
-        {admin ? (
-          <div className="oas:flex oas:flex-wrap oas:gap-1">
-            <Button size="sm" variant="outline" onClick={() => { setDialog('check'); verify.mutate(connection.id); }}>
-              Check
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => { setDialog('sync'); sync.mutate(connection.id); }}>
-              Find repositories
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>
-              Edit
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => { remove.reset(); setDialog('delete'); }}>
-              Delete
-            </Button>
-          </div>
+          ) : (
+            <StatusBadge tone="success">No problem reported</StatusBadge>
+          )}
+        </ItemTitle>
+        <MetaList size="xs">
+          <span className="oas:min-w-0 oas:truncate" title={connection.base_url}>
+            {connection.base_url}
+          </span>
+          {facts.map((f) => (
+            <span key={f.key}>
+              {f.label} {connection.config[f.key]}
+            </span>
+          ))}
+          {connection.handle ? <span title={`Request this account as a reviewer to reach the ${identity}`}>Reviewer account @{connection.handle}</span> : null}
+          <span>
+            Added <RelativeTime value={connection.created_at} />
+          </span>
+          {accounts.length > 0 ? (
+            <span className="oas:min-w-0 oas:truncate" title={accounts.join(', ')}>
+              Installed on {accounts.join(', ')}
+            </span>
+          ) : (
+            <span className="oas:inline-flex oas:flex-wrap oas:items-center oas:gap-x-2">
+              Not installed yet
+              {connection.install_url ? <InstallLink kind={connection.kind} installUrl={connection.install_url} baseUrl={connection.base_url} /> : null}
+            </span>
+          )}
+        </MetaList>
+        {connection.last_error ? (
+          <p className="oas:truncate oas:text-xs oas:text-destructive" title={connection.last_error}>
+            {connection.last_error}
+          </p>
         ) : null}
-      </TableCell>
+      </ItemContent>
+      {admin ? (
+        <ItemActions>
+          <RowMenu label={`Actions for ${connection.name}`}>
+            <DropdownMenuItem onSelect={() => { setDialog('check'); verify.mutate(connection.id); }}>
+              <ShieldCheckIcon aria-hidden /> Check
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { setDialog('sync'); sync.mutate(connection.id); }}>
+              <SearchIcon aria-hidden /> Find repositories
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setDialog('edit')}>
+              <PencilIcon aria-hidden /> Edit
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => { remove.reset(); setDialog('delete'); }}>
+              <Trash2Icon aria-hidden /> Delete
+            </DropdownMenuItem>
+          </RowMenu>
+        </ItemActions>
+      ) : null}
 
       {dialog === 'edit' ? <ConnectionDialog connection={connection} onClose={close} /> : null}
       {dialog === 'check' ? (
         <CheckDialog
           name={connection.name}
-          description="Asks GitHub whether the App's ID and key work and what the App may do."
+          description={`Asks ${name} whether the credentials work and what the ${identity} may do.`}
           pendingText="Checking..."
           pending={verify.isPending}
           error={verify.error}
@@ -144,21 +172,23 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
       ) : null}
       {dialog === 'sync' ? (
         <Dialog open onOpenChange={(open) => !open && close()}>
-          <DialogContent className="oas:max-h-[90vh] oas:overflow-y-auto">
+          <DialogContent>
             <DialogHeader>
               <DialogTitle>What {connection.name} can see</DialogTitle>
-              <DialogDescription>The accounts the App is installed on and their repositories.</DialogDescription>
+              <DialogDescription>The accounts the {identity} is installed on and their repositories.</DialogDescription>
             </DialogHeader>
-            {sync.isPending ? <PendingStatus>Asking GitHub...</PendingStatus> : null}
-            <BackendErrorAlert title="Could not ask GitHub" error={sync.error} />
+            {sync.isPending ? <PendingStatus>Asking {name}...</PendingStatus> : null}
+            <BackendErrorAlert title="Could not find the repositories" error={sync.error} />
             {sync.data ? (
-              <div className="oas:space-y-3 oas:text-sm">
+              <Stack gap="sm" className="oas:text-sm">
                 <p>
-                  Accounts: {sync.data.accounts.length > 0 ? sync.data.accounts.join(', ') : 'none. Install the App on GitHub first.'}
+                  {sync.data.accounts.length > 0
+                    ? `Accounts: ${sync.data.accounts.join(', ')}`
+                    : `The ${identity} is not installed on any account yet. Install it on ${name} first.`}
                 </p>
                 {sync.data.accounts.length === 0 && connection.install_url ? (
                   <p>
-                    <InstallLink installUrl={connection.install_url} baseUrl={connection.base_url} />
+                    <InstallLink kind={connection.kind} installUrl={connection.install_url} baseUrl={connection.base_url} />
                   </p>
                 ) : null}
                 {sync.data.repositories.length > 0 ? (
@@ -169,15 +199,15 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
                           {r.full_name}
                           {r.private ? <span className="oas:text-muted-foreground"> (private)</span> : null}
                         </span>
-                        {r.added ? <Badge variant="secondary">Added</Badge> : <span className="oas:text-muted-foreground">Not added</span>}
+                        {r.added ? <Badge variant="secondary">Added</Badge> : <span className="oas:text-xs oas:text-muted-foreground">Not added</span>}
                       </li>
                     ))}
                   </ul>
                 ) : (
-                  <p className="oas:text-muted-foreground">The App can see no repository.</p>
+                  <p className="oas:text-muted-foreground">The {identity} can see no repository.</p>
                 )}
-                {sync.data.truncated ? <p className="oas:text-muted-foreground">The list is cut off; GitHub has more.</p> : null}
-              </div>
+                {sync.data.truncated ? <p className={captionClassName}>The list is cut off. {upperFirst(name)} has more.</p> : null}
+              </Stack>
             ) : null}
             <DialogFooter>
               <Button onClick={close}>Close</Button>
@@ -189,21 +219,15 @@ function ConnectionRow({ connection, admin }: { connection: Connection; admin: b
         open={dialog === 'delete'}
         onOpenChange={(open) => !open && close()}
         title={`Delete ${connection.name}?`}
-        description={
-          <>
-            <span className="oas:block">
-              OakAssistant forgets this GitHub App and its private key. This only works when no repository uses the connection: remove
-              those repositories first. The App itself stays on GitHub.
-            </span>
-            {remove.error ? <BackendErrorAlert className="oas:mt-3" title="It could not be deleted" error={remove.error} /> : null}
-          </>
-        }
+        description={`OakAssistant forgets this ${identity} and its stored credentials. This only works when no repository uses the connection: remove those repositories first. The ${identity} itself stays on ${name}.`}
+        error={remove.error ? errorText(remove.error) : undefined}
         confirmLabel="Delete connection"
+        pendingLabel="Deleting..."
         destructive
         pending={remove.isPending}
         onConfirm={() => remove.mutate(connection, { onSuccess: close })}
       />
-    </TableRow>
+    </Item>
   );
 }
 
@@ -215,43 +239,37 @@ export function ConnectionsPage() {
     <Button onClick={() => setAdding(true)}>
       <PlusIcon aria-hidden /> Add connection
     </Button>
-  ) : undefined;
+  ) : null;
   return (
     <>
-      <ListPage
+      <Page
         title="Connections"
-        description="The GitHub Apps OakAssistant works as. Most setups have exactly one."
-        query={query}
-        icon={<PlugIcon />}
-        emptyTitle="No connections yet"
-        emptyDescription={admin ? 'Add the GitHub App you created. The setup checklist walks you through it.' : 'An administrator has to add the GitHub App.'}
-        emptyAction={addButton}
-        actions={query.data && query.data.length > 0 ? addButton : undefined}
+        description="The accounts OakAssistant works as on your forges. Most setups have exactly one."
+        actions={query.data && query.data.length > 0 ? addButton : null}
       >
-        {(rows) => (
-          <div className="oas:rounded-lg oas:border oas:bg-card">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>GitHub</TableHead>
-                  <TableHead>App ID</TableHead>
-                  <TableHead>Installed on</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>
-                    <span className="oas:sr-only">Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((c) => (
-                  <ConnectionRow key={c.id} connection={c} admin={admin} />
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </ListPage>
+        <SetupBanner />
+        <QueryState query={query} skeleton="list" errorTitle="Could not load the connections">
+          {(rows) => (
+            <DataList
+              label="Connections"
+              noun="connection"
+              data={rows}
+              getRowId={(connection) => connection.id}
+              searchValue={searchValue}
+              searchPlaceholder="Search connections"
+              emptyState={
+                <EmptyState
+                  icon={<PlugIcon />}
+                  title="No connections yet"
+                  description={admin ? 'Add the connection the setup checklist walks you through.' : 'An administrator has to add a connection.'}
+                  actions={addButton}
+                />
+              }
+              renderItem={(connection) => <ConnectionRow connection={connection} admin={admin} />}
+            />
+          )}
+        </QueryState>
+      </Page>
       {adding ? <ConnectionDialog onClose={() => setAdding(false)} /> : null}
     </>
   );

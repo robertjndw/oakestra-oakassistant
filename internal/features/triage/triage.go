@@ -302,11 +302,11 @@ func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repos
 // Prepare without a column of its own; each comment is its own job (the
 // dedupe key is the comment), so a plain and a thorough command never
 // collapse into one.
-func (f *Feature) thoroughCommand(ev forge.Event) bool {
+func (f *Feature) thoroughCommand(ev forge.Event, handle string) bool {
 	if ev.Kind != forge.EventCommentCreated || ev.Comment == nil {
 		return false
 	}
-	cmd, ok := forge.ParseCommand(ev.Comment.Body, f.Trigger)
+	cmd, ok := forge.ParseCommandFor(ev.Comment.Body, f.Trigger, handle)
 	if !ok || cmd.Name != CommandName {
 		return false
 	}
@@ -321,6 +321,29 @@ func (f *Feature) ManualTrigger(ctx context.Context, fg forge.Forge, repo forge.
 		return features.Trigger{}, err
 	}
 	return features.IssueTrigger(is, features.ManualKey(f.now()), true), nil
+}
+
+// BackfillCandidates implements features.Backfiller: every open issue
+// the bot did not open itself, under the automatic trigger's key, so an
+// issue is triaged automatically or by a backfill, never both.
+func (f *Feature) BackfillCandidates(ctx context.Context, fg forge.Forge, repo forge.Repository) ([]features.BackfillCandidate, bool, error) {
+	issues, truncated, err := fg.ListOpenIssues(ctx, repo.Repo)
+	if err != nil {
+		return nil, false, err
+	}
+	self, err := fg.Self(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]features.BackfillCandidate, 0, len(issues))
+	for _, is := range issues {
+		if strings.EqualFold(is.Author.Login, self.Login) {
+			continue
+		}
+		out = append(out, features.BackfillCandidate{Trigger: features.IssueTrigger(is, KeyAutomatic, true),
+			Author: is.Author.Login, Labels: is.Labels, CreatedAt: is.CreatedAt})
+	}
+	return out, truncated, nil
 }
 
 // Prepare implements features.Feature.
@@ -367,7 +390,7 @@ func (f *Feature) Prepare(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	threshold := opts.minConfidence()
 	in := featurekit.TriageInputs{Labels: []featurekit.LabelInfo{}, Assignable: []string{}, Codeowners: codeowners,
 		MaxLabels: opts.maxLabels(), Depth: opts.depth(), MinConfidence: &threshold}
-	if f.thoroughCommand(job.Event) {
+	if f.thoroughCommand(job.Event, fg.Handle()) {
 		in.Depth = featurekit.DepthThorough
 	}
 	eligible := opts.eligibleLabels(labels)

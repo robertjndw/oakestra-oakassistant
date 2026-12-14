@@ -1,7 +1,9 @@
 package fakeforge
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -18,6 +20,8 @@ func (s *Server) controlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+FakePath+"/pulls/{n}/commits", s.pushPull)
 	mux.HandleFunc("POST "+FakePath+"/comments", s.addComment)
 	mux.HandleFunc("POST "+FakePath+"/decisions", s.setDecisions)
+	mux.HandleFunc("POST /settings/apps/new", s.registerApp)
+	mux.HandleFunc("POST /organizations/{org}/settings/apps/new", s.registerApp)
 	mux.HandleFunc(FakePath+"/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NotFound("no route %s %s", r.Method, r.URL.Path))
 	})
@@ -236,4 +240,26 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// registerApp stands in for GitHub's App manifest page. The real page
+// waits for a person to press "Create GitHub App"; this one creates
+// nothing (the fake has its one App) and sends the browser straight to
+// the manifest's redirect_url with a code the API converts once.
+func (s *Server) registerApp(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var m struct {
+		RedirectURL string `json:"redirect_url"`
+	}
+	if err := json.Unmarshal([]byte(r.PostFormValue("manifest")), &m); err != nil {
+		httpx.WriteError(w, r, httpx.BadRequest("the manifest field is not JSON"))
+		return
+	}
+	u, err := url.Parse(m.RedirectURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		httpx.WriteError(w, r, httpx.BadRequest("the manifest has no http(s) redirect_url"))
+		return
+	}
+	u.RawQuery = url.Values{"code": {s.gh.ManifestCode()}, "state": {r.URL.Query().Get("state")}}.Encode()
+	http.Redirect(w, r, u.String(), http.StatusFound)
 }

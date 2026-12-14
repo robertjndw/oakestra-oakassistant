@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -171,43 +169,4 @@ func (c *Client) VerifyRepository(ctx context.Context, repo forge.Repo) ([]forge
 		return append(out, forge.Check{ID: forge.CheckRepoReadable, Message: msg, Hint: hint}), nil
 	}
 	return append(out, forge.Check{ID: forge.CheckRepoReadable, OK: true, Message: "A read-only token for " + full + " works."}), nil
-}
-
-var orgRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
-
-// AppRegistrationURL returns the GitHub page that registers a new App with
-// OakAssistant's settings filled in: no webhook (the addon polls) and the
-// permissions VerifyConnection checks for. With org it registers the App
-// under that organization instead of the signed-in user. baseURL is the
-// connection's API base ("" for github.com).
-func AppRegistrationURL(baseURL, org string) (string, error) {
-	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if base == "" {
-		base = DefaultBaseURL
-	}
-	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", fmt.Errorf("base URL %q must be an http(s) URL such as %s", baseURL, DefaultBaseURL)
-	}
-	web, err := webBase(base)
-	if err != nil {
-		return "", err
-	}
-	path := "/settings/apps/new"
-	if org = strings.TrimSpace(org); org != "" {
-		if !orgRe.MatchString(org) {
-			return "", fmt.Errorf("organization %q is not a valid GitHub account name", org)
-		}
-		path = "/organizations/" + url.PathEscape(org) + "/settings/apps/new"
-	}
-	q := url.Values{
-		"name":           {"OakAssistant"},
-		"description":    {"AI-assisted pull request review, issue triage and bug enrichment, run on Oakestra."},
-		"url":            {"https://github.com/robertjndw/oakestra-oakassistant"},
-		"public":         {"false"},
-		"webhook_active": {"false"},
-	}
-	for _, r := range required {
-		q.Set(r.name, r.level)
-	}
-	return web + path + "?" + q.Encode(), nil
 }

@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -48,11 +49,12 @@ func (f localForge) CloneCredentials(ctx context.Context, r forge.Repo, readOnly
 	return c, err
 }
 
-type localDriver struct{ f forge.Forge }
-
-func (localDriver) Validate(forge.Connection, []byte) error { return nil }
-
-func (localDriver) InstallURL(forge.Connection) string { return "" }
+// localDriver is the fake's driver handing out the forge that clones from
+// the local repository.
+type localDriver struct {
+	forge.Driver
+	f forge.Forge
+}
 
 func (d localDriver) New(forge.Connection, []byte, forge.Settings) (forge.Forge, error) {
 	return d.f, nil
@@ -184,9 +186,9 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 	e.fake.AddRepo(repoA)
 	e.fake.SetDefaultBranch(repoA, forge.Branch{Name: "main", SHA: base})
 	fg := localForge{Fake: e.fake, cloneURL: "file://" + src}
-	factory := forge.NewFactory(e.repos, map[forge.Kind]forge.Driver{forge.KindGitHub: localDriver{fg}}, nil, nil)
-	conn, err := e.repos.CreateConnection(ctx, forge.ConnectionInput{Name: "gh", Kind: forge.KindGitHub,
-		BaseURL: "https://api.github.com", AppID: "1", PrivateKey: []byte("key")})
+	factory := forge.NewFactory(e.repos, nil, nil, localDriver{Driver: forgetest.Driver(e.fake), f: fg})
+	conn, err := e.repos.CreateConnection(ctx, forge.ConnectionInput{Name: "fake", Kind: forgetest.Kind,
+		BaseURL: "https://forge.example/api", Secret: []byte("key")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +198,10 @@ func newEnv(t *testing.T, modes map[string]features.Mode, script func(base, head
 	}
 	e.reg = features.Builtin(prreview.New(), triage.New(), enrich.New())
 	if err := e.reg.SetModes(ctx, db, e.repo.ID, modes); err != nil {
+		t.Fatal(err)
+	}
+	// These tests open a pull request and expect its review to follow.
+	if err := e.reg.SetOptions(ctx, db, e.repo.ID, features.PRReview, json.RawMessage(`{"auto_review":true}`)); err != nil {
 		t.Fatal(err)
 	}
 

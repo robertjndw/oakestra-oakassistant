@@ -20,8 +20,16 @@ docker build --target server .    # or --target fakeoak, --target runner, --targ
 docker run --rm -e OAS_JOB_TOKEN=selfcheck-secret oas-runner oas-runner -selfcheck   # privilege drop, run tool, limits (Linux only)
 ```
 
-Frontend (`frontend/addon`, links `../../../dashboard-v2/packages/*`; CI pins the dashboard
-commit in `DASHBOARD_REF`): `pnpm install && pnpm typecheck && pnpm test && pnpm build`.
+Frontend (`frontend/addon`, depends on `@oakestra/dashboard-sdk`, `@oakestra/ui` and
+`@oakestra/eslint-config` from GitHub Packages): `pnpm install && pnpm typecheck && pnpm lint &&
+pnpm test && pnpm build`. The build must report no `oakestra-addon:classes` issues. The registry
+needs a token even for public packages and pnpm ignores credentials in the repo's `.npmrc`, so set
+it once with `pnpm config set --global //npm.pkg.github.com/:_authToken "$(gh auth token)"`. Docker
+builds take it as the build secret `NODE_AUTH_TOKEN`, which compose reads from the environment
+variable of that name. To build against unreleased dashboard changes, run `pnpm pack:local` in
+dashboard-v2 and then `pnpm deps:local` here (set `DASHBOARD_DIR` if the dashboard isn't next to
+this repository); `pnpm deps:published` switches back. Never commit `overrides` or local paths in
+`pnpm-workspace.yaml` or `pnpm-lock.yaml`.
 
 Tools (golangci-lint, govulncheck) are pinned in `tools/go.mod` and run via
 `go tool -modfile=tools/go.mod`; never add them to the root `go.mod`.
@@ -54,14 +62,17 @@ internal/config       env parsing and validation
 internal/store        SQLite, migrations, settings (keys listed in settings.go), SecretBox
 internal/httpx        JSON helpers, error envelope, middleware, Serve
 internal/oakestra     Oakestra client, SLA builder (BuildJobService), oakestratest fake
-internal/forge        neutral types, Forge interface, connections/repositories store, Factory, CODEOWNERS
-internal/forge/github GitHub App implementation (JWT, narrowed installation tokens, ETags)
-internal/forge/forgetest  in-process Fake forge and a GitHub API fake (test clock or NewLiveGitHub)
+internal/forge        neutral types, Forge interface, the adapter contract (Driver, Platform, optional
+                      Registrar/Installer/Guide), connections/repositories store, Factory, CODEOWNERS
+internal/forge/github the GitHub adapter: GitHub App (JWT, narrowed installation tokens, ETags), manifest
+                      registration, install links, setup wording and hints
+internal/forge/forgetest  in-process Fake forge with a token-style Driver (kind "fake") and a GitHub API
+                      fake (test clock or NewLiveGitHub)
 internal/fakeforge    forgetest.GitHub + git http-backend over seeded bare repos + agenttest.Demo
                       model + the /__fake control API; only cmd/oas-fakeforge and its tests use it
 internal/features     Feature interface and Registry (Builtin), modes and options in repo_features
 internal/features/prreview  pr_review server side: triggers, /oak review, Prepare, Publish
-internal/features/triage    issue_triage: opened/reopened, /oak triage, labels and assignee ranking
+internal/features/triage    issue_triage: opened/reopened, /oak triage, backfill, labels and assignee ranking
 internal/features/enrich    bug_enrichment: bug label, /oak enrich, triage follow-up, reproduction
 internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup),
                       decision questions and how answers fill a result (Decider, decisions block)
@@ -76,7 +87,8 @@ internal/poller       per-repository reconciliation loop, cursors in poll_state,
 internal/auth         dashboard token introspection, OAS_ADMIN_AUTH=none dev mode
 internal/llm          OpenAI-compatible client, llm_endpoints store (sealed keys, one default, one optional
                       decision model), Resolve, ResolveDecision, Decide (/systemone, /decisions), endpoint self-checks
-internal/api          admin API under /admin/v1 (admin listener only)
+internal/api          admin API under /admin/v1 (admin listener only); platforms, connections and the
+                      registration routes are built from the registered drivers, never from one platform
                       (also the setup checklist, GET /admin/v1/setup, and the settings routes: max_concurrent_jobs,
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
                       job_timeout, job_launch_timeout, job_max_steps, job_token_budget, job_memory_mb,
@@ -88,13 +100,12 @@ compose.yaml          demo next to the dashboard dev stack (UI, mock addons mana
 compose.standalone.yaml  fake Oakestra (exec mode), fake forge and model, server; what deploy/smoke.sh targets
 Dockerfile            targets server, runner, fakeoak, fakeoak-exec (runner image + fake, for compose),
                       fakeforge (Alpine with git for http-backend)
-DASHBOARD_REF         dashboard-v2 commit CI builds the UI against
 ```
 
 Keep `oakestra-addon.json`, `deploy/env.example` and the README's configuration tables in step
 with `internal/config/config.go` and the settings in `internal/api/settings.go`. The Settings
-page (`frontend/addon/src/pages/SettingsPage.tsx`) repeats each setting's default, and its slider
-steps and counter bounds must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
+pages (`frontend/addon/src/pages/settings/specs.ts`) repeat each setting's default and bounds in
+`SPECS`, and their counters must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
 
 Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`,
 `00002_jobs_runtime.sql`, `00003_jobs_followups.sql` and later): `forge` (connections, repositories), `poller`
@@ -112,17 +123,25 @@ enrich.New())`), and by tests. The runner side is
 secrets beyond its job token); `featurekit` imports only `agent` and `jobapi`, `jobapi` only the
 standard library. A feature is split accordingly: triggers, Prepare and Publish in
 `features/<id>`, prompt and schema in `featurekit`. `forge/github` and `forge/forgetest` import
-`forge`, never the other way (cmd hands drivers to `forge.NewFactory`). `fakeforge` imports only
+`forge`, never the other way (cmd hands drivers to `forge.NewFactory(store, client, logger,
+drivers...)`). Only `cmd` and tests import an adapter package (`forge/github`, later others);
+everything else learns about platforms through `forge.Factory` (`Platforms`, `Platform`,
+`Registrar`, `Guide`, `InstallURL`, `Accounts`). Adding a platform is one adapter package plus one
+argument in `cmd/oas-server` (see "Adding a platform" in `internal/forge/doc.go`). `fakeforge` imports only
 the test doubles (`forgetest`, `agenttest`) and `httpx`, and only `cmd/oas-fakeforge` imports it.
 Rules that follow from
 it:
 
 - Only `internal/oakestra` builds requests to Oakestra; only `internal/forge/*` builds requests
   to a forge, and everything above it uses the neutral types and `Capabilities`, never `Kind`.
+- No GitHub App concept (App id, slug, installations, PEM keys, manifest) outside
+  `internal/forge/github`, `internal/forge/forgetest`, `internal/fakeforge`, `cmd/*` and tests: a
+  connection is `{kind, base_url, config, secret, handle}` plus the driver's opaque state.
 - `config` imports no internal package; `store` does not import `config` (cmd passes the key).
 - A table is written only by its owner package; the `settings` table goes through `store`.
 - Secret columns are only written through `store.SecretBox`, with table, column and row id as
-  associated data.
+  associated data. A connection's secret stays in `connections.private_key` whatever the
+  platform, since renaming the column would stop stored secrets from opening.
 
 ## Conventions
 
@@ -177,7 +196,9 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Automatic jobs from public input are capped per repository (waiting or running) and per
   author and hour (`max_auto_jobs_per_repo`, `max_auto_jobs_per_author_hour`); a trigger over a
   cap is skipped with a warning on the repository. Comment commands of people with write access,
-  manual runs and follow-ups are not capped.
+  manual runs, backfills and follow-ups are not capped. A backfill queues at most
+  `jobs.MaxBackfill` jobs per request, only on subjects without a real job that is live or done,
+  under the automatic trigger's key, so a subject is never backfilled and also run automatically.
 - The LLM API key never leaves the server: the runner talks to the job's LLM proxy, which
   injects the key, forces the resolved model, enforces the token and request ceilings stored on
   the job and scrubs the key from answers. The same holds for the decide route (`jobapi.RouteDecide`): it forces the
@@ -224,6 +245,21 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Text people see (`repositories.last_error`, a connection's `last_error`, job `error`) is a sentence
   (`forge.PlainError`, `forge.ConnectionProblem`), never a raw forge, transport or LLM error.
 - Runner containers never get a forge write token; the server publishes.
+- A pull request is reviewed only when someone asks (a review request, a comment command, a
+  manual run) unless the repository's `auto_review` option is on. A review request works on
+  drafts and may rerun a failed review of the same head, but stays under the caps for automatic
+  jobs, because its event does not say who asked.
+- A connection's config and driver state (`connections.config`, `connections.driver_state`) are
+  only interpreted by its driver. The driver writes its state through `Settings.UpdateState`
+  (read-modify-write in one transaction, no `updated_at` bump); a changed `base_url` or config
+  resets it, and the verification fingerprint covers `base_url`, config and the sealed secret.
+- A connection's handle (`connections.handle`) is only a login, offered only where the
+  platform says a handle makes sense (`Platform.Handle`): a review request or a line-start
+  `@handle` command naming it reaches the bot. The handle's request is removed after a real
+  review, and when it asks for a head whose review job has ended; a pull request that does not
+  ask the handle is never written to for this. The addon never acts as that account and stores
+  no credential for it. Assigning it starts nothing (a future fix-issue feature is meant to
+  trigger on that).
 - Forge tokens are minted per repository with the minimal permissions of the call; write
   tokens only for publishing. The bot never approves a pull request and posts at most one
   review per head SHA.

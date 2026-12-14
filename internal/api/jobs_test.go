@@ -17,8 +17,9 @@ import (
 )
 
 // newJobsEnv is newEnv with the job system: a Manager that is never
-// ticked, so jobs stay where the routes put them.
-func newJobsEnv(t *testing.T) (*testEnv, forge.Repository, *features.Registry) {
+// ticked, so jobs stay where the routes put them. Pull request review is
+// always registered; impls adds more features.
+func newJobsEnv(t *testing.T, impls ...features.Feature) (*testEnv, forge.Repository, *features.Registry) {
 	t.Helper()
 	db, err := store.Open(t.Context(), t.TempDir())
 	if err != nil {
@@ -33,9 +34,9 @@ func newJobsEnv(t *testing.T) (*testEnv, forge.Repository, *features.Registry) {
 	r := forge.Repo{Owner: "oak", Name: "app"}
 	fake.AddRepo(r)
 	forges := forge.NewStore(db, box)
-	factory := forge.NewFactory(forges, map[forge.Kind]forge.Driver{forge.KindGitHub: forgetest.Driver(fake)}, nil, nil)
-	conn, err := forges.CreateConnection(t.Context(), forge.ConnectionInput{Name: "gh", Kind: forge.KindGitHub,
-		BaseURL: "https://api.github.com", AppID: "1", PrivateKey: []byte(testKey)})
+	factory := forge.NewFactory(forges, nil, nil, forgetest.Driver(fake))
+	conn, err := forges.CreateConnection(t.Context(), forge.ConnectionInput{Name: "fake", Kind: forgetest.Kind,
+		BaseURL: "https://forge.example/api", Secret: []byte("token")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func newJobsEnv(t *testing.T) (*testEnv, forge.Repository, *features.Registry) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := features.Builtin(prreview.New())
+	reg := features.Builtin(append([]features.Feature{prreview.New()}, impls...)...)
 	m := jobs.New(jobs.Options{DB: db, Repos: forges, Forges: factory, Features: reg})
 	a := New(Options{DB: db, Forges: forges, Factory: factory, AuthMode: config.AdminAuthNone, Features: reg, Jobs: m})
 	return &testEnv{t: t, h: a.Handler(), db: db, fake: fake, forges: forges, factory: factory}, repo, reg

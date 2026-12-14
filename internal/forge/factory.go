@@ -2,37 +2,43 @@ package forge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
 
-// Driver builds Forges of one kind. Each implementation package exports
-// one; cmd hands them to NewFactory, so this package does not import its
-// implementations.
+// Driver is a platform adapter: it describes its platform and builds
+// Forges of its kind. Each adapter package exports one; cmd hands them to
+// NewFactory, so this package does not import its adapters. A Driver may
+// also implement Registrar, Installer and Guide, which the Factory finds
+// by type assertion.
 type Driver interface {
-	// Validate checks a connection before it is stored (key format, app
-	// id, base URL) without calling the forge.
-	Validate(c Connection, privateKey []byte) error
+	// Platform describes the adapter to the core, the admin API and the
+	// UI. It is constant for a Driver.
+	Platform() Platform
+	// Validate checks a connection before it is stored (its Config, base
+	// URL and secret) without calling the forge. An error's text starts
+	// with the key of the field it is about ("base_url: ...", a Config key,
+	// or Platform().Secret.Key) and never repeats the secret.
+	Validate(c Connection, secret []byte) error
 	// New builds a Forge for c. Settings carries what the Forge needs from
 	// outside.
-	New(c Connection, privateKey []byte, s Settings) (Forge, error)
-	// InstallURL is the page where the App of c is installed on an
-	// account, "" while c.AppSlug is unknown. It lives in the driver
-	// because the URL layout is the forge's.
-	InstallURL(c Connection) string
+	New(c Connection, secret []byte, s Settings) (Forge, error)
 }
 
 // Settings are the dependencies a Driver gets.
 type Settings struct {
-	// SaveInstallations persists rediscovered installation ids for the
-	// connection.
-	SaveInstallations func(ctx context.Context, inst map[string]int64) error
-	// SaveAppSlug persists the App's slug once the forge reported it.
-	SaveAppSlug func(ctx context.Context, slug string) error
+	// UpdateState replaces the connection's driver state with what fn
+	// makes of the stored one. fn runs inside one transaction, so two
+	// writers of one connection never lose each other's change; it must be
+	// quick and must not call out. The write leaves updated_at alone.
+	UpdateState func(ctx context.Context, fn func(old json.RawMessage) (json.RawMessage, error)) error
 	// HTTPClient is nil for the driver's default.
 	HTTPClient *http.Client
 	Logger     *slog.Logger
@@ -41,9 +47,9 @@ type Settings struct {
 // ErrUnknownKind means no driver is registered for a connection's kind.
 var ErrUnknownKind = errors.New("forge: unknown connection kind")
 
-// ErrUnusable wraps every failure to build a connection's Forge (a key that
-// cannot be opened or parsed, an unknown kind), so callers can tell it from
-// a failure of the forge itself.
+// ErrUnusable wraps every failure to build a connection's Forge (a secret
+// that cannot be opened or parsed, an unknown kind), so callers can tell it
+// from a failure of the forge itself.
 var ErrUnusable = errors.New("forge: connection cannot be used")
 
 // Factory hands out one Forge per connection and caches it, so token caches
@@ -68,12 +74,22 @@ type cachedForge struct {
 	version time.Time
 }
 
-// NewFactory returns a Factory. client may be nil.
-func NewFactory(s *Store, drivers map[Kind]Driver, client *http.Client, log *slog.Logger) *Factory {
+// NewFactory returns a Factory for drivers, keyed by their Platform's
+// Kind. client and log may be nil. Two drivers of one kind are a
+// programming error and panic.
+func NewFactory(s *Store, client *http.Client, log *slog.Logger, drivers ...Driver) *Factory {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Factory{store: s, drivers: drivers, client: client, log: log,
+	m := make(map[Kind]Driver, len(drivers))
+	for _, d := range drivers {
+		k := d.Platform().Kind
+		if _, dup := m[k]; dup || k == "" {
+			panic(fmt.Sprintf("forge: driver kind %q is empty or registered twice", k))
+		}
+		m[k] = d
+	}
+	return &Factory{store: s, drivers: m, client: client, log: log,
 		forges: map[string]cachedForge{}, errs: map[string]string{}}
 }
 
@@ -83,24 +99,64 @@ func (f *Factory) HasKind(kind Kind) bool {
 	return ok
 }
 
+// Platforms describes every registered driver, sorted by kind.
+func (f *Factory) Platforms() []Platform {
+	out := make([]Platform, 0, len(f.drivers))
+	for _, k := range slices.Sorted(maps.Keys(f.drivers)) {
+		out = append(out, f.drivers[k].Platform())
+	}
+	return out
+}
+
+// Platform describes the driver of kind.
+func (f *Factory) Platform(kind Kind) (Platform, bool) {
+	d, ok := f.drivers[kind]
+	if !ok {
+		return Platform{}, false
+	}
+	return d.Platform(), true
+}
+
+// Registrar is kind's registration flow, if its platform has one.
+func (f *Factory) Registrar(kind Kind) (Registrar, bool) {
+	r, ok := f.drivers[kind].(Registrar)
+	return r, ok
+}
+
+// Guide is kind's platform prose, if its driver has any.
+func (f *Factory) Guide(kind Kind) (Guide, bool) {
+	g, ok := f.drivers[kind].(Guide)
+	return g, ok
+}
+
 // Validate runs the kind's driver checks on a connection about to be
 // stored.
-func (f *Factory) Validate(c Connection, privateKey []byte) error {
+func (f *Factory) Validate(c Connection, secret []byte) error {
 	d, ok := f.drivers[c.Kind]
 	if !ok {
 		return fmt.Errorf("%w %q", ErrUnknownKind, c.Kind)
 	}
-	return d.Validate(c, privateKey)
+	return d.Validate(c, secret)
 }
 
-// InstallURL is the install page of c's App, "" when the slug is unknown
-// or the kind has no driver.
+// InstallURL is where c is installed on an account, "" when its driver has
+// no Installer or does not know the page yet.
 func (f *Factory) InstallURL(c Connection) string {
-	d, ok := f.drivers[c.Kind]
-	if !ok {
-		return ""
+	if i, ok := f.drivers[c.Kind].(Installer); ok {
+		return i.InstallURL(c)
 	}
-	return d.InstallURL(c)
+	return ""
+}
+
+// Accounts are the accounts c is installed on as last seen, sorted; empty
+// when its driver has no Installer.
+func (f *Factory) Accounts(c Connection) []string {
+	if i, ok := f.drivers[c.Kind].(Installer); ok {
+		if a := i.Accounts(c); a != nil {
+			return a
+		}
+	}
+	return []string{}
 }
 
 // ForConnection returns the Forge of connection id.
@@ -132,17 +188,14 @@ func (f *Factory) build(ctx context.Context, c Connection) (Forge, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w %q", ErrUnknownKind, c.Kind)
 	}
-	key, err := f.store.privateKey(ctx, c.ID)
+	secret, err := f.store.secret(ctx, c.ID)
 	if err != nil {
 		return nil, err
 	}
 	id := c.ID
-	return d.New(c, key, Settings{
-		SaveInstallations: func(ctx context.Context, inst map[string]int64) error {
-			return f.store.SetInstallations(ctx, id, cloneInstallations(inst))
-		},
-		SaveAppSlug: func(ctx context.Context, slug string) error {
-			return f.store.SetAppSlug(ctx, id, slug)
+	return d.New(c, secret, Settings{
+		UpdateState: func(ctx context.Context, fn func(json.RawMessage) (json.RawMessage, error)) error {
+			return f.store.UpdateState(ctx, id, fn)
 		},
 		HTTPClient: f.client,
 		Logger:     f.log.With("connection", id),
@@ -177,7 +230,7 @@ func (f *Factory) LastError(id string) string {
 
 // Observe records the outcome of a background use of connection id (a poll,
 // a clone, a publish). A connection-level failure (rejected credentials,
-// suspended App, unreadable key) becomes the connection's last error in
+// a suspended account, an unreadable secret) becomes the connection's last error in
 // plain words; nil clears it. Other failures say nothing about the
 // connection itself (a missing repository, a rate limit), so they keep
 // whatever is recorded.

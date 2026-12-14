@@ -36,43 +36,16 @@ const (
 	// maxEchoed bounds how much of GitHub's error message ends up in our
 	// errors, which reach logs and the dashboard.
 	maxEchoed = 200
+	// maxCommentRunes keeps comment and review bodies under GitHub's
+	// 65536 characters, with room for the marker and footer.
+	maxCommentRunes = 60000
 )
 
-// Driver builds GitHub Forges for forge.NewFactory.
-var Driver forge.Driver = driver{}
-
-type driver struct{}
-
-// Validate checks the base URL, the numeric App id and the RSA key without
-// calling GitHub.
-func (driver) Validate(c forge.Connection, privateKey []byte) error {
-	_, err := parseConnection(c, privateKey)
-	return err
-}
-
-// InstallURL is where the App is installed on an account:
-// <web base>/apps/<slug>/installations/new, with the web base derived from
-// the API base like the registration link does.
-func (driver) InstallURL(c forge.Connection) string {
-	if c.AppSlug == "" {
-		return ""
-	}
-	web, err := webBase(strings.TrimRight(cmp.Or(strings.TrimSpace(c.BaseURL), DefaultBaseURL), "/"))
-	if err != nil {
-		return ""
-	}
-	return web + "/apps/" + url.PathEscape(c.AppSlug) + "/installations/new"
-}
-
-// New builds a Forge for c.
-func (driver) New(c forge.Connection, privateKey []byte, s forge.Settings) (forge.Forge, error) {
-	return New(c, privateKey, s)
-}
-
 type parsed struct {
-	api   string
-	appID string
-	key   *rsa.PrivateKey
+	api    string
+	appID  string
+	key    *rsa.PrivateKey
+	handle string
 }
 
 func parseConnection(c forge.Connection, privateKey []byte) (parsed, error) {
@@ -81,15 +54,19 @@ func parseConnection(c forge.Connection, privateKey []byte) (parsed, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" {
 		return parsed{}, fmt.Errorf("base_url: %q must be an http(s) URL such as %s", c.BaseURL, DefaultBaseURL)
 	}
-	appID := strings.TrimSpace(c.AppID)
+	appID := strings.TrimSpace(c.Config[configAppID])
 	if n, err := strconv.ParseInt(appID, 10, 64); err != nil || n <= 0 {
 		return parsed{}, errors.New("app_id: must be the numeric App ID from the App's settings page")
 	}
+	// The handle is only ever compared with logins GitHub reports, so one
+	// that is no GitHub login matches nobody instead of making the
+	// connection unusable.
+	handle := strings.TrimSpace(c.Handle)
 	key, err := parsePrivateKey(privateKey)
 	if err != nil {
 		return parsed{}, err
 	}
-	return parsed{api: base, appID: appID, key: key}, nil
+	return parsed{api: base, appID: appID, key: key, handle: handle}, nil
 }
 
 // Client is the GitHub implementation of forge.Forge for one GitHub App
@@ -97,15 +74,17 @@ func parseConnection(c forge.Connection, privateKey []byte) (parsed, error) {
 type Client struct {
 	connID string
 	// slug is the App's slug as last seen or stored; guarded by mu.
-	slug     string
-	saveSlug func(context.Context, string) error
-	api      string
-	appID    string
-	key      *rsa.PrivateKey
-	hc       *http.Client
-	save     func(context.Context, map[string]int64) error
-	log      *slog.Logger
-	now      func() time.Time
+	slug   string
+	api    string
+	appID  string
+	key    *rsa.PrivateKey
+	handle string
+	hc     *http.Client
+	// update writes the connection's driver state (forge.Settings), nil
+	// when nothing persists it.
+	update func(context.Context, func(json.RawMessage) (json.RawMessage, error)) error
+	log    *slog.Logger
+	now    func() time.Time
 
 	// reqMu serializes round trips: GitHub asks integrations not to send
 	// concurrent requests for one installation, and its secondary limits
@@ -127,6 +106,24 @@ type Client struct {
 
 var _ forge.Forge = (*Client)(nil)
 
+// saveState writes one change to the connection's driver state. The state
+// is read again inside the store's transaction, so the slug and the
+// installations, which are saved from different calls, never overwrite
+// each other.
+func (c *Client) saveState(ctx context.Context, what string, change func(*driverState)) {
+	if c.update == nil {
+		return
+	}
+	err := c.update(ctx, func(old json.RawMessage) (json.RawMessage, error) {
+		st := parseState(old)
+		change(&st)
+		return json.Marshal(st)
+	})
+	if err != nil {
+		c.log.Warn("github: cannot save "+what, "err", err)
+	}
+}
+
 // New returns a Client for connection c.
 func New(c forge.Connection, privateKey []byte, s forge.Settings) (*Client, error) {
 	p, err := parseConnection(c, privateKey)
@@ -141,11 +138,12 @@ func New(c forge.Connection, privateKey []byte, s forge.Settings) (*Client, erro
 	if log == nil {
 		log = slog.Default()
 	}
-	inst := make(map[string]int64, len(c.Installations))
-	for k, v := range c.Installations {
+	st := parseState(c.State)
+	inst := make(map[string]int64, len(st.Installations))
+	for k, v := range st.Installations {
 		inst[strings.ToLower(k)] = v
 	}
-	return &Client{connID: c.ID, slug: c.AppSlug, saveSlug: s.SaveAppSlug, api: p.api, appID: p.appID, key: p.key, hc: hc, save: s.SaveInstallations,
+	return &Client{connID: c.ID, slug: st.Slug, update: s.UpdateState, api: p.api, appID: p.appID, key: p.key, handle: p.handle, hc: hc,
 		log: log, now: time.Now, inst: inst, tokens: map[string]cachedToken{}, blocked: map[int64]*forge.RateLimitError{},
 		bodyCap: maxBody}, nil
 }
@@ -165,14 +163,19 @@ func defaultHTTPClient() *http.Client {
 }
 
 // Kind implements forge.Forge.
-func (c *Client) Kind() forge.Kind { return forge.KindGitHub }
+func (c *Client) Kind() forge.Kind { return Kind }
 
 // Capabilities implements forge.Forge. GitHub does not let anyone request
-// a review from an App's bot account, so ReviewRequests stays off.
+// a review from an App's bot account, so review requests only work through
+// the handle, an ordinary account people can request.
 func (c *Client) Capabilities() forge.Capabilities {
 	return forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
-		RepoScopedTokens: true, ConditionalRequests: true, Reactions: true}
+		RepoScopedTokens: true, ConditionalRequests: true, Reactions: true, ReviewRequests: c.handle != "",
+		Suggestions: true, MaxCommentRunes: maxCommentRunes}
 }
+
+// Handle implements forge.Forge.
+func (c *Client) Handle() string { return c.handle }
 
 // request is one REST call. url is absolute (pagination links) or a path
 // below the API base.

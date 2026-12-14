@@ -1,83 +1,171 @@
-import { Button, Field, FieldDescription, FieldError, FieldGroup, FieldLabel, Input, Textarea } from '@oakestra/ui';
-import { LoaderCircleIcon } from 'lucide-react';
+import {
+  Button,
+  cn,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  focusRingClassName,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Skeleton,
+  SubmitButton,
+  Textarea,
+} from '@oakestra/ui';
 import { useRef, useState } from 'react';
 
-import { type Connection, useSaveConnection } from '../api';
+import { type Connection, type Platform, usePlatforms, useSaveConnection } from '../api';
 import { errorFor, formLevelError, readFileText } from '../lib';
+import { uiFor } from '../platforms/ui';
+import { type Wording } from '../platforms/wording';
 import { BackendErrorAlert } from './backend-error';
 
-const looksLikeKey = (text: string) => /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text);
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
- * The fields of a GitHub App connection, used by the first-start checklist and the Connections
- * page. A stored private key is never sent back by the backend, so editing leaves the key field
- * empty and an empty key keeps the stored one.
+ * The fields of a connection, drawn from the backend's description of its platform. Used by the
+ * first-start checklist and the Connections page. A stored secret is never sent back by the
+ * backend, so editing leaves the secret field empty and an empty one keeps the stored secret.
  */
 export function ConnectionForm({
   connection,
+  kind,
   idPrefix,
   submitLabel = 'Save',
   onSaved,
   onCancel,
 }: {
   connection?: Connection;
+  /** The platform to start on when adding; an edit keeps the connection's own. */
+  kind?: string;
   idPrefix: string;
   submitLabel?: string;
   /** Called after the save; the button keeps spinning until the returned promise settles. */
   onSaved: (connection: Connection) => void | Promise<unknown>;
   onCancel?: () => void;
 }) {
-  const [name, setName] = useState(connection?.name ?? 'GitHub App');
-  const [appId, setAppId] = useState(connection?.app_id ?? '');
+  const platforms = usePlatforms();
+  const [picked, setPicked] = useState<string>();
+  if (platforms.isPending) return <Skeleton className="oas:h-40 oas:w-full" />;
+  if (platforms.isError) return <BackendErrorAlert title="Could not load the platforms" error={platforms.error} />;
+  const kinds = platforms.data;
+  const wanted = connection?.kind ?? picked ?? kind;
+  const platform = kinds.find((p) => p.kind === wanted) ?? kinds[0];
+  if (!platform) return <BackendErrorAlert title="No platform is available" error="The backend offers no platform to connect to." />;
+  const pickable = !connection && kinds.length > 1;
+  return (
+    <div className="oas:space-y-4">
+      {pickable ? (
+        <Field>
+          <FieldLabel htmlFor={`${idPrefix}-kind`}>Platform</FieldLabel>
+          <Select value={platform.kind} onValueChange={setPicked}>
+            <SelectTrigger id={`${idPrefix}-kind`} className="oas:w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {kinds.map((p) => (
+                <SelectItem key={p.kind} value={p.kind}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      ) : null}
+      {/* Keyed by kind so that switching the platform starts its form from scratch. */}
+      <PlatformFields
+        key={platform.kind}
+        platform={platform}
+        connection={connection}
+        idPrefix={idPrefix}
+        submitLabel={submitLabel}
+        onSaved={onSaved}
+        onCancel={onCancel}
+      />
+    </div>
+  );
+}
+
+function PlatformFields({
+  platform,
+  connection,
+  idPrefix,
+  submitLabel,
+  onSaved,
+  onCancel,
+}: {
+  platform: Platform;
+  connection?: Connection;
+  idPrefix: string;
+  submitLabel: string;
+  onSaved: (connection: Connection) => void | Promise<unknown>;
+  onCancel?: () => void;
+}) {
+  const extras = uiFor(platform.kind);
+  const secret = platform.secret;
+  const [name, setName] = useState(connection?.name ?? capitalize(platform.identity));
+  const [config, setConfig] = useState<Record<string, string>>(() =>
+    Object.fromEntries(platform.fields.map((f) => [f.key, connection?.config[f.key] ?? ''])),
+  );
   const [baseUrl, setBaseUrl] = useState(connection?.base_url ?? '');
-  const [key, setKey] = useState('');
+  const [handle, setHandle] = useState(connection?.handle ?? '');
+  const [secretText, setSecretText] = useState('');
   const [fileName, setFileName] = useState('');
   const [localError, setLocalError] = useState<{ field: string; message: string }>();
   const [busy, setBusy] = useState(false);
   const save = useSaveConnection();
   const fileInput = useRef<HTMLInputElement>(null);
   const id = (field: string) => `${idPrefix}-${field}`;
-  const error = (field: string) =>
-    localError?.field === field ? localError.message : errorFor(save.error, field);
+  const error = (field: string) => (localError?.field === field ? localError.message : errorFor(save.error, field));
+  const fieldKeys = ['name', 'base_url', 'handle', secret.key, ...platform.fields.map((f) => f.key)];
+  const hasDefaultAddress = platform.default_base_url !== '';
+  const wording: Wording = { name: platform.name, identity: platform.identity };
 
   async function pickFile(file: File | undefined) {
     if (!file) return;
     try {
       const text = await readFileText(file);
-      setKey(text);
+      setSecretText(text);
       setFileName(file.name);
       setLocalError(undefined);
     } catch {
-      setLocalError({ field: 'private_key', message: 'That file could not be read. Paste its content below instead.' });
+      setLocalError({ field: secret.key, message: 'That file could not be read. Paste its content below instead.' });
     }
   }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setLocalError(undefined);
-    const trimmedKey = key.trim();
-    if (!name.trim()) return fail('name', 'Enter a name, for example "GitHub App".');
-    if (!appId.trim()) return fail('app_id', 'Enter the App ID. It is a number shown at the top of the App\'s page on GitHub.');
-    if (!connection && !trimmedKey) return fail('private_key', 'Add the private key file you downloaded from GitHub.');
-    if (trimmedKey && !looksLikeKey(trimmedKey)) {
-      return fail(
-        'private_key',
-        'This does not look like a private key. The file ends in .pem and starts with "-----BEGIN RSA PRIVATE KEY-----".',
-      );
+    const trimmedSecret = secretText.trim();
+    if (!name.trim()) return fail('name', `Enter a name, for example "${capitalize(platform.identity)}".`);
+    for (const field of platform.fields) {
+      if (field.required && !config[field.key]?.trim()) return fail(field.key, `Enter the ${field.label}.`);
     }
+    if (secret.required && !connection?.has_secret && !trimmedSecret) {
+      return fail(secret.key, secret.multiline ? `Add the ${secret.label.toLowerCase()} file.` : `Enter the ${secret.label.toLowerCase()}.`);
+    }
+    const problem = trimmedSecret ? extras?.validateSecret?.(trimmedSecret) : undefined;
+    if (problem) return fail(secret.key, problem);
     setBusy(true);
     try {
       const saved = await save.mutateAsync({
         id: connection?.id,
+        kind: platform.kind,
         input: {
           name: name.trim(),
-          app_id: appId.trim(),
+          config: Object.fromEntries(platform.fields.map((f) => [f.key, (config[f.key] ?? '').trim()])),
+          ...(platform.handle ? { handle: handle.trim() } : {}),
           ...(baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
-          ...(trimmedKey ? { private_key: trimmedKey } : {}),
+          ...(trimmedSecret ? { secret: trimmedSecret } : {}),
         },
       });
-      // The key is not needed in the browser any more; an empty field keeps the stored one.
-      setKey('');
+      // The secret is not needed in the browser any more; an empty field keeps the stored one.
+      setSecretText('');
       setFileName('');
       if (fileInput.current) fileInput.current.value = '';
       await onSaved(saved);
@@ -93,13 +181,27 @@ export function ConnectionForm({
     document.getElementById(id(field))?.focus();
   }
 
+  const baseUrlField = (
+    <Field className={hasDefaultAddress ? 'oas:mt-3' : undefined} data-invalid={!!error('base_url')}>
+      <FieldLabel htmlFor={id('base_url')}>API address</FieldLabel>
+      <Input
+        id={id('base_url')}
+        value={baseUrl}
+        onChange={(e) => setBaseUrl(e.target.value)}
+        placeholder={platform.default_base_url || undefined}
+        autoComplete="off"
+        aria-invalid={!!error('base_url')}
+        aria-describedby={id('base_url-hint')}
+      />
+      {platform.base_url_help ? <FieldDescription id={id('base_url-hint')}>{platform.base_url_help}</FieldDescription> : null}
+      <FieldError>{error('base_url')}</FieldError>
+    </Field>
+  );
+
   return (
-    <form onSubmit={submit} noValidate className="oas:space-y-4">
+    <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-4">
       <FieldGroup className="oas:gap-4">
-        <BackendErrorAlert
-          title="Could not save the connection"
-          error={formLevelError(save.error, 'name', 'app_id', 'base_url', 'private_key')}
-        />
+        <BackendErrorAlert title="Could not save the connection" error={formLevelError(save.error, ...fieldKeys)} />
         <Field data-invalid={!!error('name')}>
           <FieldLabel htmlFor={id('name')}>Connection name</FieldLabel>
           <Input
@@ -110,87 +212,98 @@ export function ConnectionForm({
             aria-invalid={!!error('name')}
             aria-describedby={id('name-hint')}
           />
-          <FieldDescription id={id('name-hint')}>Only a label for you, so you can tell several Apps apart.</FieldDescription>
+          <FieldDescription id={id('name-hint')}>Only a label for you, so you can tell several connections apart.</FieldDescription>
           <FieldError>{error('name')}</FieldError>
         </Field>
-        <Field data-invalid={!!error('app_id')}>
-          <FieldLabel htmlFor={id('app_id')}>App ID</FieldLabel>
-          <Input
-            id={id('app_id')}
-            value={appId}
-            onChange={(e) => setAppId(e.target.value)}
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder="123456"
-            aria-invalid={!!error('app_id')}
-            aria-describedby={id('app_id-hint')}
-          />
-          <FieldDescription id={id('app_id-hint')}>
-            On GitHub: Settings &gt; Developer settings &gt; GitHub Apps &gt; your app. The App ID is near the top, under "About".
-          </FieldDescription>
-          <FieldError>{error('app_id')}</FieldError>
-        </Field>
-        <Field data-invalid={!!error('private_key')}>
-          <FieldLabel htmlFor={id('private_key_file')}>Private key</FieldLabel>
-          <Input
-            id={id('private_key_file')}
-            ref={fileInput}
-            type="file"
-            accept=".pem,text/plain"
-            onChange={(e) => void pickFile(e.target.files?.[0])}
-            aria-describedby={id('private_key-hint')}
-          />
-          <FieldDescription id={id('private_key-hint')}>
-            {connection
-              ? 'A key is stored already. Choose a new file only to replace it.'
-              : 'On the same GitHub App, open "Credentials" in the sidebar, switch to "Key pairs" and press "New key". Choose the .pem file that downloads. The file is read in your browser and sent to OakAssistant, which stores it encrypted.'}
-            {fileName ? ` Loaded ${fileName}.` : ''}
-          </FieldDescription>
-          <FieldLabel htmlFor={id('private_key')} className="oas:mt-2 oas:font-normal">
-            Or paste the content of the file
-          </FieldLabel>
-          <Textarea
-            id={id('private_key')}
-            value={key}
-            onChange={(e) => {
-              setKey(e.target.value);
-              setFileName('');
-            }}
-            rows={4}
-            spellCheck={false}
-            autoComplete="off"
-            className="oas:font-mono oas:text-xs"
-            placeholder="-----BEGIN RSA PRIVATE KEY-----"
-            aria-invalid={!!error('private_key')}
-          />
-          <FieldError>{error('private_key')}</FieldError>
-        </Field>
-        <details className="oas:text-sm" // A base_url error must not hide in a closed section.
-        open={(!!connection && baseUrl !== '' && !baseUrl.startsWith('https://api.github.com')) || !!error('base_url')}>
-          <summary className="oas:cursor-pointer oas:font-medium">Using GitHub Enterprise Server?</summary>
-          <Field className="oas:mt-3" data-invalid={!!error('base_url')}>
-            <FieldLabel htmlFor={id('base_url')}>API address</FieldLabel>
+        {platform.fields.map((field) => (
+          <Field key={field.key} data-invalid={!!error(field.key)}>
+            <FieldLabel htmlFor={id(field.key)}>{field.label}</FieldLabel>
             <Input
-              id={id('base_url')}
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="https://api.github.com"
+              id={id(field.key)}
+              value={config[field.key] ?? ''}
+              onChange={(e) => setConfig((prev) => ({ ...prev, [field.key]: e.target.value }))}
+              maxLength={field.max_len || undefined}
               autoComplete="off"
-              aria-invalid={!!error('base_url')}
-              aria-describedby={id('base_url-hint')}
+              aria-invalid={!!error(field.key)}
+              aria-describedby={field.help ? id(`${field.key}-hint`) : undefined}
             />
-            <FieldDescription id={id('base_url-hint')}>
-              Leave empty for github.com. For Enterprise Server use https://your-host/api/v3.
-            </FieldDescription>
-            <FieldError>{error('base_url')}</FieldError>
+            {field.help ? <FieldDescription id={id(`${field.key}-hint`)}>{field.help}</FieldDescription> : null}
+            <FieldError>{error(field.key)}</FieldError>
           </Field>
-        </details>
+        ))}
+        {secret.multiline ? (
+          <Field data-invalid={!!error(secret.key)}>
+            <FieldLabel htmlFor={id(`${secret.key}_file`)}>{secret.label}</FieldLabel>
+            <Input
+              id={id(`${secret.key}_file`)}
+              ref={fileInput}
+              type="file"
+              accept=".pem,text/plain"
+              onChange={(e) => void pickFile(e.target.files?.[0])}
+              aria-describedby={id(`${secret.key}-hint`)}
+            />
+            <FieldDescription id={id(`${secret.key}-hint`)}>
+              {connection?.has_secret ? `A ${secret.label.toLowerCase()} is stored already. Choose a new file only to replace it.` : secret.help}
+              {fileName ? ` Loaded ${fileName}.` : ''}
+            </FieldDescription>
+            <FieldLabel htmlFor={id(secret.key)} className="oas:mt-2 oas:font-normal">
+              Or paste the content of the file
+            </FieldLabel>
+            <Textarea
+              id={id(secret.key)}
+              value={secretText}
+              onChange={(e) => {
+                setSecretText(e.target.value);
+                setFileName('');
+              }}
+              rows={4}
+              spellCheck={false}
+              autoComplete="off"
+              className="oas:font-mono oas:text-xs"
+              aria-invalid={!!error(secret.key)}
+            />
+            <FieldError>{error(secret.key)}</FieldError>
+          </Field>
+        ) : (
+          <Field data-invalid={!!error(secret.key)}>
+            <FieldLabel htmlFor={id(secret.key)}>{secret.label}</FieldLabel>
+            <Input
+              id={id(secret.key)}
+              type="password"
+              value={secretText}
+              onChange={(e) => setSecretText(e.target.value)}
+              maxLength={secret.max_len || undefined}
+              spellCheck={false}
+              autoComplete="off"
+              aria-invalid={!!error(secret.key)}
+              aria-describedby={id(`${secret.key}-hint`)}
+            />
+            <FieldDescription id={id(`${secret.key}-hint`)}>
+              {connection?.has_secret ? `A ${secret.label.toLowerCase()} is stored already. Leave this empty to keep it.` : secret.help}
+            </FieldDescription>
+            <FieldError>{error(secret.key)}</FieldError>
+          </Field>
+        )}
+        {platform.handle ? <HandleField id={id('handle')} value={handle} onChange={setHandle} error={error('handle')} wording={wording} /> : null}
+        {hasDefaultAddress ? (
+          <details
+            className="oas:text-sm"
+            // A base_url error must not hide in a closed section.
+            open={(!!connection && baseUrl !== '' && baseUrl !== platform.default_base_url) || !!error('base_url')}
+          >
+            <summary className={cn('oas:w-fit oas:cursor-pointer oas:rounded-sm oas:font-medium', focusRingClassName)}>
+              {extras?.baseUrlSummary ?? `Not using the usual ${platform.name} address?`}
+            </summary>
+            {baseUrlField}
+          </details>
+        ) : (
+          baseUrlField
+        )}
       </FieldGroup>
       <div className="oas:flex oas:gap-2">
-        <Button type="submit" disabled={busy}>
-          {busy ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-          {busy ? 'Saving and checking...' : submitLabel}
-        </Button>
+        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
+          {submitLabel}
+        </SubmitButton>
         {onCancel ? (
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             Cancel
@@ -198,5 +311,49 @@ export function ConnectionForm({
         ) : null}
       </div>
     </form>
+  );
+}
+
+/**
+ * The optional account that stands in for the assistant's bot. Where a forge lets nobody request
+ * a review from an app, people request (or mention) this account instead.
+ */
+export function HandleField({
+  id,
+  value,
+  onChange,
+  error,
+  placeholder = 'OakAssistant',
+  wording,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  error?: string;
+  placeholder?: string;
+  wording: Wording;
+}) {
+  return (
+    <Field data-invalid={!!error}>
+      <FieldLabel htmlFor={id}>Assistant account (optional)</FieldLabel>
+      <Input
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={placeholder}
+        className="oas:max-w-xs"
+        aria-invalid={!!error}
+        aria-describedby={`${id}-hint`}
+      />
+      <FieldDescription id={`${id}-hint`}>
+        The login of a normal {wording.name} account people can request as a reviewer, or mention with "@name review", to reach the assistant. A
+        review cannot be requested from the assistant itself, so this account stands in for it. Give it read access to the repositories.
+        OakAssistant only stores the name and never signs in as the account. Use an account made for this, never a person's: after each review
+        OakAssistant takes this account's review request off the pull request. Leave empty if you have none.
+      </FieldDescription>
+      <FieldError>{error}</FieldError>
+    </Field>
   );
 }

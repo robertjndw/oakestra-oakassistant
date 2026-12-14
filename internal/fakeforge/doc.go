@@ -33,6 +33,12 @@
 //	                     answers that make a Fast triage complete; the
 //	                     decision model is listed with the capability
 //	                     "decisions" (the chat model with "chat")
+//	/settings/apps/new, /organizations/<org>/settings/apps/new
+//	                     POST only: the page of the App manifest flow. It
+//	                     creates nothing and redirects at once to the
+//	                     manifest's redirect_url with a code and the
+//	                     state, and POST /api/v3/app-manifests/<code>/conversions
+//	                     answers that code once with the fake's App
 //	/__fake/...          the control API below
 //	/healthz
 //
@@ -45,7 +51,9 @@
 //
 //	GET  /__fake/app                 {app_id, app_slug, private_key, owner, repo,
 //	                                 full_name, api_path, model, model_api_key,
-//	                                 model_path, decision_model ("" for none)}
+//	                                 model_path, decision_model ("" for none)};
+//	                                 a connection takes app_id as config
+//	                                 {"app_id"} and private_key as its secret
 //	POST /__fake/decisions           {enabled} switches the decision routes on,
 //	                                 or off (501), to show the fallback
 //	POST /__fake/issues              {title, body, user} -> {number}

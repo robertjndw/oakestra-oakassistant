@@ -54,13 +54,37 @@ func newEnv(t *testing.T, g *forgetest.GitHub) *env {
 
 func (e *env) client(t *testing.T, key []byte, inst map[string]int64) *Client {
 	t.Helper()
-	c, err := New(forge.Connection{ID: "c_1", BaseURL: e.url, AppID: "42", Installations: inst}, key, forge.Settings{
-		SaveInstallations: func(_ context.Context, m map[string]int64) error { e.saved = append(e.saved, m); return nil },
+	var st driverState
+	c, err := New(conn(e.url, "42", driverState{Installations: inst}), key, forge.Settings{
+		UpdateState: func(_ context.Context, fn func(json.RawMessage) (json.RawMessage, error)) error {
+			old, _ := json.Marshal(st)
+			raw, err := fn(old)
+			if err != nil {
+				return err
+			}
+			next := parseState(raw)
+			if !maps.Equal(next.Installations, st.Installations) {
+				e.saved = append(e.saved, next.Installations)
+			}
+			st = next
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.now = func() time.Time { return e.now }
+	return c
+}
+
+// conn is a GitHub connection to base for App appID with driver state st.
+func conn(base, appID string, st driverState) forge.Connection {
+	raw, _ := json.Marshal(st)
+	return forge.Connection{ID: "c_1", BaseURL: base, Config: map[string]string{configAppID: appID}, State: raw}
+}
+
+func withHandle(c forge.Connection, h string) forge.Connection {
+	c.Handle = h
 	return c
 }
 
@@ -138,13 +162,13 @@ func TestValidate(t *testing.T) {
 		key     []byte
 		wantErr bool
 	}{
-		{"pkcs1 default base", forge.Connection{AppID: "42"}, pkcs1, false},
-		{"pkcs8 enterprise", forge.Connection{AppID: "42", BaseURL: "https://ghe.example.com/api/v3"}, pemOf(t, "PRIVATE KEY", pkcs8), false},
-		{"ec key", forge.Connection{AppID: "42"}, pemOf(t, "PRIVATE KEY", ec8), true},
-		{"not pem", forge.Connection{AppID: "42"}, []byte("hello"), true},
-		{"app id not numeric", forge.Connection{AppID: "Iv1.abc"}, pkcs1, true},
+		{"pkcs1 default base", conn("", "42", driverState{}), pkcs1, false},
+		{"pkcs8 enterprise", conn("https://ghe.example.com/api/v3", "42", driverState{}), pemOf(t, "PRIVATE KEY", pkcs8), false},
+		{"ec key", conn("", "42", driverState{}), pemOf(t, "PRIVATE KEY", ec8), true},
+		{"not pem", conn("", "42", driverState{}), []byte("hello"), true},
+		{"app id not numeric", conn("", "Iv1.abc", driverState{}), pkcs1, true},
 		{"app id missing", forge.Connection{}, pkcs1, true},
-		{"base not http", forge.Connection{AppID: "42", BaseURL: "ftp://x"}, pkcs1, true},
+		{"base not http", conn("ftp://x", "42", driverState{}), pkcs1, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -393,6 +417,46 @@ func TestPaginationCapIsSurfaced(t *testing.T) {
 	// Oldest first, so the next poll from the last item continues.
 	if !slices.IsSortedFunc(p.Items, func(a, b forge.Issue) int { return a.UpdatedAt.Compare(b.UpdatedAt) }) {
 		t.Fatal("items not in updated order")
+	}
+}
+
+// GitHub lets nobody request a review from an App's bot, so review
+// requests only work through the handle, which comes with the connection.
+func TestHandle(t *testing.T) {
+	g := fakeWithRepo()
+	pr := g.AddPull("acme/widgets", forgetest.GHPull{Title: "fix", User: "eve", HeadSHA: "h", Reviewers: []string{"dave", "OakAssistant"}})
+	e := newEnv(t, g)
+	if e.c.Handle() != "" || e.c.Capabilities().ReviewRequests {
+		t.Fatalf("without a handle: handle %q, review requests %v", e.c.Handle(), e.c.Capabilities().ReviewRequests)
+	}
+	c, err := New(withHandle(conn(e.url, "42", driverState{}), " OakAssistant "), g.PrivateKeyPEM(), forge.Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Handle() != "OakAssistant" || !c.Capabilities().ReviewRequests {
+		t.Fatalf("with a handle: handle %q, review requests %v", c.Handle(), c.Capabilities().ReviewRequests)
+	}
+	// A login that cannot exist on GitHub matches nobody but keeps the
+	// connection usable.
+	if _, err := New(withHandle(conn(e.url, "42", driverState{}), "not.a_login"), g.PrivateKeyPEM(), forge.Settings{}); err != nil {
+		t.Fatalf("odd handle: %v", err)
+	}
+
+	ctx := t.Context()
+	for range 2 { // the second time there is nothing to remove, which is no error
+		if err := c.RemoveReviewRequest(ctx, repo, pr, "oakassistant"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := c.GetPull(ctx, repo, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.RequestedReviewers) != 1 || p.RequestedReviewers[0] != "dave" {
+		t.Errorf("requested reviewers = %v, want only dave", p.RequestedReviewers)
+	}
+	if err := c.RemoveReviewRequest(ctx, repo, 999, "oakassistant"); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("unknown pull request: err = %v", err)
 	}
 }
 
@@ -823,17 +887,19 @@ func TestVerifyRepository(t *testing.T) {
 func TestAppRegistrationURL(t *testing.T) {
 	tests := []struct {
 		base, org string
+		public    bool
 		wantPath  string
 		wantErr   bool
 	}{
-		{"", "", "https://github.com/settings/apps/new", false},
-		{"https://api.github.com", "acme", "https://github.com/organizations/acme/settings/apps/new", false},
-		{"https://ghe.example.com/api/v3", "acme-labs", "https://ghe.example.com/organizations/acme-labs/settings/apps/new", false},
-		{"", "acme/../x", "", true},
-		{"ftp://x", "", "", true},
+		{"", "", false, "https://github.com/settings/apps/new", false},
+		{"", "", true, "https://github.com/settings/apps/new", false},
+		{"https://api.github.com", "acme", false, "https://github.com/organizations/acme/settings/apps/new", false},
+		{"https://ghe.example.com/api/v3", "acme-labs", true, "https://ghe.example.com/organizations/acme-labs/settings/apps/new", false},
+		{"", "acme/../x", false, "", true},
+		{"ftp://x", "", false, "", true},
 	}
 	for _, tt := range tests {
-		got, err := AppRegistrationURL(tt.base, tt.org)
+		got, err := AppRegistrationURL(tt.base, tt.org, "", tt.public)
 		if (err != nil) != tt.wantErr {
 			t.Fatalf("AppRegistrationURL(%q, %q) err = %v", tt.base, tt.org, err)
 		}
@@ -845,11 +911,18 @@ func TestAppRegistrationURL(t *testing.T) {
 			t.Errorf("path = %q, want %q", path, tt.wantPath)
 		}
 		q, _ := url.ParseQuery(query)
+		wantName := "OakAssistant"
+		if tt.org != "" {
+			wantName = tt.org + "-oakassistant"
+		}
 		for k, v := range map[string]string{"webhook_active": "false", "issues": "write", "pull_requests": "write",
-			"contents": "read", "metadata": "read", "name": "OakAssistant"} {
+			"contents": "read", "metadata": "read", "name": wantName} {
 			if q.Get(k) != v {
 				t.Errorf("%s = %q, want %q", k, q.Get(k), v)
 			}
+		}
+		if want := strconv.FormatBool(tt.public); q.Get("public") != want {
+			t.Errorf("public = %q, want %q", q.Get("public"), want)
 		}
 		if q.Get("url") == "" || q.Get("description") == "" {
 			t.Errorf("url or description missing: %v", q)
@@ -926,6 +999,14 @@ func TestIssueContextReads(t *testing.T) {
 	}
 	if one, err := e.c.ListRecentIssues(ctx, repo, 1); err != nil || len(one) != 1 || one[0].Number != last {
 		t.Fatalf("ListRecentIssues limit 1 = %+v, %v", one, err)
+	}
+	open, truncated, err := e.c.ListOpenIssues(ctx, repo)
+	got = nil
+	for _, is := range open {
+		got = append(got, is.Number)
+	}
+	if err != nil || truncated || !slices.Equal(got, []int{last, first}) {
+		t.Fatalf("ListOpenIssues = %v, %v, %v", got, truncated, err)
 	}
 
 	b, err := e.c.DefaultBranch(ctx, repo)

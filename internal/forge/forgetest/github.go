@@ -64,7 +64,11 @@ type GitHub struct {
 	tokReqs []TokenRequest
 	reqs    []string
 	limits  []limitAnswer
-	exhaust *time.Time
+	// failures are statuses the next requests answer with.
+	failures []int
+	exhaust  *time.Time
+	// manifestCodes are the unused codes of the App manifest flow.
+	manifestCodes map[string]bool
 }
 
 type ghInstall struct {
@@ -234,6 +238,38 @@ const maxRecorded = 1000
 // PrivateKeyPEM is the App's private key as GitHub hands it out.
 func (g *GitHub) PrivateKeyPEM() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(g.key)})
+}
+
+// ManifestCode issues a code of the App manifest flow, as GitHub appends
+// one to the redirect URL once a person created the App. The conversion
+// route (POST /app-manifests/{code}/conversions) accepts it once and
+// answers with this fake's App.
+func (g *GitHub) ManifestCode() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.next++
+	code := "manifest-code-" + strconv.FormatInt(g.next, 10)
+	if g.manifestCodes == nil {
+		g.manifestCodes = map[string]bool{}
+	}
+	g.manifestCodes[code] = true
+	return code
+}
+
+// convertManifest answers a manifest conversion. Like GitHub it asks for
+// no credentials: the code is the secret.
+func (g *GitHub) convertManifest(w http.ResponseWriter, r *http.Request, path string) {
+	code := strings.TrimSuffix(strings.TrimPrefix(path, "/app-manifests/"), "/conversions")
+	if r.Method != http.MethodPost || !g.manifestCodes[code] {
+		g.fail(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	delete(g.manifestCodes, code)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": g.AppID, "slug": g.Slug, "name": cmpOr(g.Name, "OakAssistant test"),
+		"pem":         string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(g.key)})),
+		"permissions": g.Permissions})
 }
 
 // PublicKey verifies the App JWTs the client signs.
@@ -428,6 +464,28 @@ func (g *GitHub) SetBranch(full, name, sha string, isDefault bool) {
 	}
 }
 
+// defaultLabels are the colour and description GitHub gives the labels of
+// a new repository, so a demo against the fake shows them as people know
+// them.
+var defaultLabels = map[string][2]string{
+	"bug":              {"d73a4a", "Something isn't working"},
+	"documentation":    {"0075ca", "Improvements or additions to documentation"},
+	"duplicate":        {"cfd3d7", "This issue or pull request already exists"},
+	"enhancement":      {"a2eeef", "New feature or request"},
+	"good first issue": {"7057ff", "Good for newcomers"},
+	"help wanted":      {"008672", "Extra attention is needed"},
+	"invalid":          {"e4e669", "This doesn't seem right"},
+	"question":         {"d876e3", "Further information is requested"},
+	"wontfix":          {"ffffff", "This will not be worked on"},
+}
+
+func labelJSON(name string) map[string]string {
+	if d, ok := defaultLabels[strings.ToLower(name)]; ok {
+		return map[string]string{"name": name, "color": d[0], "description": d[1]}
+	}
+	return map[string]string{"name": name, "color": "ededed"}
+}
+
 // SetLabels sets the repository's labels.
 func (g *GitHub) SetLabels(full string, names ...string) {
 	g.mu.Lock()
@@ -566,6 +624,15 @@ func (g *GitHub) RateLimitNext(secondary bool, wait time.Duration) {
 	g.mu.Unlock()
 }
 
+// FailNext answers the next request with status and a plain message, as
+// GitHub does for a rejected token (401), a missing permission (403) or an
+// outage (5xx). Several calls queue up.
+func (g *GitHub) FailNext(status int) {
+	g.mu.Lock()
+	g.failures = append(g.failures, status)
+	g.mu.Unlock()
+}
+
 // ExhaustNext lets the next request succeed but report that the budget is
 // used up until reset, as GitHub does with the last request of the hour.
 func (g *GitHub) ExhaustNext(reset time.Time) {
@@ -620,10 +687,20 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.fail(w, http.StatusForbidden, "API rate limit exceeded.")
 		return
 	}
+	if len(g.failures) > 0 {
+		status := g.failures[0]
+		g.failures = g.failures[1:]
+		g.fail(w, status, http.StatusText(status))
+		return
+	}
 	if g.exhaust != nil {
 		w.Header().Set("X-RateLimit-Remaining", "0")
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(g.exhaust.Unix(), 10))
 		g.exhaust = nil
+	}
+	if strings.HasPrefix(path, "/app-manifests/") && strings.HasSuffix(path, "/conversions") {
+		g.convertManifest(w, r, path)
+		return
 	}
 	if strings.HasPrefix(path, "/app") {
 		if !g.checkJWT(r) {
@@ -949,7 +1026,9 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 			g.json(c.w, c.r, g.pullJSON(r, pr))
 		}
 	case len(p) == 3 && p[0] == "pulls" && p[2] == "files" && m == http.MethodGet:
-		if g.need(c, "pull_requests", "read") {
+		if r.pulls[num(1)] == nil {
+			g.fail(c.w, http.StatusNotFound, "Not Found")
+		} else if g.need(c, "pull_requests", "read") {
 			items := []any{}
 			for _, f := range r.files[num(1)] {
 				items = append(items, f)
@@ -958,11 +1037,13 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 		}
 	case len(p) == 3 && p[0] == "pulls" && p[2] == "reviews":
 		g.reviews(c, r, num(1))
+	case len(p) == 3 && p[0] == "pulls" && p[2] == "requested_reviewers" && m == http.MethodDelete:
+		g.removeReviewRequest(c, r, num(1))
 	case len(p) == 1 && p[0] == "labels" && m == http.MethodGet:
 		if g.need(c, "issues", "read") {
 			items := []any{}
 			for _, l := range r.labels {
-				items = append(items, map[string]string{"name": l, "color": "ededed"})
+				items = append(items, labelJSON(l))
 			}
 			g.paginate(c.w, c.r, items)
 		}
@@ -1348,6 +1429,31 @@ func (g *GitHub) addLabels(c *ghCtx, r *ghRepo, n int) {
 		is.UpdatedAt = g.tick()
 	}
 	g.json(c.w, c.r, []any{})
+}
+
+// removeReviewRequest answers 200 with the pull request, also for a login
+// that was not requested, as GitHub does.
+func (g *GitHub) removeReviewRequest(c *ghCtx, r *ghRepo, n int) {
+	pr := r.pulls[n]
+	if pr == nil {
+		g.fail(c.w, http.StatusNotFound, "Not Found")
+		return
+	}
+	if !g.need(c, "pull_requests", "write") {
+		return
+	}
+	var body struct {
+		Reviewers []string `json:"reviewers"`
+	}
+	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	kept := slices.DeleteFunc(slices.Clone(pr.Reviewers), func(l string) bool {
+		return slices.ContainsFunc(body.Reviewers, func(x string) bool { return strings.EqualFold(x, l) })
+	})
+	if len(kept) != len(pr.Reviewers) {
+		pr.Reviewers = kept
+		pr.UpdatedAt = g.tick()
+	}
+	g.json(c.w, c.r, g.pullJSON(r, pr))
 }
 
 func (g *GitHub) removeLabel(c *ghCtx, r *ghRepo, n int, label string) {

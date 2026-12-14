@@ -32,7 +32,8 @@
 // deepening by 500 and finally unshallowing until the merge base of head
 // and base is present, so a merge-base diff always works; blame and log
 // see the fetched history only. The read-only clone token is passed to
-// the fetch processes as an Authorization header through git's
+// the fetch processes as a Basic Authorization header (the spec's clone
+// user name, which the forge's adapter chose, and the token) through git's
 // GIT_CONFIG_COUNT environment, never in the URL or .git/config (Checkout
 // verifies the latter), and Run drops it right after the checkout. User
 // and system git configuration and hooks are disabled for every git call.

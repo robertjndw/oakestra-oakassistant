@@ -7,6 +7,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DisabledReason,
   Field,
   FieldDescription,
   FieldError,
@@ -21,15 +22,18 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Stack,
+  SubmitButton,
 } from '@oakestra/ui';
-import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { RefreshCwIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
 
 import {
   errorText,
   type DecisionVerifyResult,
   type LLMEndpoint,
   type ModelCapability,
+  useEndpointModels,
   useProbeModels,
   useSaveLLMEndpoint,
   useSetDecisionModel,
@@ -182,10 +186,9 @@ export function DecisionModelDialog({
   }
 
   // The list of an endpoint that is already stored loads by itself; its key stays on the server.
-  useEffect(() => {
-    if (source === 'existing' && selected) void load({ base_url: selected.base_url, endpoint_id: selected.id });
-    // load only reads its argument and refs.
-  }, [source, selected?.id]);
+  const stored = useEndpointModels(selected, source === 'existing');
+  const shown: Loaded = source === 'existing' ? (stored.data ?? { models: [] }) : loaded;
+  const storedError = stored.error ? `${errorText(stored.error)} You can type the model name instead.` : undefined;
 
   const loadNew = () => {
     if (validAddress) void load({ base_url: baseUrl.trim(), ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}) });
@@ -234,17 +237,17 @@ export function DecisionModelDialog({
   const showResult = !!result || (saved && (busy || verify.isError));
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="oas:max-h-[90vh] oas:overflow-y-auto oas:sm:max-w-xl">
+      <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>{current ? 'Change the decision model' : 'Set up a decision model'}</DialogTitle>
+          <DialogTitle>{current ? 'Edit the decision model' : 'Set up a decision model'}</DialogTitle>
           <DialogDescription>
             A decision model answers short questions fast, such as which labels fit an issue. Saving it also checks that it answers.
           </DialogDescription>
         </DialogHeader>
         {showResult ? (
-          <div className="oas:space-y-4">
+          <Stack>
             {busy ? <PendingStatus>Checking. The model answers a test decision.</PendingStatus> : null}
-            <BackendErrorAlert title="The check could not be run" error={verify.error} />
+            <BackendErrorAlert title="Could not run the check" error={verify.error} />
             {result ? <DecisionResult result={result} /> : null}
             <DialogFooter>
               {result || verify.isError ? (
@@ -267,9 +270,9 @@ export function DecisionModelDialog({
                 Close
               </Button>
             </DialogFooter>
-          </div>
+          </Stack>
         ) : (
-          <form onSubmit={submit} noValidate className="oas:space-y-4">
+          <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-4">
             <FieldGroup className="oas:gap-4">
               <BackendErrorAlert
                 title="Could not save the decision model"
@@ -369,25 +372,26 @@ export function DecisionModelDialog({
                   setDecision.reset();
                   create.reset();
                 }}
-                loaded={loaded}
-                loading={probe.isPending}
-                error={error('model') ?? error('decision_model') ?? (source === 'existing' ? probeError : undefined)}
+                loaded={shown}
+                loading={source === 'existing' ? stored.isFetching : probe.isPending}
+                error={error('model') ?? error('decision_model') ?? (source === 'existing' ? storedError : undefined)}
               />
               {source === 'new' ? (
-                <Button type="button" variant="outline" size="sm" className="oas:w-fit" onClick={loadNew} disabled={!validAddress || probe.isPending}>
-                  {probe.isPending ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : <RefreshCwIcon aria-hidden />}
-                  Load models
-                </Button>
+                <DisabledReason className="oas:w-fit" reason={validAddress ? undefined : 'Enter the server address first.'}>
+                  <Button type="button" variant="outline" size="sm" className="oas:w-fit" onClick={loadNew} disabled={!validAddress} loading={probe.isPending}>
+                    <RefreshCwIcon aria-hidden />
+                    Load models
+                  </Button>
+                </DisabledReason>
               ) : null}
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy}>
-                {busy ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-                {busy ? 'Saving and checking...' : 'Save and check'}
-              </Button>
+              <SubmitButton pending={busy} pendingLabel="Saving and checking...">
+                Save and check
+              </SubmitButton>
             </DialogFooter>
           </form>
         )}

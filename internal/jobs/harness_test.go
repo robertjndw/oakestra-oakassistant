@@ -152,8 +152,8 @@ func newHarness(t *testing.T, llmTurns []agenttest.Turn, opts ...harnessOpt) *ha
 	h.repos = forge.NewStore(db, box)
 	h.forge = forgetest.New("oak-bot[bot]")
 	h.forge.AddRepo(repoA)
-	conn, err := h.repos.CreateConnection(t.Context(), forge.ConnectionInput{Name: "gh", Kind: forge.KindGitHub,
-		BaseURL: "https://api.github.com", AppID: "1", PrivateKey: []byte("key")})
+	conn, err := h.repos.CreateConnection(t.Context(), forge.ConnectionInput{Name: "fake", Kind: forgetest.Kind,
+		BaseURL: "https://forge.example/api", Secret: []byte("key")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,12 +197,16 @@ func newHarness(t *testing.T, llmTurns []agenttest.Turn, opts ...harnessOpt) *ha
 	if err := h.reg.SetModes(t.Context(), db, h.repo.ID, map[string]features.Mode{features.PRReview: features.ModeApply}); err != nil {
 		t.Fatal(err)
 	}
+	// The harness feeds pull request events and expects jobs from them.
+	if err := h.reg.SetOptions(t.Context(), db, h.repo.ID, features.PRReview, json.RawMessage(`{"auto_review":true}`)); err != nil {
+		t.Fatal(err)
+	}
 
 	handler := http.Handler(http.NotFoundHandler())
 	h.pub = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
 	t.Cleanup(h.pub.Close)
 
-	factory := forge.NewFactory(h.repos, map[forge.Kind]forge.Driver{forge.KindGitHub: forgetest.Driver(h.forge)}, nil, nil)
+	factory := forge.NewFactory(h.repos, nil, nil, forgetest.Driver(h.forge))
 	o := Options{
 		DB: db, Repos: h.repos, Forges: factory, Features: h.reg, Oakestra: h.oak, LLM: h.llm,
 		PublicURL: h.pub.URL, DefaultRunnerImage: "runner:test", Now: h.clock.Now,
@@ -247,7 +251,7 @@ func (h *harness) addPull(p forge.PullRequest) forge.PullRequest {
 
 func (h *harness) enqueue(pr forge.PullRequest, dry bool) Job {
 	h.t.Helper()
-	j, created, err := h.m.Enqueue(h.t.Context(), Enqueue{Repo: h.repo, Kind: forge.KindGitHub, Feature: features.PRReview,
+	j, created, err := h.m.Enqueue(h.t.Context(), Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: features.PRReview,
 		Trigger: features.Trigger{Subject: forge.PullSubject(pr.Number), HeadSHA: pr.HeadSHA, Key: pr.HeadSHA, Title: pr.Title},
 		Mode:    features.ModeApply, DryRun: dry})
 	if err != nil || !created {

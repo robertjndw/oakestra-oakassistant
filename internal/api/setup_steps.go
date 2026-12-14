@@ -21,8 +21,8 @@ import (
 const (
 	StepOakestra      = "oakestra"
 	StepPublicURL     = "public_url"
-	StepGitHubApp     = "github_app"
-	StepGitHubInstall = "github_install"
+	StepConnection    = "forge_connection"
+	StepAccess        = "forge_access"
 	StepLLMEndpoint   = "llm_endpoint"
 	StepDecisionModel = "decision_model"
 	StepRepository    = "repository"
@@ -36,7 +36,14 @@ const maxListedRepos = 5
 // the first ones fail.
 const maxCheckedRepos = 5
 
-func (a *API) setupSteps() []setupStep {
+func (a *API) setupSteps(ctx context.Context) []setupStep {
+	kind := a.setupKind(ctx)
+	text := a.setupText(kind)
+	var regAction *actionJSON
+	if _, ok := a.opts.Factory.Registrar(kind); ok {
+		regAction = &actionJSON{Kind: "registration", Platform: string(kind), Label: text.RegistrationLabel,
+			Method: http.MethodPost, Route: Prefix + "/connections/registration"}
+	}
 	return []setupStep{
 		{
 			id:    StepOakestra,
@@ -53,26 +60,21 @@ func (a *API) setupSteps() []setupStep {
 			run: a.checkPublicURL,
 		},
 		{
-			id:    StepGitHubApp,
-			title: "Create the GitHub App",
-			description: "OakAssistant works on GitHub as its own \"GitHub App\", so it never uses your personal account. " +
-				"Click the button below: GitHub opens with everything pre-filled, press \"Create GitHub App\". " +
-				"On the page that follows, copy the \"App ID\" shown at the top. Then open \"Credentials\" in the App's sidebar, " +
-				"switch to the \"Key pairs\" tab and press \"New key\"; a .pem file downloads. Come back here and paste the App ID and the content of that file.",
-			action: &actionJSON{Kind: "github_app_registration", Label: "Create the GitHub App on GitHub",
-				Method: http.MethodGet, Route: Prefix + "/connections/github-app-url"},
-			run:    a.checkGitHubApp,
-			stored: a.storedGitHubApp,
+			id:          StepConnection,
+			title:       text.Connection.Title,
+			description: text.Connection.Description,
+			platform:    kind,
+			action:      regAction,
+			run:         a.checkConnection,
+			stored:      a.storedConnectionStep,
 		},
 		{
-			id:    StepGitHubInstall,
-			title: "Install the App on your repositories",
-			description: "Creating the App does not give it access to anything yet. Install it on your account or organization and choose " +
-				"which repositories it may see. On the App's page on GitHub choose \"Install App\" in the left menu, " +
-				"pick the account, select the repositories and confirm. GitHub only offers the account that owns the App, and " +
-				"installing it on an organization needs an owner of that organization.",
-			run:    a.checkGitHubInstall,
-			stored: a.storedGitHubInstall,
+			id:          StepAccess,
+			title:       text.Access.Title,
+			description: text.Access.Description,
+			platform:    kind,
+			run:         a.checkAccess,
+			stored:      a.storedAccess,
 		},
 		{
 			id:    StepLLMEndpoint,
@@ -97,7 +99,7 @@ func (a *API) setupSteps() []setupStep {
 		{
 			id:    StepRepository,
 			title: "Add a repository",
-			description: "Choose a repository the App can see and which features to switch on. OakAssistant then checks it regularly " +
+			description: "Choose a repository the connection can see and which features to switch on. OakAssistant then checks it regularly " +
 				"for new pull requests and issues. This step is done when the repository is readable and has been checked once without problems.",
 			run:    a.checkRepository,
 			stored: a.storedRepository,
@@ -111,6 +113,53 @@ func (a *API) setupSteps() []setupStep {
 			local: true,
 		},
 	}
+}
+
+// setupKind is the platform the connection steps talk about: the first
+// connection's, else the only registered platform, else "" (unknown).
+func (a *API) setupKind(ctx context.Context) forge.Kind {
+	if conns, err := a.opts.Forges.ListConnections(ctx); err == nil && len(conns) > 0 {
+		return conns[0].Kind
+	}
+	if ps := a.opts.Factory.Platforms(); len(ps) == 1 {
+		return ps[0].Kind
+	}
+	return ""
+}
+
+// platformName is how the steps name kind's platform.
+func (a *API) platformName(kind forge.Kind) string {
+	if p, ok := a.opts.Factory.Platform(kind); ok && p.Name != "" {
+		return p.Name
+	}
+	return "the forge"
+}
+
+// setupText is kind's prose for the connection steps: the driver's Guide,
+// with neutral text for whatever it leaves out.
+func (a *API) setupText(kind forge.Kind) forge.SetupText {
+	var t forge.SetupText
+	if g, ok := a.opts.Factory.Guide(kind); ok {
+		t = g.SetupText()
+	}
+	p, known := a.opts.Factory.Platform(kind)
+	name, identity := "your forge", "connection"
+	if known {
+		name, identity = p.Name, cmp.Or(p.Identity, identity)
+	}
+	or := func(s *string, def string) { *s = cmp.Or(*s, def) }
+	or(&t.Connection.Title, "Connect "+name)
+	or(&t.Connection.Description, "OakAssistant works on "+name+" through a "+identity+" of its own, so it never uses your personal account. "+
+		"Add a connection with the address of the "+name+" API and the credentials of that "+identity+".")
+	or(&t.Connection.Todo, "Add a connection on the Connections page.")
+	or(&t.RegistrationLabel, "Register OakAssistant on "+name)
+	or(&t.Access.Title, "Give the connection access to your repositories")
+	or(&t.Access.Description, "The connection needs access to the repositories OakAssistant should watch. "+
+		"Give it access to them on "+name+".")
+	or(&t.Access.Todo, "Give the connection access to the repositories OakAssistant should see on "+name+". Then press Check again.")
+	or(&t.InstallLabel, "Open "+name)
+	or(&t.NoRepositories, "Give the connection access to at least one repository on "+name+".")
+	return t
 }
 
 func okCheck(id, msg string) checkJSON { return checkJSON{ID: id, OK: true, Message: msg} }
@@ -270,7 +319,7 @@ func (a *API) connectionChecks(ctx context.Context, c forge.Connection) (forge.F
 	checks, err := f.VerifyConnection(ctx)
 	if err != nil {
 		a.log.WarnContext(ctx, "setup: verifying connection failed", "connection", c.ID, "err", err)
-		return nil, []forge.Check{{ID: forge.CheckCredentials, Message: "GitHub could not be asked just now.",
+		return nil, []forge.Check{{ID: forge.CheckCredentials, Message: a.platformName(c.Kind) + " could not be asked just now.",
 			Hint: "Try again in a minute. If it keeps failing, check that this server can reach " + c.BaseURL + "."},
 			skipped(forge.CheckPermissions), skipped(forge.CheckInstallations)}
 	}
@@ -280,7 +329,7 @@ func (a *API) connectionChecks(ctx context.Context, c forge.Connection) (forge.F
 
 // storeConnectionChecks keeps a connection's checks for the readers of the
 // checklist who may not have them run again. Only real answers are kept:
-// "GitHub could not be asked" says nothing about the connection.
+// "the forge could not be asked" says nothing about the connection.
 func (a *API) storeConnectionChecks(ctx context.Context, c forge.Connection, checks []forge.Check) {
 	if err := a.opts.Forges.RecordVerification(ctx, c, checks); err != nil {
 		a.log.WarnContext(ctx, "setup: storing connection checks failed", "connection", c.ID, "err", err)
@@ -288,7 +337,7 @@ func (a *API) storeConnectionChecks(ctx context.Context, c forge.Connection, che
 }
 
 // storedConnection is bestConnection over the stored checks: the first
-// connection whose stored App checks pass, else the first with any.
+// connection whose stored credential checks pass, else the first with any.
 func (a *API) storedConnection(ctx context.Context) (conn forge.Connection, v forge.ConnectionVerification, found bool) {
 	conns, err := a.opts.Forges.ListConnections(ctx)
 	if err != nil {
@@ -319,7 +368,7 @@ func checkOK(checks []forge.Check, ids ...string) bool {
 	return true
 }
 
-// bestConnection returns the first connection whose App credentials and
+// bestConnection returns the first connection whose credentials and
 // permissions pass, else the first connection, with its Forge and checks.
 func (a *API) bestConnection(ctx context.Context) (conn forge.Connection, f forge.Forge, checks []forge.Check, found bool, err error) {
 	conns, err := a.opts.Forges.ListConnections(ctx)
@@ -344,15 +393,22 @@ func (a *API) internalFailure(ctx context.Context, err error) stepResult {
 		Hint: "Try again. If it keeps failing, look at the addon's log."}
 }
 
-func (a *API) checkGitHubApp(ctx context.Context, _ bool) stepResult {
+func (a *API) checkConnection(ctx context.Context, _ bool) stepResult {
 	conn, _, checks, found, err := a.bestConnection(ctx)
 	if err != nil {
 		return a.internalFailure(ctx, err)
 	}
 	if !found {
-		return stepResult{Status: stepTodo, Message: "No GitHub App is connected yet.",
-			Hint: "Press \"Create the GitHub App on GitHub\" and follow the steps above, then add the connection with the App ID and the private key."}
+		kind := a.setupKind(ctx)
+		return stepResult{Status: stepTodo, Message: "No connection to " + a.platformName(kind) + " yet.",
+			Hint: a.setupText(kind).Connection.Todo}
 	}
+	return a.connectionResult(conn, checks)
+}
+
+// connectionResult is the connection step's result from the credential
+// and permission checks of conn.
+func (a *API) connectionResult(conn forge.Connection, checks []forge.Check) stepResult {
 	var shown []forge.Check
 	for _, c := range checks {
 		if c.ID == forge.CheckCredentials || c.ID == forge.CheckPermissions {
@@ -361,33 +417,24 @@ func (a *API) checkGitHubApp(ctx context.Context, _ bool) stepResult {
 	}
 	res := failing(toChecks(shown))
 	if res.Status == stepDone {
-		res.Message = "GitHub accepted the App \"" + conn.Name + "\" and it has the permissions OakAssistant needs."
+		res.Message = a.platformName(conn.Kind) + " accepted the connection \"" + conn.Name + "\" and it has the permissions OakAssistant needs."
 	}
 	return res
 }
 
-func (a *API) storedGitHubApp(ctx context.Context) (stepResult, bool) {
+func (a *API) storedConnectionStep(ctx context.Context) (stepResult, bool) {
 	conn, v, found := a.storedConnection(ctx)
 	if !found {
 		return stepResult{}, false
 	}
-	var shown []forge.Check
-	for _, c := range v.Checks {
-		if c.ID == forge.CheckCredentials || c.ID == forge.CheckPermissions {
-			shown = append(shown, c)
-		}
-	}
-	res := failing(toChecks(shown))
-	if res.Status == stepDone {
-		res.Message = "GitHub accepted the App \"" + conn.Name + "\" and it has the permissions OakAssistant needs."
-	}
+	res := a.connectionResult(conn, v.Checks)
 	res.CheckedAt = v.At
 	return res, true
 }
 
-// storedGitHubInstall reports the stored installation check; the list of
-// repositories the App sees is only learned live.
-func (a *API) storedGitHubInstall(ctx context.Context) (stepResult, bool) {
+// storedAccess reports the stored installation check; the list of
+// repositories the connection sees is only learned live.
+func (a *API) storedAccess(ctx context.Context) (stepResult, bool) {
 	_, v, found := a.storedConnection(ctx)
 	if !found {
 		return stepResult{}, false
@@ -403,32 +450,36 @@ func (a *API) storedGitHubInstall(ctx context.Context) (stepResult, bool) {
 	return res, true
 }
 
-func (a *API) checkGitHubInstall(ctx context.Context, _ bool) stepResult {
-	const hintInstall = "On the App's page on GitHub choose \"Install App\" in the left menu, pick your account or organization, " +
-		"select the repositories OakAssistant should see (or \"All repositories\") and confirm. Then press Check again."
+func (a *API) checkAccess(ctx context.Context, _ bool) stepResult {
 	conn, f, checks, found, err := a.bestConnection(ctx)
 	if err != nil {
 		return a.internalFailure(ctx, err)
 	}
-	// The slug is learned while the checks above ran, so read the
-	// connection again for it.
+	kind := a.setupKind(ctx)
+	if found {
+		kind = conn.Kind
+	}
+	text := a.setupText(kind)
+	// The install page may be learned while the checks above ran, so read
+	// the connection again for it.
 	var action *actionJSON
 	if found {
 		if fresh, err := a.opts.Forges.GetConnection(ctx, conn.ID); err == nil {
 			if u := a.opts.Factory.InstallURL(fresh); u != "" {
-				action = &actionJSON{Kind: "github_app_install", Label: "Install the App on GitHub", URL: u}
+				action = &actionJSON{Kind: "install", Platform: string(fresh.Kind), Label: text.InstallLabel, URL: u}
 			}
 		}
 	}
-	res := a.installResult(ctx, conn, f, checks, found, hintInstall)
+	res := a.accessResult(ctx, conn, f, checks, found, text)
 	res.Action = action
 	return res
 }
 
-func (a *API) installResult(ctx context.Context, conn forge.Connection, f forge.Forge, checks []forge.Check, found bool, hintInstall string) stepResult {
+func (a *API) accessResult(ctx context.Context, conn forge.Connection, f forge.Forge, checks []forge.Check, found bool, text forge.SetupText) stepResult {
+	hintInstall := text.Access.Todo
 	if !found || f == nil || !checkOK(checks, forge.CheckCredentials, forge.CheckPermissions) {
-		return stepResult{Status: stepTodo, Message: "The GitHub App has to work before it can be installed.",
-			Hint: "Finish the step \"Create the GitHub App\" first."}
+		return stepResult{Status: stepTodo, Message: "The connection has to work before it can get access to repositories.",
+			Hint: "Finish the step \"" + text.Connection.Title + "\" first."}
 	}
 	var inst []forge.Check
 	for _, c := range checks {
@@ -447,13 +498,13 @@ func (a *API) installResult(ctx context.Context, conn forge.Connection, f forge.
 	d, err := f.Discover(ctx)
 	if err != nil {
 		a.log.WarnContext(ctx, "setup: discover failed", "connection", conn.ID, "err", err)
-		out = append(out, checkJSON{ID: "repositories", Message: "GitHub could not list the repositories the App can see.",
-			Hint: "Try again in a minute. If it keeps failing, check the App's permissions on GitHub (Repository permissions > Metadata: Read-only)."})
+		out = append(out, checkJSON{ID: "repositories", Message: a.platformName(conn.Kind) + " could not list the repositories the connection can see.",
+			Hint: "Try again in a minute. If it keeps failing, check the connection's permissions on " + a.platformName(conn.Kind) + "."})
 		return failing(out)
 	}
 	if len(d.Repositories) == 0 {
-		out = append(out, checkJSON{ID: "repositories", Message: "The App is installed, but it can see no repository.",
-			Hint: "On GitHub open the App's installation and under \"Repository access\" select at least one repository. " + hintInstall})
+		out = append(out, checkJSON{ID: "repositories", Message: "The connection works, but it can see no repository.",
+			Hint: text.NoRepositories + " " + hintInstall})
 		return failing(out)
 	}
 	names := make([]string, 0, maxListedRepos)
@@ -462,9 +513,9 @@ func (a *API) installResult(ctx context.Context, conn forge.Connection, f forge.
 			names = append(names, r.Repo.FullName())
 		}
 	}
-	msg := "The App can see 1 repository: " + names[0]
+	msg := "The connection can see 1 repository: " + names[0]
 	if len(d.Repositories) > 1 {
-		msg = fmt.Sprintf("The App can see %d repositories: %s", len(d.Repositories), strings.Join(names, ", "))
+		msg = fmt.Sprintf("The connection can see %d repositories: %s", len(d.Repositories), strings.Join(names, ", "))
 	}
 	if len(d.Repositories) > len(names) {
 		msg += fmt.Sprintf(" and %d more", len(d.Repositories)-len(names))
@@ -572,7 +623,7 @@ func (a *API) checkRepository(ctx context.Context, force bool) stepResult {
 	}
 	if len(enabled) == 0 {
 		return stepResult{Status: stepTodo, Message: "No repository is being watched yet.",
-			Hint: "Open the Repositories page, choose \"Add repository\", pick one the App can see and choose which features to switch on."}
+			Hint: "Open the Repositories page, choose \"Add repository\", pick one the connection can see and choose which features to switch on."}
 	}
 	var first stepResult
 	for i, r := range enabled {
@@ -623,7 +674,7 @@ func (a *API) checkOneRepository(ctx context.Context, r forge.Repository, force 
 		checks = []forge.Check{a.buildFailure(ctx, r.ConnectionID, err), skipped(forge.CheckRepoInstalled), skipped(forge.CheckRepoReadable)}
 	} else if checks, err = f.VerifyRepository(ctx, r.Repo); err != nil {
 		a.log.WarnContext(ctx, "setup: verifying repository failed", "repository", name, "err", err)
-		checks = []forge.Check{{ID: forge.CheckRepoInstalled, Message: "GitHub could not be asked about " + name + " just now.", Hint: "Try again in a minute."},
+		checks = []forge.Check{{ID: forge.CheckRepoInstalled, Message: a.platformName(f.Kind()) + " could not be asked about " + name + " just now.", Hint: "Try again in a minute."},
 			skipped(forge.CheckRepoReadable)}
 	}
 	out := toChecks(checks)
@@ -655,8 +706,8 @@ func pollResult(r forge.Repository, out []checkJSON) stepResult {
 		return stepResult{Status: stepTodo, Message: out[len(out)-1].Message, Hint: out[len(out)-1].Hint, Checks: out}
 	case r.LastError != "":
 		poll.Message = "The last check of " + name + " for new activity failed."
-		poll.Hint = "Open the repository on the Repositories page to see the details. Usual causes are the App missing a permission " +
-			"(Contents, Issues, Pull requests: Read-only) or having been removed from the repository on GitHub."
+		poll.Hint = "Open the repository on the Repositories page to see the details. Usual causes are a permission the connection lacks " +
+			"(read access to contents, issues and pull requests) or the connection having lost access to the repository."
 	default:
 		poll.OK = true
 		poll.Message = name + " is readable and was checked for new activity without problems."
@@ -680,7 +731,7 @@ func (a *API) checkTestRun(ctx context.Context, _ bool) stepResult {
 		return a.internalFailure(ctx, err)
 	case !ok:
 		return stepResult{Status: stepTodo, Message: "No test run has finished yet.",
-			Hint: "Open a repository, choose \"Test run\" and pick a pull request or issue. Nothing is posted to GitHub; you see the result here."}
+			Hint: "Open a repository, choose \"Test run\" and pick a pull request or issue. Nothing is posted to the forge; you see the result here."}
 	}
 	return stepResult{Status: stepDone, Message: "A test run finished successfully.",
 		Checks: []checkJSON{okCheck("dry_run", "A test run finished successfully.")}}

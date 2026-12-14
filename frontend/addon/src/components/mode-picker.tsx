@@ -1,4 +1,4 @@
-import { Field, FieldDescription, FieldLegend, FieldSet, ToggleGroup, ToggleGroupItem } from '@oakestra/ui';
+import { Fact, FactList, Field, FieldDescription, FieldLegend, FieldSet, ToggleGroup, ToggleGroupItem } from '@oakestra/ui';
 
 import type { Feature, Mode } from '../api';
 import { MODE_HELP, MODE_LABELS } from '../lib';
@@ -15,14 +15,13 @@ export function defaultModes(features: Feature[]): ModeMap {
 /** What each mode means, once, above the per-feature switches. */
 export function ModeLegend() {
   return (
-    <dl className="oas:grid oas:gap-1 oas:text-sm oas:text-muted-foreground">
+    <FactList labelWidth="auto">
       {(Object.keys(MODE_LABELS) as Mode[]).map((mode) => (
-        <div key={mode} className="oas:flex oas:gap-2">
-          <dt className="oas:w-16 oas:shrink-0 oas:font-medium oas:text-foreground">{MODE_LABELS[mode]}</dt>
-          <dd>{MODE_HELP[mode]}</dd>
-        </div>
+        <Fact key={mode} label={MODE_LABELS[mode]}>
+          {MODE_HELP[mode]}
+        </Fact>
       ))}
-    </dl>
+    </FactList>
   );
 }
 

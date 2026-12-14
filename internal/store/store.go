@@ -82,14 +82,22 @@ func dsn(path string) string {
 	return "file:" + path + "?" + q.Encode()
 }
 
-func (db *DB) migrate(ctx context.Context) error {
+func newProvider(db *sql.DB) (*goose.Provider, error) {
 	sub, err := fs.Sub(migrations, "migrations")
 	if err != nil {
-		return fmt.Errorf("store: migrations fs: %w", err)
+		return nil, fmt.Errorf("store: migrations fs: %w", err)
 	}
-	p, err := goose.NewProvider(goose.DialectSQLite3, db.DB, sub, goose.WithDisableGlobalRegistry(true))
+	p, err := goose.NewProvider(goose.DialectSQLite3, db, sub, goose.WithDisableGlobalRegistry(true))
 	if err != nil {
-		return fmt.Errorf("store: migration provider: %w", err)
+		return nil, fmt.Errorf("store: migration provider: %w", err)
+	}
+	return p, nil
+}
+
+func (db *DB) migrate(ctx context.Context) error {
+	p, err := newProvider(db.DB)
+	if err != nil {
+		return err
 	}
 	if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("store: migrate: %w", err)

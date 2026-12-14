@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -22,17 +23,14 @@ var Epoch = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 // API or through the Forge methods advances its clock by one second, so
 // updated_at values are distinct and ordered without sleeping.
 type Fake struct {
-	mu    sync.Mutex
-	self  forge.User
-	caps  forge.Capabilities
-	now   time.Time
-	repos map[string]*repoState
-	next  int64 // comment and review ids
-
-	// AppSlug is what the fake reports as its App's slug through the
-	// Driver's SaveAppSlug, once Self, Discover or VerifyConnection ran.
-	// Set it before the Factory builds the Forge.
-	AppSlug string
+	mu   sync.Mutex
+	self forge.User
+	caps forge.Capabilities
+	// handle is what Handle reports; SetHandle sets it.
+	handle string
+	now    time.Time
+	repos  map[string]*repoState
+	next   int64 // comment and review ids
 
 	// MaxItems caps polling pages; 0 means no cap. Set it before use.
 	MaxItems int
@@ -86,7 +84,7 @@ func New(self string) *Fake {
 	return &Fake{
 		self: forge.User{Login: self, Bot: true},
 		caps: forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
-			RepoScopedTokens: true, ConditionalRequests: true, ReviewRequests: true, Reactions: true},
+			RepoScopedTokens: true, ConditionalRequests: true, ReviewRequests: true, Reactions: true, Suggestions: true},
 		now:         Epoch,
 		repos:       map[string]*repoState{},
 		failures:    map[string][]error{},
@@ -433,10 +431,24 @@ func (f *Fake) enter(method string) error {
 // ---- forge.Forge ----
 
 // Kind implements forge.Forge; the fake poses as GitHub.
-func (f *Fake) Kind() forge.Kind { return forge.KindGitHub }
+func (f *Fake) Kind() forge.Kind { return Kind }
 
 // Capabilities implements forge.Forge.
 func (f *Fake) Capabilities() forge.Capabilities { return f.caps }
+
+// SetHandle sets the login Handle reports, "" for none.
+func (f *Fake) SetHandle(login string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.handle = login
+}
+
+// Handle implements forge.Forge.
+func (f *Fake) Handle() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.handle
+}
 
 // Self implements forge.Forge.
 func (f *Fake) Self(context.Context) (forge.User, error) {
@@ -554,7 +566,7 @@ func (f *Fake) ListComments(_ context.Context, r forge.Repo, q forge.PollQuery) 
 	}
 	all := make([]forge.Comment, 0, len(rs.comments))
 	for _, c := range rs.comments {
-		all = append(all, *c)
+		all = append(all, clipComment(*c))
 	}
 	return page(f, "ListComments", q, all, func(c forge.Comment) time.Time { return c.UpdatedAt }), nil
 }
@@ -577,6 +589,31 @@ func (f *Fake) ListOpenPulls(_ context.Context, r forge.Repo) ([]forge.PullReque
 		}
 	}
 	slices.Reverse(out)
+	if f.MaxItems > 0 && len(out) > f.MaxItems {
+		return out[:f.MaxItems], true, nil
+	}
+	return out, false, nil
+}
+
+// ListOpenIssues implements forge.Forge: open issues, newest first, cut
+// at MaxItems like the polling pages.
+func (f *Fake) ListOpenIssues(_ context.Context, r forge.Repo) ([]forge.Issue, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ListOpenIssues"); err != nil {
+		return nil, false, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return nil, false, err
+	}
+	out := []forge.Issue{}
+	for _, is := range rs.issues {
+		if is.State == forge.StateOpen {
+			out = append(out, cloneIssue(*is))
+		}
+	}
+	slices.SortFunc(out, func(a, b forge.Issue) int { return b.Number - a.Number })
 	if f.MaxItems > 0 && len(out) > f.MaxItems {
 		return out[:f.MaxItems], true, nil
 	}
@@ -725,7 +762,7 @@ func (f *Fake) ListSubjectComments(_ context.Context, r forge.Repo, s forge.Subj
 	out := []forge.Comment{}
 	for _, c := range rs.comments {
 		if c.Subject == s {
-			out = append(out, *c)
+			out = append(out, clipComment(*c))
 		}
 	}
 	return out, nil
@@ -929,6 +966,29 @@ func (f *Fake) PostReview(_ context.Context, r forge.Repo, n int, rv forge.Revie
 	return forge.PostedReview{URL: url, Body: body, Inline: inline, Folded: folded}, nil
 }
 
+// RemoveReviewRequest implements forge.Forge.
+func (f *Fake) RemoveReviewRequest(_ context.Context, r forge.Repo, n int, login string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("RemoveReviewRequest"); err != nil {
+		return err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return err
+	}
+	p, ok := rs.pulls[n]
+	if !ok {
+		return fmt.Errorf("pull request %d: %w", n, forge.ErrNotFound)
+	}
+	kept := slices.DeleteFunc(slices.Clone(p.RequestedReviewers), func(l string) bool { return strings.EqualFold(l, login) })
+	if len(kept) != len(p.RequestedReviewers) {
+		p.RequestedReviewers = kept
+		p.UpdatedAt = f.tick()
+	}
+	return nil
+}
+
 // UpsertComment implements forge.Forge.
 func (f *Fake) UpsertComment(_ context.Context, r forge.Repo, s forge.Subject, marker, body string) (forge.Comment, error) {
 	f.mu.Lock()
@@ -1102,63 +1162,65 @@ func (f *Fake) AddReaction(_ context.Context, r forge.Repo, t forge.ReactionTarg
 	return nil
 }
 
+// The clones clip text on the way out, as every real implementation does,
+// so a test that seeds a huge body sees what a forge would hand over.
+func clipComment(c forge.Comment) forge.Comment {
+	c.Body = forge.ClipText(c.Body, forge.MaxTextBytes)
+	return c
+}
+
 func cloneIssue(is forge.Issue) forge.Issue {
+	is.Title, is.Body = forge.ClipText(is.Title, forge.MaxTextBytes), forge.ClipText(is.Body, forge.MaxTextBytes)
 	is.Labels = append([]string{}, is.Labels...)
 	is.Assignees = append([]string{}, is.Assignees...)
 	return is
 }
 
 func clonePull(p forge.PullRequest) forge.PullRequest {
+	p.Title, p.Body = forge.ClipText(p.Title, forge.MaxTextBytes), forge.ClipText(p.Body, forge.MaxTextBytes)
 	p.Labels = append([]string{}, p.Labels...)
 	p.RequestedReviewers = slices.Clone(p.RequestedReviewers)
 	return p
 }
 
+// Kind is the connection kind of the Fake's Driver.
+const Kind forge.Kind = "fake"
+
 // Driver returns a forge.Driver that hands out f for every connection, so
-// code that goes through forge.Factory can run against the Fake.
+// code that goes through forge.Factory can run against the Fake. It is
+// also the smallest example of an adapter for a token-based platform: no
+// config fields, a one-line secret, no handle, and none of the optional
+// Registrar, Installer and Guide.
 func Driver(f *Fake) forge.Driver { return fakeDriver{f} }
 
 type fakeDriver struct{ f *Fake }
 
-func (fakeDriver) Validate(forge.Connection, []byte) error { return nil }
-
-// InstallURL has the shape of the GitHub driver's, on a fixed host.
-func (fakeDriver) InstallURL(c forge.Connection) string {
-	if c.AppSlug == "" {
-		return ""
+// Platform describes the Fake as a platform whose connections are one
+// access token.
+func (fakeDriver) Platform() forge.Platform {
+	return forge.Platform{
+		Kind:           Kind,
+		Name:           "Fake forge",
+		Identity:       "access token",
+		DefaultBaseURL: "https://forge.example/api",
+		BaseURLHelp:    "The fake answers on any address.",
+		Fields:         []forge.Field{},
+		Secret: forge.Field{Key: "token", Label: "Access token", Required: true, MaxLen: 4096,
+			Help: "Any one-line value."},
 	}
-	return "https://github.example/apps/" + c.AppSlug + "/installations/new"
 }
 
-func (d fakeDriver) New(_ forge.Connection, _ []byte, s forge.Settings) (forge.Forge, error) {
-	if d.f.AppSlug == "" || s.SaveAppSlug == nil {
-		return d.f, nil
+// Validate refuses a token with a line break, the one check a token-based
+// adapter makes without calling its platform.
+func (fakeDriver) Validate(_ forge.Connection, secret []byte) error {
+	if strings.ContainsAny(string(secret), "\r\n") {
+		return errors.New("token: must be one line")
 	}
-	return slugForge{Fake: d.f, save: s.SaveAppSlug}, nil
+	return nil
 }
 
-// slugForge reports the fake's App slug the way a driver does after it
-// fetched the App's identity.
-type slugForge struct {
-	*Fake
-	save func(context.Context, string) error
-}
-
-func (g slugForge) learn(ctx context.Context) { _ = g.save(ctx, g.AppSlug) }
-
-func (g slugForge) Self(ctx context.Context) (forge.User, error) {
-	g.learn(ctx)
-	return g.Fake.Self(ctx)
-}
-
-func (g slugForge) Discover(ctx context.Context) (forge.Discovery, error) {
-	g.learn(ctx)
-	return g.Fake.Discover(ctx)
-}
-
-func (g slugForge) VerifyConnection(ctx context.Context) ([]forge.Check, error) {
-	g.learn(ctx)
-	return g.Fake.VerifyConnection(ctx)
+func (d fakeDriver) New(forge.Connection, []byte, forge.Settings) (forge.Forge, error) {
+	return d.f, nil
 }
 
 // FailCheck makes the self-check id fail with message and hint until

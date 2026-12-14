@@ -1,9 +1,27 @@
-import { Alert, AlertDescription, AlertTitle, Badge } from '@oakestra/ui';
-import { CircleCheckIcon, MessageSquareOffIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  captionClassName,
+  cn,
+  Fact,
+  FactList,
+  Inline,
+  InlineCode,
+  MetaList,
+  Stack,
+  Subsection,
+} from '@oakestra/ui';
+import { CircleCheckIcon, ExternalLinkIcon, MessageSquareOffIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
 
 import type { Decisions, Preview } from '../api';
-import { formatPercent, safeHref } from '../lib';
+import { formatPercent, inlineLinkClassName, safeHref } from '../lib';
+import { upperFirst } from '../platforms/wording';
+import { LabelChip } from './label-chip';
+import { LabelNames } from './label-picker';
 import { type Bar, byProbability, ProbabilityBars } from './probability-bars';
+
+type HeadingLevel = 2 | 3 | 4 | 5 | 6;
 
 const VERDICTS: Record<string, string> = {
   comment: 'Comment only',
@@ -24,7 +42,7 @@ function thresholdBars(entries: Record<string, number> | undefined, threshold: n
 }
 
 /** How sure the decision model was of each answer, as bars. */
-function DecisionProbabilities({ decisions }: { decisions: Decisions }) {
+function DecisionProbabilities({ decisions, headingLevel }: { decisions: Decisions; headingLevel?: HeadingLevel }) {
   const { threshold } = decisions;
   const groups: { title: string; bars: Bar[] }[] = [
     { title: 'Issue type', bars: byProbability(decisions.type).map(([label, value], i) => ({ label, value, muted: i > 0 })) },
@@ -35,34 +53,55 @@ function DecisionProbabilities({ decisions }: { decisions: Decisions }) {
   ].filter((g) => g.bars.length > 0);
   if (groups.length === 0) return null;
   return (
-    <section aria-label="How sure the decision model was" className="oas:space-y-3">
-      <h4 className="oas:flex oas:items-center oas:gap-1.5 oas:text-sm oas:font-medium">
-        <ZapIcon className="oas:size-4" aria-hidden /> How sure <code>{decisions.model}</code> was
-      </h4>
-      {groups.map((g) => (
-        <div key={g.title} className="oas:space-y-1.5">
-          <p className="oas:text-xs oas:font-medium oas:text-muted-foreground">{g.title}</p>
-          <ProbabilityBars label={g.title} bars={g.bars} />
-        </div>
-      ))}
-    </section>
+    <Subsection
+      headingLevel={headingLevel}
+      title={
+        <span className="oas:inline-flex oas:items-center oas:gap-1.5">
+          <ZapIcon className="oas:size-4 oas:text-muted-foreground" aria-hidden /> How sure <InlineCode>{decisions.model}</InlineCode> was
+        </span>
+      }
+    >
+      <Stack gap="sm">
+        {groups.map((g) => (
+          <div key={g.title} className="oas:space-y-1">
+            <p className={captionClassName}>{g.title}</p>
+            <ProbabilityBars label={g.title} bars={g.bars} />
+          </div>
+        ))}
+      </Stack>
+    </Subsection>
   );
 }
 
 /**
  * What a job wrote to the forge, or would have written on a dry run, laid out the way it appears
  * there. The notice on top says which of the two it is, because that is the first thing to know.
+ * Labels take the repository's colours when a `LabelsRepository` above names it.
  */
-export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; dryRun: boolean; decisions?: Decisions }) {
+export function JobPreview({
+  preview,
+  dryRun,
+  decisions,
+  headingLevel,
+  forge = 'the forge',
+}: {
+  preview: Preview;
+  dryRun: boolean;
+  decisions?: Decisions;
+  /** For a preview placed below a heading the page cannot see, such as a setup step's. */
+  headingLevel?: HeadingLevel;
+  /** What to call the forge the job wrote to: the platform's name, from the repository's connection. */
+  forge?: string;
+}) {
   const href = safeHref(preview.url);
   return (
-    <div className="oas:space-y-4">
+    <Stack>
       {dryRun ? (
         <Alert variant="info">
           <ShieldCheckIcon aria-hidden />
           <AlertTitle>Nothing was posted</AlertTitle>
           <AlertDescription>
-            This is only a preview of what OakAssistant would write. GitHub was not changed.
+            This is only a preview of what OakAssistant would write. {upperFirst(forge)} was not changed.
             {preview.no_comment ? " The repository's comment setting would leave the comment out." : null}
           </AlertDescription>
         </Alert>
@@ -72,8 +111,8 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
           <AlertTitle>No comment, on purpose</AlertTitle>
           <AlertDescription>
             {preview.posted
-              ? "The repository's comment setting left the comment out. The labels, assignee and issue type below were still set on GitHub."
-              : "The repository's comment setting left the comment out, and there was nothing else to change. GitHub was not changed."}{' '}
+              ? `The repository's comment setting left the comment out. The labels, assignee and issue type below were still set on ${forge}.`
+              : `The repository's comment setting left the comment out, and there was nothing else to change. ${upperFirst(forge)} was not changed.`}{' '}
             Below is what the comment would have said.
           </AlertDescription>
         </Alert>
@@ -83,8 +122,8 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
           <AlertTitle>Nothing was posted</AlertTitle>
           <AlertDescription>
             {preview.already_posted
-              ? 'GitHub already has this text from an earlier run. Below is what it contains.'
-              : 'This is only a preview of what OakAssistant would write. GitHub was not changed.'}
+              ? `${upperFirst(forge)} already has this text from an earlier run. Below is what it contains.`
+              : `This is only a preview of what OakAssistant would write. ${upperFirst(forge)} was not changed.`}
           </AlertDescription>
         </Alert>
       ) : (
@@ -93,28 +132,35 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
           <AlertTitle>Posted</AlertTitle>
           <AlertDescription>
             {href ? (
-              <a href={href} target="_blank" rel="noreferrer" className="oas:underline">
-                Open it on GitHub
+              <a href={href} target="_blank" rel="noreferrer" className={cn('oas:inline-flex oas:items-center oas:gap-1', inlineLinkClassName)}>
+                Open it on {forge}
+                <ExternalLinkIcon className="oas:size-3 oas:shrink-0" aria-hidden />
+                <span className="oas:sr-only"> (opens in a new tab)</span>
               </a>
             ) : (
-              'The text below is now on GitHub.'
+              `The text below is now on ${forge}.`
             )}
           </AlertDescription>
         </Alert>
       )}
 
-      <section aria-label="Text" className="oas:space-y-2">
-        <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-2 oas:text-sm oas:font-medium">
-          {preview.kind === 'review' ? 'Review' : 'Comment'}
-          {preview.no_comment ? <Badge variant="outline">Not posted</Badge> : null}
-          {preview.verdict ? <Badge variant="outline">{VERDICTS[preview.verdict] ?? preview.verdict}</Badge> : null}
-        </div>
+      <Subsection
+        headingLevel={headingLevel}
+        title={
+          <Inline gap="sm" align="baseline">
+            {preview.kind === 'review' ? 'Review' : 'Comment'}
+            <MetaList className="oas:font-normal">
+              {preview.verdict ? <span>{VERDICTS[preview.verdict] ?? preview.verdict}</span> : null}
+              {preview.no_comment ? <span>Not posted</span> : null}
+            </MetaList>
+          </Inline>
+        }
+      >
         <div className="oas:rounded-lg oas:border oas:bg-muted/30 oas:p-3 oas:text-sm oas:whitespace-pre-wrap">{preview.body}</div>
-      </section>
+      </Subsection>
 
       {preview.comments && preview.comments.length > 0 ? (
-        <section aria-label="Comments on lines" className="oas:space-y-2">
-          <h4 className="oas:text-sm oas:font-medium">Inline comments</h4>
+        <Subsection title="Inline comments" headingLevel={headingLevel}>
           <ul className="oas:space-y-2">
             {preview.comments.map((c, i) => (
               <li key={`${c.path}:${c.line}:${i}`} className="oas:rounded-lg oas:border oas:p-3 oas:text-sm">
@@ -125,36 +171,27 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
               </li>
             ))}
           </ul>
-        </section>
+        </Subsection>
       ) : null}
 
-      {preview.labels && preview.labels.length > 0 ? (
-        <section aria-label="Labels" className="oas:flex oas:flex-wrap oas:items-center oas:gap-2 oas:text-sm">
-          <span className="oas:font-medium">{dryRun ? 'Labels it would set' : 'Labels'}</span>
-          {preview.labels.map((l) => (
-            <Badge key={l} variant="secondary">
-              {l}
-            </Badge>
-          ))}
-        </section>
-      ) : null}
-      {preview.assignees && preview.assignees.length > 0 ? (
-        <section aria-label="Assignees" className="oas:flex oas:flex-wrap oas:items-center oas:gap-2 oas:text-sm">
-          <span className="oas:font-medium">{dryRun ? 'Assignee it would set' : 'Assignees'}</span>
-          {preview.assignees.map((a) => (
-            <Badge key={a} variant="secondary">
-              {a}
-            </Badge>
-          ))}
-        </section>
-      ) : null}
-      {preview.issue_type ? (
-        <section aria-label="Issue type set" className="oas:flex oas:flex-wrap oas:items-center oas:gap-2 oas:text-sm">
-          <span className="oas:font-medium">{dryRun ? 'Issue type it would set' : 'Issue type set'}</span>
-          <Badge variant="secondary">{preview.issue_type}</Badge>
-        </section>
-      ) : null}
-      {decisions ? <DecisionProbabilities decisions={decisions} /> : null}
+      <FactList>
+        <Fact label={dryRun ? 'Labels it would set' : 'Labels'}>
+          {preview.labels && preview.labels.length > 0 ? <LabelNames names={preview.labels} /> : undefined}
+        </Fact>
+        <Fact label={dryRun ? 'Assignee it would set' : 'Assignees'}>
+          {preview.assignees && preview.assignees.length > 0 ? (
+            <span className="oas:inline-flex oas:max-w-full oas:flex-wrap oas:gap-1.5">
+              {preview.assignees.map((login) => (
+                <LabelChip key={login} name={login} />
+              ))}
+            </span>
+          ) : undefined}
+        </Fact>
+        <Fact label={dryRun ? 'Issue type it would set' : 'Issue type set'}>
+          {preview.issue_type ? <LabelChip name={preview.issue_type} /> : undefined}
+        </Fact>
+      </FactList>
+      {decisions ? <DecisionProbabilities decisions={decisions} headingLevel={headingLevel} /> : null}
       {preview.notes && preview.notes.length > 0 ? (
         <ul className="oas:list-disc oas:space-y-1 oas:pl-5 oas:text-sm oas:text-muted-foreground" aria-label="Notes">
           {preview.notes.map((n) => (
@@ -162,6 +199,6 @@ export function JobPreview({ preview, dryRun, decisions }: { preview: Preview; d
           ))}
         </ul>
       ) : null}
-    </div>
+    </Stack>
   );
 }

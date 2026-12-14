@@ -20,20 +20,29 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
-func TestConnectionAppSlugAndInstallURL(t *testing.T) {
+func TestConnectionInstallURLAndAccounts(t *testing.T) {
 	e := newEnv(t, config.AdminAuthNone, nil)
-	e.fake.AppSlug = "oak"
+	e.app.setSlug("oak")
 
-	// Both fields are always present, empty while the slug is unknown.
+	// Both fields are always present, empty while nothing is known.
 	c := e.createConnection("gh")
 	_, raw := e.do(http.MethodGet, Prefix+"/connections/"+c.ID, "", "")
 	var fields map[string]any
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"app_slug", "install_url"} {
-		if v, ok := fields[k]; !ok || v != "" {
-			t.Fatalf("%s = %v (present %v) before the slug is known: %s", k, v, ok, raw)
+	if v, ok := fields["install_url"]; !ok || v != "" {
+		t.Fatalf("install_url = %v (present %v) before the slug is known: %s", v, ok, raw)
+	}
+	if v, ok := fields["accounts"].([]any); !ok || len(v) != 0 {
+		t.Fatalf("accounts = %v before anything is known: %s", fields["accounts"], raw)
+	}
+	if v, ok := fields["config"].(map[string]any); !ok || v["app_id"] != "12345" {
+		t.Fatalf("config = %v: %s", fields["config"], raw)
+	}
+	for _, gone := range []string{"app_id", "app_slug", "has_private_key", "installations"} {
+		if _, ok := fields[gone]; ok {
+			t.Fatalf("connection still has %s: %s", gone, raw)
 		}
 	}
 
@@ -48,34 +57,38 @@ func TestConnectionAppSlugAndInstallURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Start from an unknown slug again, as after changing the App ID.
-			if err := e.forges.SetAppSlug(t.Context(), c.ID, ""); err != nil {
+			if err := e.forges.UpdateState(t.Context(), c.ID, setState(`{"installations":{"zeta":2,"acme":1}}`)); err != nil {
 				t.Fatal(err)
 			}
 			e.factory.Forget(c.ID)
 			tt.act()
 			var got connectionJSON
 			e.call(http.MethodGet, Prefix+"/connections/"+c.ID, "", http.StatusOK, &got)
-			if got.AppSlug != "oak" || got.InstallURL != wantURL {
-				t.Fatalf("after %s: slug %q, install_url %q", tt.name, got.AppSlug, got.InstallURL)
+			if got.InstallURL != wantURL || strings.Join(got.Accounts, ",") != "acme,zeta" {
+				t.Fatalf("after %s: install_url %q, accounts %v", tt.name, got.InstallURL, got.Accounts)
 			}
 			var list []connectionJSON
 			e.call(http.MethodGet, Prefix+"/connections", "", http.StatusOK, &list)
-			if list[0].AppSlug != "oak" || list[0].InstallURL != wantURL {
+			if list[0].InstallURL != wantURL {
 				t.Fatalf("list: %+v", list[0])
 			}
 		})
 	}
 
-	// The slug survives a restart: it is read from the table.
+	// The state survives a restart: it is read from the table.
 	var patched connectionJSON
 	e.call(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"name":"renamed"}`, http.StatusOK, &patched)
-	if patched.AppSlug != "oak" || patched.InstallURL != wantURL {
+	if patched.InstallURL != wantURL {
 		t.Fatalf("patch answer: %+v", patched)
 	}
-	// Another App has another slug.
-	e.call(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"app_id":"999"}`, http.StatusOK, &patched)
-	if patched.AppSlug != "" || patched.InstallURL != "" {
-		t.Fatalf("slug kept for another App: %+v", patched)
+	// The same config again changes nothing; another App has another slug.
+	e.call(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"config":{"app_id":"12345"}}`, http.StatusOK, &patched)
+	if patched.InstallURL != wantURL {
+		t.Fatalf("an unchanged config dropped the state: %+v", patched)
+	}
+	e.call(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"config":{"app_id":"999"}}`, http.StatusOK, &patched)
+	if patched.InstallURL != "" || len(patched.Accounts) != 0 || patched.Config["app_id"] != "999" {
+		t.Fatalf("state kept for another App: %+v", patched)
 	}
 }
 
@@ -85,15 +98,15 @@ func TestSetupInstallStepActionCarriesInstallURL(t *testing.T) {
 		slug string
 		want *actionJSON
 	}{
-		{"slug known", "oak", &actionJSON{Kind: "github_app_install", Label: "Install the App on GitHub", URL: "https://github.example/apps/oak/installations/new"}},
+		{"slug known", "oak", &actionJSON{Kind: "install", Platform: "github", Label: "Install the App on GitHub", URL: "https://github.example/apps/oak/installations/new"}},
 		{"slug unknown", "", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost})
-			e.fake.AppSlug = tt.slug
-			e.readyUntil(StepGitHubInstall)
-			st := e.verifyStep(StepGitHubInstall)
+			e.app.setSlug(tt.slug)
+			e.readyUntil(StepAccess)
+			st := e.verifyStep(StepAccess)
 			switch {
 			case tt.want == nil && st.Action != nil:
 				t.Fatalf("action = %+v, want none", st.Action)
@@ -102,7 +115,7 @@ func TestSetupInstallStepActionCarriesInstallURL(t *testing.T) {
 			}
 			if tt.want != nil {
 				b, _ := json.Marshal(st.Action)
-				if string(b) != `{"kind":"github_app_install","label":"Install the App on GitHub","url":"https://github.example/apps/oak/installations/new"}` {
+				if string(b) != `{"kind":"install","platform":"github","label":"Install the App on GitHub","url":"https://github.example/apps/oak/installations/new"}` {
 					t.Fatalf("action JSON = %s", b)
 				}
 			}
@@ -239,7 +252,7 @@ func TestConnectionValidationNamesTheField(t *testing.T) {
 		t.Fatal(err)
 	}
 	forges := forge.NewStore(db, box)
-	factory := forge.NewFactory(forges, map[forge.Kind]forge.Driver{forge.KindGitHub: github.Driver}, nil, nil)
+	factory := forge.NewFactory(forges, nil, nil, github.Driver)
 	h := New(Options{DB: db, Forges: forges, Factory: factory, AuthMode: config.AdminAuthNone}).Handler()
 	e := &testEnv{t: t, h: h, db: db, fake: forgetest.New("x"), forges: forges, factory: factory}
 
@@ -250,14 +263,14 @@ func TestConnectionValidationNamesTheField(t *testing.T) {
 	good := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rk)}))
 	tests := []struct {
 		name string
-		body map[string]string
+		body map[string]any
 		want string
 	}{
-		{"key not a pem", map[string]string{"name": "a", "app_id": "42", "private_key": "not a key"}, "private_key: "},
-		{"app id not numeric", map[string]string{"name": "a", "app_id": "Iv1.abc", "private_key": good}, "app_id: "},
-		{"base url", map[string]string{"name": "a", "app_id": "42", "base_url": "ftp://x", "private_key": good}, "base_url: "},
-		{"missing key", map[string]string{"name": "a", "app_id": "42"}, "private_key: "},
-		{"missing app id", map[string]string{"name": "a", "private_key": good}, "app_id: "},
+		{"key not a pem", map[string]any{"name": "a", "config": appID("42"), "secret": "not a key"}, "private_key: "},
+		{"app id not numeric", map[string]any{"name": "a", "config": appID("Iv1.abc"), "secret": good}, "app_id: "},
+		{"base url", map[string]any{"name": "a", "config": appID("42"), "base_url": "ftp://x", "secret": good}, "base_url: "},
+		{"missing key", map[string]any{"name": "a", "config": appID("42")}, "private_key: "},
+		{"missing app id", map[string]any{"name": "a", "secret": good}, "app_id: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -275,11 +288,13 @@ func TestConnectionValidationNamesTheField(t *testing.T) {
 		})
 	}
 	// Patching with a new key goes through the same check.
-	b, _ := json.Marshal(map[string]string{"name": "ok", "app_id": "42", "private_key": good})
+	b, _ := json.Marshal(map[string]any{"name": "ok", "config": appID("42"), "secret": good})
 	var c connectionJSON
 	e.call(http.MethodPost, Prefix+"/connections", string(b), http.StatusCreated, &c)
-	code, raw := e.do(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"private_key":"garbage"}`, "")
+	code, raw := e.do(http.MethodPatch, Prefix+"/connections/"+c.ID, `{"secret":"garbage"}`, "")
 	if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "private_key: ") {
 		t.Fatalf("patch = %d %s", code, raw)
 	}
 }
+
+func appID(id string) map[string]string { return map[string]string{"app_id": id} }

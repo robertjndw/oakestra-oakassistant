@@ -1,10 +1,13 @@
 import type {
+  BackfillPlan,
   Connection,
   Feature,
+  Platform,
   Job,
   JobDetail,
   LLMEndpoint,
   Repository,
+  RepositoryLabel,
   Setup,
   SetupStep,
   TriageOutcomes,
@@ -20,6 +23,7 @@ export const features = (): Feature[] => [
     description: 'Reviews each new head commit of a pull request.',
     modes: ['off', 'suggest', 'apply'],
     default_options: {
+      auto_review: false,
       review_drafts: false,
       request_changes: true,
       inline_min_severity: 'minor',
@@ -37,16 +41,42 @@ export const features = (): Feature[] => [
     modes: ['off', 'suggest', 'apply'],
     default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, issue_type: true, min_confidence: 0.7, depth: 'fast', label_instructions: {}, needs_info_label: '', comment: 'always' },
     default_max_steps: 25,
+    backfill: true,
   },
 ];
+
+/** The descriptor the backend serves for GitHub. */
+export const githubPlatform = (): Platform => ({
+  kind: 'github',
+  name: 'GitHub',
+  identity: 'GitHub App',
+  default_base_url: 'https://api.github.com',
+  base_url_help: 'Leave empty for github.com. For Enterprise Server use https://your-host/api/v3.',
+  fields: [{ key: 'app_id', label: 'App ID', help: 'Shown at the top of the App\'s page.', required: true, max_len: 100 }],
+  secret: { key: 'private_key', label: 'Private key', help: 'Download the .pem file of the App.', required: true, max_len: 65536, multiline: true },
+  handle: true,
+  registration: true,
+});
+
+/** A platform with a single-line token and nothing else: it must work without any frontend module. */
+export const tokenPlatform = (): Platform => ({
+  kind: 'faketoken',
+  name: 'Fake',
+  identity: 'access token',
+  default_base_url: '',
+  fields: [],
+  secret: { key: 'token', label: 'Access token', required: true, max_len: 4096, multiline: false },
+  handle: false,
+  registration: false,
+});
 
 export const PEM = '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA PRIVATE KEY-----\n';
 
 const STEP_TITLES: [string, string][] = [
   ['oakestra', 'Connect to Oakestra'],
   ['public_url', 'Make the addon reachable from your worker nodes'],
-  ['github_app', 'Create the GitHub App'],
-  ['github_install', 'Install the App on your repositories'],
+  ['forge_connection', 'Create the GitHub App'],
+  ['forge_access', 'Install the App on your repositories'],
   ['llm_endpoint', 'Connect a language model'],
   ['decision_model', 'Add a decision model'],
   ['repository', 'Add a repository'],
@@ -70,6 +100,7 @@ export function setupFixture(
       hint: '',
       checks: [],
       optional,
+      ...(id.startsWith('forge_') ? { platform: 'github' } : {}),
       ...overrides[id],
     };
   });
@@ -81,11 +112,11 @@ export const connection = (over: Partial<Connection> = {}): Connection => ({
   kind: 'github',
   name: 'GitHub App',
   base_url: 'https://api.github.com',
-  app_id: '12345',
-  has_private_key: true,
-  installations: { oakestra: 1 },
-  app_slug: '',
+  config: { app_id: '12345' },
+  has_secret: true,
+  accounts: ['oakestra'],
   install_url: '',
+  handle: '',
   created_at: Date.now() - 3_600_000,
   updated_at: Date.now() - 3_600_000,
   ...over,
@@ -188,5 +219,29 @@ export const triageOutcomes = (over: Partial<TriageOutcomes> = {}): TriageOutcom
       thorough: { jobs: 4, labels: { ...labelCounts, set: 20, kept: 12, removed: 8, missed: 4 } },
     },
   },
+  ...over,
+});
+
+export const repositoryLabels = (): { labels: RepositoryLabel[] } => ({
+  labels: [
+    { name: 'bug', color: 'd73a4a', description: "Something isn't working" },
+    { name: 'docs', color: '0075ca', description: 'Improvements or additions to documentation' },
+    { name: 'needs-info', color: 'fbca04', description: '' },
+    { name: 'perf', color: '', description: 'Speed and memory' },
+    { name: 'wontfix', color: 'ffffff', description: 'This will not be worked on' },
+  ],
+});
+
+export const backfillPlan = (over: Partial<BackfillPlan> = {}): BackfillPlan => ({
+  feature: 'issue_triage',
+  mode: 'suggest',
+  truncated: false,
+  max_batch: 100,
+  items: [
+    { number: 31, title: 'Dashboard shows stale nodes', url: 'https://github.com/oakestra/oakestra/issues/31', author: 'alice', labels: [], created_at: Date.now() - 86_400_000, status: 'new' },
+    { number: 27, title: 'Scheduler ignores memory', url: 'https://github.com/oakestra/oakestra/issues/27', author: 'bob', labels: ['bug'], created_at: Date.now() - 5 * 86_400_000, status: 'failed', job_id: 'j7' },
+    { number: 20, title: 'Docs for the CLI', url: 'https://github.com/oakestra/oakestra/issues/20', author: 'carol', labels: ['docs'], created_at: Date.now() - 9 * 86_400_000, status: 'done', job_id: 'j3' },
+    { number: 12, title: 'Crash on start', url: 'https://github.com/oakestra/oakestra/issues/12', author: 'dave', labels: [], created_at: Date.now() - 30 * 86_400_000, status: 'new' },
+  ],
   ...over,
 });

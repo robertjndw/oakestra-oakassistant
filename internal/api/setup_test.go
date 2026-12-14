@@ -147,7 +147,6 @@ func newFullEnv(t *testing.T, c envConfig) *fullEnv {
 		DB: base.db, Forges: base.forges, Factory: base.factory, LLM: e.llm, Oakestra: oak, Poller: p,
 		PublicURL: c.publicURL, HTTPClient: probe, SetupCacheTTL: time.Minute, Now: e.clock.Now,
 		AuthMode: c.mode, Introspector: c.in,
-		AppRegistrationURL: func(base, org string) (string, error) { return base + "/register", nil },
 	}
 	if !c.noRuns {
 		e.opts.TestRuns = e.runs
@@ -186,7 +185,7 @@ func statuses(s setupJSON) string {
 	return strings.Join(out, ",")
 }
 
-var stepOrder = []string{StepOakestra, StepPublicURL, StepGitHubApp, StepGitHubInstall, StepLLMEndpoint, StepDecisionModel, StepRepository, StepTestRun}
+var stepOrder = []string{StepOakestra, StepPublicURL, StepConnection, StepAccess, StepLLMEndpoint, StepDecisionModel, StepRepository, StepTestRun}
 
 // readyUntil does what a user would to finish every step before stop, so
 // stop is the first one not done. "done" finishes the repository step too,
@@ -202,10 +201,10 @@ func (e *fullEnv) readyUntil(stop string) {
 			e.t.Fatal(err)
 		}
 	}
-	if finished(StepGitHubApp) {
+	if finished(StepConnection) {
 		e.createConnection("gh")
 	}
-	if finished(StepGitHubInstall) {
+	if finished(StepAccess) {
 		e.fake.AddRepo(forge.Repo{Owner: "o", Name: "r"})
 	}
 	if finished(StepLLMEndpoint) {
@@ -236,7 +235,7 @@ func TestSetupFreshInstall(t *testing.T) {
 			t.Errorf("step %s misses title, description or checks: %+v", st.ID, st)
 		}
 	}
-	if got := strings.Join(ids, ","); got != "oakestra,public_url,github_app,github_install,llm_endpoint,decision_model,repository,test_run" {
+	if got := strings.Join(ids, ","); got != "oakestra,public_url,forge_connection,forge_access,llm_endpoint,decision_model,repository,test_run" {
 		t.Fatalf("steps = %s", got)
 	}
 	if got := statuses(s); got != "todo,blocked,blocked,blocked,blocked,blocked,blocked,blocked" {
@@ -246,8 +245,15 @@ func TestSetupFreshInstall(t *testing.T) {
 		t.Fatalf("todo and blocked steps explain themselves: %+v %+v", s.Steps[0], s.Steps[1])
 	}
 	a := s.Steps[2].Action
-	if a == nil || a.Kind != "github_app_registration" || a.Route != Prefix+"/connections/github-app-url" {
-		t.Fatalf("github_app action = %+v", a)
+	if a == nil || a.Kind != "registration" || a.Platform != "github" || a.Route != Prefix+"/connections/registration" {
+		t.Fatalf("forge_connection action = %+v", a)
+	}
+	// The only platform's text is shown before any connection exists.
+	if st := s.Steps[2]; st.Platform != "github" || st.Title != "Create the GitHub App" || s.Steps[3].Platform != "github" {
+		t.Fatalf("connection steps = %+v %+v", st, s.Steps[3])
+	}
+	if s.Steps[0].Platform != "" {
+		t.Fatalf("oakestra step names a platform: %+v", s.Steps[0])
 	}
 }
 
@@ -279,28 +285,28 @@ func TestSetupSteps(t *testing.T) {
 		}, StepPublicURL, stepFailing, "does not answer", "OAS_PUBLIC_URL"},
 		{"public url ok", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepPublicURL) }, StepPublicURL, stepDone, "answered", ""},
 
-		{"github app none", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepGitHubApp) }, StepGitHubApp, stepTodo, "No GitHub App", "Create the GitHub App"},
+		{"github app none", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepConnection) }, StepConnection, stepTodo, "No connection to GitHub", "Create the GitHub App"},
 		{"github app bad permissions", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil(StepGitHubApp)
+			e.readyUntil(StepConnection)
 			e.createConnection("gh")
 			e.fake.FailCheck(forge.CheckPermissions, "The App lacks Issues: write.", "Open the App's Permissions page.")
-		}, StepGitHubApp, stepFailing, "Issues: write", "Permissions page"},
+		}, StepConnection, stepFailing, "Issues: write", "Permissions page"},
 		{"github app ok", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil(StepGitHubApp)
+			e.readyUntil(StepConnection)
 			e.createConnection("gh")
-		}, StepGitHubApp, stepDone, "accepted", ""},
+		}, StepConnection, stepDone, "accepted", ""},
 
 		{"github install none", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil(StepGitHubInstall)
-		}, StepGitHubInstall, stepFailing, "no repository", "Install App"},
+			e.readyUntil(StepAccess)
+		}, StepAccess, stepFailing, "no repository", "Install App"},
 		{"github install check fails", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil(StepGitHubInstall)
+			e.readyUntil(StepAccess)
 			e.fake.FailCheck(forge.CheckInstallations, "The App is not installed anywhere.", "")
-		}, StepGitHubInstall, stepFailing, "not installed anywhere", "Install App"},
+		}, StepAccess, stepFailing, "not installed anywhere", "Install App"},
 		{"github install ok", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil(StepGitHubInstall)
+			e.readyUntil(StepAccess)
 			e.fake.AddRepo(forge.Repo{Owner: "o", Name: "r"})
-		}, StepGitHubInstall, stepDone, "o/r", ""},
+		}, StepAccess, stepDone, "o/r", ""},
 
 		{"llm none", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepLLMEndpoint) }, StepLLMEndpoint, stepTodo, "No language model", "OpenAI-compatible"},
 		{"llm wrong model", "http://" + publicHost, func(e *fullEnv) {
@@ -331,7 +337,7 @@ func TestSetupSteps(t *testing.T) {
 			_ = e.opts.Poller.PollRepository(e.t.Context(), r.ID)
 			e.fake.FailNext("ListChangedIssues", forge.ErrForbidden)
 			_ = e.opts.Poller.PollRepository(e.t.Context(), r.ID)
-		}, StepRepository, stepFailing, "failed", "Contents, Issues, Pull requests"},
+		}, StepRepository, stepFailing, "failed", "read access to contents"},
 		{"repository not readable", "http://" + publicHost, func(e *fullEnv) {
 			e.readyUntil(StepRepository)
 			conns, _ := e.forges.ListConnections(e.t.Context())
@@ -505,7 +511,7 @@ func TestSetupLLMStepNeverCallsTheModelOnLoad(t *testing.T) {
 // of the cache, so reloading in a loop does not repeat the check.
 func TestSetupCachesChecksOfCancelledRequests(t *testing.T) {
 	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost})
-	e.readyUntil(StepGitHubApp)
+	e.readyUntil(StepConnection)
 	for range 5 {
 		ctx, cancel := context.WithCancel(t.Context())
 		// The client hangs up while the server probes its public URL.
@@ -585,7 +591,7 @@ func TestSetupNonAdminGetsOnlyCachedOrStoredResults(t *testing.T) {
 	// in for the steps that have them.
 	e.h = New(e.opts).Handler()
 	s = get(jwt("bob"))
-	for _, id := range []string{StepGitHubApp, StepGitHubInstall, StepLLMEndpoint, StepRepository} {
+	for _, id := range []string{StepConnection, StepAccess, StepLLMEndpoint, StepRepository} {
 		st := s.Steps[slices.Index(stepOrder, id)]
 		if st.Status == stepBlocked {
 			// Behind the unchecked Oakestra step; ask the stored results directly.
@@ -594,7 +600,7 @@ func TestSetupNonAdminGetsOnlyCachedOrStoredResults(t *testing.T) {
 		t.Fatalf("%s for a non-admin after a restart: %+v", id, st)
 	}
 	a := New(e.opts)
-	for _, st := range a.setupSteps() {
+	for _, st := range a.setupSteps(t.Context()) {
 		if st.stored == nil {
 			continue
 		}

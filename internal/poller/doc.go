@@ -18,7 +18,7 @@
 //
 // Each listed item is diffed against the state: issues by updated_at and
 // open/closed, pull requests by updated_at, head SHA, draft and whether
-// the bot is a requested reviewer, comments by id (ids grow with creation
+// the bot or its handle (forge.Forge.Handle) is a requested reviewer, comments by id (ids grow with creation
 // time, so an id at or below the highest seen before this poll is an
 // edit; the highest id is raised only after the whole listing was
 // delivered, since an edited older comment is listed after newer ones).

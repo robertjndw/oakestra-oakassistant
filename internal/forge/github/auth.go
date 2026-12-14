@@ -125,10 +125,8 @@ func (c *Client) getApp(ctx context.Context) (appInfo, error) {
 		changed := c.slug != a.Slug
 		c.slug = a.Slug
 		c.mu.Unlock()
-		if changed && c.saveSlug != nil {
-			if err := c.saveSlug(ctx, a.Slug); err != nil {
-				c.log.Warn("github: cannot save app slug", "err", err)
-			}
+		if changed {
+			c.saveState(ctx, "app slug", func(st *driverState) { st.Slug = a.Slug })
 		}
 	}
 	return a, nil
@@ -191,11 +189,7 @@ func (c *Client) discoverInstallations(ctx context.Context) (map[string]int64, e
 	}
 	c.instChecked = c.now()
 	c.mu.Unlock()
-	if c.save != nil {
-		if err := c.save(ctx, maps.Clone(found)); err != nil {
-			c.log.Warn("github: cannot save installation ids", "err", err)
-		}
-	}
+	c.saveState(ctx, "installation ids", func(st *driverState) { st.Installations = maps.Clone(found) })
 	return found, nil
 }
 

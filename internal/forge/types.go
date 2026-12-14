@@ -10,11 +10,9 @@ import (
 	"unicode/utf8"
 )
 
-// Kind names a forge implementation. It is stored in connections.kind.
+// Kind names a forge adapter (Platform.Kind). It is stored in
+// connections.kind; each adapter package exports its own constant.
 type Kind string
-
-// KindGitHub is GitHub.com or GitHub Enterprise Server through a GitHub App.
-const KindGitHub Kind = "github"
 
 // Repo names a repository on a forge. Owner may contain slashes on forges
 // with nested groups (GitLab), so FullName splits on the last slash only.
@@ -358,11 +356,18 @@ type Capabilities struct {
 	// ConditionalRequests: polling honours ETags and a not-modified answer
 	// is cheap.
 	ConditionalRequests bool
-	// ReviewRequests: the bot can be asked for a review, so
-	// EventPullReviewRequested can happen.
+	// ReviewRequests: the bot can be asked for a review (itself or through
+	// Forge.Handle), so EventPullReviewRequested can happen.
 	ReviewRequests bool
 	// Reactions: AddReaction does something.
 	Reactions bool
+	// Suggestions: an inline review comment may carry a code block fenced
+	// as "```suggestion", which the forge offers to apply to the commented
+	// lines. Without it a suggestion is shown as a plain code block.
+	Suggestions bool
+	// MaxCommentRunes is the longest comment or review body the forge
+	// takes; 0 means features.MaxCommentRunes.
+	MaxCommentRunes int
 }
 
 // PollQuery asks a polling call for what changed since a cursor. ETag is
@@ -419,8 +424,8 @@ var (
 	ErrUnauthorized = errors.New("forge: credentials rejected")
 	// ErrForbidden: the credentials are valid but lack a permission.
 	ErrForbidden = errors.New("forge: permission denied")
-	// ErrSuspended: the forge refuses the App because it, or its
-	// installation, was suspended. It is also a permission error.
+	// ErrSuspended: the forge refuses the connection because its account
+	// (for GitHub, the App or its installation) was suspended. It is also a permission error.
 	ErrSuspended = fmt.Errorf("forge: suspended: %w", ErrForbidden)
 	// ErrNotInstalled: the connection has no access to the repository's
 	// owner (no GitHub App installation there).

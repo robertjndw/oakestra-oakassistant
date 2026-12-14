@@ -6,24 +6,28 @@ import {
   EmptyState,
   Fact,
   FactList,
+  Inline,
+  InlineCode,
+  MetaList,
   Popover,
   PopoverContent,
   PopoverTrigger,
+  RelativeTime,
   SectionCard,
+  Stack,
   StatusBadge,
   type StatusTone,
 } from '@oakestra/ui';
 import { CircleHelpIcon, TriangleAlertIcon, ZapIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { type LLMEndpoint, useDeleteLLMEndpoint, useSetDecisionModel, useVerifyDecision } from '../api';
-import { formatRelative } from '../lib';
+import { errorText, type LLMEndpoint, useDeleteLLMEndpoint, useSetDecisionModel, useVerifyDecision } from '../api';
 import { BackendErrorAlert } from './backend-error';
 import { PendingStatus, CheckList } from './checks';
 import { DecisionModelDialog } from './decision-model-dialog';
 import { DecisionResult } from './decision-result';
 
-export const DECIDES = 'Issue type · Labels · Duplicates · Missing info · Bug severity';
+export const DECIDES = ['Issue type', 'Labels', 'Duplicates', 'Missing info', 'Bug severity'] as const;
 
 export type DecisionHealth = 'ready' | 'failing' | 'unchecked';
 
@@ -55,14 +59,14 @@ export function WhatIsADecisionModel() {
         </p>
         <p>Serve one with the OpenAI API addon: add a model with Serves set to Decisions.</p>
         <p className="oas:text-muted-foreground">
-          It works with servers that offer <code>/v1/systemone</code> or <code>/v1/decisions</code>.
+          It works with servers that offer <InlineCode>/v1/systemone</InlineCode> or <InlineCode>/v1/decisions</InlineCode>.
         </p>
       </PopoverContent>
     </Popover>
   );
 }
 
-/** The optional second model of the Models page: empty, ready, or failing, with Check, Change and Remove. */
+/** The optional second model of the Models page: empty, ready, or failing, with Check, Edit and Delete. */
 export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint[]; admin: boolean }) {
   const current = endpoints.find((e) => e.decision_model);
   const [dialog, setDialog] = useState<'set' | 'remove'>();
@@ -76,15 +80,16 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
     return (
       <SectionCard title="Decision model (optional)" description={description}>
         <EmptyState
-          className="oas:rounded-lg oas:border oas:border-dashed oas:py-8"
+          framed
+          size="sm"
           icon={<ZapIcon />}
           title="No decision model"
           description="Without one, your language model makes every decision."
-          action={
-            <div className="oas:flex oas:flex-wrap oas:justify-center oas:gap-2">
+          actions={
+            <Inline justify="center">
               {admin ? <Button onClick={() => setDialog('set')}>Set up decision model</Button> : null}
               <WhatIsADecisionModel />
-            </div>
+            </Inline>
           }
         />
         {dialog === 'set' ? <DecisionModelDialog endpoints={endpoints} onClose={close} /> : null}
@@ -102,23 +107,23 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
     <SectionCard
       title="Decision model (optional)"
       description={description}
-      action={
+      actions={
         admin ? (
           <>
-            <Button size="sm" variant="outline" onClick={() => verify.mutate(current.id)} disabled={verify.isPending}>
+            <Button size="sm" variant="outline" onClick={() => verify.mutate(current.id)} loading={verify.isPending}>
               Check
             </Button>
             <Button size="sm" variant="outline" onClick={() => setDialog('set')}>
-              Change
+              Edit
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => { clear.reset(); remove.reset(); setDialog('remove'); }}>
-              Remove
+            <Button size="sm" variant="outline" onClick={() => { clear.reset(); remove.reset(); setDialog('remove'); }}>
+              Delete
             </Button>
           </>
         ) : undefined
       }
     >
-      <div className="oas:space-y-4">
+      <Stack>
         {health === 'failing' ? (
           <Alert variant="warning">
             <TriangleAlertIcon aria-hidden />
@@ -127,41 +132,45 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
         ) : null}
         <FactList>
           <Fact label="Model">
-            <span className="oas:font-medium">{current.decision_model}</span>
+            <InlineCode>{current.decision_model}</InlineCode>
           </Fact>
           <Fact label="Server">
             {current.name} <span className="oas:text-muted-foreground">({current.base_url})</span>
           </Fact>
           <Fact label="API">{current.decision_api ? `/v1/${current.decision_api}` : 'Not known until it is checked'}</Fact>
           <Fact label="Status">
-            <span className="oas:flex oas:flex-wrap oas:items-center oas:gap-2">
+            <MetaList>
               <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-              {v ? <span className="oas:text-muted-foreground">checked {formatRelative(v.checked_at)}</span> : null}
-            </span>
+              {v ? (
+                <span>
+                  Checked <RelativeTime value={v.checked_at} />
+                </span>
+              ) : null}
+            </MetaList>
           </Fact>
-          <Fact label="Decides">{DECIDES}</Fact>
+          <Fact label="Decides">
+            <MetaList className="oas:text-foreground">
+              {DECIDES.map((thing) => (
+                <span key={thing}>{thing}</span>
+              ))}
+            </MetaList>
+          </Fact>
         </FactList>
         {verify.isPending ? <PendingStatus>Checking. The model answers a test decision.</PendingStatus> : null}
-        <BackendErrorAlert title="The check could not be run" error={verify.error} />
+        <BackendErrorAlert title="Could not run the check" error={verify.error} />
         {verify.data ? <DecisionResult result={verify.data} /> : health === 'failing' && v ? <CheckList checks={v.checks} /> : null}
-      </div>
+      </Stack>
       {dialog === 'set' ? <DecisionModelDialog endpoints={endpoints} current={current} onClose={close} /> : null}
       <ConfirmDialog
         open={dialog === 'remove'}
         onOpenChange={(open) => !open && close()}
-        title="Remove the decision model?"
-        description={
-          <>
-            <span className="oas:block">
-              {decisionsOnly
-                ? `${current.name} only serves decisions, so it is deleted as well.`
-                : `${current.name} stays as a language model.`}{' '}
-              Jobs use your language model for every decision again.
-            </span>
-            <BackendErrorAlert className="oas:mt-3" title="It could not be removed" error={clear.error ?? remove.error} />
-          </>
-        }
-        confirmLabel="Remove decision model"
+        title="Delete the decision model?"
+        description={`${
+          decisionsOnly ? `${current.name} only serves decisions, so it is deleted as well.` : `${current.name} stays as a language model.`
+        } Jobs use your language model for every decision again.`}
+        error={clear.error || remove.error ? errorText(clear.error ?? remove.error) : undefined}
+        confirmLabel="Delete decision model"
+        pendingLabel="Deleting..."
         destructive
         pending={removing}
         onConfirm={() =>

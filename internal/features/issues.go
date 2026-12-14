@@ -87,7 +87,7 @@ func IssueCommand(ctx context.Context, fg forge.Forge, repo forge.Repo, ev forge
 	if ev.Kind != forge.EventCommentCreated || c == nil || ev.Subject.Pull {
 		return forge.Issue{}, false, nil
 	}
-	cmd, ok := forge.ParseCommand(c.Body, trigger)
+	cmd, ok := forge.ParseCommandFor(c.Body, trigger, fg.Handle())
 	if !ok || cmd.Name != name {
 		return forge.Issue{}, false, nil
 	}

@@ -77,7 +77,9 @@ func run() error {
 	go checkOakestra(ctx, oak, logger)
 
 	forges := forge.NewStore(db, box)
-	factory := forge.NewFactory(forges, map[forge.Kind]forge.Driver{forge.KindGitHub: github.Driver}, nil, logger)
+	// One line per platform adapter; everything else learns about the
+	// platforms from the drivers.
+	factory := forge.NewFactory(forges, nil, logger, github.Driver)
 	var introspector *auth.Introspector
 	if cfg.AdminAuth == config.AdminAuthIntrospect {
 		introspector = auth.NewIntrospector(cfg.AuthURL, nil)
@@ -97,8 +99,7 @@ func run() error {
 		DB: db, Forges: forges, Factory: factory,
 		LLM: endpoints, Oakestra: oak, Poller: p, PublicURL: cfg.PublicURL,
 		Features: registry, Jobs: jobMgr, TestRuns: jobMgr,
-		AppRegistrationURL: github.AppRegistrationURL,
-		AuthMode:           cfg.AdminAuth, Introspector: introspector, Logger: logger,
+		AuthMode: cfg.AdminAuth, Introspector: introspector, Logger: logger,
 	})
 
 	// Both listeners, the poller and the job loop share one context: whichever stops

@@ -18,8 +18,9 @@ import {
   SelectTrigger,
   SelectValue,
   Skeleton,
+  SubmitButton,
 } from '@oakestra/ui';
-import { LoaderCircleIcon, LockIcon } from 'lucide-react';
+import { LockIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -30,12 +31,13 @@ import {
   useFeatures,
 } from '../api';
 import { errorFor, formLevelError } from '../lib';
+import { useWording } from '../platforms/wording';
 import { BackendErrorAlert } from './backend-error';
 import { defaultModes, ModePicker, type ModeMap, modesToPayload } from './mode-picker';
 
 /**
- * Picks one of the repositories the GitHub App can see and the mode of each feature. The list
- * comes from asking GitHub through the connection, so a repository cannot be misspelled.
+ * Picks one of the repositories the connection can see and the mode of each feature. The list
+ * comes from asking the forge through the connection, so a repository cannot be misspelled.
  */
 export function AddRepositoryForm({
   idPrefix,
@@ -60,6 +62,7 @@ export function AddRepositoryForm({
   const [localError, setLocalError] = useState<string>();
 
   const connection = connections.data?.find((c) => c.id === connectionId) ?? connections.data?.[0];
+  const { name: forge, identity } = useWording(connection?.kind);
   const discovery = useDiscovery(connection?.id, true);
   const available = (discovery.data?.repositories ?? []).filter((r) => !r.added);
   const shown = available.filter((r) => r.full_name.toLowerCase().includes(filter.trim().toLowerCase()));
@@ -73,7 +76,7 @@ export function AddRepositoryForm({
   if (!connection) {
     return (
       <Alert variant="warning">
-        <AlertDescription>Add the GitHub App connection first. It is the first part of the setup checklist.</AlertDescription>
+        <AlertDescription>Add a connection first. It is the first part of the setup checklist.</AlertDescription>
       </Alert>
     );
   }
@@ -108,7 +111,7 @@ export function AddRepositoryForm({
   const nameError = localError ?? errorFor(create.error, 'full_name');
 
   return (
-    <form onSubmit={submit} noValidate className="oas:space-y-5">
+    <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-5">
       <FieldGroup className="oas:gap-5">
         <BackendErrorAlert
           title="Could not add the repository"
@@ -116,7 +119,7 @@ export function AddRepositoryForm({
         />
         {connections.data.length > 1 ? (
           <Field>
-            <FieldLabel htmlFor={id('connection')}>GitHub App</FieldLabel>
+            <FieldLabel htmlFor={id('connection')}>Connection</FieldLabel>
             <Select value={connection.id} onValueChange={setConnectionId}>
               <SelectTrigger id={id('connection')} className="oas:w-full">
                 <SelectValue />
@@ -133,7 +136,7 @@ export function AddRepositoryForm({
         ) : null}
         <FieldSet className="oas:gap-3" data-invalid={!!nameError}>
           <FieldLegend variant="label">Repository</FieldLegend>
-          <FieldDescription>These are the repositories the App was installed on.</FieldDescription>
+          <FieldDescription>These are the repositories the {identity} was installed on.</FieldDescription>
           {discovery.isPending ? (
             <Skeleton className="oas:h-24 oas:w-full" />
           ) : discovery.isError ? (
@@ -141,8 +144,8 @@ export function AddRepositoryForm({
           ) : available.length === 0 ? (
             <p className="oas:text-sm oas:text-muted-foreground">
               {discovery.data.repositories.length === 0
-                ? 'The App can see no repository yet. Install it on GitHub first, or type a name below.'
-                : 'Every repository the App can see is added already.'}
+                ? `The ${identity} can see no repository yet. Install it on ${forge} first, or type a name below.`
+                : `Every repository the ${identity} can see is added already.`}
             </p>
           ) : (
             <>
@@ -162,7 +165,7 @@ export function AddRepositoryForm({
                   setLocalError(undefined);
                 }}
                 className="oas:max-h-56 oas:gap-1 oas:overflow-y-auto oas:rounded-lg oas:border oas:p-2"
-                aria-label="Repositories the App can see"
+                aria-label={`Repositories the ${identity} can see`}
               >
                 {shown.map((r, i) => (
                   <div key={r.full_name} className="oas:flex oas:items-center oas:gap-2 oas:px-1 oas:py-1">
@@ -205,10 +208,9 @@ export function AddRepositoryForm({
         </FieldSet>
       </FieldGroup>
       <div className="oas:flex oas:gap-2">
-        <Button type="submit" disabled={busy}>
-          {busy ? <LoaderCircleIcon className="oas:animate-spin" aria-hidden /> : null}
-          {busy ? 'Adding and checking...' : submitLabel}
-        </Button>
+        <SubmitButton pending={busy} pendingLabel="Adding and checking...">
+          {submitLabel}
+        </SubmitButton>
         {onCancel ? (
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             Cancel

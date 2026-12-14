@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
 
 func TestSafeText(t *testing.T) {
@@ -71,5 +73,29 @@ func TestDecodeOptions(t *testing.T) {
 		if err := DecodeOptions(json.RawMessage(tt.raw), &o); (err == nil) != tt.ok {
 			t.Errorf("DecodeOptions(%s) = %v, want ok %v", tt.raw, err, tt.ok)
 		}
+	}
+}
+
+func TestCapCommentFollowsTheForgeLimit(t *testing.T) {
+	long := strings.Repeat("x", MaxCommentRunes+10)
+	tests := []struct {
+		name string
+		caps forge.Capabilities
+		in   string
+		keep int
+		cut  bool
+	}{
+		{"default limit", forge.Capabilities{}, long, MaxCommentRunes, true},
+		{"forge limit", forge.Capabilities{MaxCommentRunes: 100}, long, 100, true},
+		{"short text", forge.Capabilities{MaxCommentRunes: 100}, "short", 5, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CapComment(tt.in, tt.caps)
+			body, notice, found := strings.Cut(got, "\n\n[comment shortened")
+			if found != tt.cut || len(body) != tt.keep || (found && !strings.HasSuffix(notice, "size limit]")) {
+				t.Fatalf("CapComment = %d runes, cut %v", len(body), found)
+			}
+		})
 	}
 }

@@ -11,21 +11,21 @@ import (
 )
 
 // ConnectionProblem says in plain words what is wrong with the connection
-// itself when err is a connection-level failure: credentials rejected, App
-// suspended, key unreadable. Failures about one repository or about the
+// itself when err is a connection-level failure: credentials rejected, the
+// account suspended, the secret unreadable. Failures about one repository or about the
 // network are not the connection's fault and report false.
 func ConnectionProblem(err error) (string, bool) {
 	switch {
 	case errors.Is(err, store.ErrUnseal):
-		return "The stored private key cannot be decrypted (was OAS_SECRET_KEY changed?). Open the connection and enter the private key again.", true
+		return "The connection's stored credentials cannot be decrypted (was OAS_SECRET_KEY changed?). Open the connection and enter them again.", true
 	case errors.Is(err, ErrUnauthorized):
-		return "The forge rejected the connection's credentials. Open the connection and check the App ID and private key.", true
+		return "The forge rejected the connection's credentials. Open the connection and check them.", true
 	case errors.Is(err, ErrSuspended):
-		return "The forge reports the App as suspended. Unsuspend it in the App's settings on the forge.", true
+		return "The forge reports the connection as suspended. Unsuspend it in its settings on the forge.", true
 	case errors.Is(err, ErrUnknownKind):
 		return "The connection's forge type is not supported by this server.", true
 	case errors.Is(err, ErrUnusable):
-		return "The connection's App ID or private key cannot be used. Open the connection and enter them again.", true
+		return "The connection's credentials cannot be used. Open the connection and enter them again.", true
 	}
 	return "", false
 }
@@ -43,11 +43,11 @@ func PlainError(err error) string {
 	}
 	switch {
 	case errors.Is(err, ErrNotInstalled):
-		return "The App is not installed on the owner of this repository. Install it there and give it access to the repository."
+		return "The connection is not installed on the owner of this repository. Install it there and give it access to the repository."
 	case errors.Is(err, ErrNotFound):
-		return "The repository was not found or the App cannot access it. Check the name and the App's repository access."
+		return "The repository was not found or the connection cannot access it. Check the name and the connection's repository access."
 	case errors.Is(err, ErrForbidden):
-		return "The App lacks a permission it needs on this repository. Check the App's permissions and accept any pending permission request."
+		return "The connection lacks a permission it needs on this repository. Check its permissions and accept any pending permission request."
 	case errors.Is(err, context.Canceled):
 		return "The check was interrupted, most likely because the server is shutting down; it retries by itself."
 	case errors.Is(err, ErrUnavailable):
