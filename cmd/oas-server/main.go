@@ -15,6 +15,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features/enrich"
+	"github.com/robertjndw/oakestra-oakassistant/internal/features/fixissue"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features/prreview"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features/triage"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -85,7 +86,7 @@ func run() error {
 		introspector = auth.NewIntrospector(cfg.AuthURL, nil)
 	}
 	endpoints := llm.NewEndpointStore(db, box)
-	registry := features.Builtin(prreview.New(), triage.New(), enrich.New())
+	registry := features.Builtin(prreview.New(), triage.New(), enrich.New(), fixissue.New(db))
 	jobMgr := jobs.New(jobs.Options{
 		DB: db, Repos: forges, Forges: factory, Features: registry, Oakestra: oak, LLM: endpoints,
 		PublicURL: cfg.PublicURL, AppName: cfg.AppName, AppNS: cfg.AppNS,

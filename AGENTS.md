@@ -1,7 +1,7 @@
 # AGENTS.md
 
 OakAssistant: an Oakestra root addon for AI-assisted repository maintenance (PR review, issue
-triage, bug enrichment). It polls the forge (no inbound webhooks), runs every job as its own
+triage, bug enrichment, fix issue). It polls the forge (no inbound webhooks), runs every job as its own
 Oakestra one_shot service, and publishes results from the server. Go 1.26 module
 `github.com/robertjndw/oakestra-oakassistant`, `CGO_ENABLED=0`, env prefix `OAS_`, Oakestra
 application `oakassistant` in namespace `oas`.
@@ -74,13 +74,17 @@ internal/features     Feature interface and Registry (Builtin), modes and option
 internal/features/prreview  pr_review server side: triggers, /oak review, Prepare, Publish
 internal/features/triage    issue_triage: opened/reopened, /oak triage, backfill, labels and assignee ranking
 internal/features/enrich    bug_enrichment: bug label, /oak enrich, triage follow-up, reproduction
-internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup),
+internal/features/fixissue  fix_issue: assignment or /oak fix, plan, approval, pull request, review feedback;
+                      fix_runs state, Watcher for reactions and feedback, Publish commits through the forge
+internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup; PhasedKit
+                      for fix_issue's plan, implement and feedback prompts),
                       decision questions and how answers fill a result (Decider, decisions block)
-internal/jobapi       job API wire types (Spec, ResultEnvelope, decide request and answers), env names, runner client
-internal/jobs         queue, state machine, Oakestra services, job API handlers, LLM and decide proxy, Sink,
-                      outcome checks of published jobs (OutcomeChecker, OutcomeDelay)
-internal/runner       runner logic: decision model first, checkout without persisting the token, agent loop, Harden
-internal/agent        agent loop, tools (read-only and run), schema check, agenttest fake LLM
+internal/jobapi       job API wire types (Spec, ResultEnvelope, ChangeSet, decide request and answers), env names, runner client
+internal/jobs         queue, state machine, Oakestra services, job API handlers (incl. changes), LLM and decide
+                      proxy, Sink (incl. Watcher calls after each poll), tool set grants, outcome checks of published jobs (OutcomeChecker, OutcomeDelay)
+internal/runner       runner logic: decision model first, checkout without persisting the token, agent loop,
+                      change collection for editing jobs, Harden
+internal/agent        agent loop, tools (read-only, run, edit), schema check, agenttest fake LLM
                       (agenttest.Demo: scripted answers that make every feature finish)
 internal/e2e          in-process end-to-end tests only
 internal/poller       per-repository reconciliation loop, cursors in poll_state, Sink
@@ -109,15 +113,15 @@ pages (`frontend/addon/src/pages/settings/specs.ts`) repeat each setting's defau
 
 Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`,
 `00002_jobs_runtime.sql`, `00003_jobs_followups.sql` and later): `forge` (connections, repositories), `poller`
-(repositories.poll_state and last_* columns), `features` (repo_features), `jobs` (jobs,
-job_events), `llm` (llm_endpoints). Publishing is each feature's `Publish`, called by `jobs`;
+(repositories.poll_state and last_* columns), `features` (repo_features), `features/fixissue` (fix_runs),
+`jobs` (jobs incl. jobs.phase, job_events, job_changes), `llm` (llm_endpoints). Publishing is each feature's `Publish`, called by `jobs`;
 there is no separate publisher package. The frontend lives in `frontend/addon`.
 
 Import direction: `cmd/oas-server -> api -> {jobs, poller, features, auth} -> {forge, llm,
 oakestra, store, httpx, config}`; `jobs -> {features, featurekit, jobapi, agent}` plus the
 lower layer; `features -> {featurekit, jobapi, forge, store}`; the packages under `features/`
 are only imported by cmd, which registers them (`features.Builtin(prreview.New(), triage.New(),
-enrich.New())`), and by tests. The runner side is
+enrich.New(), fixissue.New(db))`; fixissue gets the database for its own table), and by tests. The runner side is
 `cmd/oas-runner -> runner -> {featurekit, jobapi, agent, llm}` and must never import `store`,
 `forge`, `oakestra`, `jobs` or `features` (the runner image holds no server code and no
 secrets beyond its job token); `featurekit` imports only `agent` and `jobapi`, `jobapi` only the
@@ -196,7 +200,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Automatic jobs from public input are capped per repository (waiting or running) and per
   author and hour (`max_auto_jobs_per_repo`, `max_auto_jobs_per_author_hour`); a trigger over a
   cap is skipped with a warning on the repository. Comment commands of people with write access,
-  manual runs, backfills and follow-ups are not capped. A backfill queues at most
+  manual runs, backfills, follow-ups and a fix_issue approval or feedback an approver caused are
+  not capped; assigning the bot to an issue and fix_issue with `require_approval` off are. A backfill queues at most
   `jobs.MaxBackfill` jobs per request, only on subjects without a real job that is live or done,
   under the automatic trigger's key, so a subject is never backfilled and also run automatically.
 - The LLM API key never leaves the server: the runner talks to the job's LLM proxy, which
@@ -230,8 +235,22 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - If the separation or the network confinement cannot be set up (non-Linux, not root, a
   world-writable directory that cannot be closed, neither isolation works), the `run` tool is
   not offered. `-selfcheck` proves all of the above; `internal/runner/doc.go` has the details.
-  Only issue jobs on repositories with reproduction enabled get the run tool, checked out at
-  the default branch head, never pull request (fork) code.
+  `grantToolSet` gives the run tool only on repositories with reproduction enabled: read-only
+  jobs only on issues (default branch head), editing jobs on issues or on a pull request whose
+  head is in the repository itself (the bot's own branch), never fork code.
+- Editing jobs (fix_issue implement and feedback) get the agent's edit tools (`edit_file`,
+  `write_file`, `delete_file`): paths resolve inside the checkout, with no symbolic link on the
+  way and no `.git` at any depth, files are at most 512 KiB. With the run tool they work through
+  a helper started like a command (`oas-runner sandbox-tool`), so the runner never opens the
+  sandbox tree for a tool. Nothing commits in the runner: after the finish it collects the files
+  that differ from its clone's HEAD (plain files only, size, count and walk caps; a link,
+  device or nested repository ends the job) and posts them once as a `jobapi.ChangeSet` before
+  the result. Over a cap nothing is uploaded and the job ends incomplete.
+- Repository instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, for reviews
+  `REVIEW.md`) are the only repository content a prompt shows unfenced, as text to follow. They
+  are read from the tree of `Spec.Repo.DefaultSHA` (the default branch's head, named by the
+  server) through git objects, never from the working tree, a ref name or a pull request's head
+  or base, and they rank below the admins' notes and instructions.
 - Results are validated against the feature's schema when posted and again before publishing;
   a job's stored `error` is plain language and never contains tokens, keys or raw upstream
   bodies.
@@ -244,7 +263,27 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   needs a loopback `OAS_ADMIN_LISTEN` or `OAS_ADMIN_AUTH_NONE_ANY_ADDRESS=true`.
 - Text people see (`repositories.last_error`, a connection's `last_error`, job `error`) is a sentence
   (`forge.PlainError`, `forge.ConnectionProblem`), never a raw forge, transport or LLM error.
-- Runner containers never get a forge write token; the server publishes.
+- Runner containers never get a forge write token, editing jobs included: the clone token is
+  read-only whatever the tool set, and the server publishes. `contents: write` is minted only by
+  `CommitFiles` (the Git Data API); an installation that has not accepted it keeps the other
+  features and fails there with `ErrForbidden`.
+- A change set is only data until Publish: the job API checks its shape, and fix_issue's Publish
+  validates it again (not empty, `base_sha` equal to the run's, safe paths, regular files, no
+  `protected_paths` prefix, at most `max_changed_files`) before anything is written. The bot
+  never merges, never forces, never writes the default branch and never writes a branch its run
+  did not create (`oakassistant/issue-<n>`, or the first free `-2` to `-9` when that name is
+  taken; the name is claimed in `fix_runs` before the commit, and a branch that moved is a
+  conflict, not an overwrite).
+- A fix_issue job that ends failed or cancelled before it published tells the feature
+  (`features.JobEndObserver`, called by `jobs` after the terminal update, best effort, never for
+  dry runs or retries): the run stops and the plan comment says why in one sentence and how to
+  retry. It only acts while the run is still in the state that job's phase put it in.
+- fix_issue acts only on people with write access, narrowed by `approvers`. Approval is the
+  `approve` command or a thumbs-up by an approver on the plan comment given after the current
+  plan text was posted (a revision makes older reactions void), and only in apply mode; with
+  `require_approval` off nobody approves. Feedback goes to at most `max_feedback_rounds` jobs,
+  then the bot hands over once. `Watch` (features.Watcher) runs after each poll, never moves a
+  cursor, and returns each trigger once.
 - A pull request is reviewed only when someone asks (a review request, a comment command, a
   manual run) unless the repository's `auto_review` option is on. A review request works on
   drafts and may rerun a failed review of the same head, but stays under the caps for automatic
@@ -258,10 +297,10 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   `@handle` command naming it reaches the bot. The handle's request is removed after a real
   review, and when it asks for a head whose review job has ended; a pull request that does not
   ask the handle is never written to for this. The addon never acts as that account and stores
-  no credential for it. Assigning it starts nothing (a future fix-issue feature is meant to
-  trigger on that).
+  no credential for it. Assigning it (or the App) to an open issue starts fix_issue, as an
+  automatic job under the caps; `/oak stop` takes it off the assignees again.
 - Forge tokens are minted per repository with the minimal permissions of the call; write
-  tokens only for publishing. The bot never approves a pull request and posts at most one
+  tokens only for publishing and committing. The bot never approves a pull request and posts at most one
   review per head SHA.
 - The poller moves a cursor only after the Sink accepted the events, and the first poll of a
   repository emits nothing. The Sink fails (so the event comes again) only for storage errors
@@ -276,9 +315,10 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   suggestion block only on an inline comment whose range the diff accepts and when it was not
   shortened. Review templates (`comment_template`, `summary_template`) are admin text but may
   not carry the marker opener, only place server-rendered values, keep `{{suggestion}}` and
-  `{{findings}}` on lines of their own and cannot drop either. Suggest mode writes only the bot's one upserted comment;
-  apply mode may leave issue triage's comment out (its `comment` option) but never edits or deletes an
-  earlier one; labels and assignees are only added, never removed.
+  `{{findings}}` on lines of their own and cannot drop either. Suggest mode writes only the bot's one upserted comment (for fix_issue the plan, and on a
+  forge that cannot commit that is all it ever writes); apply mode may leave issue triage's comment out (its `comment` option) but never edits or deletes an
+  earlier one; labels and assignees are only added, never removed (fix_issue's `/oak stop`
+  removes only the bot's own account from an issue).
 - A job's limits (steps, token and request ceilings, context size, output cap) are computed once at launch
   and stored in `jobs.limits`; a settings change never reaches a running job, an automatic retry keeps
   them and a manual retry recomputes them.

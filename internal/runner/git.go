@@ -89,7 +89,7 @@ func (g gitRunner) run(ctx context.Context, extraEnv []string, args ...string) (
 }
 
 // Checkout clones r into dir at r.HeadSHA (or the default ref when there
-// is no head) with r.BaseRef and r.BaseSHA fetched as well. The token is
+// is no head) with r.BaseRef, r.BaseSHA and r.DefaultSHA fetched as well. The token is
 // only in the fetch processes' environment; the caller should drop it
 // afterwards.
 func Checkout(ctx context.Context, r jobapi.Repo, dir string) error {
@@ -117,6 +117,11 @@ func Checkout(ctx context.Context, r jobapi.Repo, dir string) error {
 	}
 	if r.BaseSHA != "" {
 		specs = append(specs, r.BaseSHA)
+	}
+	// The instruction files are read from this commit's tree, which may be
+	// on neither side of a pull request.
+	if r.DefaultSHA != "" && r.DefaultSHA != r.HeadSHA && r.DefaultSHA != r.BaseSHA {
+		specs = append(specs, r.DefaultSHA)
 	}
 	if r.HeadSHA == "" {
 		ref := r.DefaultRef

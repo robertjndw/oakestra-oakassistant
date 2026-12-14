@@ -63,6 +63,13 @@ export const MODE_HELP: Record<Mode, string> = {
   apply: 'Posts its findings and also makes the changes it suggests, such as setting labels or an assignee.',
 };
 
+/** The step of a fix_issue job; other features have no phase. */
+export const JOB_PHASE_LABELS: Record<string, string> = {
+  plan: 'Plan',
+  implement: 'Implement',
+  feedback: 'Feedback',
+};
+
 export const JOB_STATE_LABELS: Record<JobState, string> = {
   queued: 'Waiting',
   launching: 'Starting',
@@ -236,9 +243,18 @@ export function formatOffset(ms: number): string {
 
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
+/** What a preview is called; a kind not listed here is a comment. */
+export const PREVIEW_TITLES: Record<string, string> = {
+  review: 'Review',
+  plan: 'Plan',
+  pull: 'Pull request',
+  feedback: 'Feedback',
+};
+
 /** What a job wrote, in one line: "Review, 3 inline comments, posted". */
 export function previewSummary(preview: Preview, dryRun: boolean, forge = 'the forge'): string {
-  const parts = [preview.kind === 'review' ? 'Review' : 'Comment'];
+  const parts = [PREVIEW_TITLES[preview.kind] ?? 'Comment'];
+  if (preview.files?.length) parts.push(plural(preview.files.length, 'file'));
   if (preview.comments?.length) parts.push(plural(preview.comments.length, 'inline comment'));
   if (preview.labels?.length) parts.push(plural(preview.labels.length, 'label'));
   if (preview.assignees?.length) parts.push(plural(preview.assignees.length, 'assignee'));

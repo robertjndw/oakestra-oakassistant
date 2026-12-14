@@ -27,6 +27,7 @@ import {
   decisionTime,
   decisionsOf,
   jobDuration,
+  JOB_PHASE_LABELS,
   JobStateBadge,
   MODE_LABELS,
   plural,
@@ -197,9 +198,10 @@ export function JobPage() {
     <Page
       title={
         job ? (
-          <>
+          // One element: the page heading is a flex row, which would drop the space between two.
+          <span>
             <span className="oas:font-normal oas:text-muted-foreground oas:tabular-nums">#{job.subject.number}</span> {job.subject.title}
-          </>
+          </span>
         ) : undefined
       }
       fallbackTitle={job ? `#${job.subject.number} ${job.subject.title}` : 'Job'}
@@ -209,6 +211,7 @@ export function JobPage() {
         job ? (
           <>
             <JobStateBadge state={job.state} />
+            {job.phase && JOB_PHASE_LABELS[job.phase] ? <span>{JOB_PHASE_LABELS[job.phase]}</span> : null}
             {job.dry_run ? <span>Dry run</span> : null}
             {job.mode ? <span>{MODE_LABELS[job.mode]} mode</span> : null}
             {job.attempt > 1 ? <span>Attempt {job.attempt}</span> : null}

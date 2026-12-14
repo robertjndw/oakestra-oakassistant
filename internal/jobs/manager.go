@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -299,6 +300,7 @@ func (m *Manager) setState(ctx context.Context, j Job, to State, set string, arg
 // setStateIf is setState with an extra guard (cond, a SQL condition with
 // its own arguments) in the WHERE clause.
 func (m *Manager) setStateIf(ctx context.Context, j Job, to State, cond string, condArgs []any, set string, args ...any) bool {
+	var err error
 	now := store.Millis(m.now())
 	q := `UPDATE jobs SET state = ?, state_since = ?, updated_at = ?`
 	all := []any{string(to), now, now}
@@ -316,12 +318,19 @@ func (m *Manager) setStateIf(ctx context.Context, j Job, to State, cond string, 
 		q += " AND " + cond
 		all = append(all, condArgs...)
 	}
-	res, err := m.o.DB.ExecContext(ctx, q, all...)
+	var n int64
+	if to.Terminal() {
+		n, err = m.execEnding(ctx, j.ID, to, q, all...)
+	} else {
+		var res sql.Result
+		if res, err = m.o.DB.ExecContext(ctx, q, all...); err == nil {
+			n, _ = res.RowsAffected()
+		}
+	}
 	if err != nil {
 		m.log.Warn("jobs: state update failed", "job", j.ID, "to", to, "err", err)
 		return false
 	}
-	n, _ := res.RowsAffected()
 	if n == 1 {
 		m.log.Info("job state", "job", j.ID, "from", j.State, "to", to)
 	}

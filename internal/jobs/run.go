@@ -216,6 +216,10 @@ func (m *Manager) stepPublishing(ctx context.Context, j Job) {
 	if err != nil {
 		return
 	}
+	if fj.Changes, err = jobChanges(ctx, m.o.DB, j.ID); err != nil {
+		m.log.Warn("jobs: cannot read the job's changes; will try again", "job", j.ID, "err", err)
+		return
+	}
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	preview, err := f.Publish(pctx, fg, repo, fj, j.Result, j.DryRun)
@@ -306,7 +310,7 @@ func (m *Manager) publishRetry(ctx context.Context, j Job, reason string, cause 
 // featureJob builds the feature's view of a job.
 func (m *Manager) featureJob(ctx context.Context, j Job, mode features.Mode, opts json.RawMessage) (features.Job, error) {
 	fj := features.Job{ID: j.ID, Feature: j.Feature, Mode: mode, Options: opts, Subject: j.Subject(),
-		HeadSHA: j.HeadSHA, DryRun: j.DryRun, ParentJobID: j.ParentJobID}
+		HeadSHA: j.HeadSHA, DryRun: j.DryRun, ParentJobID: j.ParentJobID, Phase: j.Phase}
 	if len(j.Event) > 2 {
 		_ = json.Unmarshal(j.Event, &fj.Event)
 	}
@@ -327,7 +331,7 @@ func runnerReport(raw json.RawMessage) features.RunnerReport {
 	if len(raw) == 0 || json.Unmarshal(raw, &t) != nil {
 		return features.RunnerReport{}
 	}
-	r := features.RunnerReport{RunTool: t.RunTool}
+	r := features.RunnerReport{RunTool: t.RunTool, ChangedFiles: t.ChangedFiles}
 	for _, c := range t.Calls {
 		if c.Tool == "run" {
 			r.RunCalls++

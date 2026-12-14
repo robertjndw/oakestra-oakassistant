@@ -29,7 +29,7 @@
 // else "<org>-oakassistant" cut to GitHub's 34 characters, since App names
 // are unique across GitHub), homepage, description,
 // redirect_url, public, default_permissions (the four VerifyConnection
-// checks), no events, and hook_attributes with active false. GitHub shows
+// checks for, contents at write), no events, and hook_attributes with active false. GitHub shows
 // one page and redirects the browser to redirect_url with ?code=&state=.
 // POST <api>/app-manifests/<code>/conversions, sent without credentials,
 // answers once within an hour with id, slug, name and pem. A 404 or 422
@@ -54,16 +54,29 @@
 //	ListLabelEvents, IssueLabelEvents   issues:read
 //	ListChangedPulls, ListOpenPulls,
 //	GetPull, GetPullDiff                pull_requests:read
-//	ListComments                        issues:read + pull_requests:read
+//	ListComments, ListCommentReactions  issues:read + pull_requests:read
 //	UserPermission                      metadata:read
-//	Codeowners, CloneCredentials(ro)    contents:read
-//	CloneCredentials(rw)                contents:write
+//	Codeowners, CloneCredentials(ro),
+//	GetBranch                           contents:read
+//	CloneCredentials(rw)                contents:write (nothing in the addon asks for it)
+//	CommitFiles                         metadata:read (default branch), contents:write (Git Data API)
 //	PostReview                          pull_requests:read (list), pull_requests:write (post)
+//	OpenPull                            pull_requests:read (find), pull_requests:write (create)
+//	ListPullFeedback                    pull_requests:read
+//	RequestReviewers, ReplyFeedback     pull_requests:write
 //	UpsertComment, AddLabels,
 //	RemoveLabel, SetAssignees,
 //	AddReaction                         issues:write, or pull_requests:write on a pull request
+//	                                    (always for an inline review comment)
 //	SetIssueType                        issues:write
 //	Discover                            metadata:read, not narrowed to a repository
+//
+// CommitFiles is the only call that writes code, and the only one that
+// mints a contents:write token. GitHub refuses that token with 422 both
+// for a permission the installation has not accepted and for a repository
+// it cannot reach; when a contents:read token for the same repository
+// works, the refusal is the permission and CommitFiles answers an error
+// wrapping forge.ErrForbidden that names "Contents: Read and write".
 //
 // Tokens are cached per installation, repository and permission set and
 // retired five minutes before expires_at. Installation ids come from the
@@ -84,8 +97,8 @@
 // ErrForbidden).
 //
 // Capabilities report Suggestions (GitHub applies "```suggestion" blocks
-// on inline comments) and MaxCommentRunes 60000, under GitHub's 65536
-// characters. CloneCredentials names x-access-token as git's user name.
+// on inline comments), ReactionUsers, Commits and ReviewReplies, and
+// MaxCommentRunes 60000, under GitHub's 65536 characters. CloneCredentials names x-access-token as git's user name.
 //
 // # Requests and rate limits
 //
@@ -144,6 +157,35 @@
 // /issues/comments/{id}) or posts a new one. RemoveLabel treats 404 as
 // done. SetAssignees replaces the list with PATCH /issues/{n}.
 //
+// CommitFiles validates the commit (forge.NewCommit.Validate), reads the
+// default branch (GET /repos/{o}/{r}) and refuses to write to it, then
+// with the contents:write token reads the target branch
+// (GET branches/{name}: a head other than the parent is forge.ErrConflict
+// before any object is made), the parent's tree (GET git/commits/{sha}),
+// posts one base64 blob per file (POST git/blobs), a tree on the parent's
+// (POST git/trees with base_tree, a deleted path as an entry with sha
+// null), the commit (POST git/commits with the one parent), and finally
+// creates the branch (POST git/refs) or moves it (PATCH
+// git/refs/heads/{name} with force false). A 422 on the ref, which GitHub
+// answers for an update that is not a fast-forward and for a ref created
+// in between, is forge.ErrConflict. Branch names keep their slashes
+// unescaped in paths. OpenPull first lists the open pull requests with
+// head={owner}:{branch} and base, and returns a match from the same
+// repository; otherwise it posts one (title, body, head, base, draft), and
+// a 422 there looks again in case one was opened in between.
+// RequestReviewers posts all logins in one request; GitHub refuses the
+// whole request with 422 when one cannot be asked (not a collaborator,
+// the author), so it then asks for each login on its own and skips the
+// ones refused. ListPullFeedback reads GET pulls/{n}/reviews (submitted
+// ones with a body; pending and dismissed reviews are dropped) and GET
+// pulls/{n}/comments?sort=created&direction=asc, up to 10 pages each, and
+// merges them oldest first; diff hunks are cut to 8 KiB. ReplyFeedback
+// posts POST pulls/{n}/comments/{root}/replies for an inline comment,
+// root being InReplyTo when the comment is itself a reply, and a
+// conversation comment for a review. ListCommentReactions reads GET
+// issues/comments/{id}/reactions with who reacted; AddReaction with
+// ReactionTarget.Inline posts to POST pulls/comments/{id}/reactions.
+//
 // # Hints for triage
 //
 // Each is a single request, a hint list rather than a complete listing.
@@ -179,11 +221,19 @@
 //
 // VerifyConnection checks GET /app with the JWT (credentials), the App's
 // granted permissions against issues:write, pull_requests:write,
-// contents:read and metadata:read (naming each missing one), and that at
-// least one installation exists. VerifyRepository checks that a token
-// narrowed to the repository can be minted (GitHub answers 422 for a
-// repository the installation was not given) and that GET /repos/{o}/{r}
-// works with it. Messages say where in GitHub to fix things and never
+// contents:write and metadata:read (naming each missing one), and that at
+// least one installation exists. Contents write only matters for fixing
+// issues, and Apps registered before it have contents read-only: since a
+// check only passes or fails and a failing permissions check blocks the
+// setup, contents read-only passes with a message saying that fixing
+// issues needs Read and write and how to grant it. VerifyRepository
+// checks that a token narrowed to the repository can be minted (GitHub
+// answers 422 for a repository the installation was not given) and that
+// GET /repos/{o}/{r} works with it; it also reads the permissions the
+// installation accepted (GET /app/installations/{id}, which trail the
+// App's until the owner accepts a change) and, when only contents write
+// is missing, adds to the passing installed check that fixing issues is
+// unavailable there and why. A failure of that read adds nothing. Messages say where in GitHub to fix things and never
 // repeat GitHub's error text.
 //
 // # Facts taken from memory, not from reference code
@@ -210,7 +260,20 @@
 // reviewer (so Capabilities.ReviewRequests is only true with a handle);
 // DELETE .../pulls/{n}/requested_reviewers with {"reviewers": [login]}
 // under pull_requests:write answering 200 also for a login that was not
-// requested; and the App
+// requested; the Git Data API as CommitFiles uses it (base64 blobs, a
+// tree entry with sha null deleting a path, 422 for a ref update that is
+// not a fast-forward and for creating a ref that exists, contents:write
+// covering all of it), GET branches/{name} answering 404 for a missing
+// branch, the pulls listing's head=owner:branch and base filters, the 422
+// for a second open pull request of the same branches, 422 for a review
+// request naming a non-collaborator or the author (whole request
+// refused), GET pulls/{n}/comments with in_reply_to_id, line (null when
+// outdated) and diff_hunk, POST pulls/{n}/comments/{id}/replies, the
+// reviews listing's state values and submitted_at, the reactions listing
+// carrying user and content, POST pulls/comments/{id}/reactions under
+// pull_requests:write, GET /app/installations/{id} carrying the accepted
+// permissions, and the 422 for a token asking for a permission the
+// installation lacks; and the App
 // registration URL parameters (name, description, url, public,
 // webhook_active and <permission>=<level>); and of the manifest flow, that
 // hook_attributes with active false and a URL is accepted with no events,

@@ -397,6 +397,11 @@ func killUser(uid, waiter int) {
 	}
 }
 
+// KillUser kills every process of uid, as the run tool does after each
+// command, for a caller that needs to be sure none is left before it
+// reads what they wrote. It needs CAP_KILL for another uid.
+func KillUser(uid int) { killUser(uid, 0) }
+
 type procEntry struct {
 	pid, ppid int
 	state     byte

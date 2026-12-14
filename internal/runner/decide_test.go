@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -23,10 +24,16 @@ type jobServer struct {
 	decide func(jobapi.DecideRequest) (int, any)
 	llm    *agenttest.Server
 
+	// changesStatus answers POST changes when set; the default accepts.
+	changesStatus int
+
 	mu      sync.Mutex
 	events  []string
 	result  *jobapi.ResultEnvelope
 	decides int
+	changes []jobapi.ChangeSet
+	// posts is the order in which changes and result arrived.
+	posts []string
 }
 
 func (s *jobServer) start() *httptest.Server {
@@ -51,7 +58,25 @@ func (s *jobServer) start() *httptest.Server {
 		_ = json.NewDecoder(r.Body).Decode(&env)
 		s.mu.Lock()
 		s.result = &env
+		s.posts = append(s.posts, "result")
 		s.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST "+base+jobapi.RouteChanges, func(w http.ResponseWriter, r *http.Request) {
+		var cs jobapi.ChangeSet
+		body, _ := io.ReadAll(r.Body)
+		if len(body) > jobapi.MaxChangesBytes || json.Unmarshal(body, &cs) != nil || cs.Files == nil {
+			s.t.Errorf("the runner sent an invalid change set of %d bytes", len(body))
+		}
+		s.mu.Lock()
+		s.changes = append(s.changes, cs)
+		s.posts = append(s.posts, "changes")
+		s.mu.Unlock()
+		if s.changesStatus != 0 {
+			w.WriteHeader(s.changesStatus)
+			_, _ = io.WriteString(w, `{"error":{"message":"changes were already posted"}}`)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST "+base+jobapi.RouteDecide, func(w http.ResponseWriter, r *http.Request) {

@@ -51,6 +51,35 @@
 // the header counts like forge.DiffLines, and it runs on up to 1 MiB of raw
 // diff before the usual output cap, because a cut hunk cannot be counted.
 //
+// # Edit tools
+//
+// EditTools adds edit_file (replace one piece of text that must occur
+// exactly once; the model is told when it occurs never or several times,
+// and line endings follow the file's), write_file (a whole file, parents
+// created, an existing file keeps its mode) and delete_file. Their paths
+// go through Root.ResolveWrite: Resolve's rules, plus no symbolic link
+// anywhere on the way, also one that stays inside the checkout, and no
+// .git directory at any depth or in any letter case. The last component is
+// opened with O_NOFOLLOW. A file is at most MaxEditFileBytes, the size a
+// job may hand over per file. In these tool sets git_diff without base and
+// head shows the working tree against HEAD and lists the files created,
+// so the model can review its change before it finishes. Nothing here
+// commits: the runner reads the tree afterwards.
+//
+// WithEditRun adds run on the same tree. With RunLimits.ToolHelper (which
+// running as another user requires) that tree is RunLimits.Dir and this
+// process never opens it for a tool: every file tool call starts the
+// helper (ServeTool, which the runner serves as "oas-runner sandbox-tool")
+// in that directory through everything a command goes through, the
+// launcher, the other user, the hard limits, the guards, the timeout and
+// the reaping, with the arguments on stdin and one JSON reply on stdout.
+// The helper has a command's powers and no more, so a link or a git
+// setting planted in the tree gains nothing by steering it, and its reply
+// is text for the model like a command's output (capped, secret-masked,
+// refused when it is not a reply). Helper calls do not count against the
+// run budget. Without a helper the tools work in-process on root and the
+// commands must run there as this user.
+//
 // The run tool is a shell and therefore not path-confined. Its protection is
 // the process around it: a scrubbed environment (no OAS_*, OPENAI_*, forge or
 // cloud variables, nothing named like a credential, nothing containing the
@@ -100,13 +129,20 @@
 //
 // # Prompts
 //
-// Fence wraps untrusted text (issue and PR bodies, comments, repository
-// guidance) in marker lines and breaks up any marker inside the text, and
-// UntrustedNotice tells the model to treat fenced text as data; the loop
-// adds ToolDataNotice to every system prompt, because tool results are
-// unfenced and may be written by the same third parties. LoadGuidance
-// reads size-capped AGENTS.md, CLAUDE.md and CONTRIBUTING.md from the
-// checkout.
+// Fence wraps untrusted text (issue and PR bodies, comments) in marker
+// lines and breaks up any marker inside the text, and UntrustedNotice
+// tells the model to treat fenced text as data; the loop adds
+// ToolDataNotice to every system prompt, because tool results are unfenced
+// and may be written by the same third parties.
+//
+// LoadGuidance reads a repository's instruction files (the caller names
+// the paths) from the tree of one commit, given as a full object id,
+// through git's object store: never from the working tree, a ref name or
+// HEAD, so what is checked out cannot change them. A link is followed
+// once inside that tree, the same content is returned once, and each file
+// and all of them together are size-capped. RenderGuidance renders them
+// unfenced, as text the model may follow, so its caller must name a commit
+// only the repository's maintainers control.
 //
 // # Schema subset
 //

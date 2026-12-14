@@ -38,7 +38,7 @@ export function optionsPatch(defaults: FeatureOptions | undefined, stored: Featu
   return Object.keys(diff).length === 0 ? null : diff;
 }
 
-type Kind = 'boolean' | 'number' | 'label' | 'labelScope' | 'map' | 'text' | 'textarea' | 'select';
+type Kind = 'boolean' | 'number' | 'label' | 'labels' | 'list' | 'labelScope' | 'map' | 'text' | 'textarea' | 'select';
 
 interface Spec {
   key: string;
@@ -51,9 +51,9 @@ interface Spec {
   applyOnly?: boolean;
   min?: number;
   max?: number;
-  /** text and textarea: the backend's length limit; map: per instruction. */
+  /** text and textarea: the backend's length limit; map: per instruction; list: per entry. */
   maxLength?: number;
-  /** map: the most rows the backend takes; labelScope: the most labels in a list. */
+  /** map: the most rows the backend takes; labelScope and labels: the most labels; list: the most lines. */
   maxEntries?: number;
   placeholder?: string;
   options?: { value: string; label: string }[];
@@ -138,6 +138,43 @@ const GROUPS: Record<string, Group[]> = {
       ],
     },
   ],
+  fix_issue: [
+    {
+      id: 'approval',
+      title: 'Approval',
+      specs: [
+        { key: 'require_approval', kind: 'boolean', applyOnly: true, label: 'Wait for approval before changing code', help: 'The pull request is only opened after a thumbs-up on the plan or "/oak approve". Switched off, it opens right after the plan.' },
+        { key: 'approvers', kind: 'list', applyOnly: true, maxEntries: 50, maxLength: 100, placeholder: 'One login per line', label: 'Who can approve', help: 'Logins that may approve a plan and ask for changes on the pull request. Empty means everyone with write access.' },
+        { key: 'plan_expiry_days', kind: 'number', min: 1, max: 90, label: 'Days a plan stays open', help: 'A plan nobody approved by then is dropped.' },
+      ],
+    },
+    {
+      id: 'pull_request',
+      title: 'Pull request',
+      specs: [
+        { key: 'draft', kind: 'boolean', applyOnly: true, label: 'Open as draft', help: 'The pull request starts as a draft until someone marks it ready.' },
+        { key: 'request_review', kind: 'boolean', applyOnly: true, label: 'Ask for a review', help: 'Requests a review from the person who approved the plan.' },
+        { key: 'pr_labels', kind: 'labels', applyOnly: true, maxEntries: 20, label: 'Labels for the pull request', help: 'Repository labels put on every pull request it opens.' },
+        { key: 'branch_prefix', kind: 'text', applyOnly: true, maxLength: 50, label: 'Branch prefix', help: 'Its branches start with this text, such as oakassistant/.' },
+      ],
+    },
+    {
+      id: 'limits',
+      title: 'Limits',
+      specs: [
+        { key: 'max_changed_files', kind: 'number', applyOnly: true, min: 1, max: 100, label: 'Most changed files', help: 'A change touching more files is not opened as a pull request.' },
+        { key: 'max_feedback_rounds', kind: 'number', applyOnly: true, min: 0, max: 20, label: 'Most feedback rounds', help: 'How often it answers review feedback on one pull request. 0 means never.' },
+        { key: 'protected_paths', kind: 'list', applyOnly: true, maxEntries: 50, maxLength: 200, placeholder: '.github/', label: 'Paths it never writes', help: 'One path prefix per line. A change that touches one of them is refused.' },
+      ],
+    },
+    {
+      id: 'instructions',
+      title: 'Instructions',
+      specs: [
+        { key: 'instructions', kind: 'textarea', maxLength: 4000, label: 'Fix instructions', help: 'Given to the model for every plan and change: coding rules, what to avoid, or the language to write in.' },
+      ],
+    },
+  ],
 };
 
 /** A feature this UI does not know: the plain values its defaults list, nothing else. */
@@ -150,6 +187,19 @@ function groupsOf(feature: Feature): Group[] {
   });
   return specs.length > 0 ? [{ id: 'options', title: 'Options', specs }] : [];
 }
+
+/** Where a feature's modes mean more than the generic wording says. */
+const MODE_HELP_BY_FEATURE: Record<string, Partial<Record<Mode, string>>> = {
+  fix_issue: {
+    suggest: 'Posts a plan on the issue and stops.',
+    apply: 'Posts a plan and, once approved, opens a pull request and answers review feedback.',
+  },
+};
+
+/** Commands the feature's description does not name, shown on its tab. */
+const USAGE: Record<string, string> = {
+  fix_issue: 'Comment "/oak fix <change>" to have a plan revised, and "/oak stop" to end a run.',
+};
 
 const specsOf = (feature: Feature) => groupsOf(feature).flatMap((g) => g.specs);
 
@@ -166,6 +216,9 @@ export function optionsToForm(feature: Feature, stored: FeatureOptions | undefin
     if (spec.kind === 'map') {
       const map = values[spec.key];
       values[spec.key] = Object.entries(map && typeof map === 'object' && !Array.isArray(map) ? map : {}).map(([name, text]) => ({ name, text: String(text) }));
+    } else if (spec.kind === 'list') {
+      // One textarea line per entry: a list of plain strings needs no row editor.
+      values[spec.key] = names(values[spec.key]).join('\n');
     }
   }
   return values;
@@ -180,6 +233,10 @@ export function optionsFromForm(feature: Feature, values: FeatureOptions): Featu
     const value = out[spec.key];
     if (spec.kind === 'map' && Array.isArray(value)) {
       out[spec.key] = Object.fromEntries((value as InstructionRow[]).filter((r) => r.name.trim() !== '').map((r) => [r.name.trim(), r.text]));
+    } else if (spec.kind === 'list') {
+      out[spec.key] = typeof value === 'string' ? names(value.split('\n')) : [];
+    } else if (spec.kind === 'labels') {
+      out[spec.key] = names(value);
     } else if (spec.kind === 'labelScope') {
       for (const key of [spec.key, spec.pair]) if (key && Array.isArray(out[key])) out[key] = names(out[key]);
     } else if (spec.kind === 'label' && typeof value === 'string') {
@@ -203,6 +260,13 @@ export function optionsSchema(feature: Feature) {
     else if (spec.kind === 'labelScope') {
       const most = spec.maxEntries ?? 100;
       for (const key of [spec.key, spec.pair]) if (key) shape[key] = z.array(z.string()).max(most, `At most ${most} labels.`);
+    } else if (spec.kind === 'labels') {
+      const most = spec.maxEntries ?? 100;
+      shape[spec.key] = z.array(z.string()).max(most, `At most ${most} labels.`);
+    } else if (spec.kind === 'list') {
+      const most = spec.maxEntries ?? 100;
+      const each = spec.maxLength ?? 200;
+      shape[spec.key] = z.string().refine((v) => names(v.split('\n')).length <= most, `At most ${most} lines.`).refine((v) => v.split('\n').every((l) => l.trim().length <= each), `Each line at most ${each} characters.`);
     } else if (spec.kind === 'map') {
       shape[spec.key] = z.array(z.object({ name: z.string().max(100, 'At most 100 characters.'), text: z.string().max(max ?? 500, `At most ${max ?? 500} characters.`) })).max(spec.maxEntries ?? 100, `At most ${spec.maxEntries ?? 100} labels.`);
     } else shape[spec.key] = max ? z.string().max(max, `At most ${max} characters.`) : z.string();
@@ -225,6 +289,10 @@ function OptionField({ spec, name, readOnly }: { spec: Spec; name: string; readO
       return <NumberField {...props} min={spec.min} max={spec.max} step={spec.max === 1 ? 0.05 : 1} />;
     case 'label':
       return <LabelField {...props} readOnly={readOnly} />;
+    case 'labels':
+      return <LabelsField {...props} max={spec.maxEntries} readOnly={readOnly} />;
+    case 'list':
+      return <TextareaField {...props} rows={3} placeholder={spec.placeholder} mono />;
     case 'labelScope':
       return <LabelScopeField {...props} pairName={`${name.slice(0, name.lastIndexOf('.'))}.${spec.pair ?? ''}`} max={spec.maxEntries} readOnly={readOnly} />;
     case 'map':
@@ -261,6 +329,30 @@ function LabelField({ name, label, description, readOnly }: FieldProps) {
       readOnlyValue={readOnly ? <LabelNames names={value ? [value] : []} /> : undefined}
     >
       {(controlProps) => <LabelSelect {...controlProps} aria-labelledby={`${controlProps.id}-label`} value={value} onChange={field.onChange} onBlur={field.onBlur} source={source} />}
+    </SettingRow>
+  );
+}
+
+/** Several labels of the repository, for an option that is a plain list of them. */
+function LabelsField({ name, label, description, max, readOnly }: FieldProps & { max?: number }) {
+  const { control } = useFormContext();
+  const { field, fieldState } = useController({ name, control });
+  const source = useLabelSource();
+  const value = names(field.value);
+  return (
+    <SettingRow
+      label={label}
+      description={description}
+      error={fieldState.error?.message}
+      dirty={fieldState.isDirty}
+      control="below"
+      readOnlyValue={readOnly ? <LabelNames names={value} /> : undefined}
+    >
+      {() => (
+        <div role="group" aria-label={label}>
+          <LabelMultiSelect value={value} onChange={field.onChange} source={source} max={max} />
+        </div>
+      )}
     </SettingRow>
   );
 }
@@ -443,9 +535,9 @@ function GroupSummary({ feature, group }: { feature: Feature; group: Group }) {
   return changed === 0 ? 'Defaults' : `${plural(changed, 'change')} from the defaults`;
 }
 
-function ModeHelp({ name }: { name: string }) {
+function ModeHelp({ name, feature }: { name: string; feature: string }) {
   const mode = useWatch({ name }) as Mode | undefined;
-  return mode ? MODE_HELP[mode] : null;
+  return mode ? (MODE_HELP_BY_FEATURE[feature]?.[mode] ?? MODE_HELP[mode]) : null;
 }
 
 /**
@@ -501,10 +593,11 @@ export function FeatureSection({ feature, repositoryId, decisionModel, readOnly 
       <SegmentedField
         name={`${prefix}.mode`}
         label="Mode"
-        description={<ModeHelp name={`${prefix}.mode`} />}
+        description={<ModeHelp name={`${prefix}.mode`} feature={feature.id} />}
         options={feature.modes.map((m) => ({ value: m, label: MODE_LABELS[m] }))}
       />
       <OptionsError id={feature.id} />
+      {USAGE[feature.id] ? <p className="oas:text-sm oas:text-muted-foreground">{USAGE[feature.id]}</p> : null}
       {feature.id === 'issue_triage' && feature.default_options && 'depth' in feature.default_options ? (
         <DepthField name={`${prefix}.options.depth`} decisionModel={decisionModel} readOnly={readOnly} />
       ) : null}

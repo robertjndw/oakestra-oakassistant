@@ -16,12 +16,19 @@
 // mode to itself and then execs PROGRAM. It is dispatched before anything
 // else, so it neither reads the job environment nor drops privileges.
 //
+// oas-runner sandbox-tool TOOL is the helper behind the file tools of a
+// job that edits and runs commands on one working tree
+// (runner.SandboxTool): started through that launcher, in the sandbox
+// copy, it serves one tool call from stdin to stdout. It is dispatched
+// the same way and holds no privilege and no secret.
+//
 // The sandbox uid is per job (runner.SandboxUIDFor of OAS_JOB_ID); the
 // self-check without OAS_JOB_ID uses runner.SelfCheckJobID, so it runs
 // with a per-job uid too.
 //
 // oas-runner -selfcheck verifies the privilege separation and the
-// confinement from the sandbox user's side and prints one line per check
+// confinement from the sandbox user's side, then the edit tools and the
+// collection of changes, and prints one line per check
 // ("skip" for a property the kernel lacks), for example
 //
 //	docker run --rm -e OAS_JOB_TOKEN=probe-secret oas-runner -selfcheck

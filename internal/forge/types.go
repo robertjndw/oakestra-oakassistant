@@ -319,10 +319,189 @@ const (
 )
 
 // ReactionTarget is what a reaction goes on: the issue or pull request
-// itself, or one of its comments when CommentID is set.
+// itself, or one of its comments when CommentID is set. Inline says that
+// CommentID is an inline review comment (Feedback of FeedbackInline) on the
+// pull request Subject, which forges keep apart from conversation comments.
 type ReactionTarget struct {
 	Subject   Subject `json:"subject"`
 	CommentID int64   `json:"comment_id,omitempty"`
+	Inline    bool    `json:"inline,omitempty"`
+}
+
+// UserReaction is one person's reaction on a comment.
+type UserReaction struct {
+	Login    string    `json:"login"`
+	Reaction Reaction  `json:"reaction"`
+	At       time.Time `json:"at"`
+}
+
+// FileChange is one file of a commit. Mode is "100644" (a regular file) or
+// "100755" (an executable); Deleted removes Path and ignores Mode and
+// Content.
+type FileChange struct {
+	Path    string `json:"path"`
+	Mode    string `json:"mode,omitempty"`
+	Content []byte `json:"content,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
+// File modes a FileChange may carry.
+const (
+	ModeFile       = "100644"
+	ModeExecutable = "100755"
+)
+
+// NewCommit is one commit for CommitFiles: Files on top of ParentSHA, with
+// Branch pointed at the result.
+type NewCommit struct {
+	Branch    string       `json:"branch"`
+	ParentSHA string       `json:"parent_sha"`
+	Message   string       `json:"message"`
+	Files     []FileChange `json:"files"`
+}
+
+// MaxCommitFiles bounds the files of one NewCommit; the features cap far
+// lower, this only keeps one call from turning into thousands of requests.
+const MaxCommitFiles = 300
+
+// Validate refuses a commit no implementation should send: no branch, no
+// parent or message, no files, more than MaxCommitFiles, a path twice, an
+// unsafe path (ValidFilePath) or a mode other than ModeFile and
+// ModeExecutable. It does not know the default branch; CommitFiles checks
+// that itself.
+func (c NewCommit) Validate() error {
+	if err := ValidBranchName(c.Branch); err != nil {
+		return err
+	}
+	if !shaRe.MatchString(c.ParentSHA) {
+		return fmt.Errorf("forge: commit parent %q is not a commit id: %w", c.ParentSHA, ErrInvalid)
+	}
+	if strings.TrimSpace(c.Message) == "" {
+		return fmt.Errorf("forge: commit without a message: %w", ErrInvalid)
+	}
+	if len(c.Files) == 0 || len(c.Files) > MaxCommitFiles {
+		return fmt.Errorf("forge: a commit takes 1 to %d files, not %d: %w", MaxCommitFiles, len(c.Files), ErrInvalid)
+	}
+	seen := make(map[string]bool, len(c.Files))
+	for _, f := range c.Files {
+		if err := ValidFilePath(f.Path); err != nil {
+			return err
+		}
+		if seen[f.Path] {
+			return fmt.Errorf("forge: commit names %q twice: %w", f.Path, ErrInvalid)
+		}
+		seen[f.Path] = true
+		if !f.Deleted && f.Mode != ModeFile && f.Mode != ModeExecutable {
+			return fmt.Errorf("forge: file mode %q of %q: %w", f.Mode, f.Path, ErrInvalid)
+		}
+	}
+	return nil
+}
+
+// shaRe matches a full commit id: SHA-1 or SHA-256, hex.
+var shaRe = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// ValidFilePath refuses a repository path that could reach outside the
+// working tree or into git's own files once checked out: empty, absolute,
+// with an empty, "." or ".." segment, a ".git" segment in any letter case
+// (case-insensitive file systems), a backslash (a separator on Windows),
+// NUL or another control character.
+func ValidFilePath(p string) error {
+	bad := func(why string) error { return fmt.Errorf("forge: path %q %s: %w", p, why, ErrInvalid) }
+	if p == "" || len(p) > 4096 || !utf8.ValidString(p) {
+		return bad("is empty, too long or not UTF-8")
+	}
+	if strings.HasPrefix(p, "/") {
+		return bad("is absolute")
+	}
+	for _, r := range p {
+		if r == '\\' || r < 0x20 || r == 0x7f {
+			return bad("contains a backslash or a control character")
+		}
+	}
+	for seg := range strings.SplitSeq(p, "/") {
+		switch {
+		case seg == "" || seg == "." || seg == "..":
+			return bad("has an empty, \".\" or \"..\" segment")
+		case strings.EqualFold(seg, ".git"):
+			return bad("reaches into .git")
+		}
+	}
+	return nil
+}
+
+// ValidBranchName refuses a branch name git would not take
+// (git check-ref-format) or that could be read as an option or a revision
+// expression.
+func ValidBranchName(b string) error {
+	bad := func() error { return fmt.Errorf("forge: branch name %q is not valid: %w", b, ErrInvalid) }
+	if b == "" || len(b) > 255 || b == "@" || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") ||
+		strings.HasSuffix(b, "/") || strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") ||
+		strings.Contains(b, "..") || strings.Contains(b, "//") || strings.Contains(b, "@{") {
+		return bad()
+	}
+	for _, r := range b {
+		if r <= 0x20 || r == 0x7f || strings.ContainsRune(`~^:?*[\`, r) {
+			return bad()
+		}
+	}
+	for seg := range strings.SplitSeq(b, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return bad()
+		}
+	}
+	return nil
+}
+
+// NewPull is a pull request for OpenPull: Head is the branch with the
+// changes, Base the branch they go into, both in the same repository.
+type NewPull struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Head  string `json:"head"`
+	Base  string `json:"base"`
+	Draft bool   `json:"draft,omitempty"`
+}
+
+// FeedbackKind says what a Feedback is.
+type FeedbackKind string
+
+// Feedback kinds.
+const (
+	// FeedbackReview is the body of a submitted review.
+	FeedbackReview FeedbackKind = "review"
+	// FeedbackInline is a review comment on a line of the diff, or a reply
+	// in its thread.
+	FeedbackInline FeedbackKind = "inline"
+)
+
+// Review states a FeedbackReview carries in Feedback.State.
+const (
+	ReviewCommented        = "commented"
+	ReviewChangesRequested = "changes_requested"
+	ReviewApproved         = "approved"
+)
+
+// Feedback is one piece of review feedback on a pull request. IDs are the
+// forge's own; within one Kind they grow with creation time.
+type Feedback struct {
+	ID     int64        `json:"id"`
+	Kind   FeedbackKind `json:"kind"`
+	Author string       `json:"author"`
+	Body   string       `json:"body"`
+	// Path, Line and DiffHunk place an inline comment; Line is 0 where the
+	// forge no longer maps it onto the current diff (an outdated comment).
+	Path     string `json:"path,omitempty"`
+	Line     int    `json:"line,omitempty"`
+	DiffHunk string `json:"diff_hunk,omitempty"`
+	// InReplyTo is the thread's first comment for a reply, 0 otherwise.
+	InReplyTo int64 `json:"in_reply_to,omitempty"`
+	// State is one of the Review* states for FeedbackReview, "" otherwise.
+	State string `json:"state,omitempty"`
+	// CommitSHA is the commit the feedback was given on.
+	CommitSHA string    `json:"commit_sha,omitempty"`
+	URL       string    `json:"url,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // CloneCredentials let git clone or push one repository over HTTPS. Token
@@ -361,6 +540,15 @@ type Capabilities struct {
 	ReviewRequests bool
 	// Reactions: AddReaction does something.
 	Reactions bool
+	// ReactionUsers: ListCommentReactions says who reacted, so a reaction
+	// can count as a person's approval.
+	ReactionUsers bool
+	// Commits: CommitFiles and OpenPull work, so the bot can push a branch
+	// and open a pull request from it.
+	Commits bool
+	// ReviewReplies: ListPullFeedback returns inline review comments with
+	// their threads and ReplyFeedback answers in a thread.
+	ReviewReplies bool
 	// Suggestions: an inline review comment may carry a code block fenced
 	// as "```suggestion", which the forge offers to apply to the commented
 	// lines. Without it a suggestion is shown as a plain code block.
@@ -435,6 +623,9 @@ var (
 	// ErrUnavailable: the forge answered with a server error (HTTP 5xx);
 	// a later try may work.
 	ErrUnavailable = errors.New("forge: server error")
+	// ErrConflict: the branch a write expected at one commit has moved on
+	// (CommitFiles never forces).
+	ErrConflict = errors.New("forge: branch moved")
 )
 
 // Transient reports whether err is worth trying again later as it is: a

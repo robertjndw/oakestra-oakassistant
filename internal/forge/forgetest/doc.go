@@ -30,6 +30,26 @@
 // a pull request or unknown number; SetCommentReactions sets a comment's
 // thumbs, and UpdateIssue can set an issue's StateReason.
 //
+// The calls behind fixing issues follow the real rules too. CommitFiles
+// keeps a commit's whole tree (Commits, Commit, FakeCommit.Files), treats
+// a branch head it did not make (SetBranch, SetDefaultBranch) as a commit
+// with an empty tree, refuses the default branch and unsafe commits,
+// answers ErrConflict for a stale parent and moves open pull requests of
+// the branch to the new head; FailNext("CommitFiles", forge.ErrForbidden)
+// stands in for a connection without write access, and OnCommit, when set,
+// names each commit (a test that serves a real repository to the runner
+// makes the same commit there and returns its id). Branches lists every
+// head. OpenPull needs both branches and returns the open pull request of
+// the same branches (OpenedPulls lists the ones it opened);
+// RequestReviewers skips logins without at least read permission
+// (SetPermission) and the author. React adds a person's reaction to a
+// conversation comment and ListCommentReactions lists them with the bot's
+// own; AddFeedback seeds a submitted review or an inline comment (a reply
+// with InReplyTo) and ListPullFeedback lists them with the bot's posted
+// reviews; ReplyFeedback answers in the thread or the conversation and is
+// recorded for Replies. SetCapabilities changes what Capabilities
+// reports.
+//
 // Driver(f) wraps a Fake as a forge.Driver of Kind "fake" so code that
 // goes through forge.Factory can run against it; the Fake's own Kind is
 // the same. Its Platform is a token-based one (no config fields, a
@@ -41,7 +61,9 @@
 // Contract is the suite every adapter must pass. It takes a function that
 // builds an Env, the small interface an adapter's test double implements
 // to hand out the forge.Forge under test and its repository and to seed
-// issues, pull requests (with a head and a diff), comments and pushes.
+// issues, pull requests (with a head and a diff), comments and pushes,
+// grant a login access, add people's reactions, reviews and inline
+// comments, and read a file of a commit the forge made.
 // Clock (advance time), Failer (make the next call fail as unauthorized,
 // forbidden, a server error or rate limited) and ReviewLog (reviews the
 // double received, to prove none approves) are optional abilities the
@@ -62,12 +84,38 @@
 // RemoveLabelAs, newest first, pull requests included as GitHub lists
 // them. GET /repos/{o}/{r}/issues/{n}/events serves one issue's changes
 // oldest first without an issue object, as GitHub does. Issues serve
-// state_reason (GHIssue.StateReason, or CloseIssue) and comments serve
+// state_reason (GHIssue.StateReason, or CloseIssue; UpdateIssue changes
+// anything else, such as the assignees) and comments serve
 // their reactions counts (GHComment.Up and Down, or SetCommentReactions).
 // TokenCan lets a git server in front of it check installation tokens the
 // way GitHub does for git over HTTP. ManifestCode issues a code of the App
 // manifest flow, and POST /app-manifests/{code}/conversions answers it
 // once, without credentials, with the fake's App and key.
+// It grants contents write by default, as the App now asks for it; set
+// Permissions["contents"] to "read" for an App without it, or
+// SetInstallationPermissions for an installation whose owner has not
+// accepted it (GET /app/installations/{id} serves those, and tokens are
+// limited to them). The Git Data API is served with flat trees: GET
+// git/commits/{sha}, POST git/blobs, git/trees (base_tree, sha null
+// deletes), git/commits and git/refs, and PATCH git/refs/heads/{branch}
+// with the fast-forward check unless force is set; a seeded branch head
+// becomes a root commit (the default branch's holding the SetContent
+// files), and a moved branch moves its open pull requests. GitCommit and
+// Branch read commits and heads back. OnCommit and OnBranch, when set,
+// name each new commit and hear each branch move, which is how
+// cmd/oas-fakeforge keeps its git repository in step with the API. POST pulls opens a pull request as
+// the App (422 for a missing branch or a second one of the same
+// branches), GET pulls filters by head and base, POST
+// requested_reviewers refuses the whole request when one login is no
+// collaborator or the author. Inline review comments (AddReviewComment,
+// ReviewComments, and those of reviews the client posts) are served by
+// GET pulls/{n}/comments and answered by POST
+// pulls/{n}/comments/{id}/replies (a reply to a reply is a 422);
+// AddReviewAs submits a review as someone, and the reviews listing serves
+// GitHub's states, bodies and submitted_at. ReactAs adds a person's
+// reaction to a conversation comment (Comment finds one by id), served by GET
+// issues/comments/{id}/reactions with the App's own; POST
+// pulls/comments/{id}/reactions reacts on an inline comment.
 // Like GitHub, it answers 422 to a review whose comment is not on a
 // new-side line of the patches given to SetFiles or whose range crosses a
 // hunk (a pull request without SetFiles is not checked); RejectInline and

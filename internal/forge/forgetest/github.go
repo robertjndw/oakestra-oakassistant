@@ -49,6 +49,17 @@ type GitHub struct {
 	// GitHub Enterprise Server; ServeHTTP strips it and answers 404 to
 	// anything outside it.
 	BasePath string
+	// OnCommit, when set, names the commits made through the Git Data
+	// API: it gets the commit with its tree resolved and SHA empty, and
+	// returns the id to store it under. OnBranch, when set, hears every
+	// branch the Git Data API creates or moves, before the fake moves it.
+	// An error from either answers 500. fakeforge uses both to make the
+	// same commits and branches in the bare repository it serves over git,
+	// so a runner can fetch what the bot committed. They are called with
+	// the fake locked and must not call back into it. Set them before
+	// serving requests.
+	OnCommit func(full string, c GHCommit) (string, error)
+	OnBranch func(full, name, sha string) error
 
 	// clock is the real clock of a live fake (NewLiveGitHub); nil means
 	// the test clock in now. In a live fake, now is the last timestamp
@@ -67,6 +78,10 @@ type GitHub struct {
 	// failures are statuses the next requests answer with.
 	failures []int
 	exhaust  *time.Time
+	// nextSub numbers what GitHub counts apart from issues and comments
+	// (review comments, reactions, git objects), so seeding them leaves
+	// the comment ids tests know unchanged.
+	nextSub int64
 	// manifestCodes are the unused codes of the App manifest flow.
 	manifestCodes map[string]bool
 }
@@ -75,6 +90,16 @@ type ghInstall struct {
 	id      int64
 	account string
 	repos   []string // lower-case full names; nil means all of the account's
+	// perms are the permissions the account accepted; nil means the App's.
+	perms map[string]string
+}
+
+// granted is what the installation's tokens may carry.
+func (in *ghInstall) granted(app map[string]string) map[string]string {
+	if in.perms != nil {
+		return in.perms
+	}
+	return app
 }
 
 type tokenGrant struct {
@@ -119,6 +144,7 @@ type GHIssue struct {
 type GHPull struct {
 	Number  int
 	Title   string
+	Body    string
 	User    string
 	State   string
 	HeadSHA string
@@ -148,14 +174,17 @@ type GHComment struct {
 	UpdatedAt time.Time
 }
 
-// GHReview is a review the fake received.
+// GHReview is a review the fake received, or one AddReviewAs submitted.
+// Event is what the review was posted with (COMMENT, REQUEST_CHANGES or
+// APPROVE); the listing serves it as GitHub's state (COMMENTED, ...).
 type GHReview struct {
-	ID       int64
-	User     string
-	CommitID string
-	Event    string
-	Body     string
-	Comments []GHReviewComment
+	ID          int64
+	User        string
+	CommitID    string
+	Event       string
+	Body        string
+	Comments    []GHReviewComment
+	SubmittedAt time.Time
 }
 
 // GHReviewComment is an inline comment of a GHReview.
@@ -197,6 +226,15 @@ type ghRepo struct {
 	// when empty.
 	branches      map[string]string
 	defaultBranch string
+
+	// The Git Data API: blobs, flat trees (path to entry) and commits by
+	// id, inline review comments, and who reacted how per reaction target
+	// ("comment-<id>" or "review-comment-<id>").
+	blobs          map[string][]byte
+	trees          map[string]map[string]ghTreeEntry
+	commits        map[string]*ghCommit
+	reviewComments []*GHPullComment
+	userReactions  map[string][]ghUserReaction
 }
 
 type ghLabelEvent struct {
@@ -209,14 +247,16 @@ type ghLabelEvent struct {
 }
 
 // NewGitHub returns a fake App "oak" (id 42) with the permissions the
-// addon needs and a fresh RSA key.
+// addon needs, contents write included, and a fresh RSA key. Tests of an
+// App or installation without write access set Permissions["contents"]
+// to "read" or use SetInstallationPermissions.
 func NewGitHub() *GitHub {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		panic(err)
 	}
 	return &GitHub{AppID: 42, Slug: "oak", TokenTTL: time.Hour, key: key, now: Epoch,
-		Permissions: map[string]string{"issues": "write", "pull_requests": "write", "contents": "read", "metadata": "read"},
+		Permissions: map[string]string{"issues": "write", "pull_requests": "write", "contents": "write", "metadata": "read"},
 		repos:       map[string]*ghRepo{}, tokens: map[string]*tokenGrant{}}
 }
 
@@ -324,7 +364,8 @@ func (g *GitHub) repo(full string) *ghRepo {
 		owner, name, _ := strings.Cut(full, "/")
 		r = &ghRepo{owner: owner, name: name, issues: map[int]*GHIssue{}, pulls: map[int]*GHPull{},
 			reviews: map[int][]GHReview{}, files: map[int][]GHFile{}, collabs: map[string]string{}, contents: map[string]string{},
-			branches: map[string]string{}}
+			branches: map[string]string{}, blobs: map[string][]byte{}, trees: map[string]map[string]ghTreeEntry{},
+			commits: map[string]*ghCommit{}, userReactions: map[string][]ghUserReaction{}}
 		g.repos[key] = r
 	}
 	return r
@@ -413,6 +454,19 @@ func (g *GitHub) CloseIssue(full string, n int, reason string) {
 		panic(fmt.Sprintf("forgetest: no issue %d in %s", n, full))
 	}
 	is.State, is.StateReason = "closed", reason
+	is.UpdatedAt = g.tick()
+}
+
+// UpdateIssue changes issue (or the issue side of pull request) n through
+// fn and bumps its updated_at, as a person editing it on GitHub would.
+func (g *GitHub) UpdateIssue(full string, n int, fn func(*GHIssue)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	is := g.repo(full).issues[n]
+	if is == nil {
+		panic(fmt.Sprintf("forgetest: no issue %d in %s", n, full))
+	}
+	fn(is)
 	is.UpdatedAt = g.tick()
 }
 
@@ -585,6 +639,16 @@ func (g *GitHub) Comments(full string, n int) []GHComment {
 		}
 	}
 	return out
+}
+
+// Comment returns conversation comment id, wherever it is.
+func (g *GitHub) Comment(full string, id int64) (GHComment, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c := g.findComment(g.repo(full), id); c != nil {
+		return *c, true
+	}
+	return GHComment{}, false
 }
 
 // Reviews returns the reviews posted on pull request n.
@@ -809,6 +873,16 @@ func (g *GitHub) serveApp(w http.ResponseWriter, r *http.Request, path string) {
 		g.paginate(w, r, items)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/app/installations/") && strings.HasSuffix(path, "/access_tokens"):
 		g.mint(w, r, path)
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/app/installations/"):
+		id, _ := strconv.ParseInt(strings.TrimPrefix(path, "/app/installations/"), 10, 64)
+		for _, in := range g.inst {
+			if in.id == id {
+				g.json(w, r, map[string]any{"id": in.id, "account": map[string]string{"login": in.account},
+					"permissions": in.granted(g.Permissions)})
+				return
+			}
+		}
+		g.fail(w, http.StatusNotFound, "Not Found")
 	default:
 		g.fail(w, http.StatusNotFound, "Not Found")
 	}
@@ -838,8 +912,9 @@ func (g *GitHub) mint(w http.ResponseWriter, r *http.Request, path string) {
 	if g.clock != nil && len(g.tokReqs) > maxRecorded {
 		g.tokReqs = slices.Clone(g.tokReqs[len(g.tokReqs)-maxRecorded/2:])
 	}
+	granted := in.granted(g.Permissions)
 	for p, lvl := range body.Permissions {
-		if !covers(g.Permissions[p], lvl) {
+		if !covers(granted[p], lvl) {
 			g.fail(w, http.StatusUnprocessableEntity, "The permissions requested are not granted to this installation.")
 			return
 		}
@@ -857,7 +932,7 @@ func (g *GitHub) mint(w http.ResponseWriter, r *http.Request, path string) {
 	tok := fmt.Sprintf("ghs_fake%d", g.next)
 	perms := maps.Clone(body.Permissions)
 	if perms == nil {
-		perms = maps.Clone(g.Permissions)
+		perms = maps.Clone(granted)
 	}
 	perms["metadata"] = "read"
 	now := g.current()
@@ -999,6 +1074,20 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 		g.editComment(c, r, int64(num(2)))
 	case len(p) == 4 && p[0] == "issues" && p[1] == "comments" && p[3] == "reactions" && m == http.MethodPost:
 		g.react(c, r, "comment-"+p[2], 0)
+	case len(p) == 4 && p[0] == "issues" && p[1] == "comments" && p[3] == "reactions" && m == http.MethodGet:
+		g.listReactions(c, r, int64(num(2)))
+	case len(p) == 4 && p[0] == "pulls" && p[1] == "comments" && p[3] == "reactions" && m == http.MethodPost:
+		g.reactInline(c, r, int64(num(2)))
+	case len(p) == 3 && p[0] == "pulls" && p[2] == "comments" && m == http.MethodGet:
+		g.listReviewComments(c, r, num(1))
+	case len(p) == 5 && p[0] == "pulls" && p[2] == "comments" && p[4] == "replies" && m == http.MethodPost:
+		g.replyReviewComment(c, r, num(1), int64(num(3)))
+	case len(p) == 1 && p[0] == "pulls" && m == http.MethodPost:
+		g.createPull(c, r)
+	case len(p) == 3 && p[0] == "pulls" && p[2] == "requested_reviewers" && m == http.MethodPost:
+		g.requestReviewers(c, r, num(1))
+	case len(p) >= 2 && p[0] == "git":
+		g.serveGit(c, r, p[1:])
 	case len(p) == 2 && p[0] == "issues" && m == http.MethodGet:
 		if is := r.issues[num(1)]; is == nil {
 			g.fail(c.w, http.StatusNotFound, "Not Found")
@@ -1128,7 +1217,7 @@ func (g *GitHub) pullJSON(r *ghRepo, p *GHPull) map[string]any {
 		labels = append(labels, map[string]string{"name": l})
 	}
 	return map[string]any{"number": p.Number, "title": p.Title, "state": p.State, "draft": p.Draft, "merged_at": merged,
-		"user": map[string]string{"login": p.User, "type": "User"}, "labels": labels,
+		"body": p.Body, "user": map[string]string{"login": p.User, "type": userType(p.User)}, "labels": labels,
 		"head": map[string]any{"ref": cmpOr(p.HeadRef, "feature"), "sha": p.HeadSHA, "repo": map[string]string{"full_name": headRepo}},
 		"base": base, "requested_reviewers": reviewers,
 		"html_url":   fmt.Sprintf("https://github.test/%s/%s/pull/%d", r.owner, r.name, p.Number),
@@ -1302,6 +1391,8 @@ func cmpOr(a, b string) string {
 	return b
 }
 
+// listPulls honours state, sort=updated and the head (owner:branch) and
+// base filters.
 func (g *GitHub) listPulls(c *ghCtx, r *ghRepo) {
 	q := c.r.URL.Query()
 	all := slices.Collect(maps.Values(r.pulls))
@@ -1311,10 +1402,18 @@ func (g *GitHub) listPulls(c *ghCtx, r *ghRepo) {
 		slices.SortFunc(all, func(a, b *GHPull) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	}
 	items := []any{}
+	headOwner, headRef, _ := strings.Cut(q.Get("head"), ":")
 	for _, p := range all {
-		if q.Get("state") == "all" || q.Get("state") == p.State {
-			items = append(items, g.pullJSON(r, p))
+		if q.Get("state") != "all" && cmpOr(q.Get("state"), "open") != p.State {
+			continue
 		}
+		if q.Get("head") != "" && (p.Fork || !strings.EqualFold(headOwner, r.owner) || cmpOr(p.HeadRef, "feature") != headRef) {
+			continue
+		}
+		if q.Get("base") != "" && cmpOr(p.BaseRef, "main") != q.Get("base") {
+			continue
+		}
+		items = append(items, g.pullJSON(r, p))
 	}
 	g.paginate(c.w, c.r, items)
 }
@@ -1493,6 +1592,9 @@ func (g *GitHub) react(c *ghCtx, r *ghRepo, target string, n int) {
 	}
 	_ = json.NewDecoder(c.r.Body).Decode(&body)
 	r.reactions = append(r.reactions, target+":"+body.Content)
+	if strings.HasPrefix(target, "comment-") {
+		g.addUserReaction(r, target, g.bot(), body.Content, g.current())
+	}
 	c.w.WriteHeader(http.StatusCreated)
 }
 
@@ -1507,8 +1609,9 @@ func (g *GitHub) reviews(c *ghCtx, r *ghRepo, n int) {
 		}
 		items := []any{}
 		for _, rv := range r.reviews[n] {
-			items = append(items, map[string]any{"id": rv.ID, "user": map[string]string{"login": rv.User}, "commit_id": rv.CommitID,
-				"state": rv.Event, "html_url": fmt.Sprintf("https://github.test/%s/%s/pull/%d#review-%d", r.owner, r.name, n, rv.ID)})
+			items = append(items, map[string]any{"id": rv.ID, "user": map[string]string{"login": rv.User, "type": userType(rv.User)},
+				"commit_id": rv.CommitID, "state": reviewState(rv.Event), "body": rv.Body, "submitted_at": rv.SubmittedAt,
+				"html_url": fmt.Sprintf("https://github.test/%s/%s/pull/%d#review-%d", r.owner, r.name, n, rv.ID)})
 		}
 		g.paginate(c.w, c.r, items)
 		return
@@ -1537,8 +1640,15 @@ func (g *GitHub) reviews(c *ghCtx, r *ghRepo, n int) {
 		return
 	}
 	g.next++
-	rv := GHReview{ID: g.next, User: g.bot(), CommitID: body.CommitID, Event: body.Event, Body: body.Body, Comments: body.Comments}
+	rv := GHReview{ID: g.next, User: g.bot(), CommitID: body.CommitID, Event: body.Event, Body: body.Body, Comments: body.Comments,
+		SubmittedAt: g.current()}
 	r.reviews[n] = append(r.reviews[n], rv)
+	// As on GitHub, a review's inline comments are review comments of the
+	// pull request too.
+	for _, x := range body.Comments {
+		g.addReviewComment(r, GHPullComment{Number: n, User: rv.User, Body: x.Body, Path: x.Path, Line: x.Line,
+			CommitID: rv.CommitID, ReviewID: rv.ID})
+	}
 	g.json(c.w, c.r, map[string]any{"id": rv.ID, "commit_id": rv.CommitID,
 		"html_url": fmt.Sprintf("https://github.test/%s/%s/pull/%d#review-%d", r.owner, r.name, n, rv.ID)})
 }

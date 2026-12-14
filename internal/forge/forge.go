@@ -121,6 +121,42 @@ type Forge interface {
 	// wrapping ErrInvalid or ErrForbidden.
 	SetIssueType(ctx context.Context, repo Repo, number int, name string) error
 	AddReaction(ctx context.Context, repo Repo, t ReactionTarget, r Reaction) error
+
+	// ListCommentReactions returns who reacted how on conversation comment
+	// commentID, oldest first, up to the implementation's page cap.
+	ListCommentReactions(ctx context.Context, repo Repo, commentID int64) ([]UserReaction, error)
+	// GetBranch returns branch name and its head commit; ErrNotFound when
+	// there is no such branch.
+	GetBranch(ctx context.Context, repo Repo, name string) (Branch, error)
+	// CommitFiles makes one commit of c.Files on top of c.ParentSHA and
+	// points c.Branch at it, and returns the commit's id. A missing branch
+	// is created; an existing one only moves when its head is c.ParentSHA
+	// (a fast-forward), otherwise the error wraps ErrConflict. It never
+	// forces. A commit that fails NewCommit.Validate, or that names the
+	// repository's default branch, is ErrInvalid and nothing is sent. This
+	// is the only call that needs write access to the repository's code;
+	// without it the error wraps ErrForbidden.
+	CommitFiles(ctx context.Context, repo Repo, c NewCommit) (sha string, err error)
+	// OpenPull opens a pull request from p.Head into p.Base, or returns the
+	// open one that already exists for the same two branches, so a retried
+	// publish never opens a second.
+	OpenPull(ctx context.Context, repo Repo, p NewPull) (PullRequest, error)
+	// RequestReviewers asks logins to review pull request number. Logins
+	// the forge refuses (no access to the repository, the pull request's
+	// author, unknown accounts) are skipped; the call fails only for the
+	// pull request itself (missing, permissions) or the forge being
+	// unavailable. Empty logins send nothing.
+	RequestReviewers(ctx context.Context, repo Repo, number int, logins []string) error
+	// ListPullFeedback returns the review feedback on pull request number,
+	// oldest first: the submitted reviews whose body is not empty
+	// (FeedbackReview) and every inline review comment, replies and the
+	// bot's own included (FeedbackInline), so callers filter by Author.
+	// Past the implementation's page cap the newest are left out.
+	ListPullFeedback(ctx context.Context, repo Repo, number int) ([]Feedback, error)
+	// ReplyFeedback answers fb on pull request number: an inline comment
+	// gets a reply in its thread (to the thread's first comment when fb is
+	// itself a reply), a review a conversation comment on the pull request.
+	ReplyFeedback(ctx context.Context, repo Repo, number int, fb Feedback, body string) error
 }
 
 // EventKind says what happened. Values are stored in jobs.event, so they
@@ -136,6 +172,9 @@ const (
 	// had never seen before also comes as an update.
 	EventIssueUpdated EventKind = "issue_updated"
 	EventIssueClosed  EventKind = "issue_closed"
+	// EventIssueAssigned: the bot (Self, or the connection's Handle) newly
+	// appears in Issue.Assignees.
+	EventIssueAssigned EventKind = "issue_assigned"
 
 	EventPullOpened   EventKind = "pull_opened"
 	EventPullReopened EventKind = "pull_reopened"

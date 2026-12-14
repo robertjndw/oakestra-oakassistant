@@ -265,7 +265,7 @@ export function RepositorySettings({
         </FormSection>
       ) : null}
       {reproductionHere ? (
-        <FormSection id="reproduction" title="Reproducing bugs" description="For bug reports the assistant can run the repository's own commands and report whether the bug shows up.">
+        <FormSection id="reproduction" title="Reproducing bugs" description={`For bug reports the assistant can run the repository's own commands and report whether the bug shows up.${features.some((f) => f.id === 'fix_issue') ? ' Fix issue runs the same commands to test its changes.' : ''}`}>
           <SwitchField name="reproduction_enabled" label="Try to reproduce bug reports" />
           <ReproductionCommands />
         </FormSection>

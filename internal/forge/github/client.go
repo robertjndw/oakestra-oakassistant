@@ -171,7 +171,7 @@ func (c *Client) Kind() forge.Kind { return Kind }
 func (c *Client) Capabilities() forge.Capabilities {
 	return forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
 		RepoScopedTokens: true, ConditionalRequests: true, Reactions: true, ReviewRequests: c.handle != "",
-		Suggestions: true, MaxCommentRunes: maxCommentRunes}
+		Suggestions: true, ReactionUsers: true, Commits: true, ReviewReplies: true, MaxCommentRunes: maxCommentRunes}
 }
 
 // Handle implements forge.Forge.

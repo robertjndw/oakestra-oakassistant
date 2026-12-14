@@ -11,8 +11,9 @@
 // the setup checklist talks about it all come from the Driver. Errors from any implementation wrap the
 // sentinels here (ErrNotFound, ErrUnauthorized, ErrForbidden,
 // ErrNotInstalled, ErrInvalid, ErrSuspended, ErrUnavailable for server
-// errors) or are a *RateLimitError, so a caller never parses forge-specific
-// errors. PlainError turns any such error into one sentence with a
+// errors, ErrConflict for a branch that moved under CommitFiles) or are a
+// *RateLimitError, so a caller never parses forge-specific errors.
+// PlainError turns any such error into one sentence with a
 // direction for fixing it, ConnectionProblem says whether the fault is the
 // connection's, and Transient whether the same call may work later;
 // neither sentence carries a URL, a body or a key, so it is safe to store
@@ -57,6 +58,26 @@
 // ReviewBody appends the folded notes, clips to MaxReviewBodyRunes and
 // then adds the review's Footer, so the bot's marker is always last.
 // PostedReview reports the body and the comment lists as really posted.
+//
+// Fixing issues adds writes of code. CommitFiles makes one commit from
+// whole files (FileChange; NewCommit.Validate refuses unsafe paths with
+// ValidFilePath, bad branch names with ValidBranchName, odd modes and
+// empty commits) and points a branch at it: it creates a missing branch,
+// only fast-forwards an existing one whose head is the given parent
+// (otherwise ErrConflict), never forces and never writes the default
+// branch (ErrInvalid). It is the only call that needs write access to
+// code, so a connection without it fails there alone, with ErrForbidden.
+// OpenPull returns the open pull request of the same two branches instead
+// of opening a second, RequestReviewers skips logins the forge refuses,
+// GetBranch reads one branch. ListCommentReactions says who reacted how,
+// so a reaction can count as someone's approval. ListPullFeedback lists
+// submitted reviews with a body and inline review comments with their
+// threads (Feedback, FeedbackReview and FeedbackInline), the bot's own
+// included; ReplyFeedback answers in the thread or in the conversation,
+// and ReactionTarget.Inline puts a reaction on an inline comment.
+// Capabilities.Commits, ReactionUsers and ReviewReplies say which of
+// these a forge supports. EventIssueAssigned is the bot (Self or the
+// handle) newly among an issue's assignees.
 //
 // Issue features read through narrow methods: ListSubjectComments (one
 // issue's comments), ListRecentIssues (open issues, newest first, for
@@ -134,8 +155,11 @@
 //     first, ETags when ConditionalRequests, issues never pull requests),
 //     reads, once-per-head reviews that never approve, marker upserts,
 //     labels and assignees, error mapping (not found, and with a Failer
-//     unauthorized, forbidden, server error, rate limit), text clipping and
-//     redacted clone credentials. It leaves platform rules (token
+//     unauthorized, forbidden, server error, rate limit), text clipping,
+//     redacted clone credentials, and the calls behind fixing issues
+//     where Capabilities report them: branches, commits (creation,
+//     fast-forward, deletion, conflict, refusals), idempotent OpenPull,
+//     reviewers, reactions with authors, review feedback and replies. It leaves platform rules (token
 //     narrowing, forks, label events, issue types, search) to the
 //     adapter's own tests. A failing subtest means the adapter or its
 //     double breaks the contract; do not edit the suite to fit.

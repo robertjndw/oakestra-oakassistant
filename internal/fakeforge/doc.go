@@ -22,12 +22,16 @@
 //	                     with an installation token as the Basic password
 //	                     that reaches the repository with contents read;
 //	                     pull request heads are also refs/pull/N/head and
-//	                     can be fetched by SHA
+//	                     can be fetched by SHA; what the bot commits and
+//	                     pushes through the Git Data API is made a real
+//	                     commit and branch here (forgetest.GitHub's OnCommit
+//	                     and OnBranch), under the SHA the API reports
 //	/v1/models, /v1/chat/completions
-//	                     agenttest.Server with agenttest.Demo: one or two real
-//	                     tool calls, then a schema-valid finish for the
-//	                     feature it recognises; the API key is generated
-//	                     at start
+//	                     agenttest.Server with agenttest.Demo: a few real
+//	                     tool calls (fix issue edits calc.go and adds
+//	                     fakefix_test.go), then a schema-valid finish for
+//	                     the feature it recognises; the API key is
+//	                     generated at start
 //	/v1/systemone, /v1/decisions
 //	                     with Options.DecisionModel: agenttest.DemoDecide,
 //	                     answers that make a Fast triage complete; the
@@ -51,9 +55,10 @@
 //
 //	GET  /__fake/app                 {app_id, app_slug, private_key, owner, repo,
 //	                                 full_name, api_path, model, model_api_key,
-//	                                 model_path, decision_model ("" for none)};
-//	                                 a connection takes app_id as config
-//	                                 {"app_id"} and private_key as its secret
+//	                                 model_path, decision_model ("" for none),
+//	                                 handle}; a connection takes app_id as config
+//	                                 {"app_id"}, private_key as its secret and
+//	                                 handle as its handle
 //	POST /__fake/decisions           {enabled} switches the decision routes on,
 //	                                 or off (501), to show the fallback
 //	POST /__fake/issues              {title, body, user} -> {number}
@@ -63,22 +68,49 @@
 //	POST /__fake/pulls               {title, user, files?} -> {number, head_sha}; a
 //	                                 branch with one commit (a new function in
 //	                                 calc.go unless files maps paths to contents)
-//	GET  /__fake/pulls/{n}           as issues, plus head_sha and reviews:
-//	                                 [{id, user, commit_id, event, body, comments}]
+//	GET  /__fake/pulls/{n}           as issues, plus head_sha, head_ref, user,
+//	                                 body, draft, merged, requested_reviewers,
+//	                                 reviews: [{id, user, commit_id, event, body,
+//	                                 comments}] and review_comments: [{id, user,
+//	                                 body, path, line, in_reply_to}]; reactions
+//	                                 include the bot's on inline comments
+//	                                 ("review-comment-ID:+1")
 //	POST /__fake/pulls/{n}/commits   {message?, files?} -> {head_sha}; another
-//	                                 commit on the pull request's branch
+//	                                 commit on the pull request's branch (only
+//	                                 for pull requests opened through the fake)
 //	POST /__fake/comments            {number, user, permission, body} -> {id};
 //	                                 permission (admin, maintain, write, triage,
 //	                                 read, or none) is set on the repository first
+//	POST /__fake/issues/{n}/assignees    {logins} -> {assignees}; adds them, as a
+//	DELETE /__fake/issues/{n}/assignees  person assigning on GitHub (DELETE
+//	                                 removes them); nobody is checked
+//	POST /__fake/comments/{id}/reactions {user, permission?, content?} reacts to
+//	                                 a conversation comment as user ("+1" when
+//	                                 content is empty)
+//	POST /__fake/pulls/{n}/review-comments {user, permission?, path, line, body,
+//	                                 diff_hunk?} -> {id}; an inline comment on
+//	                                 the head
+//	POST /__fake/pulls/{n}/reviews   {user, permission?, event?, body} -> {id};
+//	                                 a review (COMMENT, REQUEST_CHANGES or
+//	                                 APPROVE) of the head
+//	POST /__fake/pulls/{n}/merge     closes the pull request as merged (409 when
+//	POST /__fake/pulls/{n}/close     it is not open), or without merging; main
+//	                                 does not change
+//	GET  /__fake/files?ref=R&path=P  {ref, path, content}: a file of a branch or
+//	                                 commit of the served repository
+//
+// permission works as for /__fake/comments wherever it is accepted.
 //
 // Every new item is stamped with the real time rounded up to the second and
 // later than the item before, so it is after the poller's baseline when the
 // repository was added before it. Collaborators alice (admin), bob (write,
-// code owner of *.go) and carol (triage) are seeded, with the labels bug,
+// code owner of *.go), carol (triage) and the handle account oakhelper
+// (read) are seeded, with the labels bug,
 // enhancement, documentation, question and good first issue, and the
 // issue types Task, Bug and Feature (GitHub's defaults).
 //
-// What it does not do: webhooks, forks, merges, rate limits, more than one
-// repository, and anything GitHub would do on its own (no review requests,
-// no checks).
+// What it does not do: webhooks, forks, real merges (a merge only marks the
+// pull request), pushes over git, rate limits, more than one repository,
+// and anything GitHub would do on its own (no review requests, no checks,
+// no file listing for pull requests the bot opened).
 package fakeforge

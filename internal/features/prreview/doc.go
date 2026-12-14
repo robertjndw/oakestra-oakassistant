@@ -29,7 +29,8 @@
 //
 // Prepare also passes the trimmed instructions option to the prompt
 // (featurekit.ReviewInputs.Instructions), as trusted text like the agent
-// notes.
+// notes. The repository's own AGENTS.md and REVIEW.md reach the prompt
+// from the default branch, never from the pull request (see featurekit).
 //
 // Publish validates the result again, caps it (noting every cut in the
 // preview) and places each finding before rendering it (place), with one

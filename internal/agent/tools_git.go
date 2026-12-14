@@ -56,7 +56,8 @@ func runGit(ctx context.Context, root Root, args ...string) (string, error) {
 func runGitTo(ctx context.Context, root Root, out io.Writer, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	full := append([]string{"-c", "safe.directory=" + root.Dir(), "--no-pager"}, args...)
+	// A working tree diff would start the repository's fsmonitor hook.
+	full := append([]string{"-c", "safe.directory=" + root.Dir(), "-c", "core.fsmonitor=false", "--no-pager"}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = root.Dir()
 	cmd.Env = append(ScrubEnv(os.Environ(), nil),
@@ -162,13 +163,29 @@ type gitDiffArgs struct {
 	MergeBase   *flexBool `json:"merge_base"`
 }
 
-func gitDiffTool(root Root) Tool {
-	return newTool("git_diff",
-		fmt.Sprintf("Show the diff between two refs (branch, tag, sha), optionally limited to one path. By default it compares head "+
-			"with its merge base with base, which is what a pull request changes. stat_only returns just the changed files. "+
-			"line_numbers puts each added and context line's number in the new version of the file in a %d-character column "+
-			"before the line (removed lines get blanks there, file and hunk headers stay unchanged), for example "+
-			"\"   12 +added\" or \"      -removed\".", lineNumberWidth),
+// worktreeDiffNote is added to git_diff's description for the tool sets
+// that can edit: without refs it shows what the job changed so far.
+const worktreeDiffNote = " Leave base and head out to see your own uncommitted changes against the checked-out commit; " +
+	"files you created are listed after the diff."
+
+// maxNewFilesListed bounds the untracked files a working tree diff names.
+const maxNewFilesListed = 100
+
+// gitDiffTool compares two refs. With worktree it also offers the diff of
+// the working tree against HEAD, which only makes sense for a job that
+// edits; the read-only tool sets keep base and head required.
+func gitDiffTool(root Root, worktree bool) Tool {
+	desc := fmt.Sprintf("Show the diff between two refs (branch, tag, sha), optionally limited to one path. By default it compares head "+
+		"with its merge base with base, which is what a pull request changes. stat_only returns just the changed files. "+
+		"line_numbers puts each added and context line's number in the new version of the file in a %d-character column "+
+		"before the line (removed lines get blanks there, file and hunk headers stay unchanged), for example "+
+		"\"   12 +added\" or \"      -removed\".", lineNumberWidth)
+	required := `"required":["base","head"]`
+	if worktree {
+		desc += worktreeDiffNote
+		required = `"required":[]`
+	}
+	return newTool("git_diff", desc,
 		`{"type":"object","properties":{
 			"base":{"type":"string","description":"Base ref, for example origin/main."},
 			"head":{"type":"string","description":"Head ref, for example HEAD."},
@@ -176,26 +193,37 @@ func gitDiffTool(root Root) Tool {
 			"stat_only":{"type":"boolean","description":"Only list changed files with line counts."},
 			"line_numbers":{"type":"boolean","description":"Prefix added and context lines with their line number in the new version of the file."},
 			"merge_base":{"type":"boolean","description":"Diff against the merge base (default true); false compares the two refs directly."}},
-		"required":["base","head"]}`,
+		`+required+`}`,
 		func(ctx context.Context, a gitDiffArgs) (string, error) {
-			if err := checkRef("base", a.Base); err != nil {
-				return "", err
-			}
-			if err := checkRef("head", a.Head); err != nil {
-				return "", err
-			}
 			args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color"}
 			if a.StatOnly {
 				args = append(args, "--stat")
 			}
-			if a.MergeBase == nil || bool(*a.MergeBase) {
-				args = append(args, a.Base+"..."+a.Head)
+			own := worktree && a.Base == "" && a.Head == ""
+			if own {
+				// A submodule's own configuration is not this repository's
+				// and must not be read on the way.
+				args = append(args, "--ignore-submodules=all", "HEAD")
 			} else {
-				args = append(args, a.Base, a.Head)
+				if worktree && (a.Base == "") != (a.Head == "") {
+					return "", argErrorf("give both base and head to compare two refs, or neither to see your uncommitted changes")
+				}
+				if err := checkRef("base", a.Base); err != nil {
+					return "", err
+				}
+				if err := checkRef("head", a.Head); err != nil {
+					return "", err
+				}
+				if a.MergeBase == nil || bool(*a.MergeBase) {
+					args = append(args, a.Base+"..."+a.Head)
+				} else {
+					args = append(args, a.Base, a.Head)
+				}
 			}
+			rel := ""
 			if a.Path != "" {
-				_, rel, err := root.Resolve(a.Path)
-				if err != nil {
+				var err error
+				if _, rel, err = root.Resolve(a.Path); err != nil {
 					return "", err
 				}
 				args = append(args, "--", rel)
@@ -208,11 +236,48 @@ func gitDiffTool(root Root) Tool {
 			if err != nil {
 				return "", err
 			}
+			if own {
+				created, err := newFiles(ctx, root, rel)
+				if err != nil {
+					return "", err
+				}
+				out = strings.TrimRight(out, "\n") + created
+			}
 			if strings.TrimSpace(out) == "" {
+				if own {
+					return "no changes yet", nil
+				}
 				return "no differences", nil
 			}
 			return out, nil
 		})
+}
+
+// newFiles lists the untracked, not ignored files below rel, which a diff
+// against HEAD leaves out.
+func newFiles(ctx context.Context, root Root, rel string) (string, error) {
+	args := []string{"ls-files", "--others", "--exclude-standard", "-z"}
+	if rel != "" {
+		args = append(args, "--", rel)
+	}
+	out, err := runGit(ctx, root, args...)
+	if err != nil {
+		return "", err
+	}
+	names := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+	if len(names) == 1 && names[0] == "" {
+		return "", nil
+	}
+	var b strings.Builder
+	b.WriteString("\n\nNew files (not in the diff above; read them with read_file):\n")
+	for i, n := range names {
+		if i == maxNewFilesListed {
+			fmt.Fprintf(&b, "[%d more]\n", len(names)-i)
+			break
+		}
+		fmt.Fprintf(&b, "%q\n", n)
+	}
+	return b.String(), nil
 }
 
 type gitLogArgs struct {

@@ -18,7 +18,8 @@ type DemoOptions struct {
 	// Assignee is the login triage ranks first.
 	Assignee string
 	// AreaFile is a file of the default branch that triage reads and
-	// names as the suspected area, "README.md" when empty.
+	// names as the suspected area, and the file fix issue plans for and
+	// edits; "README.md" when empty.
 	AreaFile string
 	// OffDiffFiles are paths a pull request review may report on outside
 	// the diff; the first one the diff does not touch is used.
@@ -31,7 +32,11 @@ type DemoOptions struct {
 // result that fits the feature it recognises from the finish tool's
 // schema. A pull request review reads the diff and reports one finding on
 // an added line and one outside the diff; triage reads a file and
-// classifies the issue as a bug; bug enrichment greps the checkout.
+// classifies the issue as a bug; bug enrichment greps the checkout. Fix
+// issue reads AreaFile in every phase, plans a change to it and a new test
+// next to it, implements that with edit_file and write_file and checks its
+// diff, and on feedback edits the file once more and answers each item of
+// the prompt (see demoFix).
 // Anything it does not recognise gets a plain text answer, which the
 // agent loop treats as a model that does not call tools.
 func Demo(o DemoOptions) func(Request, int) Turn {
@@ -64,6 +69,8 @@ func Demo(o DemoOptions) func(Request, int) Turn {
 				return ToolTurn("grep", `{"pattern":"func "}`)
 			}
 			return FinishTurn(mustJSON(demoEnrichment(o, req.LastToolContent())))
+		case schema["phase"]:
+			return demoFix(req, calls, o)
 		}
 		return TextTurn("I do not know this task.")
 	}

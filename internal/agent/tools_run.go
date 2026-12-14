@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -98,6 +100,13 @@ type RunLimits struct {
 	// can delete but not write data, and its output says why. Empty means
 	// Launcher.
 	CleanupLauncher []string
+	// ToolHelper is the argv of a program that serves one file tool per
+	// process (ServeTool; the runner's own binary). With it WithEditRun
+	// starts every file tool the way it starts a command: through
+	// Launcher, as Credential, in Dir. That is what gives the file tools
+	// and the commands one working tree when the commands run as another
+	// user, without this process ever opening a file that user controls.
+	ToolHelper []string
 }
 
 const (
@@ -152,6 +161,10 @@ type runTool struct {
 	root   Root
 	limits RunLimits
 	shell  string
+	// shared is true when the file tools work on the tree the commands
+	// run in, so the description must not send the model looking for a
+	// second copy.
+	shared bool
 
 	once sync.Once
 	home string
@@ -187,7 +200,10 @@ func (t *runTool) Name() string { return "run" }
 
 func (t *runTool) Description() string {
 	where := "in the repository root"
-	if t.limits.Dir != "" {
+	switch {
+	case t.shared:
+		where = "in the repository root, on the same files the file tools read and edit"
+	case t.limits.Dir != "":
 		where = "in a separate working copy of the repository (files it writes are not visible to read_file, grep or the git tools)"
 	}
 	return fmt.Sprintf("Run a shell command (bash -c) %s and return its combined output and exit code. "+
@@ -253,20 +269,91 @@ func (t *runTool) Call(ctx context.Context, raw json.RawMessage) (string, error)
 	return out, err
 }
 
+// execSpec is one process the run tool starts: the model's command, or
+// the helper behind a file tool of the shared working tree.
+type execSpec struct {
+	// script is the shell text that follows the limit prelude; args become
+	// its positional parameters, starting with $0.
+	script string
+	args   []string
+	stdin  []byte
+	// stdout and stderr receive the output; they may be the same writer.
+	stdout, stderr io.Writer
+	timeout        time.Duration
+}
+
+// execResult is how such a process ended.
+type execResult struct {
+	// err is what Wait returned.
+	err error
+	// guardMsg says why a guard killed it, "" if none did.
+	guardMsg string
+	timedOut bool
+	took     time.Duration
+	// cleanup says why it ran in cleanup mode, "" if it ran normally.
+	cleanup string
+	// note is what the disk guard found afterwards, "" if nothing.
+	note string
+}
+
 func (t *runTool) exec(ctx context.Context, home, command string, timeout time.Duration) (string, error) {
-	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	capBytes := t.limits.MaxOutputBytes
+	out := newHeadTail(capBytes/3, capBytes*2/3)
+	res, err := t.start(ctx, home, execSpec{script: command, stdout: out, stderr: out, timeout: timeout})
+	if err != nil {
+		return "", err
+	}
+	text := strings.TrimRight(llm.Redact(out.String(), t.limits.Secrets...), "\n")
+	if res.cleanup != "" {
+		text = strings.TrimLeft(text+"\n["+cleanupNotice(res.cleanup)+"]", "\n")
+	}
+
+	var status string
+	var ee *exec.ExitError
+	switch {
+	case res.guardMsg != "":
+		status = fmt.Sprintf("[killed after %s: %s]", res.took, res.guardMsg)
+	case res.timedOut:
+		status = fmt.Sprintf("[timed out after %s and was killed]", timeout)
+	case res.err == nil:
+		status = fmt.Sprintf("[exit code 0, %s]", res.took)
+	case errors.As(res.err, &ee):
+		status = fmt.Sprintf("[exit code %d, %s]", ee.ExitCode(), res.took)
+	case errors.Is(res.err, exec.ErrWaitDelay):
+		status = fmt.Sprintf("[exit code 0, %s; background processes kept the output open and were killed]", res.took)
+	default:
+		return "", fmt.Errorf("run: %w", res.err)
+	}
+	if res.note != "" {
+		status += "\n[" + res.note + "]"
+	}
+	if text == "" {
+		return status + " (no output)", nil
+	}
+	return text + "\n" + status, nil
+}
+
+// start runs one process with everything the run tool puts around a
+// command: the launcher, the hard limits, the scrubbed environment, the
+// other user, the guards, the kill at the timeout and the reaping. The
+// file tools' helper goes through it too, because git in a working tree
+// the commands can write may start whatever that tree's configuration
+// names, so a helper is no more trustworthy than a command. It returns an
+// error only when the process could not start or the job was cancelled.
+func (t *runTool) start(parent context.Context, home string, spec execSpec) (execResult, error) {
+	ctx, cancel := context.WithTimeout(parent, spec.timeout)
 	defer cancel()
 	base := t.diskBefore(ctx)
-	prelude := LimitPrelude(int(timeout/time.Second)+5, t.limits.MaxProcesses)
+	prelude := LimitPrelude(int(spec.timeout/time.Second)+5, t.limits.MaxProcesses)
 	launcher := t.limits.Launcher
 	if base.cleanup != "" {
-		prelude = cleanupPrelude(int(timeout/time.Second)+5, t.limits.MaxProcesses)
+		prelude = cleanupPrelude(int(spec.timeout/time.Second)+5, t.limits.MaxProcesses)
 		if len(t.limits.CleanupLauncher) > 0 {
 			launcher = t.limits.CleanupLauncher
 		}
 	}
-	argv := append(append([]string(nil), launcher...), t.shell, "-c", prelude+command)
+	argv := append(append([]string(nil), launcher...), t.shell, "-c", prelude+spec.script)
+	argv = append(argv, spec.args...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = t.root.Dir()
 	if t.limits.Dir != "" {
@@ -284,13 +371,14 @@ func (t *runTool) exec(ctx context.Context, home, command string, timeout time.D
 	}
 	// A grandchild that keeps the output pipe open must not hang the tool.
 	cmd.WaitDelay = 2 * time.Second
-	capBytes := t.limits.MaxOutputBytes
-	out := newHeadTail(capBytes/3, capBytes*2/3)
-	cmd.Stdout, cmd.Stderr = out, out
+	if spec.stdin != nil {
+		cmd.Stdin = bytes.NewReader(spec.stdin)
+	}
+	cmd.Stdout, cmd.Stderr = spec.stdout, spec.stderr
 
-	start := time.Now()
+	begin := time.Now()
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("run: %w", err)
+		return execResult{}, fmt.Errorf("run: %w", err)
 	}
 	var fired atomic.Bool
 	stopDisk := t.guardDisk(ctx, cmd, &fired, base)
@@ -298,42 +386,16 @@ func (t *runTool) exec(ctx context.Context, home, command string, timeout time.D
 	err := cmd.Wait()
 	// Both guards are stopped before either message is read.
 	diskMsg, memMsg := stopDisk(), stopMemory()
-	guardMsg := diskMsg
-	if guardMsg == "" {
-		guardMsg = memMsg
+	res := execResult{err: err, guardMsg: diskMsg, cleanup: base.cleanup, took: time.Since(begin).Round(10 * time.Millisecond)}
+	if res.guardMsg == "" {
+		res.guardMsg = memMsg
 	}
-	took := time.Since(start).Round(10 * time.Millisecond)
+	res.timedOut = ctx.Err() != nil
 	t.reap(cmd)
 	// After the reap, so files the command deleted but kept open are gone.
-	note := t.diskAfter(parent, base, diskMsg != "")
-	text := strings.TrimRight(llm.Redact(out.String(), t.limits.Secrets...), "\n")
-	if base.cleanup != "" {
-		text = strings.TrimLeft(text+"\n["+cleanupNotice(base.cleanup)+"]", "\n")
+	res.note = t.diskAfter(parent, base, diskMsg != "")
+	if parent.Err() != nil {
+		return execResult{}, parent.Err()
 	}
-
-	var status string
-	var ee *exec.ExitError
-	switch {
-	case parent.Err() != nil:
-		return "", parent.Err()
-	case guardMsg != "":
-		status = fmt.Sprintf("[killed after %s: %s]", took, guardMsg)
-	case ctx.Err() != nil:
-		status = fmt.Sprintf("[timed out after %s and was killed]", timeout)
-	case err == nil:
-		status = fmt.Sprintf("[exit code 0, %s]", took)
-	case errors.As(err, &ee):
-		status = fmt.Sprintf("[exit code %d, %s]", ee.ExitCode(), took)
-	case errors.Is(err, exec.ErrWaitDelay):
-		status = fmt.Sprintf("[exit code 0, %s; background processes kept the output open and were killed]", took)
-	default:
-		return "", fmt.Errorf("run: %w", err)
-	}
-	if note != "" {
-		status += "\n[" + note + "]"
-	}
-	if text == "" {
-		return status + " (no output)", nil
-	}
-	return text + "\n" + status, nil
+	return res, nil
 }

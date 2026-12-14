@@ -78,10 +78,14 @@ type Job struct {
 	DryRun    bool
 	// ParentJobID is the job whose result queued this one as a follow-up.
 	ParentJobID string
-	// Author is who triggered an automatic job; Automatic marks jobs from
+	// Author is who triggered the job when that is known (always for an
+	// automatic job, from the event or Trigger.Author); Automatic marks jobs from
 	// public input that count against the flood caps.
 	Author    string
 	Automatic bool
+	// Phase is the Trigger.Phase the job was queued with, "" for features
+	// whose jobs come in one kind.
+	Phase string
 
 	ServiceName    string
 	ServiceID      string
@@ -138,7 +142,7 @@ const jobCols = `id, repository_id, feature, dedupe_key, number, head_sha, subje
 	llm_endpoint_id, model, outcome, error_kind, result, preview, transcript, error,
 	llm_requests, llm_prompt_tokens, llm_completion_tokens, publish_attempts, next_attempt_at,
 	state_since, created_at, started_at, finished_at, updated_at, retry_base, parent_job_id, bootstrap_hash, author, automatic,
-	decision_model, decision_endpoint_id, limits`
+	decision_model, decision_endpoint_id, limits, phase`
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
@@ -151,7 +155,7 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 		&j.ServiceDeleted, &deployed, &j.TokenHash, &j.LLMEndpointID, &j.Model, &j.Outcome, &j.ErrorKind,
 		&result, &preview, &transcript, &j.Error, &j.LLMRequests, &j.LLMPromptTokens, &j.LLMCompletionTokens,
 		&j.PublishAttempts, &next, &since, &created, &started, &finished, &updated, &j.RetryBase, &j.ParentJobID,
-		&j.BootstrapHash, &j.Author, &j.Automatic, &j.DecisionModel, &j.DecisionEndpointID, &limits)
+		&j.BootstrapHash, &j.Author, &j.Automatic, &j.DecisionModel, &j.DecisionEndpointID, &limits, &j.Phase)
 	if err != nil {
 		return Job{}, err
 	}

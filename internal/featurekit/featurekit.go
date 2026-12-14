@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/agent"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 )
 
@@ -15,7 +16,9 @@ type Workspace struct {
 	Dir string
 	// Git runs a read-only git command in Dir and returns its stdout. The
 	// runner supplies it with the same hardening as the agent's git tools.
-	Git func(ctx context.Context, args ...string) (string, error)
+	// The repository's instruction files are read through it, from the
+	// commit the spec names (Repo.DefaultSHA), not from Dir.
+	Git agent.GitFunc
 	// RunTool is true when the agent has the run tool: the spec asked for
 	// it and the runner can run commands as its sandbox user, confined
 	// without network access.
@@ -69,6 +72,28 @@ type Kit interface {
 	DefaultMaxSteps() int
 }
 
+// PhasedKit is a Kit whose jobs come in phases that need different room
+// (planning reads, implementing edits and runs tests).
+type PhasedKit interface {
+	Kit
+	// PhaseMaxSteps is DefaultMaxSteps for one phase; an unknown phase
+	// gets DefaultMaxSteps.
+	PhaseMaxSteps(phase string) int
+}
+
+// StepsFor is the default steps of a job of feature id in phase, false
+// when the feature has no kit.
+func StepsFor(id, phase string) (int, bool) {
+	k, ok := kits[id]
+	if !ok {
+		return 0, false
+	}
+	if p, ok := k.(PhasedKit); ok && phase != "" {
+		return p.PhaseMaxSteps(phase), true
+	}
+	return k.DefaultMaxSteps(), true
+}
+
 var kits = map[string]Kit{}
 
 func register(k Kit) {
@@ -82,6 +107,7 @@ func init() {
 	register(prReviewKit{})
 	register(issueTriageKit{})
 	register(bugEnrichmentKit{})
+	register(fixIssueKit{})
 }
 
 // Lookup returns the kit of a feature.

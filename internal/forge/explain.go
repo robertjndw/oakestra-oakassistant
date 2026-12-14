@@ -46,6 +46,8 @@ func PlainError(err error) string {
 		return "The connection is not installed on the owner of this repository. Install it there and give it access to the repository."
 	case errors.Is(err, ErrNotFound):
 		return "The repository was not found or the connection cannot access it. Check the name and the connection's repository access."
+	case errors.Is(err, ErrConflict):
+		return "The branch changed on the forge after the bot read it, so its commit was not pushed. Nothing was overwritten; run it again to start from the new state."
 	case errors.Is(err, ErrForbidden):
 		return "The connection lacks a permission it needs on this repository. Check its permissions and accept any pending permission request."
 	case errors.Is(err, context.Canceled):

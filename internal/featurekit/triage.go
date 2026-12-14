@@ -214,7 +214,7 @@ func (issueTriageKit) DefaultMaxSteps() int { return 25 }
 
 func (issueTriageKit) Schema() json.RawMessage { return IssueTriageSchema() }
 
-func (issueTriageKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error) {
+func (issueTriageKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (Prompt, error) {
 	var in TriageInputs
 	if err := decodeInputs(spec.Inputs, &in); err != nil {
 		return Prompt{}, err
@@ -295,7 +295,7 @@ func (issueTriageKit) Prompt(_ context.Context, spec jobapi.Spec, ws Workspace) 
 		"read_file. For the files you suspect, run git_log with a path and git_blame on the relevant lines to see who "+
 		"changed them recently; recent authors who are assignable make good candidates (reason recent_author), and so "+
 		"do CODEOWNERS of those paths (reason codeowner). Put the paths you suspect into suspected_area.\n", checkout(spec))
-	writeContext(&u, ws.Dir, spec.AgentNotes)
+	writeContext(ctx, &u, spec, ws)
 
 	u.WriteString("\n## Result\n\nCall finish once. The summary is shown to the maintainers in a comment; keep it short " +
 		"and factual. missing_information lists what the reporter should add, as short requests; leave it empty when " +

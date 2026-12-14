@@ -31,4 +31,16 @@
 // which limit ended it (ErrorSteps, ErrorBudget), apart from the
 // endpoint's own quota (ErrorQuota) and a request the endpoint refused as
 // invalid (ErrorRequest), so the server can say what to change.
+//
+// A job whose tool set edits (ToolSetEdit, ToolSetEditRun) never gets a
+// forge write token. Its runner posts the files that differ from the
+// commit it checked out as one ChangeSet through RouteChanges
+// (Client.PostChanges: session token, at most once per attempt, at most
+// MaxChangesBytes) and only then the result, whose Transcript.ChangedFiles
+// is the runner's count; the server commits. An empty change set is
+// posted as such. Paths follow CheckChangePath, which the server applies
+// again, modes are ModeFile or ModeExecutable, and a job over
+// Limits.MaxChangedFiles or the runner's size caps ends as incomplete with
+// ErrorChanges instead of posting part of its work. Spec.Phase names the
+// step of a feature that runs as several jobs.
 package jobapi

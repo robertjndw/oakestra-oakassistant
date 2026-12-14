@@ -438,3 +438,142 @@ func TestDecisionModel(t *testing.T) {
 		t.Errorf("/decisions after switching back on: %v", err)
 	}
 }
+
+// TestFixFlow drives what fix issue needs of the fake through the real
+// GitHub client: the control routes for people (assigning, reacting,
+// reviewing, merging) and the bot's commits, which must become real
+// commits that a runner fetches over git.
+func TestFixFlow(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	var created struct {
+		Number int `json:"number"`
+	}
+	e.control(http.MethodPost, "/issues", map[string]string{"title": "Add is wrong", "user": "erin"}, &created, http.StatusCreated)
+	n := strconv.Itoa(created.Number)
+	var as struct {
+		Assignees []string `json:"assignees"`
+	}
+	e.control(http.MethodPost, "/issues/"+n+"/assignees", map[string][]string{"logins": {Handle, "bob"}}, &as, http.StatusOK)
+	if is, err := e.gh.GetIssue(ctx, repo, created.Number); err != nil || !slices.Equal(is.Assignees, []string{Handle, "bob"}) {
+		t.Fatalf("issue after assigning = %+v, %v", is, err)
+	}
+	e.control(http.MethodDelete, "/issues/"+n+"/assignees", map[string][]string{"logins": {"BOB"}}, &as, http.StatusOK)
+	if !slices.Equal(as.Assignees, []string{Handle}) {
+		t.Errorf("assignees after removing = %v", as.Assignees)
+	}
+	e.control(http.MethodPost, "/issues/999/assignees", map[string][]string{"logins": {"bob"}}, nil, http.StatusNotFound)
+
+	plan, err := e.gh.UpsertComment(ctx, repo, forge.IssueSubject(created.Number), "oakassistant:fix_issue", "the plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.control(http.MethodPost, "/comments/"+strconv.FormatInt(plan.ID, 10)+"/reactions",
+		map[string]string{"user": "dave", "permission": "write", "content": "+1"}, nil, http.StatusCreated)
+	rs, err := e.gh.ListCommentReactions(ctx, repo, plan.ID)
+	if err != nil || len(rs) != 1 || rs[0].Login != "dave" || rs[0].Reaction != forge.ReactionThumbsUp || rs[0].At.IsZero() {
+		t.Fatalf("reactions = %+v, %v", rs, err)
+	}
+	if p, err := e.gh.UserPermission(ctx, repo, "dave"); err != nil || p < forge.PermissionWrite {
+		t.Errorf("dave's permission = %v, %v", p, err)
+	}
+
+	main, err := e.gh.DefaultBranch(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := "oakassistant/issue-" + n
+	first, err := e.gh.CommitFiles(ctx, repo, forge.NewCommit{Branch: branch, ParentSHA: main.SHA, Message: "fix: add\n\nCloses #" + n,
+		Files: []forge.FileChange{{Path: "calc.go", Mode: forge.ModeFile, Content: []byte("package calc\n// fixed\n")},
+			{Path: "fix/new_test.go", Mode: forge.ModeFile, Content: []byte("package fix\n")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := e.gh.OpenPull(ctx, repo, forge.NewPull{Title: "fix: add", Body: "Closes #" + n, Head: branch, Base: "main", Draft: true})
+	if err != nil || pr.HeadSHA != first {
+		t.Fatalf("open pull = %+v, %v", pr, err)
+	}
+	second, err := e.gh.CommitFiles(ctx, repo, forge.NewCommit{Branch: branch, ParentSHA: first, Message: "fix: address review feedback",
+		Files: []forge.FileChange{{Path: "fix/new_test.go", Deleted: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the API reported is what git serves: a runner checks out the
+	// pull request's head by SHA, with the history behind it.
+	pr, err = e.gh.GetPull(ctx, repo, pr.Number)
+	if err != nil || pr.HeadSHA != second || pr.HeadRef != branch {
+		t.Fatalf("pull after the second commit = %+v, %v", pr, err)
+	}
+	creds, err := e.gh.CloneCredentials(ctx, repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "repo")
+	if err := runner.Checkout(ctx, jobapi.Repo{CloneURL: creds.URL, CloneToken: creds.Token, HeadSHA: pr.HeadSHA, HeadRef: pr.HeadRef,
+		BaseSHA: pr.BaseSHA, BaseRef: "main"}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if src, err := os.ReadFile(filepath.Join(dir, "calc.go")); err != nil || string(src) != "package calc\n// fixed\n" {
+		t.Errorf("calc.go at the head = %q, %v", src, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "fix", "new_test.go")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the deleted file is still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "calc_test.go")); err != nil {
+		t.Errorf("an untouched file of main is missing: %v", err)
+	}
+	var file struct {
+		Content string `json:"content"`
+	}
+	e.control(http.MethodGet, "/files?ref="+url.QueryEscape(branch)+"&path=calc.go", nil, &file, http.StatusOK)
+	if file.Content != "package calc\n// fixed\n" {
+		t.Errorf("GET /files = %q", file.Content)
+	}
+	e.control(http.MethodGet, "/files?ref="+first+"&path=fix/new_test.go", nil, &file, http.StatusOK)
+	e.control(http.MethodGet, "/files?ref=-x&path=calc.go", nil, nil, http.StatusUnprocessableEntity)
+
+	p := strconv.Itoa(pr.Number)
+	var inline struct {
+		ID int64 `json:"id"`
+	}
+	e.control(http.MethodPost, "/pulls/"+p+"/review-comments", map[string]any{"user": "bob", "path": "calc.go", "line": 2,
+		"body": "Say what was fixed."}, &inline, http.StatusCreated)
+	e.control(http.MethodPost, "/pulls/"+p+"/reviews", map[string]string{"user": "bob", "event": "REQUEST_CHANGES",
+		"body": "Is the test needed?"}, nil, http.StatusCreated)
+	fbs, err := e.gh.ListPullFeedback(ctx, repo, pr.Number)
+	if err != nil || len(fbs) != 2 {
+		t.Fatalf("feedback = %+v, %v", fbs, err)
+	}
+	var in, rv forge.Feedback
+	for _, fb := range fbs {
+		if fb.Kind == forge.FeedbackInline {
+			in = fb
+		} else {
+			rv = fb
+		}
+	}
+	if in.ID != inline.ID || in.Author != "bob" || in.Path != "calc.go" || in.Line != 2 ||
+		rv.State != forge.ReviewChangesRequested || rv.Body != "Is the test needed?" {
+		t.Errorf("feedback = %+v", fbs)
+	}
+	if err := e.gh.AddReaction(ctx, repo, forge.ReactionTarget{Subject: forge.PullSubject(pr.Number), CommentID: in.ID, Inline: true},
+		forge.ReactionThumbsUp); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.gh.ReplyFeedback(ctx, repo, pr.Number, rv, "Yes, it covers the fix."); err != nil {
+		t.Fatal(err)
+	}
+	var got subjectJSON
+	e.control(http.MethodGet, "/pulls/"+p, nil, &got, http.StatusOK)
+	if got.HeadRef != branch || !got.Draft || got.User == "" || got.Body != "Closes #"+n || len(got.ReviewComments) != 1 ||
+		!slices.Contains(got.Reactions, "review-comment-"+strconv.FormatInt(in.ID, 10)+":+1") ||
+		!slices.ContainsFunc(got.Comments, func(c commentJSON) bool { return c.Body == "Yes, it covers the fix." }) {
+		t.Errorf("pull request = %+v", got)
+	}
+
+	e.control(http.MethodPost, "/pulls/"+p+"/merge", nil, nil, http.StatusOK)
+	e.control(http.MethodPost, "/pulls/"+p+"/close", nil, nil, http.StatusConflict)
+	if pr, err := e.gh.GetPull(ctx, repo, pr.Number); err != nil || !pr.Merged || pr.State != forge.StateClosed {
+		t.Errorf("pull after the merge = %+v, %v", pr, err)
+	}
+}

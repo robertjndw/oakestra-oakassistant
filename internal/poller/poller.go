@@ -26,6 +26,19 @@ type Sink interface {
 	Handle(ctx context.Context, repo forge.Repository, ev forge.Event) error
 }
 
+// PollObserver is an optional interface of a Sink that wants to hear
+// about every poll, for what the forge reports through no event (who
+// reacted to a comment). Polled is called once after each successful poll
+// of repo, also when nothing changed, but not after the baseline poll,
+// and while the repository's poll lock is held, so it never overlaps a
+// poll of the same repository. Its error never touches the cursors and
+// never backs the repository off: a *forge.SkippedEvent in it (found with
+// errors.As, also inside a join) becomes part of the poll's warning, and
+// anything else is only logged, since the next poll calls it again.
+type PollObserver interface {
+	Polled(ctx context.Context, repo forge.Repository) error
+}
+
 // Forges hands out the Forge of a connection; *forge.Factory implements it.
 type Forges interface {
 	ForConnection(ctx context.Context, id string) (forge.Forge, error)
@@ -228,7 +241,11 @@ func (p *Poller) poll(ctx context.Context, r forge.Repository) error {
 		return p.finish(ctx, r, nil, fmt.Errorf("connection: %w", err), log)
 	}
 	run := &run{p: p, r: r, f: f, st: st, log: log}
+	baselining := st.Version != stateVersion
 	err = run.do(ctx)
+	if po, ok := p.o.Sink.(PollObserver); ok && err == nil && !baselining {
+		run.observe(ctx, po)
+	}
 	// A warning is not an error: the forge answered.
 	p.o.Forges.Observe(r.ConnectionID, err)
 	p.mu.Lock()
@@ -388,6 +405,7 @@ func (x *run) do(ctx context.Context) error {
 	}
 	x.self = self.Login
 	x.asked = []string{self.Login, x.f.Handle()}
+	x.st.markLegacy()
 	defer x.st.prune(x.p.o.Now())
 	if err := x.issues(ctx); err != nil {
 		return fmt.Errorf("issues: %w", err)
@@ -417,7 +435,7 @@ func (x *run) baseline(ctx context.Context) error {
 	// Anything stamped at or before now is history, hence the +1.
 	st := pollState{Version: stateVersion, Baseline: store.Millis(now) + 1}
 	cursor := store.Millis(now.Add(-skew))
-	st.Issues = issueStream{Cursor: cursor, Seen: map[int]issueSeen{}}
+	st.Issues = issueStream{Cursor: cursor, Seen: map[int]issueSeen{}, Assignees: true}
 	st.Pulls = pullStream{Cursor: cursor, Seen: map[int]pullSeen{}}
 	st.Comments = commentStream{Cursor: cursor}
 	for _, pr := range pulls {
@@ -484,6 +502,22 @@ func (p *Poller) delivered(repoID, key string) {
 	}
 }
 
+// observe calls the Sink's poll hook. Its outcome only ever adds to the
+// warning: the events of this poll are accepted already, and the state
+// that records them is saved whatever the hook says.
+func (x *run) observe(ctx context.Context, po PollObserver) {
+	err := po.Polled(ctx, x.r)
+	if err == nil {
+		return
+	}
+	if skip, ok := errors.AsType[*forge.SkippedEvent](err); ok {
+		x.warn(skip.Reason)
+	}
+	if ctx.Err() == nil {
+		x.log.Warn("poller: after-poll hook reported a problem; it runs again after the next poll", "err", err)
+	}
+}
+
 // skippedItems warns about items the forge left out of a listing because
 // a single one was too large to read.
 func (x *run) skippedItems(n int, what string) {
@@ -502,7 +536,7 @@ func (x *run) issues(ctx context.Context) error {
 		s.Seen = map[int]issueSeen{}
 	}
 	for _, is := range page.Items {
-		evs, seen, dup := issueEvents(x.st, x.r.Repo, is)
+		evs, seen, dup := issueEvents(x.st, x.r.Repo, is, x.asked)
 		if !dup {
 			if err := x.deliver(ctx, evs); err != nil {
 				// The next poll must list again from here, not get a 304.

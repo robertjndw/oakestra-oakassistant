@@ -95,7 +95,7 @@ export function JobsPage() {
     <>
       <Page
         title="Jobs"
-        description="Every review, triage and enrichment run, newest first."
+        description="Every review, triage, enrichment and fix run, newest first."
         actions={runButton}
       >
         <SetupBanner />

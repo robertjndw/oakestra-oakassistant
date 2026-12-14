@@ -2,8 +2,11 @@ package fakeforge
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +22,14 @@ func (s *Server) controlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+FakePath+"/pulls/{n}", s.getSubject)
 	mux.HandleFunc("POST "+FakePath+"/pulls/{n}/commits", s.pushPull)
 	mux.HandleFunc("POST "+FakePath+"/comments", s.addComment)
+	mux.HandleFunc("POST "+FakePath+"/issues/{n}/assignees", s.assign)
+	mux.HandleFunc("DELETE "+FakePath+"/issues/{n}/assignees", s.assign)
+	mux.HandleFunc("POST "+FakePath+"/comments/{id}/reactions", s.react)
+	mux.HandleFunc("POST "+FakePath+"/pulls/{n}/review-comments", s.addReviewComment)
+	mux.HandleFunc("POST "+FakePath+"/pulls/{n}/reviews", s.addReview)
+	mux.HandleFunc("POST "+FakePath+"/pulls/{n}/merge", s.closePull)
+	mux.HandleFunc("POST "+FakePath+"/pulls/{n}/close", s.closePull)
+	mux.HandleFunc("GET "+FakePath+"/files", s.getFile)
 	mux.HandleFunc("POST "+FakePath+"/decisions", s.setDecisions)
 	mux.HandleFunc("POST /settings/apps/new", s.registerApp)
 	mux.HandleFunc("POST /organizations/{org}/settings/apps/new", s.registerApp)
@@ -40,6 +51,8 @@ type appJSON struct {
 	ModelPath   string `json:"model_path"`
 	// DecisionModel is "" when the fake serves no decision model.
 	DecisionModel string `json:"decision_model"`
+	// Handle is the seeded account to name as the connection's handle.
+	Handle string `json:"handle"`
 }
 
 // getApp hands out the App's private key and the model key: they are what
@@ -48,7 +61,7 @@ type appJSON struct {
 func (s *Server) getApp(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, appJSON{AppID: AppID, AppSlug: AppSlug, PrivateKey: string(s.PrivateKeyPEM()),
 		Owner: s.o.Owner, Repo: s.o.Name, FullName: s.full(), APIPath: APIPath,
-		Model: s.o.Model, ModelAPIKey: s.modelKey, ModelPath: ModelPath, DecisionModel: s.o.DecisionModel})
+		Model: s.o.Model, ModelAPIKey: s.modelKey, ModelPath: ModelPath, DecisionModel: s.o.DecisionModel, Handle: Handle})
 }
 
 type decisionsBody struct {
@@ -170,10 +183,224 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]int64{"id": id})
 }
 
+// number reads the path value n as the number of an existing issue or
+// pull request (pull request only when pull is set), or answers 404.
+func (s *Server) number(w http.ResponseWriter, r *http.Request, pull bool) (int, bool) {
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err == nil && (pull && s.gh.Pull(s.full(), n).Number != 0 || !pull && s.gh.Issue(s.full(), n).Number != 0) {
+		return n, true
+	}
+	what := "issue or pull request"
+	if pull {
+		what = "pull request"
+	}
+	httpx.WriteError(w, r, httpx.NotFound("no %s #%s", what, r.PathValue("n")))
+	return 0, false
+}
+
+// asUser gives login role on the repository first, as /__fake/comments
+// does: "" and "none" leave the collaborators alone.
+func (s *Server) asUser(login, role string) error {
+	if role == "" || role == "none" {
+		return nil
+	}
+	if !slices.Contains([]string{"admin", "maintain", "write", "triage", "read"}, role) {
+		return fmt.Errorf("permission %q is not one of admin, maintain, write, triage, read, none", role)
+	}
+	s.gh.SetCollaborator(s.full(), strings.ToLower(login), role)
+	return nil
+}
+
+type assigneesBody struct {
+	Logins []string `json:"logins"`
+}
+
+// assign adds (POST) or removes (DELETE) assignees of issue n, as a person
+// would on GitHub; it does not check that they could be assigned.
+func (s *Server) assign(w http.ResponseWriter, r *http.Request) {
+	n, ok := s.number(w, r, false)
+	if !ok {
+		return
+	}
+	var b assigneesBody
+	if err := httpx.ReadJSON(r, &b); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if len(b.Logins) == 0 {
+		httpx.WriteError(w, r, httpx.Unprocessable("logins are required"))
+		return
+	}
+	var out []string
+	s.gh.UpdateIssue(s.full(), n, func(is *forgetest.GHIssue) {
+		for _, l := range b.Logins {
+			has := slices.ContainsFunc(is.Assignees, func(a string) bool { return strings.EqualFold(a, l) })
+			switch {
+			case r.Method == http.MethodPost && !has:
+				is.Assignees = append(is.Assignees, l)
+			case r.Method == http.MethodDelete && has:
+				is.Assignees = slices.DeleteFunc(is.Assignees, func(a string) bool { return strings.EqualFold(a, l) })
+			}
+		}
+		out = slices.Clone(is.Assignees)
+	})
+	httpx.WriteJSON(w, http.StatusOK, map[string][]string{"assignees": nonNil(out)})
+}
+
+type reactionBody struct {
+	User       string `json:"user"`
+	Permission string `json:"permission"`
+	Content    string `json:"content"`
+}
+
+// react adds user's reaction to a conversation comment.
+func (s *Server) react(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if _, ok := s.gh.Comment(s.full(), id); err != nil || !ok {
+		httpx.WriteError(w, r, httpx.NotFound("no comment %s", r.PathValue("id")))
+		return
+	}
+	var b reactionBody
+	if err := httpx.ReadJSON(r, &b); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if b.Content == "" {
+		b.Content = "+1"
+	}
+	if b.User == "" || !slices.Contains([]string{"+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"}, b.Content) {
+		httpx.WriteError(w, r, httpx.Unprocessable("user is required and content must be one of GitHub's reactions"))
+		return
+	}
+	if err := s.asUser(b.User, b.Permission); err != nil {
+		httpx.WriteError(w, r, httpx.Unprocessable("%s", err.Error()))
+		return
+	}
+	s.gh.ReactAs(s.full(), id, b.User, b.Content)
+	httpx.WriteJSON(w, http.StatusCreated, map[string]string{"content": b.Content})
+}
+
+type reviewCommentBody struct {
+	User       string `json:"user"`
+	Permission string `json:"permission"`
+	Path       string `json:"path"`
+	Line       int    `json:"line"`
+	DiffHunk   string `json:"diff_hunk"`
+	Body       string `json:"body"`
+}
+
+// addReviewComment adds an inline review comment on pull request n as
+// user, on its head.
+func (s *Server) addReviewComment(w http.ResponseWriter, r *http.Request) {
+	n, ok := s.number(w, r, true)
+	if !ok {
+		return
+	}
+	var b reviewCommentBody
+	if err := httpx.ReadJSON(r, &b); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if b.User == "" || b.Body == "" || safeRelPath(b.Path) != nil || b.Line < 1 {
+		httpx.WriteError(w, r, httpx.Unprocessable("user, body, a relative path and a line from 1 are required"))
+		return
+	}
+	if err := s.asUser(b.User, b.Permission); err != nil {
+		httpx.WriteError(w, r, httpx.Unprocessable("%s", err.Error()))
+		return
+	}
+	if b.DiffHunk == "" {
+		b.DiffHunk = fmt.Sprintf("@@ -%d +%d @@", b.Line, b.Line)
+	}
+	id := s.gh.AddReviewComment(s.full(), n, forgetest.GHPullComment{User: b.User, Body: b.Body, Path: b.Path, Line: b.Line, DiffHunk: b.DiffHunk})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]int64{"id": id})
+}
+
+type reviewBody struct {
+	User       string `json:"user"`
+	Permission string `json:"permission"`
+	Event      string `json:"event"`
+	Body       string `json:"body"`
+}
+
+// addReview submits a review of pull request n as user.
+func (s *Server) addReview(w http.ResponseWriter, r *http.Request) {
+	n, ok := s.number(w, r, true)
+	if !ok {
+		return
+	}
+	var b reviewBody
+	if err := httpx.ReadJSON(r, &b); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if b.Event == "" {
+		b.Event = "COMMENT"
+	}
+	if b.User == "" || !slices.Contains([]string{"COMMENT", "REQUEST_CHANGES", "APPROVE"}, b.Event) {
+		httpx.WriteError(w, r, httpx.Unprocessable("user is required and event must be COMMENT, REQUEST_CHANGES or APPROVE"))
+		return
+	}
+	if err := s.asUser(b.User, b.Permission); err != nil {
+		httpx.WriteError(w, r, httpx.Unprocessable("%s", err.Error()))
+		return
+	}
+	id := s.gh.AddReviewAs(s.full(), n, b.User, b.Event, b.Body)
+	httpx.WriteJSON(w, http.StatusCreated, map[string]int64{"id": id})
+}
+
+// closePull closes pull request n, merged when the path ends in /merge.
+// Nothing reaches main: the fake records the merge, it does not make one.
+func (s *Server) closePull(w http.ResponseWriter, r *http.Request) {
+	n, ok := s.number(w, r, true)
+	if !ok {
+		return
+	}
+	merged := strings.HasSuffix(r.URL.Path, "/merge")
+	if p := s.gh.Pull(s.full(), n); p.State != "open" {
+		httpx.WriteError(w, r, httpx.Conflict("pull request #%d is %s already", n, p.State))
+		return
+	}
+	s.gh.UpdatePull(s.full(), n, func(p *forgetest.GHPull) { p.State, p.Merged = "closed", merged })
+	reason := "not_planned"
+	if merged {
+		reason = "completed"
+	}
+	s.gh.CloseIssue(s.full(), n, reason)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"number": n, "state": "closed", "merged": merged})
+}
+
+// getFile serves path at ref (a branch or commit) of the bare repository,
+// so a script can check what the bot committed.
+func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
+	ref, path := r.URL.Query().Get("ref"), r.URL.Query().Get("path")
+	if !refRe.MatchString(ref) || safeRelPath(path) != nil {
+		httpx.WriteError(w, r, httpx.Unprocessable("ref must be a branch or commit and path a relative path"))
+		return
+	}
+	content, err := runGitRaw(r.Context(), s.git.bin, s.git.bare, "show", ref+":"+path)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NotFound("no %s at %s", path, ref))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"ref": ref, "path": path, "content": content})
+}
+
+var refRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+
 type commentJSON struct {
 	ID   int64  `json:"id"`
 	User string `json:"user"`
 	Body string `json:"body"`
+}
+
+type reviewCommentJSON struct {
+	ID        int64  `json:"id"`
+	User      string `json:"user"`
+	Body      string `json:"body"`
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	InReplyTo int64  `json:"in_reply_to,omitempty"`
 }
 
 type reviewJSON struct {
@@ -196,6 +423,15 @@ type subjectJSON struct {
 	Comments  []commentJSON `json:"comments"`
 	Reviews   []reviewJSON  `json:"reviews,omitempty"`
 	Reactions []string      `json:"reactions"`
+
+	// Pull requests only.
+	Body               string              `json:"body,omitempty"`
+	User               string              `json:"user,omitempty"`
+	HeadRef            string              `json:"head_ref,omitempty"`
+	Draft              bool                `json:"draft,omitempty"`
+	Merged             bool                `json:"merged,omitempty"`
+	RequestedReviewers []string            `json:"requested_reviewers,omitempty"`
+	ReviewComments     []reviewCommentJSON `json:"review_comments,omitempty"`
 }
 
 // getSubject shows an issue or pull request with everything the bot may
@@ -215,17 +451,28 @@ func (s *Server) getSubject(w http.ResponseWriter, r *http.Request) {
 	}
 	if p := s.gh.Pull(full, n); p.Number != 0 {
 		out.HeadSHA = p.HeadSHA
+		out.Body, out.User, out.HeadRef, out.Draft, out.Merged = p.Body, p.User, p.HeadRef, p.Draft, p.Merged
+		out.RequestedReviewers = nonNil(p.Reviewers)
+		out.ReviewComments = []reviewCommentJSON{}
+		for _, c := range s.gh.ReviewComments(full, n) {
+			out.ReviewComments = append(out.ReviewComments, reviewCommentJSON{ID: c.ID, User: c.User, Body: c.Body,
+				Path: c.Path, Line: c.Line, InReplyTo: c.InReplyTo})
+		}
 		out.Reviews = []reviewJSON{}
 		for _, rv := range s.gh.Reviews(full, n) {
 			out.Reviews = append(out.Reviews, reviewJSON{ID: rv.ID, User: rv.User, CommitID: rv.CommitID,
 				Event: rv.Event, Body: rv.Body, Comments: append([]forgetest.GHReviewComment{}, rv.Comments...)})
 		}
 	}
-	// Reactions are recorded as "issue-N:content" and "comment-ID:content"
-	// for the whole repository; keep those on this subject.
+	// Reactions are recorded as "issue-N:content", "comment-ID:content" and
+	// "review-comment-ID:content" for the whole repository; keep those on
+	// this subject.
 	ids := map[string]bool{"issue-" + strconv.Itoa(n): true}
 	for _, c := range out.Comments {
 		ids["comment-"+strconv.FormatInt(c.ID, 10)] = true
+	}
+	for _, c := range out.ReviewComments {
+		ids["review-comment-"+strconv.FormatInt(c.ID, 10)] = true
 	}
 	for _, x := range s.gh.Reactions(full) {
 		if target, _, ok := strings.Cut(x, ":"); ok && ids[target] {

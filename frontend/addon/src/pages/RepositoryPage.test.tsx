@@ -165,7 +165,7 @@ describe('RepositoryPage', () => {
     renderRepository(
       {
         ...withRepository(),
-        'GET /v1/jobs': () => [job(), job({ id: 'j2', feature: 'issue_triage', state: 'failed', error: 'The model did not answer.', subject: { kind: 'issue', number: 7, title: 'Crash on start', url: '' } })],
+        'GET /v1/jobs': () => [job(), job({ id: 'j2', feature: 'issue_triage', state: 'failed', error: 'The model did not answer.', subject: { kind: 'issue', number: 7, title: 'Crash on start', url: '' } }), job({ id: 'j3', feature: 'fix_issue', phase: 'feedback', subject: { kind: 'issue', number: 8, title: 'Other', url: '' } })],
       },
       { tab: 'activity' },
     );
@@ -173,6 +173,7 @@ describe('RepositoryPage', () => {
     expect(within(list).getByRole('link', { name: '#42 Fix the scheduler' })).toHaveAttribute('href', `/addons/${ADDON_ID}/jobs/j1`);
     expect(within(list).getByText('Pull request review')).toBeInTheDocument();
     expect(within(list).getByText('The model did not answer.')).toBeInTheDocument();
+    expect(within(list).getByText('Feedback')).toBeInTheDocument();
     expect(within(list).getByRole('button', { name: 'Actions for #7 Crash on start' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View all jobs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/jobs?repository=r1`);
   });
@@ -670,5 +671,67 @@ describe('Run now on several open issues', () => {
     const again = await screen.findByRole('dialog', { name: 'Run now on oakestra/oakestra' });
     expect(within(again).getByRole('radio', { name: 'One issue or pull request' })).toHaveAttribute('aria-checked', 'true');
     expect(within(again).getByLabelText('Issue or pull request number')).toBeInTheDocument();
+  });
+});
+
+describe('fix issue', () => {
+  const defaults = {
+    require_approval: true,
+    approvers: [],
+    draft: true,
+    request_review: true,
+    pr_labels: [],
+    branch_prefix: 'oakassistant/',
+    max_changed_files: 20,
+    max_feedback_rounds: 5,
+    protected_paths: ['.github/'],
+    plan_expiry_days: 14,
+    instructions: '',
+  };
+  const withFixIssue = (): FakeRoutes => ({
+    'GET /v1/features': () => [
+      ...features(),
+      { id: 'fix_issue', label: 'Fix issue', description: 'Plans a fix and opens a pull request.', modes: ['off', 'suggest', 'apply'], default_options: defaults, default_max_steps: 60 },
+    ],
+    'GET /v1/repositories/r1/labels': repositoryLabels,
+  });
+  const open = async () => {
+    const host = renderRepository({ ...withRepository({ features: { fix_issue: { mode: 'apply', options: {} } } }), ...withFixIssue() }, { tab: 'fix_issue' });
+    return { ...host, fix: await section('Fix issue') };
+  };
+
+  it('names the commands and describes its own modes', async () => {
+    const { user, fix } = await open();
+    expect(within(fix).getByText(/"\/oak stop" to end a run/)).toBeInTheDocument();
+    expect(within(fix).getByText('Posts a plan and, once approved, opens a pull request and answers review feedback.')).toBeInTheDocument();
+    await user.click(within(fix).getByRole('radio', { name: 'Suggest' }));
+    expect(within(fix).getByText('Posts a plan on the issue and stops.')).toBeInTheDocument();
+  });
+
+  it('groups the options and sends only what differs from the defaults, lists as lines', async () => {
+    const { user, fix, patches } = await open();
+    for (const title of ['Approval', 'Pull request', 'Limits', 'Instructions']) expect(within(fix).getByRole('button', { name: new RegExp(`^${title}`) })).toBeInTheDocument();
+    await openGroup(user, fix, 'Approval');
+    await user.type(within(fix).getByRole('textbox', { name: 'Who can approve' }), 'alice{Enter}bob');
+    await openGroup(user, fix, 'Limits');
+    const paths = within(fix).getByRole('textbox', { name: 'Paths it never writes' });
+    expect(paths).toHaveValue('.github/');
+    await user.type(paths, '{Enter}docs/');
+    await openGroup(user, fix, 'Pull request');
+    await user.click(within(fix).getByRole('button', { name: 'Choose labels' }));
+    await user.click(await screen.findByRole('option', { name: /^docs/ }));
+    await user.keyboard('{Escape}');
+    await user.click(save());
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const body = patches()[0]?.body as { features: Record<string, unknown> };
+    expect(body.features.fix_issue).toEqual({
+      mode: 'apply',
+      options: { approvers: ['alice', 'bob'], protected_paths: ['.github/', 'docs/'], pr_labels: ['docs'] },
+    });
+  });
+
+  it('mentions fix issue in the reproduction section', async () => {
+    renderRepository({ ...withRepository(), ...withEnrichment(), 'GET /v1/features': () => [...features(), { id: 'bug_enrichment', label: 'Bug enrichment', description: '', modes: ['off', 'suggest'], default_max_steps: 40 }, { id: 'fix_issue', label: 'Fix issue', description: '', modes: ['off', 'suggest'], default_options: defaults, default_max_steps: 60 }] }, { tab: 'bug_enrichment' });
+    expect(await screen.findByText(/Fix issue runs the same commands to test its changes\./)).toBeInTheDocument();
   });
 });

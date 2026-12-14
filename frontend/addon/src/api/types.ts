@@ -9,7 +9,7 @@ export type Mode = 'off' | 'suggest' | 'apply';
 
 export interface Feature {
   /** Known ids are listed for convenience; the backend registry may add more. */
-  id: 'pr_review' | 'issue_triage' | 'bug_enrichment' | (string & {});
+  id: 'pr_review' | 'issue_triage' | 'bug_enrichment' | 'fix_issue' | (string & {});
   label: string;
   description: string;
   modes: Mode[];
@@ -299,11 +299,15 @@ export interface JobLimits {
 /** Why a job failed, as a class: auth, quota, steps, budget, bad_request, model_not_found, context_length, transient, workspace, invalid_result, agent. */
 export type JobErrorKind = string;
 
+export type JobPhase = 'plan' | 'implement' | 'feedback' | '';
+
 export interface Job {
   id: string;
   repository_id: string;
   /** Feature.id. */
   feature: string;
+  /** fix_issue only: which step of the fix this job is. */
+  phase?: JobPhase;
   subject: JobSubject;
   state: JobState;
   error?: string;
@@ -355,8 +359,10 @@ export interface PreviewComment {
 
 /** What the publisher wrote, or would write on a dry run. */
 export interface Preview {
-  kind: 'review' | 'comment' | (string & {});
+  kind: 'review' | 'comment' | 'plan' | 'pull' | 'feedback' | (string & {});
   verdict?: string;
+  /** Pull request: its title; the body is then the description alone. */
+  title?: string;
   body: string;
   comments?: PreviewComment[];
   labels?: string[];
@@ -368,6 +374,15 @@ export interface Preview {
   /** The body was rendered but left out on purpose by the repository's options; other changes were still made. */
   no_comment?: boolean;
   notes?: string[];
+  /** Pull request and feedback: what the change touches. */
+  files?: PreviewFile[];
+  branch?: string;
+  commit?: string;
+}
+
+export interface PreviewFile {
+  path: string;
+  deleted?: boolean;
 }
 
 export interface TranscriptCall {

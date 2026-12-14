@@ -206,12 +206,16 @@ func (c *Client) SetIssueType(ctx context.Context, repo forge.Repo, number int, 
 	return nil
 }
 
-// AddReaction implements forge.Forge.
+// AddReaction implements forge.Forge. Inline review comments have their
+// own reactions route under pulls.
 func (c *Client) AddReaction(ctx context.Context, repo forge.Repo, t forge.ReactionTarget, r forge.Reaction) error {
 	path := repoPath(repo) + "/issues/" + strconv.Itoa(t.Subject.Number) + "/reactions"
-	if t.CommentID != 0 {
+	p := permSubjectWrite(t.Subject)
+	switch {
+	case t.CommentID != 0 && t.Inline:
+		path, p = repoPath(repo)+"/pulls/comments/"+strconv.FormatInt(t.CommentID, 10)+"/reactions", permPullsWrite
+	case t.CommentID != 0:
 		path = repoPath(repo) + "/issues/comments/" + strconv.FormatInt(t.CommentID, 10) + "/reactions"
 	}
-	err := c.repoDo(ctx, repo, permSubjectWrite(t.Subject), http.MethodPost, path, map[string]string{"content": string(r)}, nil)
-	return err
+	return c.repoDo(ctx, repo, p, http.MethodPost, path, map[string]string{"content": string(r)}, nil)
 }

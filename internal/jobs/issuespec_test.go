@@ -99,6 +99,23 @@ func TestPullSpecNeverGetsRunTool(t *testing.T) {
 	}
 }
 
+// A pull request's spec names the default branch's head, the only commit
+// the runner reads instruction files from. The author of a pull request,
+// even from a fork, chooses its head and base but not this commit.
+func TestPullSpecNamesTheDefaultCommit(t *testing.T) {
+	h := newHarness(t, nil)
+	h.forge.SetDefaultBranch(repoA, forge.Branch{Name: "trunk", SHA: "feedface"})
+	pr := h.addPull(forge.PullRequest{IsFork: true, BaseRef: "release"})
+	j, tok := h.start(h.enqueue(pr, false).ID)
+	spec, err := h.client(j.ID, tok).Spec(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Repo.DefaultSHA != "feedface" || spec.Repo.DefaultRef != "trunk" || spec.Repo.HeadSHA != pr.HeadSHA {
+		t.Fatalf("spec repo = %+v", spec.Repo)
+	}
+}
+
 // runPull is pr_review asking for the run tool, which it never does.
 type runPull struct{ *prreview.Feature }
 

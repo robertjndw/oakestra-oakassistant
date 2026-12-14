@@ -136,6 +136,7 @@ func Run(ctx context.Context, c Config) error {
 	}
 	env := envelope(out)
 	env.Transcript.RunTool = runTool
+	event(fmt.Sprintf("Agent ended: %s after %d steps.", out.Stop, out.Transcript.Steps))
 	if env.Status == jobapi.StatusCompleted {
 		env.Result = featurekit.StripDecisions(env.Result)
 		if dec != nil {
@@ -150,7 +151,22 @@ func Run(ctx context.Context, c Config) error {
 			}
 		}
 	}
-	event(fmt.Sprintf("Agent ended: %s after %d steps.", out.Stop, out.Transcript.Steps))
+	if run.edits != nil && env.Status == jobapi.StatusCompleted {
+		// The changes go first: a result that says "done" must never
+		// arrive without the files it is about.
+		n, problem, err := deliverChanges(ctx, api, dir, *run.edits, spec)
+		if err != nil {
+			return fmt.Errorf("deliver changes: %w", err)
+		}
+		if problem != "" {
+			log.Warn("the changes were not delivered", "detail", problem)
+			env = jobapi.ResultEnvelope{Status: jobapi.StatusIncomplete, Stop: jobapi.ErrorChanges, ErrorKind: jobapi.ErrorChanges,
+				Detail: problem, Transcript: env.Transcript}
+		} else {
+			env.Transcript.ChangedFiles = n
+			event(fmt.Sprintf("Handed over %d changed files.", n))
+		}
+	}
 	if err := api.PostResult(ctx, env); err != nil {
 		return fmt.Errorf("deliver result: %w", err)
 	}
@@ -203,8 +219,35 @@ func transcript(t agent.Transcript) jobapi.Transcript {
 	return out
 }
 
+// deliverChanges collects what an editing job changed and posts it. A
+// problem is a reason the job ends as incomplete instead (a cap, a file
+// that cannot be committed, a server that refuses the set); an error means
+// the server could not be reached at all.
+func deliverChanges(ctx context.Context, api *jobapi.Client, checkout string, tree workTree, spec jobapi.Spec) (n int, problem string, err error) {
+	cs, err := collectChanges(ctx, checkout, tree, spec.Repo.HeadSHA, spec.Limits.MaxChangedFiles)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, "", ctx.Err()
+		}
+		if ce, ok := errors.AsType[*changesError](err); ok {
+			return 0, ce.msg, nil
+		}
+		return 0, "the changed files could not be collected: " + firstLine(err.Error()), nil
+	}
+	if err := api.PostChanges(ctx, cs); err != nil {
+		if se, ok := errors.AsType[*jobapi.StatusError](err); ok && se.Status < 500 {
+			return 0, "the server did not accept the changed files: " + se.Message, nil
+		}
+		return 0, "", err
+	}
+	return len(cs.Files), "", nil
+}
+
 // runInfo is what buildTools found out about the run tool.
 type runInfo struct {
+	// edits is the tree the edit tools change, nil for a job without
+	// them. Only such a job posts changes.
+	edits *workTree
 	// offered is true when the run tool is among the tools.
 	offered bool
 	// network is featurekit.RunNetworkLoopback or RunNetworkNone.
@@ -218,17 +261,33 @@ type runInfo struct {
 // copy that user owns, and confined by the launcher with no network; the
 // repository's setup command runs before, through the same launcher with
 // the container's network.
+//
+// The edit tools work on the runner's checkout, in this process, unless
+// the run tool is offered with them: then the one tree both use is the
+// sandbox copy, and every file tool runs there through the launcher as
+// the sandbox user (agent.WithEditRun with a ToolHelper). The runner then
+// never opens that tree for a tool; it only reads it once at the end, as
+// data, to collect the changes (collectChanges).
 func buildTools(ctx context.Context, spec jobapi.Spec, dir string, c Config, session string, event func(string)) ([]agent.Tool, runInfo, error) {
-	readOnly := func() ([]agent.Tool, runInfo, error) {
+	edit := spec.ToolSet == jobapi.ToolSetEdit || spec.ToolSet == jobapi.ToolSetEditRun
+	withoutRun := func() ([]agent.Tool, runInfo, error) {
+		if edit {
+			tools, err := agent.EditTools(dir)
+			return tools, runInfo{edits: &workTree{dir: dir}}, err
+		}
 		tools, err := agent.ReadOnlyTools(dir)
 		return tools, runInfo{}, err
 	}
-	if spec.ToolSet != jobapi.ToolSetRun {
-		return readOnly()
+	if spec.ToolSet != jobapi.ToolSetRun && spec.ToolSet != jobapi.ToolSetEditRun {
+		return withoutRun()
+	}
+	instead := "Continuing read-only."
+	if edit {
+		instead = "Continuing with the edit tools only."
 	}
 	if c.Sandbox == nil {
-		event("The run tool is not available: this runner cannot run commands as a separate user. Continuing read-only.")
-		return readOnly()
+		event("The run tool is not available: this runner cannot run commands as a separate user. " + instead)
+		return withoutRun()
 	}
 	conf, err := ProbeConfinement(ctx, c.Sandbox)
 	if err != nil {
@@ -236,8 +295,8 @@ func buildTools(ctx context.Context, spec jobapi.Spec, dir string, c Config, ses
 			return nil, runInfo{}, ctx.Err()
 		}
 		event("The run tool is not available: commands cannot be confined without network access on this host (" +
-			firstLine(err.Error()) + "). Continuing read-only.")
-		return readOnly()
+			firstLine(err.Error()) + "). " + instead)
+		return withoutRun()
 	}
 	event(conf.Describe())
 	work, home, err := prepareSandbox(ctx, c.Sandbox, dir)
@@ -269,6 +328,12 @@ func buildTools(ctx context.Context, spec jobapi.Spec, dir string, c Config, ses
 		}
 	}
 	lim.Launcher = conf.Argv(NetworkNone)
+	if edit {
+		lim.ToolHelper = []string{conf.Exe, SandboxToolCommand}
+		info.edits = &workTree{dir: work, sandbox: c.Sandbox}
+		tools, err := agent.WithEditRun(dir, lim)
+		return tools, info, err
+	}
 	tools, err := agent.WithRun(dir, lim)
 	return tools, info, err
 }

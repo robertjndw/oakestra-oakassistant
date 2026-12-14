@@ -2,7 +2,8 @@
 // per-job start token (which the server swaps for a session token that only
 // the job API client holds), ask the decision model when the job has one,
 // check the repository out at the pinned commit, run the feature's agent
-// loop against the server's LLM proxy and deliver the result. It imports
+// loop against the server's LLM proxy and deliver the result, for a job
+// that edits preceded by the files it changed. It imports
 // jobapi, featurekit, agent and llm only, never the store, the forge
 // clients or the Oakestra client.
 //
@@ -28,7 +29,9 @@
 // # Checkout
 //
 // Checkout runs git init, adds the credential-free clone URL and fetches
-// the head SHA, the base branch and base SHA shallowly (depth 100),
+// the head SHA, the base branch and base SHA, and the default branch's
+// head SHA (Repo.DefaultSHA, the one commit prompts read the repository's
+// instruction files from) shallowly (depth 100),
 // deepening by 500 and finally unshallowing until the merge base of head
 // and base is present, so a merge-base diff always works; blame and log
 // see the fetched history only. The read-only clone token is passed to
@@ -157,7 +160,14 @@
 // outside the sandbox that the sandbox user could otherwise write, no
 // prlimit of a same-uid process outside the command, (with Landlock ABI 6)
 // no signal to it or to the launcher's first stage while the command can
-// still signal its own children, and that no runner thread holds the read
+// still signal its own children. For editing jobs it builds the tool set
+// they get and proves that a command sees what the edit tools wrote and
+// the other way round while the runner's checkout stays untouched, that
+// no edit tool writes outside the tree or into .git, that neither reads
+// nor writes follow a link a command planted, and that the collection
+// refuses such a link, reports the real changes although the tree's git
+// was told everything is committed, leaves ignored files out and enforces
+// its size and count caps. Last, that no runner thread holds the read
 // capability once the walks are done. A property the kernel lacks is
 // printed as "skip", not failed. The run tool reaps the orphans the runner
 // inherits as PID 1; the check still counts a zombie as dead.
@@ -187,6 +197,70 @@
 //
 // The transcript records whether the run tool was offered (RunTool); the
 // server trusts that and the count of run calls, not the model's claims.
+//
+// # Editing jobs
+//
+// The runner never holds a forge write token. A job with
+// jobapi.ToolSetEdit or ToolSetEditRun gets the agent's edit tools, and
+// what it changed leaves the container as a jobapi.ChangeSet the server
+// commits.
+//
+// Where the edits happen depends on the run tool. Without it (ToolSetEdit,
+// or no Sandbox, or no confinement: the run tool is then not offered, as
+// for reproduction) the edit tools work in the runner's process on its
+// checkout; they cannot reach .git, leave the tree or pass a link. With it
+// there has to be one tree that the edits and the commands share, and it
+// is the sandbox copy, which the sandbox user owns and repository code
+// can rewrite at will. The runner therefore never touches it for a tool:
+// every file tool call, reads included, is a process started through the
+// launcher as the sandbox user, like a command (agent.WithEditRun with
+// "oas-runner sandbox-tool" as helper), under the same limits, guards and
+// reaping and without a network. That helper can do what a command can
+// and nothing else, so a planted link or a git setting in that tree leads
+// it nowhere a command could not go, and its answer is text for the
+// model. The alternative, file tools in the runner using its read
+// capability, would have had the runner write files the sandbox user does
+// not own and run git and ripgrep, which cannot hold a thread's
+// capability, against content that user controls.
+//
+// After a completed finish the runner collects the changes itself
+// (collectChanges), once, and here it does read the tree, as data:
+//   - What the commit holds comes from the runner's own clone (git
+//     ls-tree of HEAD, which must be the spec's HeadSHA), never from the
+//     tree's .git, which the commands may have rewritten. The change list
+//     is every path where the tree differs from that, so it cannot leave
+//     out a file by lying to git, and the ChangeSet's BaseSHA is the
+//     clone's.
+//   - The tree is walked like the disk guard walks it: in this process,
+//     under withSandboxRead for the sandbox copy, each directory and file
+//     opened relative to its parent with O_NOFOLLOW, never leaving the
+//     filesystem, after every process of the sandbox uid was killed. No
+//     program runs against it, git included.
+//   - Only regular files are read, each through a size cap, and in the
+//     sandbox only files that user owns, so a hard link to someone else's
+//     file is not read with the capability. A symbolic link, a device, a
+//     pipe or a nested repository that is new or changed ends the job
+//     with a sentence naming it. Submodules are left alone.
+//   - Ignored files are left out by the tree's .gitignore files, which
+//     the runner parses itself (parseIgnore, compared with git in the
+//     tests); committed files are never ignored. Files a build left
+//     behind that nothing ignores count, as they do for git status.
+//   - Paths must pass jobapi.CheckChangePath. The mode is 100755 with any
+//     execute bit, else 100644. A file whose line endings the checkout
+//     converted is not a change, and an edited one goes back with the
+//     commit's line endings.
+//   - The caps: MaxChangeFileBytes per file, MaxChangeTotalBytes together,
+//     Limits.MaxChangedFiles files (jobapi.DefaultMaxChangedFiles when
+//     zero), and a bound on the entries walked. Over any of them nothing
+//     is uploaded and the job ends as incomplete with jobapi.ErrorChanges
+//     and a plain sentence.
+//
+// The change set is posted before the result (also an empty one; the
+// server decides what a job that changed nothing means), and the result's
+// transcript carries the count (ChangedFiles). A change set the server
+// refuses makes the result incomplete too. Jobs without edit tools and
+// agents that did not finish post none. The model's commands keep the
+// confinement described above; the helper adds no path around it.
 //
 // # Result
 //

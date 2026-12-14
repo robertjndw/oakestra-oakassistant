@@ -41,7 +41,7 @@ func TestModesDefaultAndStore(t *testing.T) {
 	}
 	reg := Builtin()
 	m, err := reg.Modes(ctx, db, "r")
-	if err != nil || len(m) != 3 || m[PRReview] != DefaultMode {
+	if err != nil || len(m) != 4 || m[PRReview] != DefaultMode || m[FixIssue] != DefaultMode {
 		t.Fatalf("defaults %v, %v", m, err)
 	}
 	if err := reg.SetModes(ctx, db, "r", map[string]Mode{PRReview: ModeOff}); err != nil {

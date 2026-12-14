@@ -12,6 +12,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/features"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
@@ -29,6 +30,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET "+p+jobapi.RouteSpec, m.authedStart(m.serveSpec))
 	mux.HandleFunc("POST "+p+jobapi.RouteResult, m.authed(m.serveResult))
 	mux.HandleFunc("POST "+p+jobapi.RouteEvents, m.authed(m.serveEvent))
+	mux.HandleFunc("POST "+p+jobapi.RouteChanges, m.authed(m.serveChanges))
 	mux.HandleFunc("POST "+p+jobapi.RouteLLM+"/chat/completions", m.authed(m.proxyChat))
 	mux.HandleFunc("GET "+p+jobapi.RouteLLM+"/models", m.authed(m.proxyModels))
 	mux.HandleFunc("POST "+p+jobapi.RouteDecide, m.authed(m.proxyDecide))
@@ -136,7 +138,7 @@ func (m *Manager) authedStart(h func(w http.ResponseWriter, r *http.Request, j J
 func (m *Manager) startTokenReused(ctx context.Context, j Job) {
 	m.log.WarnContext(ctx, "jobs: start token used twice; stopping the job", "job", j.ID)
 	now := store.Millis(m.now())
-	res, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET state = 'failed', error = ?, error_kind = ?, token_hash = '',
+	n, err := m.execEnding(ctx, j.ID, StateFailed, `UPDATE jobs SET state = 'failed', error = ?, error_kind = ?, token_hash = '',
 		finished_at = ?, state_since = ?, updated_at = ?
 		WHERE id = ? AND state IN ('launching', 'running', 'publishing')`,
 		tokenReuseMessage, jobapi.ErrorAuth, now, now, now, j.ID)
@@ -144,7 +146,7 @@ func (m *Manager) startTokenReused(ctx context.Context, j Job) {
 		m.log.WarnContext(ctx, "jobs: cannot stop the job", "job", j.ID, "err", err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 1 {
+	if n == 1 {
 		m.note(ctx, j.ID, tokenReuseMessage)
 		m.wake()
 	}
@@ -226,7 +228,7 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 	rt := m.runtime(ctx)
 	lim := m.limitsOf(ctx, j)
 	spec := jobapi.Spec{
-		JobID: j.ID, Feature: j.Feature, Mode: string(mode), DryRun: j.DryRun, Model: j.Model,
+		JobID: j.ID, Feature: j.Feature, Mode: string(mode), DryRun: j.DryRun, Phase: j.Phase, Model: j.Model,
 		Subject: prep.Subject, Comments: prep.Comments, Inputs: prep.Inputs, ToolSet: prep.ToolSet,
 		ResultSchema: f.ResultSchema(), AgentNotes: repo.AgentNotes,
 		Limits: jobapi.Limits{
@@ -237,15 +239,27 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 			// The agent stops a minute before the server's timeout, so the
 			// runner still has time to deliver an incomplete result.
 			WallClockSeconds: int(max(time.Minute, rt.jobTimeout-time.Minute) / time.Second),
+			MaxChangedFiles:  max(0, prep.MaxChangedFiles),
 		},
 	}
 	spec.Repo = prep.Refs
+	if spec.Repo.DefaultSHA == "" {
+		// Jobs on a pull request check out its head, so the commit that
+		// holds the repository's instruction files has to be named here: the
+		// runner reads them from the default branch only.
+		def, err := fg.DefaultBranch(ctx, repo.Repo)
+		switch {
+		case err == nil:
+			spec.Repo.DefaultRef, spec.Repo.DefaultSHA = def.Name, def.SHA
+		case !errors.Is(err, forge.ErrNotFound):
+			m.o.Forges.Observe(repo.ConnectionID, err)
+			return jobapi.Spec{}, err
+		}
+	}
 	spec.Repo.FullName = repo.Repo.FullName()
 	spec.Repo.CloneURL, spec.Repo.CloneUsername, spec.Repo.CloneToken = creds.URL, creds.Username, creds.Token
-	if spec.ToolSet == "" {
-		spec.ToolSet = jobapi.ToolSetReadOnly
-	}
-	if spec.ToolSet == jobapi.ToolSetRun && repo.Reproduce && prep.Subject.Kind == jobapi.SubjectIssue {
+	spec.ToolSet = grantToolSet(prep.ToolSet, repo.Reproduce, prep.Subject)
+	if spec.ToolSet == jobapi.ToolSetRun || spec.ToolSet == jobapi.ToolSetEditRun {
 		spec.Reproduction = &jobapi.Reproduction{SetupCommand: repo.SetupCommand, TestCommand: repo.TestCommand}
 		// Commands share half the job's time, so the agent always has time
 		// left to read code and write its result after a slow build.
@@ -253,8 +267,6 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 		spec.Limits.RunBudgetSeconds = int(budget / time.Second)
 		spec.Limits.RunTimeoutSeconds = int(min(budget, maxRunCommand) / time.Second)
 		spec.Limits.RunMemoryMB = runMemoryMB(rt.memoryMB)
-	} else {
-		spec.ToolSet = jobapi.ToolSetReadOnly
 	}
 	if _, ok := featurekit.Lookup(j.Feature); !ok {
 		return jobapi.Spec{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
@@ -263,6 +275,35 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 		spec.Decisions = &jobapi.DecisionSpec{Model: j.DecisionModel}
 	}
 	return spec, nil
+}
+
+// grantToolSet is the tool set a job gets for the one its feature's
+// Prepare asked for. Features are server code, so the edit tools are
+// granted as asked: what an editing job changes only reaches the forge
+// through the feature's Publish, which validates it. The run tool executes
+// repository code, so it needs the repository's reproduction switch and
+// code a maintainer stands behind: an issue's job checks out the default
+// branch, and a pull request's only when its head is in the repository
+// itself (fork code never runs). Anything else, or an unknown name, gets
+// the read-only tools.
+func grantToolSet(asked string, reproduce bool, subject jobapi.Subject) string {
+	runnable := reproduce && (subject.Kind == jobapi.SubjectIssue || (subject.Kind == jobapi.SubjectPull && !subject.Fork))
+	switch asked {
+	case jobapi.ToolSetRun:
+		// Reproduction jobs predate edit jobs and only ever ran on issues;
+		// a pull request's run tool comes with editing or not at all.
+		if reproduce && subject.Kind == jobapi.SubjectIssue {
+			return jobapi.ToolSetRun
+		}
+	case jobapi.ToolSetEdit:
+		return jobapi.ToolSetEdit
+	case jobapi.ToolSetEditRun:
+		if runnable {
+			return jobapi.ToolSetEditRun
+		}
+		return jobapi.ToolSetEdit
+	}
+	return jobapi.ToolSetReadOnly
 }
 
 func (m *Manager) serveResult(w http.ResponseWriter, r *http.Request, j Job) {

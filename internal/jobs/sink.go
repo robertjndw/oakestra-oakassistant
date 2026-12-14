@@ -94,6 +94,77 @@ func (s Sink) Handle(ctx context.Context, repo forge.Repository, ev forge.Event)
 	return nil
 }
 
+// Polled implements the poller's optional hook after a poll of repo: it
+// asks every implemented feature that is not off there and implements
+// features.Watcher for the jobs that are due and enqueues them like
+// Handle does, without an event. A trigger over a flood cap is skipped
+// with a warning, which comes back as a *forge.SkippedEvent like Handle's.
+// A transient forge error of one feature is returned (joined with that
+// warning, if any) once the others had their turn, so one forge hiccup
+// does not starve the rest; the poller only logs it, and the next poll
+// asks again. Other Watch errors are logged here and not returned.
+func (s Sink) Polled(ctx context.Context, repo forge.Repository) error {
+	m := s.m
+	var fg forge.Forge
+	var skipped []string
+	var errs []error
+	for _, info := range m.o.Features.List() {
+		if !m.o.Features.Implemented(info.ID) {
+			continue
+		}
+		f, _ := m.o.Features.Lookup(info.ID)
+		w, ok := f.(features.Watcher)
+		if !ok {
+			continue
+		}
+		mode, opts, err := m.o.Features.Setting(ctx, m.o.DB, repo.ID, info.ID)
+		if err != nil {
+			return err
+		}
+		if mode == features.ModeOff {
+			continue
+		}
+		if fg == nil {
+			if fg, err = m.o.Forges.ForConnection(ctx, repo.ConnectionID); err != nil {
+				return fmt.Errorf("forge connection: %w", err)
+			}
+		}
+		triggers, err := w.Watch(ctx, fg, repo, mode, opts)
+		if err != nil {
+			if forge.Transient(err) {
+				errs = append(errs, fmt.Errorf("%s watch: %w", info.ID, err))
+				continue
+			}
+			// Unlike an event, nothing is lost: the feature is asked again
+			// after the next poll anyway.
+			m.log.WarnContext(ctx, "jobs: feature could not check what it waits for", "feature", info.ID,
+				"repository", repo.Repo.FullName(), "err", err)
+			continue
+		}
+		for _, t := range triggers {
+			e := Enqueue{Repo: repo, Kind: fg.Kind(), Feature: info.ID, Trigger: t, Mode: mode, Automatic: !t.Manual}
+			j, created, err := m.Enqueue(ctx, e)
+			if skip, ok := errors.AsType[*forge.SkippedEvent](err); ok {
+				m.log.WarnContext(ctx, "jobs: automatic trigger skipped by a flood cap", "feature", info.ID,
+					"repository", repo.Repo.FullName(), "number", t.Subject.Number, "author", t.Author)
+				skipped = append(skipped, skip.Reason)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if created {
+				m.log.InfoContext(ctx, "job queued", "job", j.ID, "feature", info.ID, "repository", repo.Repo.FullName(),
+					"number", t.Subject.Number, "trigger", "watch", "phase", t.Phase)
+			}
+		}
+	}
+	if len(skipped) > 0 {
+		errs = append(errs, &forge.SkippedEvent{Reason: strings.Join(skipped, " ")})
+	}
+	return errors.Join(errs...)
+}
+
 // eventAuthor is who caused ev: the comment's author for comments, the
 // issue's or pull request's author otherwise.
 func eventAuthor(ev forge.Event) string {

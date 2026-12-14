@@ -26,7 +26,7 @@ const (
 	appNameSuffix = "-oakassistant"
 	// maxAppNameLen is GitHub's limit for an App's name.
 	maxAppNameLen  = 34
-	appDescription = "AI-assisted pull request review, issue triage and bug enrichment, run on Oakestra."
+	appDescription = "AI-assisted pull request review, issue triage, bug enrichment and fixing issues through pull requests, run on Oakestra."
 	appHomepage    = "https://github.com/robertjndw/oakestra-oakassistant"
 )
 

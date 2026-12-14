@@ -6,20 +6,40 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
 
 // required lists the App permissions the features need, in the order the
-// checklist names them.
+// checklist names them, as a new App is registered with them. core is the
+// level pull request review, triage and bug enrichment get by with: Apps
+// registered before fixing issues existed have contents read-only, and
+// they keep working for everything else until the owner grants write.
 var required = []struct {
-	name, level, label string
+	name, level, label, core string
 }{
-	{"issues", "write", "Issues: Read and write"},
-	{"pull_requests", "write", "Pull requests: Read and write"},
-	{"contents", "read", "Contents: Read-only"},
-	{"metadata", "read", "Metadata: Read-only"},
+	{"issues", "write", "Issues: Read and write", "write"},
+	{"pull_requests", "write", "Pull requests: Read and write", "write"},
+	{"contents", "write", "Contents: Read and write", "read"},
+	{"metadata", "read", "Metadata: Read-only", "read"},
+}
+
+// hintFixPermission says how an App gets the permission fixing issues
+// needs on top of the others.
+const hintFixPermission = "To use it, open " + appSettingsPath + " > Permissions and events > Repository permissions, set Contents to Read and write and save; " +
+	"each account that installed the App must then accept the new permission (GitHub sends the owner a request to review it)."
+
+// fixOnly lists the permissions p lacks that only fixing issues needs.
+func fixOnly(p map[string]string) []string {
+	var out []string
+	for _, r := range required {
+		if levelCovers(p[r.name], r.core) && !levelCovers(p[r.name], r.level) {
+			out = append(out, r.label)
+		}
+	}
+	return out
 }
 
 const (
@@ -87,13 +107,22 @@ func (c *Client) VerifyConnection(ctx context.Context) ([]forge.Check, error) {
 
 	var missing []string
 	for _, r := range required {
-		if !levelCovers(app.Permissions[r.name], r.level) {
+		if !levelCovers(app.Permissions[r.name], r.core) {
 			missing = append(missing, r.label)
 		}
 	}
-	if len(missing) == 0 {
+	// A check is either passing or failing, and a failing permissions check
+	// blocks the whole setup; a missing permission only fixing issues needs
+	// must not take the other features down, so it passes with a note.
+	fix := fixOnly(app.Permissions)
+	switch {
+	case len(missing) == 0 && len(fix) == 0:
 		out = append(out, forge.Check{ID: forge.CheckPermissions, OK: true, Message: "The App has every permission OakAssistant needs."})
-	} else {
+	case len(missing) == 0:
+		out = append(out, forge.Check{ID: forge.CheckPermissions, OK: true,
+			Message: "The App has the permissions pull request review, issue triage and bug enrichment need. Fixing issues also needs " +
+				strings.Join(fix, ", ") + ", which the App does not have, so it stays unavailable. " + hintFixPermission})
+	default:
 		out = append(out, forge.Check{ID: forge.CheckPermissions,
 			Message: "The App is missing these repository permissions: " + strings.Join(missing, ", ") + ".",
 			Hint: "Open " + appSettingsPath + " > Permissions and events > Repository permissions, set them as listed and save. " +
@@ -156,7 +185,12 @@ func (c *Client) VerifyRepository(ctx context.Context, repo forge.Repo) ([]forge
 		return []forge.Check{{ID: forge.CheckRepoInstalled, Message: msg, Hint: hint},
 			skipped(forge.CheckRepoReadable, "the App has no access to "+full+".")}, nil
 	}
-	out := []forge.Check{{ID: forge.CheckRepoInstalled, OK: true, Message: "The App is installed with access to " + full + "."}}
+	installed := forge.Check{ID: forge.CheckRepoInstalled, OK: true, Message: "The App is installed with access to " + full + "."}
+	if fix := c.installationFixOnly(ctx, id); len(fix) > 0 {
+		installed.Message += " Fixing issues is not available on " + full + ": the installation on " + repo.Owner + " has not been granted " +
+			strings.Join(fix, ", ") + ". " + hintFixPermission
+	}
+	out := []forge.Check{installed}
 	_, err = c.do(ctx, request{method: http.MethodGet, url: repoPath(repo), auth: "Bearer " + tok, scope: id}, nil)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -169,4 +203,18 @@ func (c *Client) VerifyRepository(ctx context.Context, repo forge.Repo) ([]forge
 		return append(out, forge.Check{ID: forge.CheckRepoReadable, Message: msg, Hint: hint}), nil
 	}
 	return append(out, forge.Check{ID: forge.CheckRepoReadable, OK: true, Message: "A read-only token for " + full + " works."}), nil
+}
+
+// installationFixOnly reads the permissions installation id has accepted
+// and lists those it lacks that only fixing issues needs. They can trail
+// the App's own permissions until the owner accepts a change. Any failure
+// reads as nothing missing: the note is advice, the checks above decide.
+func (c *Client) installationFixOnly(ctx context.Context, id int64) []string {
+	var inst struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	if err := c.appRequest(ctx, http.MethodGet, "/app/installations/"+strconv.FormatInt(id, 10), nil, &inst); err != nil {
+		return nil
+	}
+	return fixOnly(inst.Permissions)
 }

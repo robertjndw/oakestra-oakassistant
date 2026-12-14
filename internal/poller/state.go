@@ -37,11 +37,40 @@ type issueStream struct {
 	Cursor int64             `json:"cursor"`
 	ETag   string            `json:"etag,omitempty"`
 	Seen   map[int]issueSeen `json:"seen,omitempty"`
+	// Assignees is true once every entry of Seen either carries the
+	// Assigned flag or is marked Legacy. A state saved before assignments
+	// were tracked lacks it; markLegacy upgrades it in place.
+	Assignees bool `json:"a,omitempty"`
 }
 
 type issueSeen struct {
 	Updated int64 `json:"u"`
 	Open    bool  `json:"o"`
+	// Assigned is whether the bot (its login or handle) was among the
+	// assignees.
+	Assigned bool `json:"a,omitempty"`
+	// Legacy marks an entry remembered before assignments were tracked:
+	// its Assigned is unknown, so the next sighting only records it. The
+	// entry loses the mark the first time it is written again.
+	Legacy bool `json:"l,omitempty"`
+}
+
+// markLegacy upgrades a state saved before assignments were tracked. Its
+// entries say nothing about the bot's assignment, and a false flag would
+// read as "not assigned", so an issue the bot was assigned to long ago
+// would fire on its next edit. Marking them (rather than bumping
+// stateVersion, which would baseline the repository again and drop every
+// event between the last poll and this one) keeps the cursors and costs
+// one flag per entry until the issue changes or is pruned.
+func (st *pollState) markLegacy() {
+	if st.Issues.Assignees {
+		return
+	}
+	for n, s := range st.Issues.Seen {
+		s.Legacy = true
+		st.Issues.Seen[n] = s
+	}
+	st.Issues.Assignees = true
 }
 
 type pullStream struct {
@@ -68,12 +97,15 @@ type commentStream struct {
 
 // issueEvents diffs one listed issue against what the state remembers and
 // returns the events it causes plus the state entry to keep. dup is true
-// for the boundary item an inclusive cursor returns again.
-func issueEvents(st *pollState, repo forge.Repo, is forge.Issue) (evs []forge.Event, seen issueSeen, dup bool) {
+// for the boundary item an inclusive cursor returns again. asked are the
+// bot's login and handle, for EventIssueAssigned.
+func issueEvents(st *pollState, repo forge.Repo, is forge.Issue, asked []string) (evs []forge.Event, seen issueSeen, dup bool) {
 	open := is.State == forge.StateOpen
-	seen = issueSeen{Updated: store.Millis(is.UpdatedAt), Open: open}
+	seen = issueSeen{Updated: store.Millis(is.UpdatedAt), Open: open, Assigned: names(is.Assignees, asked)}
 	prev, ok := st.Issues.Seen[is.Number]
-	if ok && prev == seen {
+	// A legacy entry differs from a fresh one by its marks alone; the
+	// issue itself has not changed if its time and state have not.
+	if ok && (prev == seen || prev.Legacy && prev.Updated == seen.Updated && prev.Open == seen.Open) {
 		return nil, seen, true
 	}
 	if !ok && seen.Updated < st.Baseline {
@@ -99,13 +131,32 @@ func issueEvents(st *pollState, repo forge.Repo, is forge.Issue) (evs []forge.Ev
 		kind = forge.EventIssueUpdated
 	}
 	cp := is
-	return []forge.Event{{Kind: kind, Repo: repo, Subject: forge.IssueSubject(is.Number), Issue: &cp, At: is.UpdatedAt}}, seen, false
+	ev := func(k forge.EventKind) forge.Event {
+		return forge.Event{Kind: k, Repo: repo, Subject: forge.IssueSubject(is.Number), Issue: &cp, At: is.UpdatedAt}
+	}
+	evs = []forge.Event{ev(kind)}
+	// An open issue the state does not know was not touched since the
+	// baseline (every later change puts it in Seen, and open issues are
+	// never pruned), so finding the bot assigned now means it was assigned
+	// in this change or before the repository was watched. Both count: the
+	// first is the common way to hand an old issue to the bot, and
+	// the second is an assignment nobody took back. A legacy entry only
+	// records the flag, since its earlier value is unknown.
+	if open && seen.Assigned && (!ok || !prev.Legacy && !prev.Assigned) {
+		evs = append(evs, ev(forge.EventIssueAssigned))
+	}
+	return evs, seen, false
 }
 
 // requests reports whether p asks any of asked (the bot and its handle)
 // for a review.
 func requests(p forge.PullRequest, asked []string) bool {
-	return slices.ContainsFunc(p.RequestedReviewers, func(l string) bool {
+	return names(p.RequestedReviewers, asked)
+}
+
+// names reports whether logins holds any of asked, ignoring case.
+func names(logins, asked []string) bool {
+	return slices.ContainsFunc(logins, func(l string) bool {
 		return slices.ContainsFunc(asked, func(a string) bool { return a != "" && strings.EqualFold(l, a) })
 	})
 }
