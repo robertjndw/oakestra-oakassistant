@@ -58,6 +58,19 @@ func (f *Feature) Triggers(ctx context.Context, fg forge.Forge, repo forge.Repos
 	}
 }
 
+var _ features.QueuedObserver = (*Feature)(nil)
+
+// TriggerQueued implements features.QueuedObserver. The plan takes a few
+// minutes and an assignment has no comment to react to, so the thumbs-up
+// goes on the issue. It has to wait for the queued job: an assignment over
+// a flood cap starts nothing. Commands already react in onCommand.
+func (*Feature) TriggerQueued(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, _ features.Trigger) {
+	if ev.Kind != forge.EventIssueAssigned || !fg.Capabilities().Reactions {
+		return
+	}
+	_ = fg.AddReaction(ctx, repo.Repo, forge.ReactionTarget{Subject: ev.Subject}, forge.ReactionThumbsUp)
+}
+
 func (f *Feature) onCommand(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, mode features.Mode, o Options) ([]features.Trigger, error) {
 	c := ev.Comment
 	if c == nil {

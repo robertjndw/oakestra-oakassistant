@@ -238,6 +238,18 @@ type ExistingJobObserver interface {
 	TriggerExists(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, finished bool)
 }
 
+// QueuedObserver is an optional interface of a Feature that wants to hear
+// when one of its event triggers became a job: a new one, or a failed one
+// queued again. Triggers can't know this, since the dedupe key and the
+// flood caps are checked after it returns.
+type QueuedObserver interface {
+	// TriggerQueued is called from the Sink once the job for t is queued.
+	// Like TriggerExists it returns nothing: a reaction that fails to land
+	// must not hold up the event. A redelivered event whose job exists
+	// does not call it again.
+	TriggerQueued(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, t Trigger)
+}
+
 // JobEndObserver is an optional interface of a Feature that keeps state of
 // its own across jobs (fix_issue's runs) and must hear when a job ended
 // without publishing: Publish is never called for a job that failed,

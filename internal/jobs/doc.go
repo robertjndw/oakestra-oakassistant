@@ -134,7 +134,9 @@
 // repository.
 // A trigger whose job exists starts nothing, unless it is manual or marked
 // Rerun and that job failed or was cancelled, which requeues it; a feature
-// that implements features.ExistingJobObserver is told about the others.
+// that implements features.ExistingJobObserver is told about the others,
+// and one that implements features.QueuedObserver about each event trigger
+// that did become a job (from Handle only, not Polled).
 // Trigger.Phase is stored in jobs.phase and handed back as Job.Phase and
 // jobapi.Spec.Phase; a non-empty Trigger.Author replaces the event's author
 // for the flood caps and the stored author.

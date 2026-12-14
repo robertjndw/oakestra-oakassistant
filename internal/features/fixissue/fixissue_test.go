@@ -411,6 +411,23 @@ func TestAssignment(t *testing.T) {
 	}
 }
 
+// A queued assignment gets a thumbs-up on the issue. Commands react in
+// onCommand, so a queued command must not react a second time.
+func TestAssignmentAcknowledged(t *testing.T) {
+	e := setup(t)
+	is := e.fake.AddIssue(repoA, "alice", "Retry loops forever", "boom")
+	subject := forge.IssueSubject(is.Number)
+	e.f.TriggerQueued(t.Context(), e.fake, e.repo, forge.Event{Kind: forge.EventCommentCreated, Repo: repoA, Subject: subject}, features.Trigger{})
+	if rs := e.fake.Reactions(repoA); len(rs) != 0 {
+		t.Fatalf("a queued command reacted again: %+v", rs)
+	}
+	e.f.TriggerQueued(t.Context(), e.fake, e.repo, forge.Event{Kind: forge.EventIssueAssigned, Repo: repoA, Subject: subject, Issue: &is}, features.Trigger{})
+	rs := e.fake.Reactions(repoA)
+	if len(rs) != 1 || rs[0].Target != (forge.ReactionTarget{Subject: subject}) || rs[0].Reaction != forge.ReactionThumbsUp {
+		t.Errorf("reactions = %+v, want one thumbs-up on the issue", rs)
+	}
+}
+
 func TestFixCommand(t *testing.T) {
 	tests := []struct {
 		name, author, body, opts string

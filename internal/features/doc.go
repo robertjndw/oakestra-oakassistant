@@ -28,7 +28,8 @@
 // cancelled job of the same key. Rerun gives only the second half to a
 // trigger that stays capped. A Feature may implement ExistingJobObserver
 // to hear about a trigger of its own that started nothing because its job
-// exists.
+// exists, and QueuedObserver to hear when one did become a job, which is
+// the first point where an acknowledgement on the forge is true.
 //
 // A feature whose jobs come in kinds (fix_issue: plan, implement,
 // feedback) names the kind in Trigger.Phase; it is stored on the job and

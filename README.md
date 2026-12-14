@@ -358,7 +358,10 @@ command.
 
 Commands count only from users with write access to the repository, only at the start of a line
 and not inside code blocks or quotes, never from the App itself, and only while the feature is
-not `off`. The App reacts with "eyes" to show it picked the command up.
+not `off`. The App reacts with "eyes" to show it picked the command up. Assigning the assistant
+account to an issue, or requesting its review on a pull request, gets a thumbs-up there once the
+job is queued. No thumbs-up means nothing started: the feature is off, or a cap for automatic jobs
+skipped it (the repository then shows a warning).
 
 Every comment the App writes carries a hidden marker and is edited in place on the next run
 instead of posting a new one. Text from the model has `@mentions` defused (code samples in it

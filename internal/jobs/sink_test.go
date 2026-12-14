@@ -115,7 +115,8 @@ func TestSinkFloodCaps(t *testing.T) {
 // With auto_review off, only someone asking starts a review. A request is
 // capped like any automatic trigger, but unlike one it runs a failed
 // review of the same head again, and on a head whose review is over it is
-// taken off the pull request instead of staying open.
+// taken off the pull request instead of staying open. A request gets a
+// thumbs-up on the pull request only when it queued a job.
 func TestSinkReviewOnRequest(t *testing.T) {
 	h := newHarness(t, nil)
 	if err := h.reg.SetOptions(t.Context(), h.db, h.repo.ID, features.PRReview, json.RawMessage(`{"auto_review":false}`)); err != nil {
@@ -137,6 +138,18 @@ func TestSinkReviewOnRequest(t *testing.T) {
 		t.Fatalf("jobs after the request = %+v, %v", all, err)
 	}
 	id := all[0].ID
+	thumbs := func() int {
+		n := 0
+		for _, r := range h.forge.Reactions(repoA) {
+			if r.Target == (forge.ReactionTarget{Subject: forge.PullSubject(pr.Number)}) && r.Reaction == forge.ReactionThumbsUp {
+				n++
+			}
+		}
+		return n
+	}
+	if n := thumbs(); n != 1 {
+		t.Fatalf("thumbs-up on the pull request after the request = %d, want 1", n)
+	}
 	setState := func(s State) {
 		t.Helper()
 		if _, err := h.db.ExecContext(t.Context(), `UPDATE jobs SET state = ? WHERE id = ?`, string(s), id); err != nil {
@@ -154,8 +167,8 @@ func TestSinkReviewOnRequest(t *testing.T) {
 
 	// Asked again while the review is on its way: nothing to do, and the
 	// request stays for Publish to take off.
-	if err := h.m.Sink().Handle(t.Context(), h.repo, requested); err != nil || h.jobCount() != 1 || len(reviewers()) != 1 {
-		t.Fatalf("second request: %v, %d jobs, reviewers %v", err, h.jobCount(), reviewers())
+	if err := h.m.Sink().Handle(t.Context(), h.repo, requested); err != nil || h.jobCount() != 1 || len(reviewers()) != 1 || thumbs() != 1 {
+		t.Fatalf("second request: %v, %d jobs, reviewers %v, %d thumbs-up", err, h.jobCount(), reviewers(), thumbs())
 	}
 
 	setState(StateFailed)
@@ -168,6 +181,9 @@ func TestSinkReviewOnRequest(t *testing.T) {
 	if len(reviewers()) != 1 {
 		t.Fatalf("the request was taken off before its review: %v", reviewers())
 	}
+	if n := thumbs(); n != 2 {
+		t.Fatalf("thumbs-up after the requeue = %d, want 2", n)
+	}
 
 	setState(StateDone)
 	if err := h.m.Sink().Handle(t.Context(), h.repo, requested); err != nil {
@@ -178,5 +194,25 @@ func TestSinkReviewOnRequest(t *testing.T) {
 	}
 	if got := reviewers(); len(got) != 0 {
 		t.Fatalf("the request for a reviewed head stays open: %v", got)
+	}
+	if n := thumbs(); n != 2 {
+		t.Fatalf("thumbs-up after a request that started nothing = %d, want 2", n)
+	}
+
+	// A request over a flood cap starts nothing and gets no thumbs-up.
+	setSetting(t, h.db, store.SettingMaxAutoJobsPerRepo, 1)
+	other := h.addPull(forge.PullRequest{Author: forge.User{Login: "bob"}, RequestedReviewers: []string{"oakassistant"}})
+	capped := h.addPull(forge.PullRequest{Author: forge.User{Login: "carol"}, RequestedReviewers: []string{"oakassistant"}})
+	for i, p := range []forge.PullRequest{other, capped} {
+		ev := forge.Event{Kind: forge.EventPullReviewRequested, Repo: repoA, Subject: forge.PullSubject(p.Number), Pull: &p, At: p.UpdatedAt}
+		err := h.m.Sink().Handle(t.Context(), h.repo, ev)
+		if _, skipped := errors.AsType[*forge.SkippedEvent](err); skipped != (i == 1) {
+			t.Fatalf("request %d: %v", i, err)
+		}
+	}
+	for _, r := range h.forge.Reactions(repoA) {
+		if r.Target.Subject == forge.PullSubject(capped.Number) {
+			t.Errorf("a capped request got a reaction: %+v", r)
+		}
 	}
 }

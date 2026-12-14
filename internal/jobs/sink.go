@@ -83,6 +83,9 @@ func (s Sink) Handle(ctx context.Context, repo forge.Repository, ev forge.Event)
 			if created {
 				m.log.InfoContext(ctx, "job queued", "job", j.ID, "feature", info.ID, "repository", repo.Repo.FullName(),
 					"number", t.Subject.Number, "trigger", ev.Kind)
+				if o, ok := f.(features.QueuedObserver); ok {
+					o.TriggerQueued(ctx, fg, repo, ev, t)
+				}
 			} else if o, ok := f.(features.ExistingJobObserver); ok {
 				o.TriggerExists(ctx, fg, repo, ev, j.State == StateDone || j.State == StateFailed || j.State == StateCancelled)
 			}

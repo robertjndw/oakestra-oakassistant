@@ -13,7 +13,8 @@
 // and then drafts are skipped unless review_drafts is true. Pull requests
 // opened by the bot itself are always skipped. The command's comment gets
 // an "eyes" reaction so its
-// author sees it was picked up. The dedupe key ends in the head SHA, so a
+// author sees it was picked up, and a review request gets a thumbs-up on
+// the pull request once its job is queued. The dedupe key ends in the head SHA, so a
 // pull request is reviewed at most once per head commit; a command on a
 // head whose review failed runs it again, and so does a review request
 // (Trigger.Rerun); the request stays under the flood caps all the same,

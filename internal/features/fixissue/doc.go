@@ -37,7 +37,9 @@
 //   - issue_closed ends a run that is still planning or waiting.
 //
 // Accepted commands get "eyes" (stop a thumbs-up), commands that do not
-// apply right now "confused". A manual run from the admin API plans.
+// apply right now "confused". An assignment gets a thumbs-up on the issue
+// once its plan job is queued (features.QueuedObserver). A manual run from
+// the admin API plans.
 //
 // # Watch
 //

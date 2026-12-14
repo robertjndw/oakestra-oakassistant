@@ -185,6 +185,18 @@ func trigger(p forge.PullRequest, manual bool) features.Trigger {
 		Title: p.Title, URL: p.URL, Manual: manual}
 }
 
+var _ features.QueuedObserver = (*Feature)(nil)
+
+// TriggerQueued implements features.QueuedObserver. A review request has
+// no comment to react to, so the thumbs-up goes on the pull request, and
+// only once the job is queued: a request over a flood cap starts nothing.
+func (*Feature) TriggerQueued(ctx context.Context, fg forge.Forge, repo forge.Repository, ev forge.Event, _ features.Trigger) {
+	if ev.Kind != forge.EventPullReviewRequested || !fg.Capabilities().Reactions {
+		return
+	}
+	_ = fg.AddReaction(ctx, repo.Repo, forge.ReactionTarget{Subject: ev.Subject}, forge.ReactionThumbsUp)
+}
+
 var _ features.ExistingJobObserver = (*Feature)(nil)
 
 // TriggerExists implements features.ExistingJobObserver. A review request

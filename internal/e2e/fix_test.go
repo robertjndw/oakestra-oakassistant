@@ -311,10 +311,15 @@ func TestFixIssueSuggestOnlyPlans(t *testing.T) {
 		t.Errorf("jobs after an approval in suggest mode = %d", n)
 	}
 	e.planComment(is.Number)
-	for _, m := range []string{"CommitFiles", "OpenPull", "AddReaction", "SetAssignees", "AddLabels", "ReplyFeedback"} {
+	for _, m := range []string{"CommitFiles", "OpenPull", "SetAssignees", "AddLabels", "ReplyFeedback"} {
 		if n := e.fake.Calls(m); n != 0 {
 			t.Errorf("suggest mode called %s %d times", m, n)
 		}
+	}
+	// The only reaction allowed is the thumbs-up for the assignment.
+	if rs := e.fake.Reactions(repoA); len(rs) != 1 || rs[0].Target != (forge.ReactionTarget{Subject: forge.IssueSubject(is.Number)}) ||
+		rs[0].Reaction != forge.ReactionThumbsUp {
+		t.Errorf("reactions in suggest mode = %+v, want only the thumbs-up on the issue", rs)
 	}
 	if n := e.fake.Calls("UpsertComment"); n != 1 {
 		t.Errorf("UpsertComment calls = %d", n)

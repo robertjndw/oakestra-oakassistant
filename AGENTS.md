@@ -316,7 +316,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   shortened. Review templates (`comment_template`, `summary_template`) are admin text but may
   not carry the marker opener, only place server-rendered values, keep `{{suggestion}}` and
   `{{findings}}` on lines of their own and cannot drop either. Suggest mode writes only the bot's one upserted comment (for fix_issue the plan, and on a
-  forge that cannot commit that is all it ever writes); apply mode may leave issue triage's comment out (its `comment` option) but never edits or deletes an
+  forge that cannot commit that is all it ever writes), plus reactions on a command, an assignment or a
+  review request (the last two only once the job is queued, `features.QueuedObserver`); apply mode may leave issue triage's comment out (its `comment` option) but never edits or deletes an
   earlier one; labels and assignees are only added, never removed (fix_issue's `/oak stop`
   removes only the bot's own account from an issue).
 - A job's limits (steps, token and request ceilings, context size, output cap) are computed once at launch
