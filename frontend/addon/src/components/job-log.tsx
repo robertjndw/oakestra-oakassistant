@@ -6,17 +6,21 @@ import {
   focusRingClassName,
   SectionCard,
   SourceTag,
+  StatusBadge,
   TabCount,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@oakestra/ui';
 import { DownloadIcon } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 
 import type { JobDetail, TranscriptCall } from '../api';
-import { formatOffset, formatTime, splitEvent } from '../lib';
+import { formatOffset, formatTime, plural, splitEvent } from '../lib';
 
 /** A Fast job never ran the agent, so its transcript has no calls to show. */
 export const toolCallsOf = (job: JobDetail, fast: boolean): TranscriptCall[] => (fast ? [] : (job.transcript?.calls ?? []));
@@ -76,7 +80,63 @@ function EventList({ job }: { job: JobDetail }) {
   );
 }
 
+export type LogTab = 'events' | 'calls';
+
+const LOG_ID = 'oas-job-log';
+const FIRST_FAILED_ID = 'oas-first-failed-call';
+const TOOLTIP_CALLS = 5;
+
+const shorten = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/**
+ * Count of failed tool calls, listing them on hover. A failed call only means the tool returned
+ * an error (missing file, bad arguments) and the model usually retries, so it is a warning, not a
+ * job failure. Clicking jumps to the first one in the log.
+ */
+export function FailedCalls({ calls, total, onShow }: { calls: TranscriptCall[]; total: number; onShow: () => void }) {
+  const failed = calls.filter((c) => c.error);
+  if (failed.length === 0) return null;
+  // The transcript keeps only the first calls, so later failures are not counted.
+  const partial = calls.length < total;
+  const show = () => {
+    onShow();
+    // The tab's content mounts on the next render.
+    requestAnimationFrame(() => {
+      document.getElementById(LOG_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.getElementById(FIRST_FAILED_ID)?.scrollIntoView({ block: 'nearest' });
+    });
+  };
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" onClick={show} className={cn('oas:cursor-pointer oas:rounded-md', focusRingClassName)}>
+          <StatusBadge tone="warning">
+            {partial ? 'at least ' : ''}
+            {failed.length} failed
+          </StatusBadge>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="oas:max-w-sm oas:space-y-1.5 oas:text-left">
+        <p className="oas:font-medium">
+          {plural(failed.length, 'tool call')} returned an error{partial ? ` in the first ${calls.length} recorded` : ''}
+        </p>
+        <ol className="oas:space-y-0.5 oas:font-mono">
+          {failed.slice(0, TOOLTIP_CALLS).map((call, i) => (
+            <li key={`${call.step}-${i}`} className="oas:truncate">
+              <span className="oas:opacity-70">Step {call.step}</span> {call.tool}
+              {call.args ? <span className="oas:opacity-70"> {shorten(call.args, 60)}</span> : null}
+            </li>
+          ))}
+        </ol>
+        {failed.length > TOOLTIP_CALLS ? <p>and {failed.length - TOOLTIP_CALLS} more</p> : null}
+        <p className="oas:opacity-70">The model gets the error back and can retry, so this doesn't fail the job. Click to see them in the log.</p>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function CallList({ calls }: { calls: TranscriptCall[] }) {
+  const firstFailed = calls.findIndex((c) => c.error);
   return (
     // Focusable so keyboard users can scroll a long list; the rule does not know scroll regions.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
@@ -85,6 +145,7 @@ function CallList({ calls }: { calls: TranscriptCall[] }) {
         {calls.map((call, i) => (
           <li
             key={`${call.step}-${i}`}
+            id={i === firstFailed ? FIRST_FAILED_ID : undefined}
             className={`oas:col-span-3 oas:grid oas:grid-cols-subgrid oas:items-baseline${call.error ? ' oas:text-destructive' : ''}`}
           >
             <span className="oas:text-muted-foreground oas:tabular-nums" title="Step">
@@ -106,7 +167,7 @@ function CallList({ calls }: { calls: TranscriptCall[] }) {
  * Server and runner events plus the agent's tool calls, as a section of the job's page. It is not
  * collapsed: the log is what people open a failed or a running job for.
  */
-export function JobLog({ job, calls }: { job: JobDetail; calls: TranscriptCall[] }) {
+export function JobLog({ job, calls, tab, onTabChange }: { job: JobDetail; calls: TranscriptCall[]; tab: LogTab; onTabChange: (tab: LogTab) => void }) {
   const text = logText(job, calls);
   const tools = (
     <>
@@ -117,9 +178,9 @@ export function JobLog({ job, calls }: { job: JobDetail; calls: TranscriptCall[]
     </>
   );
   return (
-    <SectionCard title="Log" description={`Times count from when the job was created (${formatTime(job.created_at)}).`} actions={tools}>
+    <SectionCard id={LOG_ID} className="oas:scroll-mt-4" title="Log" description={`Times count from when the job was created (${formatTime(job.created_at)}).`} actions={tools}>
       {calls.length > 0 ? (
-        <Tabs defaultValue="events" className="oas:min-w-0">
+        <Tabs value={tab} onValueChange={(value) => onTabChange(value as LogTab)} className="oas:min-w-0">
           <TabsList>
             <TabsTrigger value="events">
               Events <TabCount count={job.events.length} />

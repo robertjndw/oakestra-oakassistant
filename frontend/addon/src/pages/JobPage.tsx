@@ -19,7 +19,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 
 import { type JobDetail, isActiveJob, useCancelJob, useFeatures, useIsAdmin, useJob, useRepositories, useRetryJob } from '../api';
-import { JobLog, toolCallsOf } from '../components/job-log';
+import { FailedCalls, JobLog, type LogTab, toolCallsOf } from '../components/job-log';
 import { JobPreview } from '../components/job-preview';
 import { LabelsRepository } from '../components/label-picker';
 import {
@@ -70,7 +70,7 @@ function JobBody({ job }: { job: JobDetail }) {
   const latest = job.events.at(-1);
   const active = isActiveJob(job.state);
   const now = useNow(active);
-  const failedCalls = calls.filter((c) => c.error).length;
+  const [logTab, setLogTab] = useState<LogTab>('events');
   const stopped = job.state === 'failed' || job.state === 'cancelled';
 
   return (
@@ -148,10 +148,12 @@ function JobBody({ job }: { job: JobDetail }) {
             {/* A Fast job never ran the agent, so its transcript is all zeros. */}
             <Fact label="Agent">
               {job.transcript && !fast ? (
-                <>
-                  {plural(job.transcript.steps, 'step')}, {plural(job.transcript.tool_calls, 'tool call')}
-                  {failedCalls > 0 ? <span className="oas:text-destructive">, {failedCalls} failed</span> : null}
-                </>
+                <span className="oas:inline-flex oas:flex-wrap oas:items-center oas:gap-x-2 oas:gap-y-1">
+                  <span>
+                    {plural(job.transcript.steps, 'step')}, {plural(job.transcript.tool_calls, 'tool call')}
+                  </span>
+                  <FailedCalls calls={calls} total={job.transcript.tool_calls} onShow={() => setLogTab('calls')} />
+                </span>
               ) : undefined}
             </Fact>
             <Fact label="Usage">{usageLine(job, true) ?? undefined}</Fact>
@@ -168,7 +170,7 @@ function JobBody({ job }: { job: JobDetail }) {
         </SectionCard>
       ) : null}
 
-      <JobLog job={job} calls={calls} />
+      <JobLog job={job} calls={calls} tab={logTab} onTabChange={setLogTab} />
     </>
   );
 }

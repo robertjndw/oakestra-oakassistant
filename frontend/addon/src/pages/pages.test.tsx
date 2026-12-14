@@ -825,14 +825,21 @@ describe('JobPage', () => {
     expect(within(run).getByText(/^Running for/)).toBeTruthy();
     expect(within(run).getByRole('button', { name: 'Copy job ID' })).toBeTruthy();
     const models = screen.getByRole('region', { name: 'Models' });
-    expect(within(models).getByText((_, el) => el?.tagName === 'DD' && el.textContent === '2 steps, 2 tool calls, 1 failed')).toBeTruthy();
+    expect(within(models).getByText((_, el) => el?.tagName === 'DD' && el.textContent?.startsWith('2 steps, 2 tool calls') && el.textContent.endsWith('1 failed'))).toBeTruthy();
+    const failed = within(models).getByRole('button', { name: /1 failed/ });
+    await user.hover(failed);
+    const tip = await screen.findByRole('tooltip');
+    expect(tip.textContent).toContain('1 tool call returned an error');
+    expect(tip.textContent).toContain('Step 2 grep TODO');
 
     const log = screen.getByRole('region', { name: 'Log' });
     const events = within(within(log).getByRole('region', { name: 'Events' })).getAllByRole('listitem');
     expect(events.map((e) => e.textContent)).toEqual(['+0:00serverQueued.', '+1:05runnerAgent started with model m.']);
     expect(within(log).getByRole('button', { name: 'Copy log' })).toBeTruthy();
 
-    await user.click(within(log).getByRole('tab', { name: /^Tool calls/ }));
+    // The failed count opens the tool calls tab.
+    await user.click(failed);
+    expect(within(log).getByRole('tab', { name: /^Tool calls/ }).getAttribute('aria-selected')).toBe('true');
     const toolCalls = within(within(log).getByRole('region', { name: 'Tool calls' })).getAllByRole('listitem');
     expect(toolCalls.map((c) => c.textContent)).toEqual(['1.read_filemain.go', '2.grepTODO (failed)']);
   });
