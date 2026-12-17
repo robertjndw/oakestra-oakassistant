@@ -229,7 +229,7 @@ func (f *Fake) GetBranch(_ context.Context, r forge.Repo, name string) (forge.Br
 // as GitHub refuses such a tree. Open pull requests from the branch move
 // to the new head. FailNext("CommitFiles", forge.ErrForbidden) stands in
 // for a connection without write access.
-func (f *Fake) CommitFiles(_ context.Context, r forge.Repo, c forge.NewCommit) (string, error) {
+func (f *Fake) CommitFiles(ctx context.Context, r forge.Repo, c forge.NewCommit) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.enter("CommitFiles"); err != nil {
@@ -278,6 +278,11 @@ func (f *Fake) CommitFiles(_ context.Context, r forge.Repo, c forge.NewCommit) (
 			fmt.Fprintf(h, "\x00%s\x00%s\x00%s", p, files[p].Mode, files[p].Content)
 		}
 		sha = hex.EncodeToString(h.Sum(nil))
+	}
+	if c.Created != nil {
+		if err := c.Created(ctx, sha); err != nil {
+			return "", err
+		}
 	}
 	fc.SHA = sha
 	rs.commits[sha] = fc
@@ -430,4 +435,22 @@ func (f *Fake) ReplyFeedback(_ context.Context, r forge.Repo, n int, fb forge.Fe
 	}
 	rs.replies = append(rs.replies, Reply{Number: n, To: fb, Body: body})
 	return nil
+}
+
+// DeleteComment removes conversation comment id and its reactions, as a
+// person deleting it on the forge would.
+func (f *Fake) DeleteComment(r forge.Repo, id int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rs := f.repo(r)
+	rs.comments = slices.DeleteFunc(rs.comments, func(c *forge.Comment) bool { return c.ID == id })
+	delete(rs.userReactions, id)
+}
+
+// DeletePull removes pull request n, as a forge does with a pull request
+// of a deleted fork or one an admin removed: reads answer ErrNotFound.
+func (f *Fake) DeletePull(r forge.Repo, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.repo(r).pulls, n)
 }

@@ -3,8 +3,10 @@
 # manager. No real Oakestra, GitHub or model server: oas-fakeforge stands in for GitHub and the
 # model (connection base URL http://oas-fakeforge:10040/api/v3, LLM endpoint
 # http://oas-fakeforge:10040/v1, App id, key and model key from
-# curl -s http://127.0.0.1:10031/__fake/app). For a stack without the dashboard (and for
-# deploy/smoke.sh) use compose.standalone.yaml.
+# curl -s http://127.0.0.1:10031/__fake/app). Nothing is configured at start and a new
+# installation has no workflows: create them on the Workflows page from the built-in templates
+# after adding the connection, the model endpoint and the repository. For a stack without the
+# dashboard (and for deploy/smoke.sh) use compose.standalone.yaml.
 #
 # 1. In a dashboard-v2 checkout:   docker compose -f compose.dev.yml up -d --build
 # 2. Here:                         docker compose up -d --build        (or: make up)

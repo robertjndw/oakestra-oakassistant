@@ -49,7 +49,7 @@
 //
 // A Sink that implements PollObserver hears about every successful poll
 // that was not a baseline (Polled, inside the repository's poll lock), also
-// when nothing changed; features use it for what the forge reports through
+// when nothing changed; the engine uses it for what the forge reports through
 // no event. Its error never moves a cursor or backs off: a
 // *forge.SkippedEvent in it joins the poll's warning, anything else is
 // logged.

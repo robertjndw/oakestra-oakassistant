@@ -56,6 +56,13 @@ const (
 	// author's issues, pull requests and comments may start on one
 	// repository within an hour.
 	SettingMaxAutoJobsPerAuthorHour = "max_auto_jobs_per_author_hour"
+
+	// SettingLegacyImport (legacyimport.Report) marks the one-off import of
+	// the fixed features' modes, options and fix runs into workflows as
+	// done, with what it created and what it could not import. Written in
+	// the import's transaction, so its presence means everything else of
+	// the import is committed too.
+	SettingLegacyImport = "legacy_import"
 )
 
 // Defaults of the job settings above, read by package jobs.

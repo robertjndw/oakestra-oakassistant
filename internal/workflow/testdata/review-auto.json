@@ -1,0 +1,107 @@
+{
+  "name": "Pull request review",
+  "settings": {
+    "auto_review": true,
+    "review_drafts": false,
+    "request_changes": true,
+    "severity": "major",
+    "instructions": "Focus on correctness and on the Oakestra API traps in AGENTS.md.\n",
+    "layout": "**{{severity}}: {{title}}**\n\n{{body}}\n\n{{suggestion}}"
+  },
+  "repositories": [
+    "github:oakestra/oakestra",
+    "gitlab:group/subgroup/project"
+  ],
+  "triggers": [
+    {
+      "event": "pull.review_requested"
+    },
+    {
+      "command": "review",
+      "on": "pull"
+    },
+    {
+      "event": "pull.opened",
+      "if": {
+        "field": "settings.auto_review",
+        "is": true
+      }
+    },
+    {
+      "event": "pull.reopened",
+      "if": {
+        "field": "settings.auto_review",
+        "is": true
+      }
+    },
+    {
+      "event": "pull.ready_for_review",
+      "if": {
+        "field": "settings.auto_review",
+        "is": true
+      }
+    },
+    {
+      "event": "pull.head_changed",
+      "if": {
+        "field": "settings.auto_review",
+        "is": true
+      }
+    }
+  ],
+  "once_per": "head",
+  "if_running": "replace",
+  "if": {
+    "all": [
+      {
+        "field": "item.by_assistant",
+        "is": false
+      },
+      {
+        "field": "item.state",
+        "is": "open"
+      },
+      {
+        "any": [
+          {
+            "field": "settings.review_drafts",
+            "is": true
+          },
+          {
+            "field": "event.name",
+            "in": [
+              "pull.review_requested",
+              "comment.created",
+              "manual"
+            ]
+          },
+          {
+            "field": "item.draft",
+            "is": false
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "review",
+      "uses": "review",
+      "with": {
+        "instructions": "{{ settings.instructions }}",
+        "request_changes": "{{ settings.request_changes }}"
+      }
+    },
+    {
+      "id": "post",
+      "uses": "review.post",
+      "with": {
+        "comment_template": "{{ settings.layout }}",
+        "inline_min_severity": "{{ settings.severity }}",
+        "max_inline_comments": 10,
+        "request_changes": "{{ settings.request_changes }}",
+        "review": "{{ steps.review.result }}"
+      }
+    }
+  ]
+}

@@ -133,7 +133,8 @@ type Forge interface {
 	// is created; an existing one only moves when its head is c.ParentSHA
 	// (a fast-forward), otherwise the error wraps ErrConflict. It never
 	// forces. A commit that fails NewCommit.Validate, or that names the
-	// repository's default branch, is ErrInvalid and nothing is sent. This
+	// repository's default branch, is ErrInvalid and nothing is sent.
+	// c.Created runs between making the commit and moving the branch. This
 	// is the only call that needs write access to the repository's code;
 	// without it the error wraps ErrForbidden.
 	CommitFiles(ctx context.Context, repo Repo, c NewCommit) (sha string, err error)

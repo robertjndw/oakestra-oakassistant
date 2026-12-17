@@ -1,0 +1,183 @@
+{
+  "name": "Pull request review",
+  "description": "Reviews a pull request at its head commit when someone asks, with inline comments. Never approves.",
+  "settings": {
+    "request_changes": {
+      "value": false,
+      "type": "boolean",
+      "label": "Allow \"Request changes\"",
+      "help": "Lets the assistant mark a review as \"Request changes\" when it finds problems. Switched off, it only comments.",
+      "group": "Review"
+    },
+    "auto_review": {
+      "value": false,
+      "type": "boolean",
+      "label": "Review every pull request automatically",
+      "help": "Reviews a pull request when it is opened, reopened, marked ready or gets new commits. Switched off, a review only starts when someone asks: by requesting the assistant account as reviewer, with a \"/oak review\" comment, or with a manual run.",
+      "group": "Review"
+    },
+    "review_drafts": {
+      "value": false,
+      "type": "boolean",
+      "label": "Review draft pull requests automatically",
+      "help": "With automatic reviews on, also review pull requests that are still marked as draft. A review someone asks for runs on a draft either way.",
+      "group": "Review"
+    },
+    "inline_min_severity": {
+      "value": "minor",
+      "type": "choice",
+      "label": "Inline comments from severity",
+      "help": "Findings below this severity are listed in a collapsed section of the review summary instead of on the line.",
+      "group": "Review",
+      "options": [
+        {
+          "value": "critical",
+          "label": "Critical"
+        },
+        {
+          "value": "major",
+          "label": "Major"
+        },
+        {
+          "value": "minor",
+          "label": "Minor"
+        },
+        {
+          "value": "nit",
+          "label": "Nit"
+        }
+      ]
+    },
+    "max_inline_comments": {
+      "value": 15,
+      "type": "integer",
+      "label": "Maximum inline comments",
+      "help": "Further findings, least severe first, move to the collapsed section.",
+      "group": "Review",
+      "min": 0,
+      "max": 25
+    },
+    "instructions": {
+      "value": "",
+      "type": "longtext",
+      "label": "Review instructions",
+      "help": "Given to the model for every review: what to focus on or skip, tone, or the language to write in.",
+      "group": "Review",
+      "max_length": 4000
+    },
+    "comment_template": {
+      "value": "",
+      "type": "longtext",
+      "label": "Finding template",
+      "help": "Layout of each finding. Placeholders: {{severity}}, {{title}}, {{body}}, {{suggestion}}, {{path}}, {{lines}}. {{suggestion}} must be on a line of its own. Empty uses the built-in layout.",
+      "group": "Templates",
+      "max_length": 2000
+    },
+    "summary_template": {
+      "value": "",
+      "type": "longtext",
+      "label": "Review summary template",
+      "help": "Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout.",
+      "group": "Templates",
+      "max_length": 4000
+    }
+  },
+  "repositories": [],
+  "triggers": [
+    {
+      "event": "pull.review_requested"
+    },
+    {
+      "command": "review",
+      "on": "pull"
+    },
+    {
+      "event": "pull.opened",
+      "if": {
+        "field": "settings.auto_review",
+        "is": true
+      }
+    },
+    {
+      "event": "pull.reopened",
+      "if": {
+        "field": "settings.auto_review",
+        "is": true
+      }
+    },
+    {
+      "event": "pull.ready_for_review",
+      "if": {
+        "field": "settings.auto_review",
+        "is": true
+      }
+    },
+    {
+      "event": "pull.head_changed",
+      "if": {
+        "field": "settings.auto_review",
+        "is": true
+      }
+    }
+  ],
+  "once_per": "head",
+  "if_running": "replace",
+  "if": {
+    "all": [
+      {
+        "field": "item.by_assistant",
+        "is": false
+      },
+      {
+        "field": "item.state",
+        "is": "open"
+      },
+      {
+        "any": [
+          {
+            "field": "settings.auto_review",
+            "is": false
+          },
+          {
+            "field": "settings.review_drafts",
+            "is": true
+          },
+          {
+            "field": "event.name",
+            "in": [
+              "pull.review_requested",
+              "comment.created",
+              "manual"
+            ]
+          },
+          {
+            "field": "item.draft",
+            "is": false
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "review",
+      "uses": "review",
+      "with": {
+        "instructions": "{{ settings.instructions }}",
+        "request_changes": "{{ settings.request_changes }}"
+      }
+    },
+    {
+      "id": "post",
+      "uses": "review.post",
+      "with": {
+        "comment_template": "{{ settings.comment_template }}",
+        "inline_min_severity": "{{ settings.inline_min_severity }}",
+        "max_inline_comments": "{{ settings.max_inline_comments }}",
+        "request_changes": "{{ settings.request_changes }}",
+        "review": "{{ steps.review.result }}",
+        "summary_template": "{{ settings.summary_template }}"
+      }
+    }
+  ]
+}

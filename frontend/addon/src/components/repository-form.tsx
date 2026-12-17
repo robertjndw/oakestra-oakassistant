@@ -20,6 +20,7 @@ import {
   Skeleton,
   SubmitButton,
 } from '@oakestra/ui';
+import { useNotify } from '@oakestra/dashboard-sdk';
 import { LockIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -27,16 +28,19 @@ import {
   type Repository,
   useConnections,
   useCreateRepository,
+  useCreateWorkflow,
   useDiscovery,
-  useFeatures,
+  useWorkflows,
+  useWorkflowTemplates,
 } from '../api';
 import { errorFor, formLevelError } from '../lib';
 import { useWording } from '../platforms/wording';
 import { BackendErrorAlert } from './backend-error';
-import { defaultModes, ModePicker, type ModeMap, modesToPayload } from './mode-picker';
+import { planTemplates } from '../workflows/templates';
+import { WorkflowChoice } from './workflow-choice';
 
 /**
- * Picks one of the repositories the connection can see and the mode of each feature. The list
+ * Picks one of the repositories the connection can see and the workflows that run on it. The list
  * comes from asking the forge through the connection, so a repository cannot be misspelled.
  */
 export function AddRepositoryForm({
@@ -51,13 +55,17 @@ export function AddRepositoryForm({
   onCancel?: () => void;
 }) {
   const connections = useConnections();
-  const features = useFeatures();
+  const workflows = useWorkflows();
+  const templates = useWorkflowTemplates();
+  const createWorkflow = useCreateWorkflow({ quiet: true });
+  const notify = useNotify();
   const create = useCreateRepository();
   const [connectionId, setConnectionId] = useState<string>();
   const [selected, setSelected] = useState('');
   const [typed, setTyped] = useState('');
   const [filter, setFilter] = useState('');
-  const [modes, setModes] = useState<ModeMap>();
+  const [attach, setAttach] = useState<ReadonlySet<string>>();
+  const [fromTemplates, setFromTemplates] = useState<ReadonlySet<string>>();
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string>();
 
@@ -69,10 +77,10 @@ export function AddRepositoryForm({
   const fullName = (typed.trim() || selected).trim();
   const id = (field: string) => `${idPrefix}-${field}`;
 
-  if (connections.isPending || features.isPending) return <Skeleton className="oas:h-40 oas:w-full" />;
-  if (connections.isError || features.isError) {
-    return <BackendErrorAlert title="Could not load the form" error={connections.error ?? features.error} />;
+  if (connections.isError || workflows.isError || templates.isError) {
+    return <BackendErrorAlert title="Could not load the form" error={connections.error ?? workflows.error ?? templates.error} />;
   }
+  if (connections.isPending || workflows.isPending || templates.isPending || !workflows.data || !templates.data) return <Skeleton className="oas:h-40 oas:w-full" />;
   if (!connection) {
     return (
       <Alert variant="warning">
@@ -80,7 +88,12 @@ export function AddRepositoryForm({
       </Alert>
     );
   }
-  const currentModes = modes ?? defaultModes(features.data);
+  const existing = workflows.data;
+  const allTemplates = templates.data;
+  // Workflows that are switched off would only be attached to do nothing, so they start unchecked.
+  const attached = attach ?? new Set(existing.filter((w) => w.enabled).map((w) => w.id));
+  // All of them to start with: their settings only comment.
+  const fromChosen = fromTemplates ?? new Set(allTemplates.map((t) => t.id));
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -95,11 +108,28 @@ export function AddRepositoryForm({
     }
     setBusy(true);
     try {
+      const picked = existing.length > 0 ? [...attached] : [];
       const repository = await create.mutateAsync({
         connection_id: (connection as { id: string }).id,
         full_name: fullName,
-        features: modesToPayload(currentModes),
+        workflows: picked,
       });
+      if (existing.length === 0) {
+        // The repository is added already: a template that fails must not look like a failed add.
+        const chosen = allTemplates.filter((t) => fromChosen.has(t.id));
+        const ref = `${(connection as { name: string }).name}:${repository.full_name}`;
+        const failed: string[] = [];
+        for (const plan of planTemplates(chosen, existing.map((w) => w.name), [ref])) {
+          try {
+            await createWorkflow.mutateAsync({ definition: plan.definition });
+          } catch {
+            failed.push(plan.name);
+          }
+        }
+        if (failed.length > 0) {
+          notify.warning(`${repository.full_name} was added, but these workflows could not be created: ${failed.join(', ')}. Create them on the Workflows page.`);
+        }
+      }
       await onAdded(repository);
     } catch {
       // Shown from create.error below.
@@ -204,7 +234,15 @@ export function AddRepositoryForm({
         </FieldSet>
         <FieldSet className="oas:gap-3">
           <FieldLegend variant="label">What should OakAssistant do here?</FieldLegend>
-          <ModePicker features={features.data} value={currentModes} onChange={setModes} idPrefix={id('mode')} />
+          <WorkflowChoice
+            idPrefix={id('workflow')}
+            workflows={existing}
+            attached={attached}
+            onAttachedChange={setAttach}
+            templates={templates.data}
+            fromTemplates={fromChosen}
+            onFromTemplatesChange={setFromTemplates}
+          />
         </FieldSet>
       </FieldGroup>
       <div className="oas:flex oas:gap-2">

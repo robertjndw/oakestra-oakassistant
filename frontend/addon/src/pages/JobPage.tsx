@@ -14,11 +14,11 @@ import {
   RelativeTime,
   SectionCard,
 } from '@oakestra/ui';
-import { CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, RotateCcwIcon, SquareIcon } from 'lucide-react';
+import { CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, SquareIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 
-import { type JobDetail, isActiveJob, useCancelJob, useFeatures, useIsAdmin, useJob, useRepositories, useRetryJob } from '../api';
+import { type JobDetail, isActiveJob, useCancelJob, useIsAdmin, useJob, useRepositories } from '../api';
 import { FailedCalls, JobLog, type LogTab, toolCallsOf } from '../components/job-log';
 import { JobPreview } from '../components/job-preview';
 import { LabelsRepository } from '../components/label-picker';
@@ -28,6 +28,7 @@ import {
   decisionsOf,
   jobDuration,
   JOB_PHASE_LABELS,
+  kitLabel,
   JobStateBadge,
   MODE_LABELS,
   plural,
@@ -61,6 +62,7 @@ export function JobCrumb({ params }: AddonCrumbProps) {
 function JobBody({ job }: { job: JobDetail }) {
   const decisions = decisionsOf(job.result);
   const { name: forge } = useRepositoryWording(job.repository_id);
+  const path = useAddonPath();
   const admin = useIsAdmin();
   const fast = decisions?.depth === 'fast';
   // Fast or Thorough is only known from the result's decisions block. Until the result is in,
@@ -109,6 +111,13 @@ function JobBody({ job }: { job: JobDetail }) {
                 <RelativeTime value={latest.at} />
               </Fact>
             ) : null}
+            <Fact label="Workflow run">
+              {job.run_id ? (
+                <Link to={path('runs', job.run_id)} className="oas:underline oas:underline-offset-2">
+                  Open the run
+                </Link>
+              ) : undefined}
+            </Fact>
             <Fact label="Commit">{job.head_sha ? <InlineCode>{job.head_sha.slice(0, 7)}</InlineCode> : undefined}</Fact>
             <Fact label="Job ID">
               <span className="oas:inline-flex oas:items-center oas:gap-1">
@@ -185,16 +194,13 @@ export function JobPage() {
   const path = useAddonPath();
   const admin = useIsAdmin();
   const query = useJob(jobId);
-  const features = useFeatures();
   const repositories = useRepositories();
-  const retry = useRetryJob();
   const cancel = useCancelJob();
   const job = query.data;
   const { name: forge } = useRepositoryWording(job?.repository_id);
   const href = safeHref(job?.subject.url);
-  const feature = features.data?.find((f) => f.id === job?.feature)?.label ?? job?.feature;
+  const feature = job ? kitLabel(job.feature) : undefined;
   const repository = repositories.data?.find((r) => r.id === job?.repository_id)?.full_name;
-  const stopped = job?.state === 'failed' || job?.state === 'cancelled';
 
   return (
     <Page
@@ -234,11 +240,6 @@ export function JobPage() {
             {admin && isActiveJob(job.state) ? (
               <Button type="button" variant="outline" onClick={() => cancel.mutate(job.id)} loading={cancel.isPending}>
                 <SquareIcon aria-hidden /> Cancel job
-              </Button>
-            ) : null}
-            {admin && stopped ? (
-              <Button type="button" variant="outline" onClick={() => retry.mutate(job.id)} loading={retry.isPending}>
-                <RotateCcwIcon aria-hidden /> Run again
               </Button>
             ) : null}
           </>

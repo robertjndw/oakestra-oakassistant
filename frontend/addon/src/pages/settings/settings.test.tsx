@@ -5,13 +5,12 @@ import type { ReactElement } from 'react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
-import { adminMe, features, memberMe, setupFixture } from '../../../test/fixtures';
+import { adminMe, memberMe, setupFixture } from '../../../test/fixtures';
 import { AdvancedPage, AutomationPage, CapacityPage, LimitsPage } from './pages';
 
 function renderSettings(page: ReactElement, stored: Record<string, string>, routes: FakeRoutes = {}, admin = true) {
   const backend = createFakeBackend({
     'GET /v1/me': () => (admin ? adminMe() : memberMe()),
-    'GET /v1/features': features,
     'GET /v1/setup': () => setupFixture({ oakestra: 'done' }),
     'GET /v1/settings': () => stored,
     'PATCH /v1/settings': ({ body }) => ({ ...stored, ...(body as object) }),
@@ -56,12 +55,19 @@ describe('Settings', () => {
     await waitFor(() => expect(notify.calls).toEqual([{ level: 'success', message: 'Settings saved' }]));
   });
 
-  it('loads the feature list only on the page with the steps counters', async () => {
+  it('does not ask for a feature list on any page', async () => {
     const { backend } = renderSettings(<AutomationPage />, { default_poll_interval: '1m0s', max_auto_jobs_per_repo: '20', max_auto_jobs_per_author_hour: '10' });
     const poll = await screen.findByRole('slider', { name: 'Default time between checks' });
     expect(screen.getByRole('region', { name: 'Polling' })).toContainElement(poll);
     expect(screen.getByRole('region', { name: 'Automatic jobs' })).toContainElement(screen.getByLabelText('Automatic jobs per person and hour'));
     expect(backend.calls.some((c) => c.path === '/v1/features')).toBe(false);
+  });
+
+  it('offers a steps counter for the agent kit of workflows with its default of 80', async () => {
+    renderSettings(<LimitsPage />, { job_max_steps: '{}' });
+    const agent = await screen.findByLabelText<HTMLInputElement>('Steps for agent');
+    expect(agent.value).toBe('80');
+    expect(screen.getByLabelText<HTMLInputElement>('Steps for fix issue').value).toBe('100');
   });
 
   it('keeps the job image and keys it does not know on the advanced page', async () => {

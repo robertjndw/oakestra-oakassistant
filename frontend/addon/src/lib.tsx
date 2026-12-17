@@ -1,6 +1,6 @@
 import { cn, focusRingClassName, formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
 
-import { type Decisions, fieldOf, type Job, type JobState, type Mode, type Preview } from './api';
+import { type Cases, type Decisions, fieldOf, type Job, type JobState, type Match, type Mode, type Preview, type RunState, type RunStepState } from './api';
 
 export { fieldOf };
 
@@ -56,14 +56,28 @@ export const MODE_LABELS: Record<Mode, string> = {
   apply: 'Apply',
 };
 
-/** One line per mode, in words a maintainer who never read the docs understands. */
-export const MODE_HELP: Record<Mode, string> = {
-  off: 'Does nothing for this repository.',
-  suggest: 'Posts its findings as a comment or review. Changes nothing else.',
-  apply: 'Posts its findings and also makes the changes it suggests, such as setting labels or an assignee.',
-};
+/**
+ * The runner kits behind the agent steps, as job rows and the Settings page name them. The kit ids are
+ * the ones of `job_max_steps`; the steps are what a job of the kit may take unless the settings say so
+ * (internal/featurekit).
+ */
+export interface Kit {
+  id: string;
+  label: string;
+  default_max_steps: number;
+}
 
-/** The step of a fix_issue job; other features have no phase. */
+export const KITS: readonly Kit[] = [
+  { id: 'pr_review', label: 'Pull request review', default_max_steps: 80 },
+  { id: 'issue_triage', label: 'Issue triage', default_max_steps: 25 },
+  { id: 'bug_enrichment', label: 'Bug enrichment', default_max_steps: 60 },
+  { id: 'fix_issue', label: 'Fix issue', default_max_steps: 100 },
+  { id: 'agent', label: 'Agent', default_max_steps: 80 },
+];
+
+export const kitLabel = (id: string): string => KITS.find((k) => k.id === id)?.label ?? id;
+
+/** The step of a fix_issue job; other kits have no phase. */
 export const JOB_PHASE_LABELS: Record<string, string> = {
   plan: 'Plan',
   implement: 'Implement',
@@ -271,4 +285,77 @@ export function jobDuration(job: Pick<Job, 'created_at' | 'started_at' | 'finish
   const waited = started - created >= 1000 ? `, after waiting ${formatDuration(started - created)}` : '';
   if (!finished) return `Running for ${formatDuration(now - started)}${waited}`;
   return `${formatDuration(finished - started)}${waited}`;
+}
+
+export const RUN_STATE_LABELS: Record<RunState, string> = {
+  running: 'Running',
+  waiting: 'Waiting',
+  done: 'Done',
+  skipped: 'Skipped',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+const RUN_STATE_TONES: Record<RunState, StatusTone> = {
+  running: 'info',
+  waiting: 'warning',
+  done: 'success',
+  skipped: 'neutral',
+  failed: 'destructive',
+  cancelled: 'neutral',
+};
+
+export function RunStateBadge({ state }: { state: RunState }) {
+  return (
+    <StatusBadge tone={RUN_STATE_TONES[state] ?? 'neutral'} pulse={state === 'running'}>
+      {RUN_STATE_LABELS[state] ?? state}
+    </StatusBadge>
+  );
+}
+
+const STEP_STATE_TONES: Record<string, StatusTone> = {
+  running: 'info',
+  waiting: 'warning',
+  done: 'success',
+  failed: 'destructive',
+};
+
+export function StepStateBadge({ state }: { state: RunStepState }) {
+  const text = state.charAt(0).toUpperCase() + state.slice(1);
+  return (
+    <StatusBadge tone={STEP_STATE_TONES[state] ?? 'neutral'} pulse={state === 'running'}>
+      {text}
+    </StatusBadge>
+  );
+}
+
+/** "14d" as the backend writes a wait's timeout, in words. */
+export function formatTimeout(text: string): string {
+  const m = /^(\d+)([mhd])$/.exec(text);
+  if (!m) return text;
+  const unit = { m: 'minute', h: 'hour', d: 'day' }[m[2] ?? ''] ?? '';
+  return plural(Number(m[1]), unit);
+}
+
+/** What one matcher of a wait or a trigger means, for someone who never read the definition. */
+export function describeMatch(m: Match): string {
+  const by = m.from && m.from.length > 0 ? ` by ${m.from.join(' or ')}` : '';
+  if (m.command) return `the "/oak ${m.command}" command${m.of ? ` on the ${m.of === 'pr' ? 'pull request' : `result of ${m.of}`}` : ''}${by}`;
+  switch (m.event) {
+    case 'comment.thumbs_up':
+      return `a thumbs-up${m.of ? ` on the comment of the step ${m.of}` : ''}${by}`;
+    case 'pull.feedback':
+      return `review feedback on the pull request${by}`;
+    case 'pull.closed':
+      return 'the pull request being closed or merged';
+    case 'issue.closed':
+      return 'the issue being closed';
+    default:
+      return `${m.event ?? 'an event'}${by}`;
+  }
+}
+
+/** Every case of an open wait on its own line: "approved: a thumbs-up or the approve command". */
+export function describeCases(cases: Cases): string[] {
+  return Object.entries(cases).map(([name, matchers]) => `${name}: ${matchers.map(describeMatch).join(' or ')}`);
 }

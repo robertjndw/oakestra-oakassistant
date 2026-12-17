@@ -1481,6 +1481,31 @@ func TestCommitFilesWithoutWriteAccess(t *testing.T) {
 	}
 }
 
+// TestCommitFilesCreated checks that the caller learns the commit's id
+// before the branch moves, and that its error leaves the branch alone.
+func TestCommitFilesCreated(t *testing.T) {
+	g := fakeWithRepo()
+	const head = "5555555555555555555555555555555555555555"
+	g.SetBranch("acme/widgets", "main", head, true)
+	e := newEnv(t, g)
+	var told string
+	stop := errors.New("stop")
+	nc := forge.NewCommit{Branch: "oakassistant/issue-9", ParentSHA: head, Message: "m",
+		Files:   []forge.FileChange{{Path: "a.txt", Mode: forge.ModeFile, Content: []byte("a")}},
+		Created: func(_ context.Context, sha string) error { told = sha; return stop }}
+	if _, err := e.c.CommitFiles(t.Context(), repo, nc); !errors.Is(err, stop) || told == "" {
+		t.Fatalf("CommitFiles = %v, told %q", err, told)
+	}
+	if _, err := e.c.GetBranch(t.Context(), repo, nc.Branch); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("the branch exists after the caller refused: %v", err)
+	}
+	nc.Created = func(_ context.Context, sha string) error { told = sha; return nil }
+	sha, err := e.c.CommitFiles(t.Context(), repo, nc)
+	if err != nil || sha != told {
+		t.Errorf("CommitFiles = %q, %v, told %q", sha, err, told)
+	}
+}
+
 // CommitFiles goes through the Git Data API: base64 blobs, a tree on the
 // parent's with null entries for deletions, a commit, and a ref that is
 // created, then moved without force.

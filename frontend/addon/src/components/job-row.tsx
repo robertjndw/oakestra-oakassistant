@@ -1,10 +1,10 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
 import { cn, DropdownMenuItem, Item, ItemActions, ItemContent, ItemTitle, MetaList, RelativeTime, RowMenu, stretchedLinkClassName } from '@oakestra/ui';
-import { ArrowRightIcon, ExternalLinkIcon, RotateCcwIcon, SquareIcon, ZapIcon } from 'lucide-react';
+import { ArrowRightIcon, ExternalLinkIcon, ListChecksIcon, SquareIcon, ZapIcon } from 'lucide-react';
 import { Link } from 'react-router';
 
-import { type Job, isActiveJob, useCancelJob, useFeatures, useIsAdmin, useRetryJob } from '../api';
-import { formatCount, formatDuration, JOB_PHASE_LABELS, JobStateBadge, safeHref, usageLine } from '../lib';
+import { type Job, isActiveJob, useCancelJob, useIsAdmin } from '../api';
+import { formatCount, formatDuration, JOB_PHASE_LABELS, JobStateBadge, kitLabel, safeHref, usageLine } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
 /** How long the job ran, or has been running; 0 before it started. */
@@ -60,14 +60,12 @@ function DurationCell({ job }: { job: Job }) {
  * it every link spans the whole list and the last row catches all clicks.
  */
 export function JobRow({ job, repository }: { job: Job; repository?: string }) {
-  const features = useFeatures();
   const admin = useIsAdmin();
-  const retry = useRetryJob();
   const cancel = useCancelJob();
   const path = useAddonPath();
   const { name: forge } = useRepositoryWording(job.repository_id);
   const href = safeHref(job.subject.url);
-                  const name = subjectName(job);
+  const name = subjectName(job);
   return (
     <Item size="sm" className="oas:relative oas:flex-nowrap oas:gap-4">
       <ItemContent>
@@ -78,7 +76,7 @@ export function JobRow({ job, repository }: { job: Job; repository?: string }) {
           </Link>
         </ItemTitle>
         <MetaList size="xs">
-          <span>{features.data?.find((f) => f.id === job.feature)?.label ?? job.feature}</span>
+          <span>{kitLabel(job.feature)}</span>
           {job.phase && JOB_PHASE_LABELS[job.phase] ? <span>{JOB_PHASE_LABELS[job.phase]}</span> : null}
           {repository ? <span>{repository}</span> : null}
           <RelativeTime value={job.created_at} />
@@ -121,9 +119,11 @@ export function JobRow({ job, repository }: { job: Job; repository?: string }) {
               <SquareIcon aria-hidden /> Cancel job
             </DropdownMenuItem>
           ) : null}
-          {admin && (job.state === 'failed' || job.state === 'cancelled') ? (
-            <DropdownMenuItem onSelect={() => retry.mutate(job.id)}>
-              <RotateCcwIcon aria-hidden /> Run again
+          {job.run_id ? (
+            <DropdownMenuItem asChild>
+              <Link to={path('runs', job.run_id)}>
+                <ListChecksIcon aria-hidden /> Open run
+              </Link>
             </DropdownMenuItem>
           ) : null}
         </RowMenu>

@@ -59,8 +59,10 @@ type repoState struct {
 	issueTypes []forge.IssueType
 	perms      map[string]forge.Permission
 	codeowners string
-	reviews    map[int][]PostedReview
-	reactions  []Reaction
+	// private is what Discover reports as the repository's visibility.
+	private   bool
+	reviews   map[int][]PostedReview
+	reactions []Reaction
 	// labelEvents are label changes on issues, oldest first; Title is
 	// filled in when they are listed.
 	labelEvents []forge.LabelEvent
@@ -379,6 +381,13 @@ func (f *Fake) SetCodeowners(r forge.Repo, content string) {
 	f.mu.Unlock()
 }
 
+// SetPrivate sets the visibility Discover reports for r.
+func (f *Fake) SetPrivate(r forge.Repo, private bool) {
+	f.mu.Lock()
+	f.repo(r).private = private
+	f.mu.Unlock()
+}
+
 // Reviews returns the reviews posted on pull request n.
 func (f *Fake) Reviews(r forge.Repo, n int) []PostedReview {
 	f.mu.Lock()
@@ -504,7 +513,7 @@ func (f *Fake) Discover(context.Context) (forge.Discovery, error) {
 	}
 	d := forge.Discovery{Accounts: []string{}, Repositories: []forge.DiscoveredRepo{}}
 	seen := map[string]bool{}
-	for key := range f.repos {
+	for key, rs := range f.repos {
 		r, err := forge.ParseRepo(key)
 		if err != nil {
 			continue
@@ -513,7 +522,7 @@ func (f *Fake) Discover(context.Context) (forge.Discovery, error) {
 			seen[r.Owner] = true
 			d.Accounts = append(d.Accounts, r.Owner)
 		}
-		d.Repositories = append(d.Repositories, forge.DiscoveredRepo{Repo: r})
+		d.Repositories = append(d.Repositories, forge.DiscoveredRepo{Repo: r, Private: rs.private})
 	}
 	slices.Sort(d.Accounts)
 	slices.SortFunc(d.Repositories, func(a, b forge.DiscoveredRepo) int { return strings.Compare(a.Repo.FullName(), b.Repo.FullName()) })

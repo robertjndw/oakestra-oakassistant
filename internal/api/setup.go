@@ -30,11 +30,11 @@ const DefaultSetupCacheTTL = 20 * time.Second
 // the slow part.
 const stepTimeout = llmVerifyTimeout
 
-// TestRunSource tells the test_run step whether a dry run finished;
-// *jobs.Manager implements it.
+// TestRunSource tells the test_run step whether a dry run finished:
+// a workflow's dry run (*engine.Engine), or on an installation that did
+// its test run before workflows, a dry-run job (*jobs.Manager).
 type TestRunSource interface {
-	// SuccessfulDryRun reports whether any dry-run job finished
-	// successfully.
+	// SuccessfulDryRun reports whether any dry run finished successfully.
 	SuccessfulDryRun(ctx context.Context) (bool, error)
 }
 

@@ -1,7 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import type {
   BackfillPlan,
+  Run,
+  RunDetail,
+  RunStep,
+  Workflow,
+  WorkflowDefinition,
+  WorkflowOutcomes,
+  WorkflowTemplate,
   Connection,
-  Feature,
   Platform,
   Job,
   JobDetail,
@@ -16,34 +25,102 @@ import type {
 export const adminMe = () => ({ username: 'admin', admin: true });
 export const memberMe = () => ({ username: 'member', admin: false });
 
-export const features = (): Feature[] => [
-  {
-    id: 'pr_review',
-    label: 'Pull request review',
+/**
+ * A built-in template as the backend serves it (the golden files of internal/workflow), with the
+ * repository of the fixtures. Tests run from frontend/addon; the repository root is two levels up.
+ */
+export const templateDefinition = (id: string): WorkflowDefinition => {
+  const def = JSON.parse(readFileSync(resolve(process.cwd(), '../../internal/workflow/testdata', `template-${id}.json`), 'utf8')) as WorkflowDefinition;
+  return { ...def, repositories: ['GitHub App:oakestra/oakestra'] };
+};
+
+/** A workflow as the backend serves it; the definition is a small review workflow unless given. */
+export const workflow = (over: Partial<Workflow> = {}): Workflow => ({
+  id: 'w1',
+  name: 'Pull request review',
+  description: 'Reviews each new head commit of a pull request.',
+  enabled: true,
+  version: 3,
+  definition: {
+    name: 'Pull request review',
     description: 'Reviews each new head commit of a pull request.',
-    modes: ['off', 'suggest', 'apply'],
-    default_options: {
-      auto_review: false,
-      review_drafts: false,
-      request_changes: true,
-      inline_min_severity: 'minor',
-      max_inline_comments: 15,
-      instructions: '',
-      comment_template: '',
-      summary_template: '',
-    },
-    default_max_steps: 80,
+    repositories: ['GitHub App:oakestra/oakestra'],
+    triggers: [{ command: 'review', on: 'pull' }],
+    steps: [
+      { id: 'review', uses: 'review' },
+      { id: 'post', uses: 'review.post', with: { review: '${{ steps.review.outputs.review }}' } },
+    ],
   },
-  {
-    id: 'issue_triage',
-    label: 'Issue triage',
-    description: 'Suggests labels and an assignee for new issues.',
-    modes: ['off', 'suggest', 'apply'],
-    default_options: { label_allowlist: [], label_denylist: [], max_labels: 3, assign: true, issue_type: true, min_confidence: 0.7, depth: 'fast', label_instructions: {}, needs_info_label: '', comment: 'always' },
-    default_max_steps: 25,
-    backfill: true,
-  },
-];
+  repositories: ['GitHub App:oakestra/oakestra'],
+  repository_ids: ['r1'],
+  created_at: Date.now() - 86_400_000,
+  updated_at: Date.now() - 3_600_000,
+  ...over,
+});
+
+/** The four built-in templates as the backend serves them, read from the Go package's own files. */
+export const workflowTemplates = (): WorkflowTemplate[] =>
+  [
+    ['review', 'review'],
+    ['triage', 'triage'],
+    ['enrichment', 'enrichment'],
+    ['fix-issue', 'fix-issue'],
+  ].map(([id, file]) => {
+    const definition = JSON.parse(readFileSync(resolve(process.cwd(), '../../internal/workflow/testdata', `template-${file}.json`), 'utf8')) as WorkflowDefinition;
+    return {
+      id: id as string,
+      name: definition.name,
+      description: definition.description ?? '',
+      yaml: readFileSync(resolve(process.cwd(), '../../internal/workflow/templates', `${file}.yaml`), 'utf8'),
+      definition,
+    };
+  });
+
+export const run = (over: Partial<Run> = {}): Run => ({
+  id: 'run1',
+  workflow_id: 'w1',
+  workflow_name: 'Pull request review',
+  version: 3,
+  repository_id: 'r1',
+  item: { kind: 'pull', number: 42, title: 'Fix the scheduler', url: 'https://github.com/oakestra/oakestra/pull/42' },
+  state: 'done',
+  decisions: {},
+  automatic: false,
+  dry_run: false,
+  created_at: Date.now() - 600_000,
+  updated_at: Date.now() - 500_000,
+  ended_at: Date.now() - 500_000,
+  ...over,
+});
+
+export const runStep = (over: Partial<RunStep> = {}): RunStep => ({
+  id: 'rs1',
+  path: 'steps[0]',
+  step_id: 'review',
+  kind: 'uses',
+  uses: 'review',
+  state: 'done',
+  outputs: {},
+  attempt: 1,
+  started_at: Date.now() - 590_000,
+  finished_at: Date.now() - 520_000,
+  ...over,
+});
+
+export const runDetail = (over: Partial<RunDetail> = {}): RunDetail => ({
+  ...run(),
+  steps: [runStep(), runStep({ id: 'rs2', path: 'steps[1]', step_id: 'post', uses: 'review.post' })],
+  ...over,
+});
+
+export const workflowOutcomes = (over: Partial<WorkflowOutcomes> = {}): WorkflowOutcomes => ({
+  workflow_id: 'w1',
+  repository_id: 'r1',
+  days: 30,
+  delay_days: 7,
+  windows: [{ step_id: 'triage', uses: 'triage', checked: 12, before_workflows: 0, pending: 0, summary: triageOutcomes().summary }],
+  ...over,
+});
 
 /** The descriptor the backend serves for GitHub. */
 export const githubPlatform = (): Platform => ({
@@ -129,7 +206,7 @@ export const repository = (over: Partial<Repository> = {}): Repository => ({
   owner: 'oakestra',
   name: 'oakestra',
   enabled: true,
-  features: { pr_review: { mode: 'suggest', options: {} }, issue_triage: { mode: 'off', options: {} } },
+  workflows: [{ id: 'w1', name: 'Pull request review', enabled: true }],
   reproduction_enabled: false,
   setup_command: '',
   test_command: '',
@@ -199,7 +276,6 @@ export const jobDetail = (over: Partial<JobDetail> = {}): JobDetail => ({
 const labelCounts = { set: 0, kept: 0, removed: 0, suggested: 0, adopted: 0, ignored: 0, missed: 0 };
 
 export const triageOutcomes = (over: Partial<TriageOutcomes> = {}): TriageOutcomes => ({
-  feature: 'issue_triage',
   days: 30,
   delay_days: 7,
   pending: 0,
@@ -233,14 +309,14 @@ export const repositoryLabels = (): { labels: RepositoryLabel[] } => ({
 });
 
 export const backfillPlan = (over: Partial<BackfillPlan> = {}): BackfillPlan => ({
-  feature: 'issue_triage',
-  mode: 'suggest',
+  workflow_id: 'w1',
+  repository_id: 'r1',
   truncated: false,
   max_batch: 100,
   items: [
     { number: 31, title: 'Dashboard shows stale nodes', url: 'https://github.com/oakestra/oakestra/issues/31', author: 'alice', labels: [], created_at: Date.now() - 86_400_000, status: 'new' },
-    { number: 27, title: 'Scheduler ignores memory', url: 'https://github.com/oakestra/oakestra/issues/27', author: 'bob', labels: ['bug'], created_at: Date.now() - 5 * 86_400_000, status: 'failed', job_id: 'j7' },
-    { number: 20, title: 'Docs for the CLI', url: 'https://github.com/oakestra/oakestra/issues/20', author: 'carol', labels: ['docs'], created_at: Date.now() - 9 * 86_400_000, status: 'done', job_id: 'j3' },
+    { number: 27, title: 'Scheduler ignores memory', url: 'https://github.com/oakestra/oakestra/issues/27', author: 'bob', labels: ['bug'], created_at: Date.now() - 5 * 86_400_000, status: 'failed', run_id: 'run7' },
+    { number: 20, title: 'Docs for the CLI', url: 'https://github.com/oakestra/oakestra/issues/20', author: 'carol', labels: ['docs'], created_at: Date.now() - 9 * 86_400_000, status: 'done', run_id: 'run3' },
     { number: 12, title: 'Crash on start', url: 'https://github.com/oakestra/oakestra/issues/12', author: 'dave', labels: [], created_at: Date.now() - 30 * 86_400_000, status: 'new' },
   ],
   ...over,

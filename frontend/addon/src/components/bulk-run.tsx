@@ -37,34 +37,33 @@ const queueable = (item: BackfillItem) => item.status === 'new' || item.status =
 /** Newest first, since recent issues are the ones people still look at. */
 const QUICK_PICKS = [10, 25, 50] as const;
 
-/** What the submit button says per feature; anything else just "runs". */
-const VERBS: Record<string, string> = { issue_triage: 'Triage' };
-
 /**
- * Runs a feature on many open issues of one repository at once, mostly to catch up on the ones
+ * Runs a workflow on many open issues of one repository at once, mostly to catch up on the ones
  * that existed before the repository was added: the poller never reports those. Lists what the forge
- * has open, greys out what was handled already, and queues the picked ones in one batch. Renders
+ * has open, greys out what was handled already, and starts the picked ones in one batch. Renders
  * the body and footer of the dialog it sits in.
  */
 export function BulkRun({
+  workflowId,
   repositoryId,
-  feature,
+  workflowName,
   onCancel,
-  onViewJobs,
+  onViewRuns,
 }: {
+  workflowId: string;
   repositoryId: string;
-  feature: string;
+  workflowName?: string;
   onCancel: () => void;
-  onViewJobs: (repositoryId: string) => void;
+  onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
   const { name: forge } = useRepositoryWording(repositoryId);
-  const plan = useBackfillPlan(repositoryId, feature, true);
+  const plan = useBackfillPlan(workflowId, repositoryId, true);
   const backfill = useBackfill();
   const [result, setResult] = useState<BackfillResult>();
   const [dryRunResult, setDryRunResult] = useState(false);
 
   if (result) {
-    return <BulkDone result={result} dryRun={dryRunResult} onClose={onCancel} onViewJobs={() => onViewJobs(repositoryId)} />;
+    return <BulkDone result={result} dryRun={dryRunResult} onClose={onCancel} onViewRuns={() => onViewRuns(workflowId, repositoryId)} />;
   }
   if (plan.isPending) return <PlanSkeleton forge={forge} />;
   if (plan.isError) {
@@ -91,13 +90,13 @@ export function BulkRun({
         // A fresh plan (after a retry) starts a fresh selection, so nothing stale is queued.
         key={plan.dataUpdatedAt}
         plan={plan.data}
-        verb={VERBS[feature] ?? 'Run on'}
+        workflowName={workflowName}
         pending={backfill.isPending}
         error={backfill.error}
         onCancel={onCancel}
         onSubmit={(numbers, dryRun) =>
           backfill.mutate(
-            { repositoryId, feature, numbers, dry_run: dryRun },
+            { workflowId, repository_id: repositoryId, numbers, dry_run: dryRun },
             {
               onSuccess: (res) => {
                 setDryRunResult(dryRun);
@@ -126,7 +125,7 @@ function PlanSkeleton({ forge }: { forge: string }) {
 function BulkPicker({
   forge,
   plan,
-  verb: runVerb,
+  workflowName,
   pending,
   error,
   onCancel,
@@ -134,17 +133,16 @@ function BulkPicker({
 }: {
   forge: string;
   plan: BackfillPlan;
-  verb: string;
+  workflowName?: string;
   pending: boolean;
   error: unknown;
   onCancel: () => void;
   onSubmit: (numbers: number[], dryRun: boolean) => void;
 }) {
   const settings = useSettings();
-  const off = plan.mode === 'off';
   const [filter, setFilter] = useState<Filter | null>('todo');
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
-  const [dryRun, setDryRun] = useState(off);
+  const [dryRun, setDryRun] = useState(false);
 
   const counts = useMemo(() => {
     const todo = plan.items.filter(queueable);
@@ -185,7 +183,7 @@ function BulkPicker({
   const pickNewest = (n: number) => setSelected(new Set(pickable.slice(0, Math.min(n, plan.max_batch)).map((i) => i.number)));
 
   const concurrency = settings.data?.max_concurrent_jobs;
-  const verb = dryRun ? 'Dry-run' : runVerb;
+  const verb = dryRun ? 'Dry-run' : 'Run on';
 
   if (plan.items.length === 0) {
     return (
@@ -204,17 +202,10 @@ function BulkPicker({
     <>
       <DialogBody className="oas:flex oas:min-h-0 oas:flex-1 oas:flex-col oas:gap-4">
         <p className="oas:text-sm oas:text-muted-foreground" aria-live="polite">
-          {plural(plan.items.length, 'open issue')}: <strong className="oas:font-medium oas:text-foreground">{counts.todo} not triaged</strong>
-          {counts.done > 0 ? `, ${counts.done} triaged` : ''}
+          {plural(plan.items.length, 'open issue')}: <strong className="oas:font-medium oas:text-foreground">{counts.todo} not handled</strong>
+          {counts.done > 0 ? `, ${counts.done} handled` : ''}
           {counts.active > 0 ? `, ${counts.active} in progress` : ''}.
         </p>
-        {off ? (
-          <Alert variant="info">
-            <InfoIcon aria-hidden />
-            <AlertTitle>This feature is off for this repository</AlertTitle>
-            <AlertDescription>You can still do a dry run to see what it would post. Nothing is written to {forge}.</AlertDescription>
-          </Alert>
-        ) : null}
         {plan.truncated ? (
           <Alert variant="warning">
             <TriangleAlertIcon aria-hidden />
@@ -225,8 +216,8 @@ function BulkPicker({
         {counts.todo === 0 ? (
           <EmptyState
             icon={<CircleCheckIcon />}
-            title="Every open issue is triaged"
-            description={counts.active > 0 ? `${plural(counts.active, 'issue')} still being triaged.` : 'Nothing left to catch up on.'}
+            title="Every open issue was handled"
+            description={counts.active > 0 ? `${plural(counts.active, 'issue')} still in progress.` : 'Nothing left to catch up on.'}
             framed
           />
         ) : (
@@ -238,7 +229,7 @@ function BulkPicker({
                 onValueChange={(v) => setFilter(v as Filter | null)}
                 allLabel="All open"
                 options={[
-                  { value: 'todo', label: 'Not triaged', count: counts.todo },
+                  { value: 'todo', label: 'Not handled', count: counts.todo },
                   { value: 'unlabeled', label: 'Without labels', count: counts.unlabeled },
                 ]}
               />
@@ -265,19 +256,17 @@ function BulkPicker({
             </ul>
           </>
         )}
-        <BackendErrorAlert title="Could not queue the jobs" error={error} />
+        <BackendErrorAlert title="Could not start the runs" error={error} />
       </DialogBody>
       <DialogFooter className="oas:flex-col oas:items-stretch oas:gap-3 oas:sm:flex-row oas:sm:items-center oas:sm:justify-between">
         <div className="oas:flex oas:items-start oas:gap-3">
-          <Switch id="backfill-dry-run" checked={dryRun} onCheckedChange={setDryRun} disabled={off} className="oas:mt-0.5" />
+          <Switch id="backfill-dry-run" checked={dryRun} onCheckedChange={setDryRun} className="oas:mt-0.5" />
           <div className="oas:space-y-0.5">
             <Label htmlFor="backfill-dry-run">Dry run</Label>
             <p className="oas:text-xs oas:text-muted-foreground">
               {dryRun
-                ? 'Nothing is posted. Each job shows what it would have written.'
-                : plan.mode === 'apply'
-                  ? 'Posts a comment and sets labels, assignee and type (apply mode).'
-                  : 'Posts a triage comment on each issue (suggest mode).'}
+                ? 'Nothing is posted. Each run shows what it would have written.'
+                : `${workflowName ?? 'The workflow'} writes to ${forge} on every issue, as its steps say.`}
             </p>
           </div>
         </div>
@@ -296,8 +285,8 @@ function BulkPicker({
               : full
                 ? `That is the most for one batch (${plan.max_batch}).`
                 : concurrency
-                  ? `One job per issue, up to ${concurrency} at a time.`
-                  : 'One job per issue.'}
+                  ? `One run per issue, and its jobs go ${concurrency} at a time.`
+                  : 'One run per issue.'}
           </p>
         </div>
       </DialogFooter>
@@ -351,7 +340,7 @@ function IssueRow({
         </div>
       </div>
       <div className="oas:flex oas:shrink-0 oas:items-center oas:gap-1">
-        <StatusFor item={item} jobHref={item.job_id ? path('jobs', item.job_id) : undefined} />
+        <StatusFor item={item} runHref={item.run_id ? path('runs', item.run_id) : undefined} />
         {href ? (
           <Button asChild variant="ghost" size="icon" className="oas:size-7">
             <a href={href} target="_blank" rel="noreferrer" aria-label={`Open #${item.number} on ${forge} (opens in a new tab)`} title={`Open on ${forge}`}>
@@ -364,10 +353,10 @@ function IssueRow({
   );
 }
 
-function StatusFor({ item, jobHref }: { item: BackfillItem; jobHref?: string }) {
+function StatusFor({ item, runHref }: { item: BackfillItem; runHref?: string }) {
   const badge =
     item.status === 'done' ? (
-      <StatusBadge tone="success">Triaged</StatusBadge>
+      <StatusBadge tone="success">Handled</StatusBadge>
     ) : item.status === 'active' ? (
       <StatusBadge tone="info" pulse>
         In progress
@@ -376,8 +365,8 @@ function StatusFor({ item, jobHref }: { item: BackfillItem; jobHref?: string }) 
       <StatusBadge tone="warning">Last run failed</StatusBadge>
     ) : null;
   if (!badge) return null;
-  return jobHref ? (
-    <Link to={jobHref} className="oas:rounded-sm oas:hover:underline" title="Open the job">
+  return runHref ? (
+    <Link to={runHref} className="oas:rounded-sm oas:hover:underline" title="Open the run">
       {badge}
     </Link>
   ) : (
@@ -385,8 +374,8 @@ function StatusFor({ item, jobHref }: { item: BackfillItem; jobHref?: string }) 
   );
 }
 
-function BulkDone({ result, dryRun, onClose, onViewJobs }: { result: BackfillResult; dryRun: boolean; onClose: () => void; onViewJobs: () => void }) {
-  const queued = result.queued.length;
+function BulkDone({ result, dryRun, onClose, onViewRuns }: { result: BackfillResult; dryRun: boolean; onClose: () => void; onViewRuns: () => void }) {
+  const queued = result.started.length;
   const skipped = result.skipped.length;
   return (
     <>
@@ -394,15 +383,15 @@ function BulkDone({ result, dryRun, onClose, onViewJobs }: { result: BackfillRes
         {queued > 0 ? (
           <EmptyState
             icon={<CircleCheckIcon className="oas:text-success" />}
-            title={dryRun ? `${plural(queued, 'dry run')} queued` : `${plural(queued, 'job')} queued`}
+            title={dryRun ? `${plural(queued, 'dry run')} started` : `${plural(queued, 'run')} started`}
             description={
               dryRun
-                ? 'Nothing is posted. Open a job once it is done to read what it would have written.'
-                : 'They run a few at a time and post their results as they finish.'
+                ? 'Nothing is posted. Open a run once it is done to read what it would have written.'
+                : 'Their jobs run a few at a time, and each run posts as it finishes.'
             }
           />
         ) : (
-          <EmptyState icon={<InfoIcon />} title="Nothing was queued" description="Every issue you picked was taken care of in the meantime." />
+          <EmptyState icon={<InfoIcon />} title="Nothing was started" description="Every issue you picked was taken care of in the meantime." />
         )}
         {skipped > 0 ? (
           <Collapsible className="oas:rounded-md oas:border">
@@ -428,8 +417,8 @@ function BulkDone({ result, dryRun, onClose, onViewJobs }: { result: BackfillRes
           Done
         </Button>
         {queued > 0 ? (
-          <Button onClick={onViewJobs}>
-            View the jobs <ArrowRightIcon aria-hidden />
+          <Button onClick={onViewRuns}>
+            View the runs <ArrowRightIcon aria-hidden />
           </Button>
         ) : null}
       </DialogFooter>

@@ -24,11 +24,10 @@ import { FolderGit2Icon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { type Feature, type Repository, useFeatures, useIsAdmin, useRepositories, useUpdateRepository } from '../api';
+import { type Repository, useIsAdmin, useRepositories, useUpdateRepository } from '../api';
 import { AddRepositoryForm } from '../components/repository-form';
 import { RepositoryStatus } from '../components/repository-status';
 import { SetupBanner } from '../components/setup-banner';
-import { MODE_LABELS } from '../lib';
 import { useWording } from '../platforms/wording';
 
 // Module scope: these feed the row model and must keep their identity.
@@ -38,15 +37,15 @@ const sortOptions = [
   { id: 'checked', label: 'Checked most recently', value: (repository: Repository) => repository.last_polled_at ?? 0, desc: true },
 ] as const;
 
-/** Active features read as one line; the ones that are off are named after them so nothing is hidden. */
-function FeatureSummary({ repository, features }: { repository: Repository; features: Feature[] }) {
-  const modeOf = (f: Feature) => repository.features[f.id]?.mode ?? 'suggest';
-  const on = features.filter((f) => modeOf(f) !== 'off');
-  const off = features.filter((f) => modeOf(f) === 'off');
+/** The workflows that apply, switched-off ones named after so nothing is hidden. */
+function WorkflowSummary({ repository }: { repository: Repository }) {
+  const on = repository.workflows.filter((w) => w.enabled);
+  const off = repository.workflows.filter((w) => !w.enabled);
+  if (repository.workflows.length === 0) return <span>No workflows</span>;
   return (
-    <span className="oas:block oas:min-w-0 oas:truncate" title={features.map((f) => `${f.label}: ${MODE_LABELS[modeOf(f)]}`).join(', ')}>
-      {on.length > 0 ? on.map((f) => `${f.label}: ${MODE_LABELS[modeOf(f)]}`).join(', ') : 'All features off'}
-      {on.length > 0 && off.length > 0 ? `, ${off.map((f) => `${f.label}: ${MODE_LABELS.off}`).join(', ')}` : null}
+    <span className="oas:block oas:min-w-0 oas:truncate" title={repository.workflows.map((w) => `${w.name}${w.enabled ? '' : ' (off)'}`).join(', ')}>
+      {on.length > 0 ? on.map((w) => w.name).join(', ') : 'All workflows off'}
+      {on.length > 0 && off.length > 0 ? `, off: ${off.map((w) => w.name).join(', ')}` : null}
     </span>
   );
 }
@@ -70,7 +69,6 @@ function EnabledSwitch({ repository, admin }: { repository: Repository; admin: b
 export function RepositoriesPage() {
   const query = useRepositories();
   const { identity } = useWording();
-  const features = useFeatures();
   const admin = useIsAdmin();
   const path = useAddonPath();
   const [adding, setAdding] = useState(false);
@@ -84,7 +82,7 @@ export function RepositoriesPage() {
   return (
     <Page
       title="Repositories"
-      description="The repositories OakAssistant watches. Open one to change what it does there."
+      description="The repositories OakAssistant watches. Open one to see which workflows run there."
       actions={query.data && query.data.length > 0 ? addButton : null}
     >
       <SetupBanner />
@@ -104,7 +102,7 @@ export function RepositoriesPage() {
                 title="No repositories yet"
                 description={
                   admin
-                    ? `Add a repository the ${identity} can see, and choose which features to switch on.`
+                    ? `Add a repository the ${identity} can see, and choose which workflows run on it.`
                     : 'An administrator has to add the first repository.'
                 }
                 actions={addButton}
@@ -123,8 +121,7 @@ export function RepositoriesPage() {
                     <span>
                       Last checked <RelativeTime value={repository.last_polled_at} fallback="never" />
                     </span>
-                    {/* MetaList counts a component that renders nothing as an item, so leave it out until the features load. */}
-                    {features.data?.length ? <FeatureSummary repository={repository} features={features.data} /> : null}
+                    <WorkflowSummary repository={repository} />
                   </MetaList>
                   {repository.last_error ? (
                     <p className="oas:truncate oas:text-xs oas:text-destructive" title={repository.last_error}>
@@ -144,7 +141,7 @@ export function RepositoriesPage() {
         <DialogContent size="lg">
           <DialogHeader>
             <DialogTitle>Add repository</DialogTitle>
-            <DialogDescription>Pick a repository and choose what OakAssistant should do there.</DialogDescription>
+            <DialogDescription>Pick a repository and choose which workflows run there.</DialogDescription>
           </DialogHeader>
           <AddRepositoryForm idPrefix="add-repo" onAdded={() => setAdding(false)} onCancel={() => setAdding(false)} />
         </DialogContent>

@@ -5,35 +5,49 @@
 #   deploy/smoke.sh
 #
 # First the parts that need no forge or model: health and readiness, the listener split (no
-# admin API on the public port, the job API refuses unknown tokens), the feature list, the setup
-# checklist states, runtime settings (validation is all-or-nothing), a GitHub connection and LLM
-# endpoints whose self-checks fail and must say why in plain words without echoing a secret (they
-# point at the fake Oakestra, which answers like a server that is neither GitHub nor a model), a
-# repository with feature modes and options, the job routes and the delete rules.
+# admin API on the public port, the job API refuses unknown tokens), the removed feature routes,
+# the four built-in workflow templates and the catalog, the setup checklist states, runtime
+# settings (validation is all-or-nothing), a GitHub connection and LLM endpoints whose
+# self-checks fail and must say why in plain words without echoing a secret (they point at the
+# fake Oakestra, which answers like a server that is neither GitHub nor a model), workflows
+# (a bad definition is a 422 with a path, versions, attach and detach, a lost update is a 409),
+# a repository created with workflows attached, a run refused while the forge cannot be read,
+# and the delete rules.
 #
 # Then a full run against oas-fakeforge (a fake GitHub with git over HTTP and a scripted model
-# server), with every job run by a real oas-runner process that the fake Oakestra starts: the
-# connection and the LLM endpoint pass all their checks, the setup checklist is walked to the
-# test run, a dry-run review renders a preview and posts nothing, a pull request gets exactly one
-# review per head with an inline comment, a "/oak review" from a user without write access starts
-# nothing, an issue gets a Fast triage by the decision model (no agent run) and the bug enrichment
-# follow-up, and triage in apply mode sets the label and one assignee through the language model
-# after the fake decision model was switched off (the fallback). Fix issue then runs in apply mode: assigning
-# the connection's handle gets a plan, a thumbs-up by a user without write access does nothing and one by a
-# writer gets a pull request from a real commit on oakassistant/issue-N, an inline comment and a review get a
-# feedback commit, a thumbs-up and a reply, and "/oak stop" ends the run; a second run by "/oak fix" and "/oak
-# approve" ends when its pull request is merged. At the end no job service may be left on the fake
+# server), with every job run by a real oas-runner process that the fake Oakestra starts. The
+# workflows are made from GET /workflow-templates, with settings changed where a run needs more
+# than the defaults: the connection and the LLM endpoint pass all their checks, the setup
+# checklist is walked to the test run, a dry run of the review workflow renders a preview and
+# posts nothing, a pull request gets exactly one review per head with an inline comment, a "/oak review" from a user without write access starts no run, an issue gets
+# a Fast triage by the decision model (no agent run) and the bug enrichment follow-up (a run
+# that its parent started; the default triage run shows its writing steps as switched off), and
+# the triage workflow, saved again with apply_changes on, sets the label and one assignee through
+# the language model after the fake decision model was switched off (the fallback). The fix issue
+# workflow then runs with after_plan ask: assigning the connection's handle gets a plan, a
+# thumbs-up by a user without write access does nothing and one by a writer gets a pull request from a real commit on oakassistant/issue-N, an inline
+# comment and a review get a feedback commit, a thumbs-up and a reply, and "/oak stop" ends the
+# run; a second run by "/oak fix" and "/oak approve" ends when its pull request is merged. A
+# second enabled workflow on the assignment trigger is refused. The docs follow-up of the README
+# is checked by the server (validated and saved disabled): the fake forge serves one repository
+# and its scripted model has no answer for the generic agent step, so it cannot run here. A
+# workflow's YAML export is saved again under another name and decodes to the same definition,
+# and GET /import says the import is done. At the end no job service may be left on the fake
 # Oakestra, and neither the App's private key, the model key, a job token nor an installation
-# token may appear in the server's log or in the job processes' output (the fake Oakestra's log).
+# token may appear in the server's log, in the job processes' output (the fake Oakestra's log)
+# or in any run.
 #
-# Leftovers of an interrupted run (names starting with "smoke-", and the fake's repository) are
-# removed first, and everything this run creates on the server is removed at the end; the fake
-# forge keeps its issues and pull requests, which a later run's baseline treats as history.
+# Leftovers of an interrupted run (names starting with "smoke-", workflows that name only such
+# repositories, and the fake's repository) are removed first, and everything this run creates on
+# the server is removed at the end; the fake forge keeps its issues and pull requests, which a
+# later run's baseline treats as history.
 #
 # Needs bash, curl, jq, openssl and docker (for the logs; the compose project is taken from
 # COMPOSE_PROJECT_NAME like docker compose does). Ports follow compose.standalone.yaml
 # (OAS_PORT, OAS_ADMIN_PORT, OAS_FAKEOAK_PORT, OAS_FAKEFORGE_PORT). The stack must run with
 # OAS_ADMIN_AUTH=none, as that file sets it. SMOKE_TIMEOUT bounds every wait (seconds).
+# SMOKE_FORGE_URL and SMOKE_FAKEOAK_URL name the fake forge and the fake Oakestra as the server
+# reaches them, for a stack that is not the compose one.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,6 +58,8 @@ fake="http://127.0.0.1:${OAS_FAKEOAK_PORT:-10030}"
 forge="http://127.0.0.1:${OAS_FAKEFORGE_PORT:-10031}"
 # How the server and the runners reach the fake forge inside the compose network.
 forge_internal="${SMOKE_FORGE_URL:-http://oas-fakeforge:10040}"
+# The fake Oakestra as the server sees it; it plays "a server that is neither GitHub nor a model".
+fakeoak_internal="${SMOKE_FAKEOAK_URL:-http://oas-fakeoak:10000}"
 timeout="${SMOKE_TIMEOUT:-120}"
 llm_key="sk-smoke-$RANDOM$RANDOM$RANDOM"
 
@@ -128,6 +144,15 @@ expect 200 "GET /me"
 [ "$(jq -r '.admin' <<<"$body")" = true ] || fail "/me is not an admin (is OAS_ADMIN_AUTH=none set?): $body"
 
 step "removing leftovers of earlier runs"
+# Workflows go first: deleting one cancels its live runs, and a repository may only be deleted
+# once nothing depends on it. Only workflows that name nothing but smoke connections are ours;
+# one without repositories may be somebody's draft.
+acall GET /workflows
+expect 200 "GET /workflows"
+for id in $(jq -r '.[] | select(.repositories | length > 0 and all(startswith("smoke-"))) | .id' <<<"$body"); do
+  acall DELETE "/workflows/$id"
+  expect 204 "removing stale workflow $id"
+done
 acall GET /connections
 expect 200 "GET /connections"
 smoke_conns=$(jq -c '[.[] | select(.name | startswith("smoke-")) | .id]' <<<"$body")
@@ -148,13 +173,31 @@ for id in $(jq -r '.[] | select(.name | startswith("smoke-")) | .id' <<<"$body")
   expect 204 "removing stale LLM endpoint $id"
 done
 
-acall GET /features
-expect 200 "GET /features"
-[ "$(jq -c '[.[].id]' <<<"$body")" = '["pr_review","issue_triage","bug_enrichment","fix_issue"]' ] ||
-  fail "unexpected feature list: $body"
-jq -e 'all(.[]; .modes == ["off","suggest","apply"] and (.default_options | type == "object"))' <<<"$body" >/dev/null ||
-  fail "features lack modes or default options: $body"
-step "features: pr_review, issue_triage, bug_enrichment, fix_issue with off/suggest/apply"
+# The fixed features are gone: their routes answer 404, and workflows replace them.
+for route in /features /jobs/j_smoke/retry; do
+  acall GET "$route"
+  expect 404 "removed route $route"
+done
+acall POST /jobs '{}'
+expect 404 "POST /jobs (jobs are started through POST /workflows/{id}/runs)"
+
+acall GET /workflow-templates
+expect 200 "GET /workflow-templates"
+printf '%s' "$body" >"$tmp/templates.json"
+[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["enrichment","fix-issue","review","triage"]' ] ||
+  fail "unexpected workflow templates: $(jq -c '[.[].id]' "$tmp/templates.json")"
+jq -e 'all(.[]; (.name | length > 0) and (.description | length > 0) and (.yaml | length > 0) and (.definition.steps | length > 0))' "$tmp/templates.json" >/dev/null ||
+  fail "a template lacks a name, description, YAML or steps: $body"
+acall GET /workflow-catalog
+expect 200 "GET /workflow-catalog"
+jq -e '([.steps[].id] | index("agent") != null and index("review.post") != null and index("forge.open_pull") != null)
+  and ([.events[].name] | index("issue.assigned_to_assistant") != null)' <<<"$body" >/dev/null ||
+  fail "the catalog lacks the agent step or the assignment event: $(jq -c '{steps: [.steps[].id], events: [.events[].name]}' <<<"$body")"
+acall GET /import
+expect 200 "GET /import"
+jq -e '.done == true and (.report | type == "object") and (.report.problems | type == "array")' <<<"$body" >/dev/null ||
+  fail "the import of the old features is not done: $body"
+step "templates: four, each with YAML and a definition; the catalog lists the step types; the import is done"
 
 acall GET /settings
 expect 200 "GET /settings"
@@ -220,8 +263,8 @@ acall POST /connections '{"name":"smoke-badkey","config":{"app_id":"1"},"secret"
 expect 422 "connection with a broken private key"
 jq -e '.error.message | startswith("private_key")' <<<"$body" >/dev/null || fail "422 does not name private_key: $body"
 openssl genrsa 2048 >"$tmp/app.pem" 2>/dev/null
-acall POST /connections "$(jq -nc --rawfile k "$tmp/app.pem" \
-  '{kind: "github", name: "smoke-gh", config: {app_id: "12345"}, base_url: "http://oas-fakeoak:10000/api/v3", secret: $k}')"
+acall POST /connections "$(jq -nc --rawfile k "$tmp/app.pem" --arg f "$fakeoak_internal" \
+  '{kind: "github", name: "smoke-gh", config: {app_id: "12345"}, base_url: ($f + "/api/v3"), secret: $k}')"
 expect 201 "POST /connections"
 no_secrets "POST /connections"
 connection=$(jq -r '.id' <<<"$body")
@@ -242,8 +285,8 @@ step "setup: GitHub App step is failing with a hint"
 
 acall POST /llm-endpoints '{"name":"smoke-bad-url","base_url":"ftp://example","default_model":"m"}'
 expect 422 "LLM endpoint with a non-http URL"
-acall POST /llm-endpoints "$(jq -nc --arg k "$llm_key" \
-  '{name: "smoke-notopenai", base_url: "http://oas-fakeoak:10000/v1", api_key: $k, default_model: "smoke-model"}')"
+acall POST /llm-endpoints "$(jq -nc --arg k "$llm_key" --arg f "$fakeoak_internal" \
+  '{name: "smoke-notopenai", base_url: ($f + "/v1"), api_key: $k, default_model: "smoke-model"}')"
 expect 201 "POST /llm-endpoints"
 no_secrets "POST /llm-endpoints"
 [ "$(jq -r '.has_api_key' <<<"$body")" = true ] || fail "endpoint has no key: $body"
@@ -265,19 +308,109 @@ step "LLM endpoint check: $(jq -r '.checks[0].message' <<<"$body") (with a local
 acall GET /llm-endpoints
 no_secrets "GET /llm-endpoints"
 
-acall POST /repositories "$(jq -nc --arg c "$connection" '{connection_id: $c, full_name: "smoke-org/app"}')"
-expect 201 "POST /repositories"
+# tdef TEMPLATE [REPOSITORY...]: the definition of a built-in template, listening to the given
+# repositories (connection:owner/name), as JSON.
+tdef() {
+  local id=$1
+  shift
+  jq -c --arg id "$id" --argjson repos "$(jq -nc '$ARGS.positional' --args "$@")" \
+    '.[] | select(.id == $id) | .definition | .repositories = $repos' "$tmp/templates.json"
+}
+# with_setting NAME VALUE: reads a definition on stdin and sets the value of one of its settings
+# (VALUE is JSON); the UI saves a changed setting the same way.
+with_setting() {
+  jq -c --arg k "$1" --argjson v "$2" \
+    'if (.settings[$k] | type) == "object" then .settings[$k].value = $v else .settings[$k] = $v end'
+}
+# save_workflow DEFINITION: creates the workflow; sets workflow and the answer.
+save_workflow() {
+  acall POST /workflows "$(jq -nc --argjson d "$1" '{definition: $d}')"
+  expect 201 "POST /workflows"
+  workflow=$(jq -r .id <<<"$body")
+}
+
+# A definition the server refuses is a 422 whose message and details name the place.
+acall GET /workflows
+workflows_before=$(jq length <<<"$body")
+bad=$(tdef review | jq -c '.steps[1].uses = "review.publish"')
+acall POST /workflows "$(jq -nc --argjson d "$bad" '{definition: $d}')"
+expect 422 "a workflow with an unknown step type"
+jq -e '(.error.message | startswith("steps[1].uses:")) and (.error.details.problems | any(.path == "steps[1].uses" and (.message | contains("review.post"))))' <<<"$body" >/dev/null ||
+  fail "the 422 does not name steps[1].uses: $body"
+acall POST /workflows/validate "$(jq -nc --argjson d "$bad" '{definition: $d}')"
+expect 200 "validating a bad definition"
+jq -e '(.problems | length) == 1 and .problems[0].path == "steps[1].uses"' <<<"$body" >/dev/null || fail "validate does not name steps[1].uses: $body"
+acall POST /workflows "$(jq -nc --argjson d "$(tdef review)" '{definition: $d, yaml: "name: x"}')"
+expect 422 "a workflow given as JSON and YAML at once"
+acall GET /workflows
+[ "$(jq length <<<"$body")" = "$workflows_before" ] || fail "a refused workflow was saved: $body"
+step "workflows: a bad definition is a 422 with its path and nothing is saved"
+
+save_workflow "$(tdef triage)"
+triage_wf=$workflow
+jq -e '.version == 1 and .enabled and .repositories == [] and (.warnings | any(contains("Bug enrichment")))' <<<"$body" >/dev/null ||
+  fail "unexpected new workflow (the start_workflow step should warn that no Bug enrichment exists): $body"
+
+acall POST /repositories "$(jq -nc --arg c "$connection" '{connection_id: $c, full_name: "smoke-org/other", workflows: ["w_smoke_missing"]}')"
+expect 422 "a repository with a workflow that does not exist"
+jq -e '.error.message | startswith("workflows[0]")' <<<"$body" >/dev/null || fail "422 does not name workflows[0]: $body"
+acall GET /repositories
+jq -e 'all(.[]; .full_name != "smoke-org/other")' <<<"$body" >/dev/null || fail "a refused repository was created: $body"
+acall POST /repositories "$(jq -nc --arg c "$connection" --arg w "$triage_wf" '{connection_id: $c, full_name: "smoke-org/app", workflows: [$w]}')"
+expect 201 "POST /repositories with a workflow"
 repo=$(jq -r '.id' <<<"$body")
-jq -e '.features | keys == ["bug_enrichment","fix_issue","issue_triage","pr_review"] and all(.[]; .mode == "suggest")' <<<"$body" >/dev/null ||
-  fail "a new repository should list every feature in suggest mode: $body"
-acall PATCH "/repositories/$repo" '{"features":{"issue_triage":{"mode":"apply","options":{"max_labels":99}}}}'
-expect 422 "repository with out-of-range triage options"
-jq -e '.error.message | startswith("features.issue_triage.options")' <<<"$body" >/dev/null || fail "422 does not name the options: $body"
-acall PATCH "/repositories/$repo" '{"features":{"issue_triage":{"mode":"apply","options":{"max_labels":2}},"pr_review":{"mode":"off"}}}'
-expect 200 "PATCH /repositories"
-jq -e '.features.issue_triage == {"mode":"apply","options":{"max_labels":2}} and .features.pr_review.mode == "off"' <<<"$body" >/dev/null ||
-  fail "feature modes not stored: $body"
-step "repository: modes and options stored, bad options refused"
+jq -e --arg w "$triage_wf" '.workflows == [{id: $w, name: "Issue triage", enabled: true}] and (has("features") | not)' <<<"$body" >/dev/null ||
+  fail "the new repository should list the workflow it was created with, and no features: $body"
+acall GET "/workflows/$triage_wf"
+expect 200 "GET /workflows/$triage_wf"
+jq -e '.version == 2 and .repositories == ["smoke-gh:smoke-org/app"] and .repository_ids == ["'"$repo"'"]' <<<"$body" >/dev/null ||
+  fail "attaching at creation should make version 2 naming the repository: $body"
+acall GET "/workflows?repository_id=$repo"
+[ "$(jq -r '[.[].id] | join(",")' <<<"$body")" = "$triage_wf" ] || fail "GET /workflows?repository_id lists the wrong workflows: $body"
+step "repository: created with a workflow attached, an unknown workflow id refused, no features"
+
+# Attach and detach each save a version; a save on an old version is a lost update.
+acall DELETE "/workflows/$triage_wf/repositories/$repo"
+expect 200 "detaching the repository"
+jq -e '.version == 3 and .repositories == []' <<<"$body" >/dev/null || fail "detach should make version 3 without a repository: $body"
+acall GET "/repositories/$repo"
+[ "$(jq -c .workflows <<<"$body")" = "[]" ] || fail "the repository still lists the workflow: $body"
+acall POST "/workflows/$triage_wf/repositories/$repo"
+expect 200 "attaching the repository"
+jq -e '.version == 4 and .repositories == ["smoke-gh:smoke-org/app"]' <<<"$body" >/dev/null || fail "attach should make version 4: $body"
+acall GET "/workflows/$triage_wf/versions"
+expect 200 "GET versions"
+[ "$(jq -c '[.[].version]' <<<"$body")" = "[4,3,2,1]" ] || fail "versions should be newest first: $(jq -c '[.[].version]' <<<"$body")"
+acall GET "/workflows/$triage_wf/versions/1"
+expect 200 "GET version 1"
+acall PUT "/workflows/$triage_wf" "$(jq -nc --argjson d "$(tdef triage smoke-gh:smoke-org/app)" '{base_version: 1, definition: $d}')"
+expect 409 "a save on version 1 while version 4 is current"
+jq -e '.error.code == "conflict" and (.error.message | contains("version 4"))' <<<"$body" >/dev/null || fail "the conflict does not name the current version: $body"
+acall PUT "/workflows/$triage_wf" "$(jq -nc --argjson d "$(tdef triage smoke-gh:smoke-org/app | jq -c '.steps[1].with.no_such_input = 1')" '{base_version: 4, definition: $d}')"
+expect 422 "a save with an input the step does not have"
+jq -e '.error.message | startswith("steps[1].with")' <<<"$body" >/dev/null || fail "the 422 does not name the input: $body"
+acall POST "/workflows/$triage_wf/disable"
+expect 200 "disabling the workflow"
+jq -e '.enabled == false and .version == 4' <<<"$body" >/dev/null || fail "disabling should not make a version: $body"
+acall POST "/workflows/$triage_wf/enable"
+expect 200 "enabling the workflow"
+step "workflows: attach and detach make versions, a stale save is a 409, a bad input is a 422, disable and enable keep the version"
+
+# The YAML export decodes to the definition it came from.
+acall GET "/workflows/$triage_wf"
+original=$(jq -c '.definition | del(.name, .description)' <<<"$body")
+curl -sS -o "$tmp/export.yaml" -w '%{http_code}' "$admin/workflows/$triage_wf/export" >"$tmp/status"
+[ "$(cat "$tmp/status")" = 200 ] || fail "GET export: HTTP $(cat "$tmp/status")"
+grep -q '^name: Issue triage$' "$tmp/export.yaml" || fail "the export is not the workflow's YAML: $(head -3 "$tmp/export.yaml")"
+acall POST /workflows "$(jq -nc --rawfile y "$tmp/export.yaml" '{yaml: ($y | sub("(?m)^name: .*$"; "name: smoke-copy")), enabled: false}')"
+expect 201 "importing the exported YAML under another name"
+copy=$(jq -r .id <<<"$body")
+[ "$(jq -c '.definition | del(.name, .description)' <<<"$body")" = "$original" ] || fail "the re-imported workflow differs from its export: $body"
+jq -e '.enabled == false' <<<"$body" >/dev/null || fail "the copy should be saved disabled: $body"
+acall DELETE "/workflows/$copy"
+expect 204 "removing the copy"
+step "workflows: the YAML export imports again as the same definition"
+
 acall POST "/repositories/$repo/verify"
 expect 200 "verifying the repository"
 plain_checks "repository verify"
@@ -291,9 +424,10 @@ step "repository poll failure is stored in plain words: $(jq -r '.last_error' <<
 acall GET /jobs
 expect 200 "GET /jobs"
 jq -e 'type == "array"' <<<"$body" >/dev/null || fail "GET /jobs is not a list: $body"
-acall POST /jobs "$(jq -nc --arg r "$repo" '{repository_id: $r, feature: "no_such_feature", number: 1, dry_run: true}')"
-expect 422 "a job for an unknown feature"
-acall POST /jobs "$(jq -nc --arg r "$repo" '{repository_id: $r, feature: "issue_triage", number: 1, dry_run: true}')"
+acall GET /runs
+expect 200 "GET /runs"
+jq -e 'type == "array"' <<<"$body" >/dev/null || fail "GET /runs is not a list: $body"
+acall POST "/workflows/$triage_wf/runs" "$(jq -nc --arg r "$repo" '{repository_id: $r, kind: "issue", number: 1, dry_run: true}')"
 [ "${status:0:1}" = 4 ] || [ "${status:0:1}" = 5 ] || fail "a dry run against a forge that is not GitHub was accepted: HTTP $status $body"
 [ -n "$(jq -r '.error.message // empty' <<<"$body")" ] || fail "refused dry run has no message: $body"
 step "dry run refused while the forge cannot be read: $(jq -r '.error.message' <<<"$body")"
@@ -302,6 +436,13 @@ acall DELETE "/connections/$connection"
 expect 409 "deleting a connection that still has a repository"
 acall DELETE "/repositories/$repo"
 expect 204 "DELETE /repositories/$repo"
+acall GET "/workflows/$triage_wf"
+jq -e '.repositories == [] and .version == 5' <<<"$body" >/dev/null ||
+  fail "deleting the repository should save version 5 of the workflow without it: $body"
+acall DELETE "/workflows/$triage_wf"
+expect 204 "DELETE /workflows/$triage_wf"
+acall GET "/workflows/$triage_wf"
+expect 404 "a deleted workflow"
 acall DELETE "/connections/$connection"
 expect 204 "DELETE /connections/$connection"
 acall DELETE "/llm-endpoints/$endpoint"
@@ -391,9 +532,67 @@ acall POST /repositories "$(jq -nc --arg c "$fconn" --arg f "$full_name" --arg e
   '{connection_id: $c, full_name: $f, poll_interval_seconds: 15, llm_endpoint_id: $e}')"
 expect 201 "POST /repositories (fake forge)"
 frepo=$(jq -r .id <<<"$body")
-acall PATCH "/repositories/$frepo" '{"features":{"pr_review":{"mode":"suggest","options":{"auto_review":true}},"issue_triage":{"mode":"suggest"},"bug_enrichment":{"mode":"suggest"},"fix_issue":{"mode":"suggest"}}}'
-expect 200 "setting every feature to suggest"
-jq -e '.features | all(.[]; .mode == "suggest")' <<<"$body" >/dev/null || fail "features are not all in suggest: $body"
+jq -e '.workflows == []' <<<"$body" >/dev/null || fail "a repository created without workflows should list none: $body"
+fref="smoke-forge:$full_name"
+
+# Every template is a definition the server accepts, as its definition and as its YAML, before
+# any workflow listens to the repository (two fix workflows on one repository are refused later).
+for id in $(jq -r '.[].id' "$tmp/templates.json"); do
+  acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef "$id" "$fref")" '{definition: $d}')"
+  expect 200 "validating template $id"
+  [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template $id has problems: $body"
+  acall POST /workflows/validate "$(jq -c --arg id "$id" '.[] | select(.id == $id) | {yaml}' "$tmp/templates.json")"
+  expect 200 "validating the YAML of template $id"
+  [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "the YAML of template $id has problems: $body"
+done
+# Each switch is a setting, and the definition with it on is accepted too.
+for sw in review:request_changes review:auto_review triage:apply_changes enrichment:apply_changes; do
+  acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef "${sw%%:*}" "$fref" | with_setting "${sw##*:}" true)" '{definition: $d}')"
+  expect 200 "validating template ${sw%%:*} with ${sw##*:} on"
+  [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template ${sw%%:*} with ${sw##*:} on has problems: $body"
+done
+for after in ask build; do
+  acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef fix-issue "$fref" | with_setting after_plan "\"$after\"")" '{definition: $d}')"
+  expect 200 "validating template fix-issue with after_plan $after"
+  [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template fix-issue with after_plan $after has problems: $body"
+done
+step "workflows: all four templates validate as definitions and as YAML, and with their switches on"
+
+# The README's docs follow-up (two repositories in the README, one here: the fake forge serves
+# one) is a definition the server accepts. The fake model cannot answer the agent step, so the
+# workflow is only saved, disabled.
+awk '/<!-- smoke:docs-follow-up -->/ { found = 1; next } found && /^```yaml/ { inside = 1; next } inside && /^```/ { exit } inside { print }' \
+  "$root/README.md" | sed -e "s#github:oakestra/oakestra#$fref#g" -e "s#github:oakestra/docs#$fref#g" >"$tmp/docs-follow-up.yaml"
+grep -q '^name: Docs follow-up$' "$tmp/docs-follow-up.yaml" || fail "the README has no docs follow-up example (marker smoke:docs-follow-up)"
+acall POST /workflows/validate "$(jq -nc --rawfile y "$tmp/docs-follow-up.yaml" '{yaml: $y}')"
+expect 200 "validating the docs follow-up"
+[ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "the README's docs follow-up has problems: $body"
+acall POST /workflows "$(jq -nc --rawfile y "$tmp/docs-follow-up.yaml" '{yaml: $y, enabled: false}')"
+expect 201 "saving the docs follow-up"
+docs_wf=$(jq -r .id <<<"$body")
+jq -e '.enabled == false and (.definition.if.all | any(.ask != null)) and .definition.steps[0].uses == "agent"' <<<"$body" >/dev/null ||
+  fail "unexpected docs follow-up: $body"
+acall DELETE "/workflows/$docs_wf"
+expect 204 "removing the docs follow-up"
+step "workflows: the README's docs follow-up (an ask condition, an agent step) is accepted"
+
+# Bug enrichment first: triage's start_workflow step names it, and the warning goes away.
+save_workflow "$(tdef enrichment "$fref")"
+enrich_wf=$workflow
+save_workflow "$(tdef triage "$fref")"
+triage_wf=$workflow
+[ "$(jq -c .warnings <<<"$body")" = "[]" ] || fail "triage should find the Bug enrichment workflow: $body"
+# The review workflow reviews every pull request when it is opened or gets a new head, drafts only
+# on a request (auto_review on, review_drafts off).
+save_workflow "$(tdef review | with_setting auto_review true)"
+review_wf=$workflow
+acall POST "/workflows/$review_wf/repositories/$frepo"
+expect 200 "attaching the repository to the review workflow"
+jq -e --arg r "$fref" '.repositories == [$r]' <<<"$body" >/dev/null || fail "the review workflow does not listen to the repository: $body"
+review_version=$(jq -r .version <<<"$body")
+acall GET "/repositories/$frepo"
+jq -e '[.workflows[].name] == ["Bug enrichment", "Issue triage", "Pull request review"]' <<<"$body" >/dev/null ||
+  fail "unexpected workflows on the repository: $body"
 
 for s in forge_connection forge_access llm_endpoint repository; do
   acall POST "/setup/$s/verify"
@@ -406,21 +605,31 @@ expect 200 "verifying setup step test_run"
 [ "$(jq -r .status <<<"$body")" = todo ] || fail "test_run should wait for a test run: $(jq -c '{status, message}' <<<"$body")"
 step "setup: every step up to the test run is done"
 
-# wait_job ID: waits until the job is terminal and the last body is its detail.
+# wait_run ID: waits until the run ended and the last body is its detail.
+run_ended() {
+  acall GET "/runs/$1"
+  [ "$status" = 200 ] && jq -e '.state | IN("done", "skipped", "failed", "cancelled")' <<<"$body" >/dev/null
+}
+wait_run() { wait_for "run $1 to end" run_ended "$1"; }
+# job_terminal ID: the job ended; wait_job waits for it and leaves its detail in the last body.
 job_terminal() {
   acall GET "/jobs/$1"
   [ "$status" = 200 ] && jq -e '.state | IN("done", "failed", "cancelled")' <<<"$body" >/dev/null
 }
 wait_job() { wait_for "job $1 to finish" job_terminal "$1"; }
 
-acall POST /jobs "$(jq -nc --arg r "$frepo" --argjson n "$pr_dry" '{repository_id: $r, feature: "pr_review", number: $n, dry_run: true}')"
+acall POST "/workflows/$review_wf/runs" "$(jq -nc --arg r "$frepo" --argjson n "$pr_dry" '{repository_id: $r, kind: "pull", number: $n, dry_run: true}')"
 expect 201 "starting the dry-run review"
-dry_job=$(jq -r .id <<<"$body")
-wait_job "$dry_job"
-[ "$(jq -r .state <<<"$body")" = done ] || fail "dry run ended $(jq -c '{state, error, events: [.events[].message]}' <<<"$body")"
-jq -e '.dry_run and .preview.posted == false and (.preview.body | length > 0) and (.preview.comments | length >= 1)' <<<"$body" >/dev/null ||
-  fail "dry-run preview is empty or claims to be posted: $(jq -c .preview <<<"$body")"
-dry_comments=$(jq '.preview.comments | length' <<<"$body")
+dry_run=$(jq -r .id <<<"$body")
+wait_run "$dry_run"
+[ "$(jq -r .state <<<"$body")" = done ] || fail "dry run ended $(jq -c '{state, outcome, reason, problem, steps: [.steps[] | {step_id, state, error}]}' <<<"$body")"
+jq -e '.dry_run and ([.steps[].step_id] == ["review", "post"])
+  and (.steps[] | select(.step_id == "post") | .preview.posted == false and (.preview.body | length > 0) and (.preview.comments | length >= 1))' <<<"$body" >/dev/null ||
+  fail "dry-run preview is empty or claims to be posted: $(jq -c '[.steps[] | {step_id, preview}]' <<<"$body")"
+dry_comments=$(jq '.steps[] | select(.step_id == "post") | .preview.comments | length' <<<"$body")
+dry_job=$(jq -r '.steps[] | select(.step_id == "review") | .job_id' <<<"$body")
+acall GET "/jobs/$dry_job"
+jq -e '.dry_run and .state == "done"' <<<"$body" >/dev/null || fail "the dry run's job is not a finished dry run: $(jq -c '{dry_run, state}' <<<"$body")"
 fcall GET "/pulls/$pr_dry"
 [ "$(jq '(.reviews | length) + (.comments | length)' <<<"$body")" = 0 ] || fail "the dry run wrote to the pull request: $body"
 step "dry run: preview with $dry_comments inline comment(s), nothing posted"
@@ -465,13 +674,16 @@ two_polls() {
   t=$polled_at
   wait_for "another poll of $full_name" polls_after "$t"
 }
-# settled: every job of the repository is terminal.
+# settled: every job of the repository is terminal and no run is between two steps (a run that
+# waits for a person is fine).
 settled() {
   acall GET "/jobs?repository_id=$frepo"
-  [ "$status" = 200 ] && jq -e 'all(.[]; .state | IN("done", "failed", "cancelled"))' <<<"$body" >/dev/null
+  [ "$status" = 200 ] && jq -e 'all(.[]; .state | IN("done", "failed", "cancelled"))' <<<"$body" >/dev/null || return 1
+  acall GET "/runs?repository_id=$frepo"
+  [ "$status" = 200 ] && jq -e 'all(.[]; .state != "running")' <<<"$body" >/dev/null
 }
 two_polls
-wait_for "the jobs of $full_name to finish" settled
+wait_for "the jobs and runs of $full_name to settle" settled
 fcall GET "/pulls/$pr"
 jq -e --arg a "$head1" --arg b "$head2" '(.reviews | length) == 2 and ([.reviews[].commit_id] == [$a, $b])
   and all(.reviews[]; (.comments | length) >= 1)' <<<"$body" >/dev/null ||
@@ -479,18 +691,26 @@ jq -e --arg a "$head1" --arg b "$head2" '(.reviews | length) == 2 and ([.reviews
 acall GET "/jobs?repository_id=$frepo"
 [ "$(jq --argjson n "$pr" '[.[] | select(.feature == "pr_review" and .subject.number == $n)] | length' <<<"$body")" = 2 ] ||
   fail "expected two review jobs for #$pr: $body"
-step "pull request #$pr: a second review for the new head, none duplicated"
+acall GET "/runs?workflow_id=$review_wf&kind=pull&number=$pr"
+expect 200 "GET /runs of the review workflow on #$pr"
+jq -e --argjson v "$review_version" 'length == 2 and all(.[]; .state == "done" and .automatic and (.dry_run | not) and .version == $v)' <<<"$body" >/dev/null ||
+  fail "expected two finished automatic runs of the review workflow on #$pr: $body"
+step "pull request #$pr: a second review for the new head, none duplicated, one run per head"
 
 fcall POST /comments "$(jq -nc --argjson n "$pr_dry" '{number: $n, user: "mallory", permission: "read", body: "/oak review"}')"
 expect 201 "commenting as a reader"
 two_polls
-wait_for "the jobs of $full_name to finish" settled
+wait_for "the jobs and runs of $full_name to settle" settled
+acall GET "/jobs?repository_id=$frepo"
 [ "$(jq --argjson n "$pr_dry" '[.[] | select(.subject.number == $n and (.dry_run | not))] | length' <<<"$body")" = 0 ] ||
   fail "a /oak review from a user without write access started a job: $body"
+acall GET "/runs?workflow_id=$review_wf&kind=pull&number=$pr_dry"
+[ "$(jq '[.[] | select(.dry_run | not)] | length' <<<"$body")" = 0 ] ||
+  fail "a /oak review from a user without write access started a run: $body"
 fcall GET "/pulls/$pr_dry"
 jq -e '(.reviews | length) == 0 and (.reactions | length) == 0' <<<"$body" >/dev/null ||
   fail "the reader's /oak review got an answer: $body"
-step "\"/oak review\" from a user without write access: no job, no reaction"
+step "\"/oak review\" from a user without write access: no run, no job, no reaction"
 
 # marked N MARKER: issue N has a comment carrying the marker.
 marked() {
@@ -519,11 +739,39 @@ jq -e --arg m "$judge" '.decision_model == $m and .result.decisions.depth == "fa
 step "issue #$issue: Fast triage by $judge, comment posted without an agent run"
 wait_for "the bug enrichment comment on issue #$issue" marked "$issue" bug_enrichment
 jq -e '(.labels | length) == 0 and (.assignees | length) == 0 and .type == null' <<<"$body" >/dev/null ||
-  fail "suggest mode changed labels, assignees or the issue type: $body"
-step "issue #$issue: bug enrichment follow-up posted, labels and assignees untouched in suggest mode"
+  fail "a triage workflow with the default settings changed labels, assignees or the issue type: $body"
+wait_for "the jobs and runs of $full_name to settle" settled
+acall GET "/runs?workflow_id=$triage_wf&kind=issue&number=$issue"
+expect 200 "GET /runs of the triage workflow on #$issue"
+jq -e 'length == 1 and .[0].state == "done"' <<<"$body" >/dev/null || fail "expected one finished triage run on #$issue: $body"
+triage_run=$(jq -r '.[0].id' <<<"$body")
+# With the default settings the steps that change the issue are switched off, not run.
+acall GET "/runs/$triage_run"
+jq -e '[.steps[] | select(.step_id | IN("issue_type", "labels", "assign"))] as $w
+  | ($w | length) == 3 and all($w[]; .state == "skipped" and .error == "It is switched off in the workflow'"'"'s settings.")' <<<"$body" >/dev/null ||
+  fail "the default triage run should show issue_type, labels and assign as switched off: $(jq -c '[.steps[] | {step_id, state, error}]' <<<"$body")"
+acall GET "/runs?workflow_id=$enrich_wf&kind=issue&number=$issue"
+jq -e --arg p "$triage_run" 'length == 1 and .[0].state == "done" and .[0].parent_run_id == $p' <<<"$body" >/dev/null ||
+  fail "the enrichment run should be one finished run started by the triage run: $body"
+step "issue #$issue: bug enrichment posted by a run its triage run started, labels and assignees untouched"
 
-acall PATCH "/repositories/$frepo" '{"features":{"issue_triage":{"mode":"apply"}}}'
-expect 200 "switching triage to apply"
+# What the triage workflow did is counted (read from the database) and the backlog can be listed.
+acall GET "/workflows/$triage_wf/outcomes?repository_id=$frepo"
+expect 200 "GET outcomes"
+jq -e '.days == 30 and (.windows | type == "array") and (.windows | any(.step_id == "triage" and .uses == "triage"))' <<<"$body" >/dev/null ||
+  fail "unexpected outcomes: $body"
+acall GET "/workflows/$triage_wf/backfill?repository_id=$frepo"
+expect 200 "GET backfill"
+jq -e --argjson n "$issue" '.max_batch == 100 and (.items | any(.number == $n and .status == "done"))' <<<"$body" >/dev/null ||
+  fail "the backfill list should show issue #$issue as done: $body"
+step "triage workflow: outcomes and the backfill list answer, issue #$issue is done"
+
+# Switching apply_changes on is a new version of the definition; runs started from now on pin it.
+acall GET "/workflows/$triage_wf"
+triage_version=$(jq -r .version <<<"$body")
+acall PUT "/workflows/$triage_wf" "$(jq -nc --argjson v "$triage_version" --argjson d "$(tdef triage "$fref" | with_setting apply_changes true)" '{base_version: $v, definition: $d}')"
+expect 200 "saving the triage workflow with apply_changes on"
+[ "$(jq -r .version <<<"$body")" = $((triage_version + 1)) ] || fail "saving should make a new version: $body"
 # labelled N: issue N has a label and its triage comment.
 labelled() {
   marked "$1" issue_triage && jq -e '(.labels | length) > 0' <<<"$body" >/dev/null
@@ -536,18 +784,23 @@ fcall POST /issues '{"title":"Sub panics","body":"Calling Sub(1, 2) panics.","us
 expect 201 "opening a second issue on the fake"
 issue2=$(jq -r .number <<<"$body")
 wait_for "labels on issue #$issue2" labelled "$issue2"
-wait_for "the jobs of $full_name to finish" settled
+wait_for "the jobs and runs of $full_name to settle" settled
 fcall GET "/issues/$issue2"
 jq -e '(.labels | index("bug")) != null and (.assignees | length) <= 1 and .type == "Bug"' <<<"$body" >/dev/null ||
-  fail "apply mode: unexpected labels, assignees or issue type: $(jq -c '{labels, assignees, type}' <<<"$body")"
-step "issue #$issue2 in apply mode: labels $(jq -c .labels <<<"$body"), assignees $(jq -c .assignees <<<"$body"), type $(jq -c .type <<<"$body")"
+  fail "apply_changes: unexpected labels, assignees or issue type: $(jq -c '{labels, assignees, type}' <<<"$body")"
+step "issue #$issue2 with apply_changes: labels $(jq -c .labels <<<"$body"), assignees $(jq -c .assignees <<<"$body"), type $(jq -c .type <<<"$body")"
 triage_job "$issue2"
 jq -e '(.result.decisions == null) and any(.events[]; .message | contains("The decision model did not answer"))
   and any(.events[]; .message | startswith("runner: Agent started"))' <<<"$body" >/dev/null ||
   fail "issue #$issue2 did not fall back to the language model: $(jq -c '{decisions: .result.decisions, events: [.events[].message]}' <<<"$body")"
 fcall POST /decisions '{"enabled":true}'
 expect 200 "switching the fake decision model back on"
-step "issue #$issue2: the decision model did not answer, the language model triaged instead"
+acall GET "/runs?workflow_id=$triage_wf&kind=issue&number=$issue2"
+jq -e --argjson v "$((triage_version + 1))" 'length == 1 and .[0].state == "done" and .[0].version == $v' <<<"$body" >/dev/null ||
+  fail "the run on #$issue2 should be finished and pinned to version $((triage_version + 1)): $body"
+acall GET "/runs?workflow_id=$triage_wf&kind=issue&number=$issue"
+jq -e 'all(.[]; .version == 1)' <<<"$body" >/dev/null || fail "the first run lost its version: $body"
+step "issue #$issue2: the decision model did not answer, the language model triaged instead; its run pinned the new version"
 
 # ---- Fix issue: plan, approval, pull request, review feedback, stop; a merge ends a second run ----
 
@@ -556,9 +809,17 @@ acall PATCH "/connections/$fconn" "$(jq -nc --arg h "$handle" '{handle: $h}')"
 expect 200 "setting the connection's handle"
 [ "$(jq -r .handle <<<"$body")" = "$handle" ] || fail "the handle was not stored: $body"
 # Triage and enrichment stay out of the way of the issues below.
-acall PATCH "/repositories/$frepo" '{"features":{"fix_issue":{"mode":"apply"},"issue_triage":{"mode":"off"},"bug_enrichment":{"mode":"off"}}}'
-expect 200 "switching fix issue to apply"
-step "fix issue: apply mode, handle $handle"
+for id in "$triage_wf" "$enrich_wf"; do
+  acall POST "/workflows/$id/disable"
+  expect 200 "disabling workflow $id"
+done
+save_workflow "$(tdef fix-issue "$fref" | with_setting after_plan '"ask"')"
+fix_wf=$workflow
+# Only one enabled workflow per repository may listen to the assignment of the assistant.
+acall POST /workflows "$(jq -nc --argjson d "$(tdef fix-issue "$fref" | with_setting after_plan '"build"' | jq -c '.name = "Fix issue too"')" '{definition: $d}')"
+expect 422 "a second workflow on issue.assigned_to_assistant"
+jq -e '.error.message | contains("issue.assigned_to_assistant")' <<<"$body" >/dev/null || fail "the 422 does not name the trigger: $body"
+step "fix issue: workflow with after_plan ask saved for handle $handle, a second one on the assignment is refused"
 
 # plan_body N: the last body is issue N and plan is its fix issue comment ("" without one).
 plan_body() {
@@ -574,6 +835,8 @@ fix_jobs() {
   acall GET "/jobs?repository_id=$frepo"
   jq --arg p "$1" '[.[] | select(.feature == "fix_issue" and .phase == $p)] | length' <<<"$body"
 }
+# fix_run N: the last body is the list of the fix workflow's runs on issue N.
+fix_run() { acall GET "/runs?workflow_id=$fix_wf&kind=issue&number=$1"; }
 
 fcall POST /issues '{"title":"Add ignores overflow","body":"Add(math.MaxInt, 1) wraps around silently.","user":"erin"}'
 expect 201 "opening the issue to fix"
@@ -582,12 +845,18 @@ fcall POST "/issues/$fissue/assignees" "$(jq -nc --arg h "$handle" '{logins: [$h
 expect 200 "assigning the handle to issue #$fissue"
 wait_for "the plan on issue #$fissue" plan_says "$fissue" "OakAssistant plan"
 grep -qF '`calc.go`' <<<"$plan" && grep -qF "to start" <<<"$plan" || fail "unexpected plan on #$fissue: $plan"
-step "issue #$fissue: assigning $handle got a plan"
+fix_run "$fissue"
+jq -e 'length == 1 and .[0].state == "waiting"' <<<"$body" >/dev/null || fail "the run should wait for the approval of its plan: $body"
+fix_run_1=$(jq -r '.[0].id' <<<"$body")
+acall GET "/runs/$fix_run_1"
+jq -e '.steps | any(.step_id == "approval" and .state == "waiting" and .waits_for != null and (.deadline != null))' <<<"$body" >/dev/null ||
+  fail "the approval wait is not open: $(jq -c '[.steps[] | {step_id, state}]' <<<"$body")"
+step "issue #$fissue: assigning $handle got a plan, and the run waits for its approval"
 
 fcall POST "/comments/$plan_id/reactions" '{"user":"carol","content":"+1"}'
 expect 201 "a thumbs-up by carol (triage)"
 two_polls
-wait_for "the jobs of $full_name to finish" settled
+wait_for "the jobs and runs of $full_name to settle" settled
 [ "$(fix_jobs implement)" = 0 ] || fail "a thumbs-up without write access started the implementation: $body"
 step "issue #$fissue: a thumbs-up without write access starts nothing"
 
@@ -633,7 +902,10 @@ wait_for "the stop on issue #$fissue" plan_says "$fissue" "Stopped by \`bob\`"
 jq -e --arg h "$handle" '.assignees | index($h) == null' <<<"$body" >/dev/null || fail "the handle is still assigned to #$fissue: $body"
 fcall GET "/pulls/$fpr"
 [ "$(jq -r .state <<<"$body")" = open ] || fail "the stop closed #$fpr: $body"
-step "issue #$fissue: \"/oak stop\" ended the run, #$fpr stays open, $handle is unassigned"
+wait_run "$fix_run_1"
+jq -e '.state == "cancelled" and .outcome == "stopped" and .finally_state == "done"' <<<"$body" >/dev/null ||
+  fail "the stopped run should be cancelled with outcome stopped: $(jq -c '{state, outcome, reason, finally_state}' <<<"$body")"
+step "issue #$fissue: \"/oak stop\" ended the run (cancelled, stopped), #$fpr stays open, $handle is unassigned"
 
 fcall POST /issues '{"title":"Sub ignores overflow","body":"Sub(math.MinInt, 1) wraps around silently.","user":"erin"}'
 expect 201 "opening a second issue to fix"
@@ -648,15 +920,28 @@ fpr2=$(grep -oE 'Opened #[0-9]+' <<<"$plan" | head -1 | tr -dc 0-9)
 fcall POST "/pulls/$fpr2/merge"
 expect 200 "merging #$fpr2"
 wait_for "the end of the run on issue #$fissue2" plan_says "$fissue2" "Merged in #$fpr2."
+fix_run "$fissue2"
+fix_run_2=$(jq -r '.[0].id' <<<"$body")
+wait_run "$fix_run_2"
+[ "$(jq -r .state <<<"$body")" = done ] || fail "the merged fix run did not end done: $(jq -c '{state, outcome, reason}' <<<"$body")"
 step "issue #$fissue2: \"/oak fix\" and \"/oak approve\" got #$fpr2, and its merge ended the run"
-wait_for "the jobs of $full_name to finish" settled
+wait_for "the jobs and runs of $full_name to settle" settled
 [ "$(fix_jobs plan) $(fix_jobs implement) $(fix_jobs feedback)" = "2 2 1" ] ||
   fail "expected 2 plan, 2 implement and 1 feedback jobs: $(jq -c '[.[] | select(.feature == "fix_issue") | {phase, state, number: .subject.number}]' <<<"$body")"
+acall POST "/runs/$fix_run_2/retry"
+expect 409 "retrying a finished run"
+jq -e '.error.code == "invalid_state"' <<<"$body" >/dev/null || fail "retrying a done run should be invalid_state: $body"
 
 acall GET "/jobs?repository_id=$frepo"
 jq -e 'all(.[]; .state == "done")' <<<"$body" >/dev/null ||
   fail "a job of the full run did not finish well: $(jq -c '[.[] | select(.state != "done") | {feature, number: .subject.number, state, error}]' <<<"$body")"
-step "full run: $(jq length <<<"$body") jobs, all done"
+njobs=$(jq length <<<"$body")
+acall GET "/runs?repository_id=$frepo"
+jq -e 'all(.[]; .state | IN("done", "cancelled"))' <<<"$body" >/dev/null ||
+  fail "a run of the full run did not end well: $(jq -c '[.[] | select(.state | IN("done", "cancelled") | not) | {workflow_name, number: .item.number, state, outcome, reason, problem}]' <<<"$body")"
+nruns=$(jq length <<<"$body")
+runs=$(jq -r '.[].id' <<<"$body")
+step "full run: $njobs jobs, all done, and $nruns runs, none failed"
 
 no_services() {
   call GET "$fake/__fake/services"
@@ -681,12 +966,37 @@ for f in server jobs; do
 done
 step "no App key, model key, job token or installation token in the server log or the job output"
 
+# The runs and the workflows are readable by every user, so they must hold no secret either.
+: >"$tmp/runs.json"
+for id in $runs; do
+  acall GET "/runs/$id"
+  expect 200 "GET /runs/$id"
+  printf '%s\n' "$body" >>"$tmp/runs.json"
+done
+for id in "$review_wf" "$triage_wf" "$enrich_wf" "$fix_wf"; do
+  acall GET "/workflows/$id"
+  expect 200 "GET /workflows/$id"
+  printf '%s\n' "$body" >>"$tmp/runs.json"
+  curl -sS "$admin/workflows/$id/export" >>"$tmp/runs.json"
+done
+for secret in "$model_key" "$key_line" "$llm_key"; do
+  if grep -qF -- "$secret" "$tmp/runs.json"; then fail "a secret appears in a run or workflow"; fi
+done
+if grep -qE 'PRIVATE KEY|oasjob_[A-Za-z0-9_-]{20,}|ghs_fake[0-9]+' "$tmp/runs.json"; then fail "a key or token appears in a run or workflow"; fi
+step "no key or token in any of the $nruns runs or in the workflows and their exports"
+
+for id in "$fix_wf" "$review_wf" "$triage_wf" "$enrich_wf"; do
+  acall DELETE "/workflows/$id"
+  expect 204 "DELETE /workflows/$id"
+done
+acall GET "/repositories/$frepo"
+[ "$(jq -c .workflows <<<"$body")" = "[]" ] || fail "the repository still lists a deleted workflow: $body"
 acall DELETE "/repositories/$frepo"
 expect 204 "DELETE /repositories/$frepo"
 acall DELETE "/connections/$fconn"
 expect 204 "DELETE /connections/$fconn"
 acall DELETE "/llm-endpoints/$fendpoint"
 expect 204 "DELETE /llm-endpoints/$fendpoint"
-step "full run: repository, connection and endpoint removed"
+step "full run: workflows, repository, connection and endpoint removed"
 
 echo "smoke: ok"

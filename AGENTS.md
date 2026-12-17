@@ -70,22 +70,57 @@ internal/forge/forgetest  in-process Fake forge with a token-style Driver (kind 
                       fake (test clock or NewLiveGitHub)
 internal/fakeforge    forgetest.GitHub + git http-backend over seeded bare repos + agenttest.Demo
                       model + the /__fake control API; only cmd/oas-fakeforge and its tests use it
-internal/features     Feature interface and Registry (Builtin), modes and options in repo_features
-internal/features/prreview  pr_review server side: triggers, /oak review, Prepare, Publish
-internal/features/triage    issue_triage: opened/reopened, /oak triage, backfill, labels and assignee ranking
-internal/features/enrich    bug_enrichment: bug label, /oak enrich, triage follow-up, reproduction
-internal/features/fixissue  fix_issue: assignment or /oak fix, plan, approval, pull request, review feedback;
-                      fix_runs state, Watcher for reactions and feedback, Publish commits through the forge
-internal/featurekit   runner-safe half of each feature: prompt and result schema (Kit, Lookup; PhasedKit
+internal/featurekit   runner-safe half of each agent step type: prompt and result schema (Kit, Lookup; PhasedKit
                       for fix_issue's plan, implement and feedback prompts),
                       decision questions and how answers fill a result (Decider, decisions block)
 internal/jobapi       job API wire types (Spec, ResultEnvelope, ChangeSet, decide request and answers), env names, runner client
-internal/jobs         queue, state machine, Oakestra services, job API handlers (incl. changes), LLM and decide
-                      proxy, Sink (incl. Watcher calls after each poll), tool set grants, outcome checks of published jobs (OutcomeChecker, OutcomeDelay)
+internal/jobs         container executor: queue, state machine, Oakestra services, job API handlers (incl. changes),
+                      LLM and decide proxy, tool set grants; each job belongs to an Owner named on its row
+                      (Prepare, ResultSchema, JobEnded; optional ChangeKeeper, Wording); EndOwnerTx and
+                      FeatureOutcomes for the rows of the removed features (owner "features")
+internal/legacyimport the one-off import of the fixed features at startup: repo_features, fix_runs and the
+                      features' jobs become workflows, waiting or ended runs and records of handled items, in
+                      one transaction marked by the setting legacy_import (its report, GET /admin/v1/import)
+internal/workflow     workflow definitions: decode (YAML, JSON), the catalog of events, step types and object
+                      types (Builtin), settings and their expansion (Expand), Validate, templates and
+                      conditions, the four built-in templates (one per feature, its options as settings)
+internal/steps        the contract step types implement for the engine (AgentStep, ActionStep, Env, Claim,
+                      Skip/Fail/Retry, optional OutcomeChecker, TriggerObserver, Phased, Wording, InputChecker)
+                      and their Registry
+internal/steps/review  the step types review (agent) and review.post (action); review.post claims the head
+                      before it posts
+internal/steps/triage  the step type triage (agent, with start and outcome checks)
+internal/steps/enrich  the step type enrich (agent): bug analysis and reproduction
+internal/steps/fix     the fix step types: fix.plan, fix.implement, fix.feedback (agents), fix.post_plan,
+                      fix.push_and_reply, fix.hand_over, fix.post_status (actions); a fix's state is kept in
+                      run rows, claims and the plan comment
+internal/steps/agent  the generic step type agent: a task the workflow's author wrote, over a checkout of the
+                      target's default branch head; context fetched and capped on the server, result schema
+                      built from its output input, changes output for tools edit and edit_run
+internal/steps/forgeact  forge.comment, forge.add_labels, forge.assign, forge.set_issue_type, forge.open_pull,
+                      forge.unassign_assistant: generic, safe alone (repository labels and assignable users
+                      only, add never remove, the bot's own marked comment only, each claims before it writes;
+                      open_pull validates the change set again and commits only to a branch it claimed, only
+                      in the repository the change set's job checked out)
+internal/issuekit     what the issue step types share: ReadIssue, label helpers, HasBotComment
+internal/triageplan   triage's plan, comment, prompt inputs, label history, outcome and options
+internal/enrichplan   enrichment's analysis, comment and options
+internal/fixplan      the fix steps' plan comment and status lines, pull request text, commit messages, tested
+                      line, change set checks, branch names, approvers and pending feedback, answers
+internal/reviewfmt    review.post's layout: placement of findings, templates, verdict, preview, taking the
+                      handle's request off
+internal/safetext     SafeText, NoMarkers, Code, CodeBlock, Clip, CapComment: the one copy of the text-safety
+                      helpers
+internal/engine       workflow runtime: workflows and versions (Save with server-side checks, lost-update guard),
+                      trigger matching, durable runs, waits, repeats, decisions (Decider), dry runs,
+                      start_workflow, the jobs.Owner "engine", Sink and PollObserver for the poller, the watcher,
+                      ImportTx for legacyimport
+internal/decider      the engine.Decider of a server: ask conditions to the decision model, else the language
+                      model at temperature 0 with a strict {answer, reason}; neither answering is an error
 internal/runner       runner logic: decision model first, checkout without persisting the token, agent loop,
                       change collection for editing jobs, Harden
 internal/agent        agent loop, tools (read-only, run, edit), schema check, agenttest fake LLM
-                      (agenttest.Demo: scripted answers that make every feature finish)
+                      (agenttest.Demo: scripted answers that make every agent step type finish)
 internal/e2e          in-process end-to-end tests only
 internal/poller       per-repository reconciliation loop, cursors in poll_state, Sink
 internal/auth         dashboard token introspection, OAS_ADMIN_AUTH=none dev mode
@@ -96,7 +131,9 @@ internal/api          admin API under /admin/v1 (admin listener only); platforms
                       (also the setup checklist, GET /admin/v1/setup, and the settings routes: max_concurrent_jobs,
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
                       job_timeout, job_launch_timeout, job_max_steps, job_token_budget, job_memory_mb,
-                      max_auto_jobs_per_repo, max_auto_jobs_per_author_hour; per feature options through PATCH /repositories/{id})
+                      max_auto_jobs_per_repo, max_auto_jobs_per_author_hour); workflows (CRUD in JSON or YAML,
+                      versions, export, validate, enable/disable, repositories, runs on a number, backfill,
+                      outcomes), workflow-templates, workflow-catalog, runs (list, get, retry, cancel), import
 frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template
 oakestra-addon.json   marketplace manifest: services oas (host port 8098) and oas_ui, ui block
 deploy/               register-addon.py (stdlib), env.example (every OAS_ variable), smoke.sh
@@ -113,20 +150,31 @@ pages (`frontend/addon/src/pages/settings/specs.ts`) repeat each setting's defau
 
 Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`,
 `00002_jobs_runtime.sql`, `00003_jobs_followups.sql` and later): `forge` (connections, repositories), `poller`
-(repositories.poll_state and last_* columns), `features` (repo_features), `features/fixissue` (fix_runs),
-`jobs` (jobs incl. jobs.phase, job_events, job_changes), `llm` (llm_endpoints). Publishing is each feature's `Publish`, called by `jobs`;
-there is no separate publisher package. The frontend lives in `frontend/addon`.
+(repositories.poll_state and last_* columns), `jobs` (jobs incl. jobs.phase, jobs.owner,
+jobs.checkout_repository_id, the outcome columns, job_events, job_changes), `llm` (llm_endpoints),
+`engine` (workflows, workflow_versions, workflow_repositories, runs incl. runs.imported, run_steps, run_jobs,
+run_events, run_targets; `00016_engine.sql`, `00018_runs_imported.sql`). repo_features and fix_runs belonged to
+the removed features; nothing writes them any more, and only `legacyimport` reads them. `legacyimport` writes
+workflows and runs only through `engine.ImportTx`, jobs only through `jobs.EndOwnerTx`, and its marker through
+`store.PutSetting`. The frontend lives in `frontend/addon`.
 
-Import direction: `cmd/oas-server -> api -> {jobs, poller, features, auth} -> {forge, llm,
-oakestra, store, httpx, config}`; `jobs -> {features, featurekit, jobapi, agent}` plus the
-lower layer; `features -> {featurekit, jobapi, forge, store}`; the packages under `features/`
-are only imported by cmd, which registers them (`features.Builtin(prreview.New(), triage.New(),
-enrich.New(), fixissue.New(db))`; fixissue gets the database for its own table), and by tests. The runner side is
+Import direction: `cmd/oas-server -> api -> {jobs, engine, legacyimport, poller, auth} -> {forge, llm,
+oakestra, store, httpx, config}`; `legacyimport -> {engine, jobs, workflow, steps, forge, store, featurekit,
+reviewfmt, safetext, triageplan, enrichplan, fixplan}`, imported only by `cmd`, `api` (its report) and tests;
+`jobs -> {featurekit, jobapi, agent}` plus the lower layer (it runs containers for any owner);
+`engine -> {workflow, steps, jobs, jobapi, forge, store}` and never `legacyimport` and never `llm` (the decider is
+handed in); `decider -> {engine, llm, agent}`, imported only by `cmd` and tests; `steps -> {workflow, jobs, jobapi,
+forge}`, never `engine` (step types see the contract, not engine internals); the step types themselves live in
+`steps/<name>` and import `steps -> {workflow, featurekit, jobs, jobapi, forge, reviewfmt, safetext, issuekit,
+triageplan, enrichplan, fixplan}` but never `engine`, `legacyimport` or `forge/github` (only `cmd` and tests
+register them); `reviewfmt -> {featurekit, forge, safetext}`, `issuekit`, `triageplan`, `enrichplan` and
+`fixplan -> {featurekit, forge, safetext, jobapi}` (never `steps` or `engine`) and `safetext -> forge`, so a
+security-relevant function has one copy; `workflow` imports no internal package. The runner side is
 `cmd/oas-runner -> runner -> {featurekit, jobapi, agent, llm}` and must never import `store`,
-`forge`, `oakestra`, `jobs` or `features` (the runner image holds no server code and no
+`forge`, `oakestra`, `jobs`, `engine` or `steps` (the runner image holds no server code and no
 secrets beyond its job token); `featurekit` imports only `agent` and `jobapi`, `jobapi` only the
-standard library. A feature is split accordingly: triggers, Prepare and Publish in
-`features/<id>`, prompt and schema in `featurekit`. `forge/github` and `forge/forgetest` import
+standard library. An agent step type is split accordingly: Prepare and what follows the result in
+`steps/<name>`, prompt and schema in `featurekit`. `forge/github` and `forge/forgetest` import
 `forge`, never the other way (cmd hands drivers to `forge.NewFactory(store, client, logger,
 drivers...)`). Only `cmd` and tests import an adapter package (`forge/github`, later others);
 everything else learns about platforms through `forge.Factory` (`Platforms`, `Platform`,
@@ -194,23 +242,24 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   requires; a second use of the start token stops the job for good. Only SHA-256 hashes are
   stored, tokens are accepted only while the job is launching or running, and they are cleared
   when the result is accepted or the job ends.
-- A step the tick decided on a stale read never overrides a newer state: the publish step claims
-  the job in a guarded update (and checks again before queuing follow-ups), and a failure only
-  applies while the outcome is the one the step read.
+- A step the tick decided on a stale read never overrides a newer state: every move of a job is a
+  guarded update, and a failure only applies while the outcome is the one the step read.
 - Automatic jobs from public input are capped per repository (waiting or running) and per
   author and hour (`max_auto_jobs_per_repo`, `max_auto_jobs_per_author_hour`); a trigger over a
-  cap is skipped with a warning on the repository. Comment commands of people with write access,
-  manual runs, backfills, follow-ups and a fix_issue approval or feedback an approver caused are
-  not capped; assigning the bot to an issue and fix_issue with `require_approval` off are. A backfill queues at most
-  `jobs.MaxBackfill` jobs per request, only on subjects without a real job that is live or done,
-  under the automatic trigger's key, so a subject is never backfilled and also run automatically.
+  cap is skipped with a warning on the repository. `jobs.Enqueue` checks them for jobs marked
+  automatic; the engine counts automatic runs (see the engine flood caps below).
 - The LLM API key never leaves the server: the runner talks to the job's LLM proxy, which
   injects the key, forces the resolved model, enforces the token and request ceilings stored on
   the job and scrubs the key from answers. The same holds for the decide route (`jobapi.RouteDecide`): it forces the
   decision model stored on the job at launch, takes only validated choice, yes/no and score
-  questions (at most 64) and returns only the parsed answers. Decision calls happen only in the
+  questions (at most 64) and returns only the parsed answers. A job's decision calls happen only in the
   runner and only through that proxy; a job without a decision model, or one whose decision
-  model fails, runs the language model as if there were none.
+  model fails, runs the language model as if there were none. The only other decision calls are the
+  workflows' ask conditions, made in the server by `decider` (never by a step or the runner): the
+  question is the author's text, the item (title, author, labels, changed paths, body, at most 32 KiB) is
+  fenced, the decision model answers first and the language model at temperature 0 when it cannot, the
+  answer and the model that gave it are stored before anything acts on it, and neither answering fails
+  the run visibly. Keys stay in the `llm` configs; errors carry a status or a redacted message.
 - Only the runner writes a result's `decisions` block: the agent's finish tool never offers it
   (`featurekit.AgentSchema`) and the runner strips it from the agent's result.
 - The runner never writes the clone token to disk or `.git/config` (git gets it through
@@ -235,9 +284,11 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - If the separation or the network confinement cannot be set up (non-Linux, not root, a
   world-writable directory that cannot be closed, neither isolation works), the `run` tool is
   not offered. `-selfcheck` proves all of the above; `internal/runner/doc.go` has the details.
-  `grantToolSet` gives the run tool only on repositories with reproduction enabled: read-only
-  jobs only on issues (default branch head), editing jobs on issues or on a pull request whose
-  head is in the repository itself (the bot's own branch), never fork code.
+  `grantToolSet` judges the checked-out repository and ref (`Prepared.Repository`,
+  `Prepared.Checkout`), never the subject: the run tool only with reproduction enabled on the
+  checked-out repository, read-only jobs only on its default branch head (for example issue
+  jobs), editing jobs on that head or on a head inside that repository (the bot's own branch),
+  never fork code or an unknown ref.
 - Editing jobs (fix_issue implement and feedback) get the agent's edit tools (`edit_file`,
   `write_file`, `delete_file`): paths resolve inside the checkout, with no symbolic link on the
   way and no `.git` at any depth, files are at most 512 KiB. With the run tool they work through
@@ -251,8 +302,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   are read from the tree of `Spec.Repo.DefaultSHA` (the default branch's head, named by the
   server) through git objects, never from the working tree, a ref name or a pull request's head
   or base, and they rank below the admins' notes and instructions.
-- Results are validated against the feature's schema when posted and again before publishing;
-  a job's stored `error` is plain language and never contains tokens, keys or raw upstream
+- Results are validated against the owner's schema when posted, and a step type decodes and checks
+  them again before it acts on them; a job's stored `error` is plain language and never contains tokens, keys or raw upstream
   bodies.
 - `jobs.dedupe_key` is unique: the same trigger never yields two jobs.
 - Secrets are never returned by the API and never logged (`config.SecretKey` redacts itself).
@@ -266,26 +317,32 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Runner containers never get a forge write token, editing jobs included: the clone token is
   read-only whatever the tool set, and the server publishes. `contents: write` is minted only by
   `CommitFiles` (the Git Data API); an installation that has not accepted it keeps the other
-  features and fails there with `ErrForbidden`.
-- A change set is only data until Publish: the job API checks its shape, and fix_issue's Publish
-  validates it again (not empty, `base_sha` equal to the run's, safe paths, regular files, no
-  `protected_paths` prefix, at most `max_changed_files`) before anything is written. The bot
-  never merges, never forces, never writes the default branch and never writes a branch its run
-  did not create (`oakassistant/issue-<n>`, or the first free `-2` to `-9` when that name is
-  taken; the name is claimed in `fix_runs` before the commit, and a branch that moved is a
-  conflict, not an overwrite).
-- A fix_issue job that ends failed or cancelled before it published tells the feature
-  (`features.JobEndObserver`, called by `jobs` after the terminal update, best effort, never for
-  dry runs or retries): the run stops and the plan comment says why in one sentence and how to
-  retry. It only acts while the run is still in the state that job's phase put it in.
-- fix_issue acts only on people with write access, narrowed by `approvers`. Approval is the
-  `approve` command or a thumbs-up by an approver on the plan comment given after the current
-  plan text was posted (a revision makes older reactions void), and only in apply mode; with
-  `require_approval` off nobody approves. Feedback goes to at most `max_feedback_rounds` jobs,
-  then the bot hands over once. `Watch` (features.Watcher) runs after each poll, never moves a
-  cursor, and returns each trigger once.
+  step types and fails there with `ErrForbidden`.
+- A change set is deleted before every new attempt and, for jobs whose owner keeps none, in the same
+  transaction as every move to a terminal state; an owner that is a `jobs.ChangeKeeper` reads it
+  after the end (`Changes`) until it calls `ReleaseChanges`.
+- Every job row names its owner (`jobs.owner`; the default `features` is the removed fixed features,
+  whose rows stay readable); a job whose owner is not registered fails with a sentence. A job goes
+  from running to done once the result is accepted. An owner learns a job's end from the row
+  (`Get`); `Owner.JobEnded` is a courtesy after the commit.
+- A change set is only data until a step commits it: the job API checks its shape, and
+  `forge.open_pull` and `fix.push_and_reply` validate it again (not empty, `base_sha` equal to the
+  run's, safe paths, regular files, no `protected_paths` prefix, at most `max_changed_files`)
+  before anything is written. The bot never merges, never forces, never writes the default branch
+  and never writes a branch its run did not create (`oakassistant/issue-<n>`, or the first free
+  `-2` to `-9` when that name is taken; the name is claimed in the step's claim before the commit,
+  and a branch that moved is a conflict, not an overwrite).
+- A fix job that ends failed or cancelled ends its run; the template's finally steps put why on the
+  plan comment in one sentence, with how to retry.
+- The fix template acts only on people with write access, narrowed by `from` (where the import put
+  fix_issue's `approvers`). Approval is the `approve` command or a thumbs-up by an approver on the
+  plan comment given after the current plan text was posted (a revision makes older reactions
+  void), and only with `after_plan: ask`; with `build` nobody approves, with `stop` (the default)
+  the run ends after the plan. Feedback goes to at most `max_rounds` published rounds, then the bot hands over once. The engine's watcher runs
+  after each poll, never moves a cursor, and takes each watched event once.
 - A pull request is reviewed only when someone asks (a review request, a comment command, a
-  manual run) unless the repository's `auto_review` option is on. A review request works on
+  manual run) unless its review workflow has the automatic pull triggers (the import adds them
+  where `auto_review` was on). A review request works on
   drafts and may rerun a failed review of the same head, but stays under the caps for automatic
   jobs, because its event does not say who asked.
 - A connection's config and driver state (`connections.config`, `connections.driver_state`) are
@@ -297,35 +354,149 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   `@handle` command naming it reaches the bot. The handle's request is removed after a real
   review, and when it asks for a head whose review job has ended; a pull request that does not
   ask the handle is never written to for this. The addon never acts as that account and stores
-  no credential for it. Assigning it (or the App) to an open issue starts fix_issue, as an
-  automatic job under the caps; `/oak stop` takes it off the assignees again.
+  no credential for it. Assigning it (or the App) to an open issue starts the fix workflow that
+  listens to `issue.assigned_to_assistant`, as an automatic run under the caps; `/oak stop` takes
+  it off the assignees again.
 - Forge tokens are minted per repository with the minimal permissions of the call; write
   tokens only for publishing and committing. The bot never approves a pull request and posts at most one
   review per head SHA.
+- `review.post` saves a claim naming the head before it posts, which fails once the run was cancelled or
+  replaced by a new head, so a stopped run never posts; a retried step that finds the claim and the review on
+  the forge reports it as its own. The review is laid out by `reviewfmt`.
 - The poller moves a cursor only after the Sink accepted the events, and the first poll of a
   repository emits nothing. The Sink fails (so the event comes again) only for storage errors
   and transient forge trouble; the poller skips an event after `MaxRedeliveries` failures and an
   item a forge cannot read at all, with a warning, so nothing wedges a stream. Polls of one
   repository never overlap.
-- Publishers never invent labels or users: labels come from the repository's label list,
+- Writing steps never invent labels or users: labels come from the repository's label list,
   assignees from its assignable users, anything else is dropped and named in the preview.
-  Model text in comments goes through `features.SafeText` (no notifying @mentions, not even in
+  Model text in comments goes through `safetext.SafeText` (no notifying @mentions, not even in
   code, no upsert markers); logins and paths are code spans; a review suggestion is quoted
   verbatim only when none of its lines could close a code fence, and it is an applicable
   suggestion block only on an inline comment whose range the diff accepts and when it was not
   shortened. Review templates (`comment_template`, `summary_template`) are admin text but may
   not carry the marker opener, only place server-rendered values, keep `{{suggestion}}` and
-  `{{findings}}` on lines of their own and cannot drop either. Suggest mode writes only the bot's one upserted comment (for fix_issue the plan, and on a
-  forge that cannot commit that is all it ever writes), plus reactions on a command, an assignment or a
-  review request (the last two only once the job is queued, `features.QueuedObserver`); apply mode may leave issue triage's comment out (its `comment` option) but never edits or deletes an
-  earlier one; labels and assignees are only added, never removed (fix_issue's `/oak stop`
-  removes only the bot's own account from an issue).
+  `{{findings}}` on lines of their own and cannot drop either. With their switches at the defaults
+  (`apply_changes` and `request_changes` off, `after_plan: stop`) the templates write only the
+  bot's one upserted comment (for a fix the plan, and on a forge that cannot commit that is all it
+  ever writes), plus reactions on a command, an assignment or a review request (the last two only
+  once the run started, `steps.TriggerObserver`); triage with `apply_changes` may leave triage's
+  comment out (its `comment` setting) but never edits or deletes an earlier one; labels and assignees are only added,
+  never removed (`/oak stop` on a fix removes only the bot's own account from an issue).
 - A job's limits (steps, token and request ceilings, context size, output cap) are computed once at launch
   and stored in `jobs.limits`; a settings change never reaches a running job, an automatic retry keeps
   them and a manual retry recomputes them.
-- Follow-up jobs (`Preview.FollowUps`) are queued only after a real publish, never by a job
-  that is itself a follow-up (`parent_job_id`), and never for the same feature.
-- Outcome checks (`features.OutcomeChecker`) only read the forge, run at most once per job that
-  published for real (`published_mode`), `jobs.OutcomeDelay` after the publish and beside the
-  tick (a few per minute, never blocking it); only `jobs` writes the outcome columns, and
-  `GET /admin/v1/repositories/{id}/outcomes/{feature}` reads only the database, never the forge.
+- The import of the fixed features (`legacyimport.Run`) runs once, before the poller, the engine and
+  the job loop start, in one transaction marked by the setting `legacy_import`, so a crash leaves
+  nothing and the next start repeats it. No workflow it makes can do more than the mode it
+  replaces: off makes none, suggest sets the template's switches off (`apply_changes` and
+  `request_changes` false, `after_plan: stop`) whatever the options say, so no writing step can
+  run, and a fix run with a pull request is carried over only in apply mode. An item or head the
+  features handled is recorded as an imported run under the replacing workflow's dedupe key, so no
+  trigger handles it again; imported runs cannot be retried. Options it corrects or cannot use are
+  reported (log and `GET /admin/v1/import`), never dropped silently, and never stop the server. It
+  only reads repo_features and fix_runs. The outcomes the features collected stay on their jobs
+  (only read, `jobs.FeatureOutcomes`) and count in the statistics of the workflow that replaced
+  issue_triage on that repository.
+- A manual run is checked against the workflow's condition like any other, with `event.name` `manual`: a
+  condition that lets a person's command pass where an automatic trigger may not (drafts, the bug label)
+  names it too. The review template keeps its draft condition behind the `auto_review` and
+  `review_drafts` settings, so there is one copy of it.
+- Workflow settings are constants: `workflow.Expand` replaces every `{{ settings.x }}` once, before
+  anything else reads the definition, and never reads a value as a template (a value with `{{` is
+  refused unless the input is verbatim). Validate and the engine's checks (step types, repositories,
+  visibility, the assignment listener) judge the expansion, so a setting cannot carry what a literal
+  input would refuse; problems point at the setting. Storage, export and the API keep the definition
+  as written. A step or matcher switched off by settings never runs: the step shows skipped with
+  `engine.SkipSwitchedOff`, the matcher is absent, so its event stores no run.
+- Workflow versions are immutable and a run pins the version it started with. Disabling a workflow
+  only stops new runs; deleting it cancels its live runs (finally runs). Save refuses what
+  `workflow.Validate` refuses plus step types the server lacks, repositories or connections that do
+  not exist, a private repository feeding a public one without `allow_private_to_public` (judged per
+  run: what a run on each listened repository reads, itself plus the repositories its steps name,
+  against what it writes; unknown visibility fails closed) and a second enabled workflow listening to
+  `issue.assigned_to_assistant` on a repository. A real run checks visibility again before its condition,
+  with today's visibility, and fails with a sentence before any model call when its flow would let private
+  content out (a private checkout feeding a public comment or pull request included). Retry refuses a
+  deleted workflow's run and one beside another live run of the workflow on the same item.
+- Every engine change is one guarded transaction (main steps only while the run is running, finally
+  only while `finally_state` is pending, a wait's event only while it waits), so a stale tick never
+  overrides a newer cancel. `runs.dedupe_key` and `run_steps (run_id, path, iteration)` are unique, an
+  event a run took is in `run_events` (taken in the transaction that acts on it), an agent step's job
+  key is `engine|<row>|<attempt>`, and an action that writes saves its `steps.Claim` before the write:
+  a crash between any two statements resumes without a second run, job or write. `JobEnded` only wakes
+  a run; the run reads the job row itself. Kept early commands are read in the transaction that opens
+  the wait, and a superseded run's dedupe key is renamed only in the transaction that inserts its
+  successor.
+- A step acts on its target repository (its repository input, else the run's); `steps.Env` carries
+  both repositories and forges, read-only in dry runs. What it watches, its `run_targets` and every
+  incoming event carry the repository id, and a watched item is polled through its own repository's
+  connection, so the same number in another repository is never the run's item.
+- Every engine job key is in `run_jobs` before its job can exist; cancelling jobs and releasing change
+  sets go by that ledger (job found by id or by key), never by a row's current `job_id`. A few
+  workers advance runs, never one run twice at once, and no pass waits for a slow one; every call out of
+  the server has a deadline (past it is a retry, for a decision a visible failure; a shutdown stores
+  nothing), and outcome checks run beside them. Trouble
+  that will not pass by itself shows as the run's `problem` and fails its step after a day; transient
+  trouble only backs it off.
+- Engine flood caps count automatic runs (running ones per repository, waiting excluded, and per
+  author and hour) in the transaction that inserts the run, before any model call; comment commands
+  of people with write access (narrowed by `from`, which never widens) and admin runs are manual and
+  never capped. An ask condition is decided once per run, its answer stored before it is acted on;
+  skipped runs are pruned after 30 days.
+- Change sets of engine jobs are kept until the step that consumes them finished or the run ended,
+  then released by the sweep, also after a crash. Dry runs write nothing to the forge, reactions
+  included: their steps get a read-only forge, and a wait ends the dry run with a note.
+- Workflow text comes in two kinds: output the catalog marks `Rendered` (the triage and enrichment comments)
+  and everything else. `steps.Env.Provenance` says which each input of a step is, by provenance (the input is
+  one exact reference to a rendered output, or text the workflow's author wrote), never by looking at the
+  content. `forge.comment` runs anything else through `SafeText`; every comment goes through `CapComment`
+  and no input can place an upsert marker. `forge.add_labels` and `forge.assign` take only what the repository
+  lists, never remove, never assign the assistant's own account or handle, and `forge.assign` only when the
+  issue has no assignee unless its input says otherwise.
+- A step type that is a `steps.StartChecker` can refuse an automatic trigger before a run exists (triage: the
+  issue carries the assistant's triage comment, checked before any model call). Commands skip the check.
+  `if_running: replace` in the triage and enrichment templates lets a command replace the live automatic run
+  of the item; an automatic trigger and a follow-up never replace or double a run a person started.
+  One enrichment follows a bug label and a triage that found a bug, in either order (one dedupe key).
+- A triage comment never claims an issue type the forge refused: with `apply_changes` the type is written first
+  (`forge.set_issue_type` reports `refused`), and the comment is the variant of `triage` (`comment` or
+  `comment_refused`, both rendered from one `triageplan.Plan`, the second without its type) that matches.
+  A step's `Result.Note` is stored on its `run_steps` row (`note`, 500 bytes, cleared on retry).
+- Engine outcome checks: the producer of a write is armed by the first write that used it (not by its own
+  finish), checked once `engine.OutcomeDelay` later, at most five tries with backoff, a rate limit
+  uses no try, a gone item stores `{"gone":true}`, nothing older than 60 days. They only read the forge;
+  `engine.OutcomeWindows` and `OutcomeSummaries` read only the database. `engine.Backfill` starts the
+  workflow on open issues without a live or finished real run, at most 100, as manual runs under the
+  automatic trigger's key, so an issue is handled by a trigger or a backfill, never both.
+- An agent step's job is pinned to the commit its runner is given (`Prepared.Refs.HeadSHA`, stored in the
+  row's claim at Prepare, before the spec leaves the server); a change set based on another commit fails
+  the step (`steps.AgentResult.Checkout`). The fix step types commit only on that base, through
+  `CommitFiles`, which only fast-forwards: `forge.open_pull` claims the first free `<prefix>issue-<n>`,
+  `-2` to `-9` before its first commit and never writes a branch it did not claim (both save the commit's id,
+  `NewCommit.Created`, before the branch moves: after a crash a branch is the run's own only while its head is that commit) or
+  the default branch, and commits a change set only to the repository its job checked out
+  (`jobs.checkout_repository_id`, recorded when the runner fetched its spec, before the clone token left
+  the server; never the runner's word or an input; unknown counts as wrong), which may be another
+  repository than the run's and on another connection; a branch there is named after the issue input only
+  when the issue belongs to that repository, else `<prefix>run-<id>`, claimed the same way; `fix.push_and_reply` turns a moved branch into outcome `moved` (the
+  round is done again on the new head) and answers each feedback item at most once per run, naming an
+  answer in its claim before writing it.
+- A wait on `pull.closed` of a watched pull request is also met by the pull request's state, read on every
+  poll while it waits (merged or closed while the run was busy, or gone), and a wait on `comment.thumbs_up`
+  whose comment is gone ends the run (`engine.OutcomeCommentDeleted`) without a status. A comment command
+  that names a command of a listening workflow but finds nothing to act on gets the confused reaction.
+- The fix template keeps fix_issue's words: statuses only replace the plan comment's last line, a line of
+  a live run (approved, opened) never replaces one that ended it (`fixplan.Final`), and once the plan was
+  posted a deleted comment is never posted again. Only published rounds count toward
+  `max_feedback_rounds`; the hand-over happens once, after which the run only waits for the pull request
+  to end.
+- The agent step type's prompt input is the only instruction its job gets: every templated value and every
+  context item (item, item.diff, item.comments, earlier outputs placed by templates) reaches the runner apart
+  from the author's text (`featurekit.PromptPart`) and is fenced there, judged by where it came from, never
+  by its content. The checkout is always the default branch head of the step's target (the run's repository
+  when the input is left out), so a pull request's head is never checked out; the tool set is
+  `grantToolSet`'s for that repository. Its result schema is built from the output input (catalog types,
+  bounded, at most 20 fields, never `decisions`), checked when posted, before Finalize and in Finalize; its
+  output output is never rendered. An empty change set is no changes output and a note, so the steps that
+  need it skip.

@@ -29,7 +29,7 @@ type labelsJSON struct {
 var labelColorRe = regexp.MustCompile(`^[0-9a-fA-F]{6}$`)
 
 // repositoryLabels lists the repository's labels as the forge has them
-// now, for the label pickers of the feature options. It stores nothing.
+// now, for the label pickers of the step settings. It stores nothing.
 func (a *API) repositoryLabels(w http.ResponseWriter, r *http.Request) {
 	repo, err := a.opts.Forges.GetRepository(r.Context(), r.PathValue("id"))
 	if err != nil {

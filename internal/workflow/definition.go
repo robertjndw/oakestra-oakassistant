@@ -1,0 +1,339 @@
+package workflow
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Definition is one workflow: when it starts, whether it should, and what
+// it does. Its JSON form (Encode) is canonical: Decode fills every default
+// the format has, so two definitions that mean the same encode the same.
+type Definition struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Settings are the definition's fixed values, which the rest of it
+	// reads as {{ settings.<name> }}; Expand puts them in place.
+	Settings Settings `json:"settings,omitempty"`
+	// Repositories the workflow listens to, each "connection:owner/name".
+	Repositories []string `json:"repositories"`
+	Triggers     []Match  `json:"triggers"`
+	// OncePer is the default dedupe scope of the triggers.
+	OncePer string `json:"once_per"`
+	// IfRunning says what a trigger does while a run of this workflow on
+	// the same item is still going.
+	IfRunning string `json:"if_running"`
+	// CancelOn ends the run as cancelled when one of its cases matches,
+	// wherever the run is; the case name becomes run.outcome.
+	CancelOn Cases      `json:"cancel_on,omitempty"`
+	If       *Condition `json:"if,omitempty"`
+	Steps    []Step     `json:"steps"`
+	// Finally runs after the run ended as done, failed or cancelled (not
+	// after a skipped run), with run.* describing how it ended.
+	Finally              []Step `json:"finally,omitempty"`
+	AllowPrivateToPublic bool   `json:"allow_private_to_public,omitempty"`
+}
+
+// OncePer values: the dedupe key of a run ends in the item, its head
+// commit, or the triggering event.
+const (
+	OncePerItem  = "item"
+	OncePerHead  = "head"
+	OncePerEvent = "event"
+)
+
+// IfRunning values.
+const (
+	IfRunningSkip    = "skip"
+	IfRunningReplace = "replace"
+)
+
+// Match describes events: a forge event by neutral name, or a comment
+// command. In Definition.Triggers it starts runs; in cancel_on and wait
+// cases it matches events on the run's item, or with Of on what an earlier
+// step opened or posted.
+type Match struct {
+	Event   string `json:"event,omitempty"`
+	Command string `json:"command,omitempty"`
+	// On narrows a trigger to commands or comments on an issue or a pull
+	// request. Only in triggers: elsewhere the run's item decides.
+	On string `json:"on,omitempty"`
+	// Of names a step whose comment or pull request the event must be on.
+	// Not in triggers.
+	Of string `json:"of,omitempty"`
+	// From narrows who may cause it to these logins. Commands, reactions
+	// and feedback already need write access; From only narrows further.
+	From []string `json:"from,omitempty"`
+	// Early, only on commands in wait cases, lets the command count when it
+	// arrived while the run was busy before this wait opened (a plan or
+	// feedback job running). The engine keeps such commands for the run
+	// and offers them, oldest first, when the wait opens; each is used
+	// once. Without it a command that finds no open wait is refused.
+	// Never put it on an approval: an early approval would approve
+	// something nobody has seen yet.
+	Early bool `json:"early,omitempty"`
+	// OncePer overrides Definition.OncePer for one trigger. Decode clears
+	// it when it equals the workflow's, so it only shows when it differs.
+	OncePer string `json:"once_per,omitempty"`
+	// If may only look at settings: a matcher whose if is false is not in
+	// the expanded definition at all, so a trigger switched off in the
+	// settings never starts or stores a run.
+	If *Condition `json:"if,omitempty"`
+}
+
+// On values.
+const (
+	OnIssue = "issue"
+	OnPull  = "pull"
+)
+
+// Cases name groups of matchers. A group matches when any of its matchers
+// does; the name is the outcome that results.
+type Cases map[string][]Match
+
+// Step is one entry of a step list. Exactly one of Uses, Wait, Repeat and
+// End is set: Uses runs a step type from the catalog with With as its
+// inputs, the other three are control steps the engine handles itself.
+type Step struct {
+	// ID names the step for references (steps.<id>) and run.step. Wait,
+	// repeat and end steps must have one.
+	ID   string         `json:"id,omitempty"`
+	If   *Condition     `json:"if,omitempty"`
+	Uses string         `json:"uses,omitempty"`
+	With map[string]any `json:"with,omitempty"`
+	// OnFailure "continue" lets the run go on when this step fails: its
+	// record says failed and its outputs are missing, so the steps that
+	// need them are skipped. Left out, a failure fails the run.
+	OnFailure string  `json:"on_failure,omitempty"`
+	Wait      *Wait   `json:"wait,omitempty"`
+	Repeat    *Repeat `json:"repeat,omitempty"`
+	End       *End    `json:"end,omitempty"`
+}
+
+// OnFailureContinue is the one value of Step.OnFailure; Decode turns an
+// explicit "fail" into the empty default.
+const OnFailureContinue = "continue"
+
+// Wait parks the run until one of its cases matches or Timeout passes. The
+// matching case's name becomes steps.<id>.outcome and the event that
+// matched steps.<id>.event.
+type Wait struct {
+	For     Cases    `json:"for"`
+	Timeout Duration `json:"timeout"`
+	// TimeoutTemplate is a timeout written with settings, such as
+	// "{{ settings.plan_expiry_days }}d". It takes Timeout's place in the
+	// encoding, and Expand turns it into Timeout.
+	TimeoutTemplate string `json:"-"`
+	// OnTimeout "end" (the default) ends the run as cancelled with
+	// run.outcome "timeout"; "continue" goes on with outcome "timeout".
+	OnTimeout string `json:"on_timeout"`
+}
+
+// MarshalJSON implements json.Marshaler, writing TimeoutTemplate where it
+// is set.
+func (w Wait) MarshalJSON() ([]byte, error) {
+	var timeout any = w.Timeout
+	if w.TimeoutTemplate != "" {
+		timeout = w.TimeoutTemplate
+	}
+	return marshalCanonical(struct {
+		For       Cases  `json:"for"`
+		Timeout   any    `json:"timeout"`
+		OnTimeout string `json:"on_timeout"`
+	}{w.For, timeout, w.OnTimeout})
+}
+
+// OnTimeout values and the outcome a timeout gives.
+const (
+	OnTimeoutEnd      = "end"
+	OnTimeoutContinue = "continue"
+	OutcomeTimeout    = "timeout"
+)
+
+// Repeat runs Steps again until Until holds after an iteration or Max
+// iterations ran. Afterwards steps.<id>.outcome is "until" or "max", and
+// references to steps inside it read their last iteration.
+type Repeat struct {
+	Max   int        `json:"max"`
+	Until *Condition `json:"until,omitempty"`
+	// CancelOn cancels the whole run, but only while it is inside this
+	// repeat.
+	CancelOn Cases  `json:"cancel_on,omitempty"`
+	Steps    []Step `json:"steps"`
+}
+
+// Outcomes of a repeat.
+const (
+	OutcomeUntil = "until"
+	OutcomeMax   = "max"
+)
+
+// End stops the run on purpose. Steps after it do not run; Finally does.
+type End struct {
+	// State is the run's final state: done, failed or cancelled.
+	State string `json:"state"`
+	// Outcome becomes run.outcome; Decode fills in State when it is empty.
+	Outcome string `json:"outcome"`
+	// Reason is a sentence for people (run.reason); templates allowed.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Final run states.
+const (
+	StateDone      = "done"
+	StateFailed    = "failed"
+	StateCancelled = "cancelled"
+)
+
+// Condition is either a combination (All, Any, Not), a field check (Field
+// plus exactly one operator), or a question for a model (Ask). Field
+// checks are free and always settle first; Ask is only asked when they
+// could not decide.
+type Condition struct {
+	All []Condition `json:"all,omitempty"`
+	Any []Condition `json:"any,omitempty"`
+	Not *Condition  `json:"not,omitempty"`
+
+	Field    string   `json:"field,omitempty"`
+	Is       *Value   `json:"is,omitempty"`
+	In       []any    `json:"in,omitempty"`
+	Contains *Value   `json:"contains,omitempty"`
+	Exists   *bool    `json:"exists,omitempty"`
+	Gt       *float64 `json:"gt,omitempty"`
+	Gte      *float64 `json:"gte,omitempty"`
+	Lt       *float64 `json:"lt,omitempty"`
+	Lte      *float64 `json:"lte,omitempty"`
+
+	Ask string `json:"ask,omitempty"`
+	// Threshold is the probability of yes the answer needs; Decode fills
+	// DefaultThreshold in for every Ask.
+	Threshold float64 `json:"threshold,omitempty"`
+
+	// Const is a condition the settings decided: Expand puts it where every
+	// check left was one of a setting. Only expanded definitions have it,
+	// and it is never encoded, so what is stored is always what the author
+	// wrote.
+	Const *bool `json:"-"`
+}
+
+// SwitchedOff reports whether the settings turned the step off: its if is
+// false whatever the run holds.
+func (s *Step) SwitchedOff() bool {
+	return s.If != nil && s.If.Const != nil && !*s.If.Const
+}
+
+// DefaultThreshold is the probability an Ask needs when it names none.
+const DefaultThreshold = 0.7
+
+// Value is a literal JSON value (string, number, boolean or null) that may
+// be false or null and still be present, which a bare any with omitempty
+// cannot tell apart from absent.
+type Value struct{ V any }
+
+// MarshalJSON implements json.Marshaler.
+func (v Value) MarshalJSON() ([]byte, error) { return marshalCanonical(v.V) }
+
+// Duration is a wait's timeout, written as a whole number of minutes (m),
+// hours (h) or days (d), such as "30m" or "14d". Decode stores the largest
+// unit that divides it, so "48h" becomes "2d".
+type Duration time.Duration
+
+// ParseDuration reads s in the format of Duration.
+func ParseDuration(s string) (Duration, error) {
+	if len(s) < 2 {
+		return 0, fmt.Errorf("%q is not a duration such as 30m, 12h or 14d", s)
+	}
+	unit := map[byte]time.Duration{'m': time.Minute, 'h': time.Hour, 'd': 24 * time.Hour}[s[len(s)-1]]
+	n, err := strconv.ParseInt(s[:len(s)-1], 10, 32)
+	if unit == 0 || err != nil || n <= 0 || s[0] == '+' {
+		return 0, fmt.Errorf("%q is not a duration such as 30m, 12h or 14d", s)
+	}
+	return Duration(time.Duration(n) * unit), nil
+}
+
+// String renders d in the largest unit that divides it.
+func (d Duration) String() string {
+	td := time.Duration(d)
+	switch {
+	case td%(24*time.Hour) == 0:
+		return strconv.FormatInt(int64(td/(24*time.Hour)), 10) + "d"
+	case td%time.Hour == 0:
+		return strconv.FormatInt(int64(td/time.Hour), 10) + "h"
+	default:
+		return strconv.FormatInt(int64(td/time.Minute), 10) + "m"
+	}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
+
+// Problem is one thing wrong with a definition: where (a path such as
+// steps[2].with.title) and a sentence for the admin.
+type Problem struct {
+	Path    string `json:"path"`
+	Message string `json:"message"`
+}
+
+// Problems is every problem found; it is an error so Parse can return it.
+type Problems []Problem
+
+func (ps Problems) Error() string {
+	var b strings.Builder
+	for i, p := range ps {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		if p.Path != "" {
+			b.WriteString(p.Path + ": ")
+		}
+		b.WriteString(p.Message)
+	}
+	return b.String()
+}
+
+func (ps *Problems) add(path, format string, args ...any) {
+	*ps = append(*ps, Problem{Path: path, Message: fmt.Sprintf(format, args...)})
+}
+
+// Encode returns the canonical JSON of d: struct order, map keys sorted,
+// no HTML escaping, no trailing newline.
+func (d *Definition) Encode() ([]byte, error) { return marshalCanonical(d) }
+
+func marshalCanonical(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// walkSteps calls fn for every step of steps and the steps nested in
+// repeats, in document order, with its path.
+func walkSteps(steps []Step, base string, fn func(s *Step, path string)) {
+	for i := range steps {
+		p := fmt.Sprintf("%s[%d]", base, i)
+		fn(&steps[i], p)
+		if steps[i].Repeat != nil {
+			walkSteps(steps[i].Repeat.Steps, p+".repeat.steps", fn)
+		}
+	}
+}
+
+// StepByID returns the step with the given id, wherever it is (main steps,
+// repeats, finally). Validate makes ids unique across the definition.
+func (d *Definition) StepByID(id string) *Step {
+	var found *Step
+	find := func(s *Step, _ string) {
+		if found == nil && s.ID == id {
+			found = s
+		}
+	}
+	walkSteps(d.Steps, "steps", find)
+	walkSteps(d.Finally, "finally", find)
+	return found
+}

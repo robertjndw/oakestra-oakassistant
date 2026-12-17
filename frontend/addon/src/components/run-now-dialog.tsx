@@ -1,4 +1,5 @@
 import {
+  Button,
   Dialog,
   DialogBody,
   DialogContent,
@@ -6,7 +7,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Button,
   Field,
   FieldLabel,
   Select,
@@ -19,33 +19,36 @@ import {
 } from '@oakestra/ui';
 import { useState } from 'react';
 
-import { type Job, useFeatures, useRepositories } from '../api';
+import { type RunDetail, useRepositories, useWorkflows } from '../api';
 import { BulkRun } from './bulk-run';
-import { RunJobForm } from './run-job-form';
+import { RunWorkflowForm } from './run-workflow-form';
 
 type Scope = 'one' | 'many';
 
 /**
- * "Run now": one job on an issue or pull request, or one batch on many open issues of a
- * repository (for features that support it). The bulk mode is how a backlog from before the
- * repository was added gets handled, since the poller never reports those issues.
+ * "Run now": one run of a workflow on an issue or pull request, or one batch on many open issues of a
+ * repository. The batch is how a backlog from before the repository was added gets handled, since the
+ * poller never reports those issues.
  */
 export function RunNowDialog({
   open,
   onOpenChange,
+  workflowId,
   repositoryId,
   title = 'Run now',
   onStarted,
-  onViewJobs,
+  onViewRuns,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Fixes the workflow, as on a workflow's own page. */
+  workflowId?: string;
   /** Fixes the repository, as on a repository's own page. */
   repositoryId?: string;
   title?: string;
-  onStarted: (job: Job) => void;
-  /** After a batch was queued: show the jobs of that repository. */
-  onViewJobs: (repositoryId: string) => void;
+  onStarted: (run: RunDetail) => void;
+  /** After a batch was started: show the runs of that workflow and repository. */
+  onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
   const [scope, setScope] = useState<Scope>('one');
   // Every open starts with the simple case again.
@@ -63,28 +66,30 @@ export function RunNowDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {scope === 'one'
-              ? 'Start one job by hand on an issue or pull request.'
+              ? 'Start one run by hand on an issue or pull request.'
               : 'Pick open issues to run on in one batch, such as the ones opened before the repository was added.'}
           </DialogDescription>
         </DialogHeader>
         <ScopeToggle scope={scope} onScopeChange={setScope} />
         {scope === 'one' ? (
-          <RunJobForm
+          <RunWorkflowForm
             idPrefix="run-now"
+            workflowId={workflowId}
             repositoryId={repositoryId}
-            onStarted={(job) => {
+            onStarted={(run) => {
               setScope('one');
-              onStarted(job);
+              onStarted(run);
             }}
             onCancel={close}
           />
         ) : (
           <ManyIssues
+            workflowId={workflowId}
             repositoryId={repositoryId}
             onCancel={close}
-            onViewJobs={(id) => {
+            onViewRuns={(w, r) => {
               setScope('one');
-              onViewJobs(id);
+              onViewRuns(w, r);
             }}
           />
         )}
@@ -94,9 +99,6 @@ export function RunNowDialog({
 }
 
 function ScopeToggle({ scope, onScopeChange }: { scope: Scope; onScopeChange: (scope: Scope) => void }) {
-  const features = useFeatures();
-  // Without a feature that can run in bulk the toggle would offer nothing.
-  if (!features.data?.some((f) => f.backfill)) return null;
   return (
     <ToggleGroup
       type="single"
@@ -117,20 +119,44 @@ function ScopeToggle({ scope, onScopeChange }: { scope: Scope; onScopeChange: (s
   );
 }
 
-function ManyIssues({ repositoryId, onCancel, onViewJobs }: { repositoryId?: string; onCancel: () => void; onViewJobs: (repositoryId: string) => void }) {
+function ManyIssues({ workflowId, repositoryId, onCancel, onViewRuns }: { workflowId?: string; repositoryId?: string; onCancel: () => void; onViewRuns: (workflowId: string, repositoryId: string) => void }) {
   const repositories = useRepositories();
-  const features = useFeatures();
-  const usable = repositories.data?.filter((r) => r.enabled) ?? [];
-  const bulkFeatures = features.data?.filter((f) => f.backfill) ?? [];
+  const workflows = useWorkflows();
+  const usableWorkflows = workflows.data?.filter((w) => w.enabled && w.repository_ids.length > 0) ?? [];
+  const [pickedWorkflow, setWorkflow] = useState('');
+  // Derived rather than initial state: the lists may still be loading when the scope is chosen.
+  const workflow = workflowId ?? (pickedWorkflow || (usableWorkflows.length === 1 ? (usableWorkflows[0]?.id ?? '') : ''));
+  const current = workflows.data?.find((w) => w.id === workflow);
+  const usable = repositories.data?.filter((r) => r.enabled && (!current || current.repository_ids.includes(r.id))) ?? [];
   const [picked, setRepository] = useState('');
-  // Derived rather than initial state: the list may still be loading when the mode is chosen.
   const repository = repositoryId ?? (picked || (usable.length === 1 ? (usable[0]?.id ?? '') : ''));
-  const [feature, setFeature] = useState('');
-  const chosenFeature = feature || bulkFeatures[0]?.id || '';
 
   return (
     <>
       <div className="oas:flex oas:shrink-0 oas:flex-wrap oas:gap-4">
+        {workflowId ? null : (
+          <Field className="oas:min-w-56 oas:flex-1">
+            <FieldLabel htmlFor="run-many-workflow">Workflow</FieldLabel>
+            <Select
+              value={workflow}
+              onValueChange={(next) => {
+                setWorkflow(next);
+                setRepository('');
+              }}
+            >
+              <SelectTrigger id="run-many-workflow" className="oas:w-full">
+                <SelectValue placeholder="Choose a workflow" />
+              </SelectTrigger>
+              <SelectContent>
+                {usableWorkflows.map((w) => (
+                  <SelectItem key={w.id} value={w.id}>
+                    {w.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
         {repositoryId ? null : (
           <Field className="oas:min-w-56 oas:flex-1">
             <FieldLabel htmlFor="run-many-repository">Repository</FieldLabel>
@@ -148,32 +174,14 @@ function ManyIssues({ repositoryId, onCancel, onViewJobs }: { repositoryId?: str
             </Select>
           </Field>
         )}
-        {/* Only issue triage runs in bulk today, so the choice only shows once a second feature can. */}
-        {bulkFeatures.length > 1 ? (
-          <Field className="oas:min-w-56 oas:flex-1">
-            <FieldLabel htmlFor="run-many-feature">What should it do?</FieldLabel>
-            <Select value={chosenFeature} onValueChange={setFeature}>
-              <SelectTrigger id="run-many-feature" className="oas:w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {bulkFeatures.map((f) => (
-                  <SelectItem key={f.id} value={f.id}>
-                    {f.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        ) : null}
       </div>
-      {repository && chosenFeature ? (
-        <BulkRun key={`${repository}/${chosenFeature}`} repositoryId={repository} feature={chosenFeature} onCancel={onCancel} onViewJobs={onViewJobs} />
+      {repository && workflow ? (
+        <BulkRun key={`${workflow}/${repository}`} workflowId={workflow} repositoryId={repository} workflowName={current?.name} onCancel={onCancel} onViewRuns={onViewRuns} />
       ) : (
         <>
           <DialogBody>
             <p className="oas:text-sm oas:text-muted-foreground">
-              {usable.length === 0 ? 'No repository is switched on yet. Add one first.' : 'Choose a repository to list its open issues.'}
+              {usableWorkflows.length === 0 ? 'No workflow is switched on for a repository yet.' : 'Choose a workflow and a repository to list its open issues.'}
             </p>
           </DialogBody>
           <DialogFooter>

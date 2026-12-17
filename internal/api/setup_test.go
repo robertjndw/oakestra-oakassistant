@@ -348,7 +348,7 @@ func TestSetupSteps(t *testing.T) {
 			e.readyUntil("done")
 		}, StepRepository, stepDone, "without problems", ""},
 
-		{"test run todo", "http://" + publicHost, func(e *fullEnv) { e.readyUntil("done") }, StepTestRun, stepTodo, "No test run", "Test run"},
+		{"test run todo", "http://" + publicHost, func(e *fullEnv) { e.readyUntil("done") }, StepTestRun, stepTodo, "No test run", "Dry run"},
 		{"test run done", "http://" + publicHost, func(e *fullEnv) {
 			e.readyUntil("done")
 			e.runs.done = true

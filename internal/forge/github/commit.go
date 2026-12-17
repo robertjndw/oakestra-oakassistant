@@ -141,6 +141,12 @@ func (c *Client) CommitFiles(ctx context.Context, repo forge.Repo, nc forge.NewC
 		return "", errors.New("github: the new commit came back without an id")
 	}
 
+	if nc.Created != nil {
+		if err := nc.Created(ctx, commit.SHA); err != nil {
+			return "", err
+		}
+	}
+
 	if exists {
 		err = w(ctx, http.MethodPatch, base+"/git/refs/heads/"+branchPath(nc.Branch), map[string]any{"sha": commit.SHA, "force": false}, nil)
 	} else {

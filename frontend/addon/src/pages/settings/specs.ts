@@ -1,8 +1,8 @@
 import type { PresetOption } from '@oakestra/ui/form';
 import { z } from 'zod';
 
-import type { Feature, Settings } from '../../api';
-import { formatSeconds, goDuration, parseGoDuration } from '../../lib';
+import type { Settings } from '../../api';
+import { formatSeconds, goDuration, type Kit, parseGoDuration } from '../../lib';
 
 /**
  * How a stored setting is edited. The backend keeps every value as text; durations are Go
@@ -114,7 +114,7 @@ export const SPECS: Record<string, Spec> = {
   },
 };
 
-/** The backend keeps the steps of every feature in this one JSON setting, only the features off their default. */
+/** The backend keeps the steps of every runner kit in this one JSON setting, only the kits off their default. */
 export const STEPS_KEY = 'job_max_steps';
 export const STEPS_HELP = 'A step is one turn of the model: it reads some files or writes its result. A job that runs out of steps fails.';
 
@@ -178,13 +178,13 @@ export const storedKnown = (scope: Scope, saved: Settings) => scope.known.filter
 
 export const otherKeys = (saved: Settings) => Object.keys(saved).filter((key) => !DESCRIBED.has(key)).sort();
 
-export function toValues(saved: Settings, features: readonly Feature[], scope: Scope): Values {
+export function toValues(saved: Settings, kits: readonly Kit[], scope: Scope): Values {
   const stored = parseSteps(saved[STEPS_KEY]);
   return {
     known: Object.fromEntries(storedKnown(scope, saved).map((key) => [key, toField((SPECS[key] as Spec).kind, saved[key] ?? '')])),
     steps: scope.steps
       ? Object.fromEntries(
-          features.map((f) => {
+          kits.map((f) => {
             const value = stored[f.id];
             return [f.id, typeof value === 'number' ? value : typeof value === 'string' ? whole(value) : f.default_max_steps];
           }),
@@ -227,7 +227,7 @@ const jsonObject = z.string().refine((text) => {
   }
 }, 'Enter a JSON object, such as {"acme/app": "ghcr.io/acme/runner:1"}.');
 
-export function schemaFor(saved: Settings, features: readonly Feature[], scope: Scope) {
+export function schemaFor(saved: Settings, kits: readonly Kit[], scope: Scope) {
   const known = Object.fromEntries(
     storedKnown(scope, saved).map((key) => {
       const spec = SPECS[key] as Spec;
@@ -237,7 +237,7 @@ export function schemaFor(saved: Settings, features: readonly Feature[], scope: 
       ];
     }),
   );
-  const steps = scope.steps ? Object.fromEntries(features.map((f) => [f.id, numberSchema({ kind: 'count', min: 5, max: 500, unit: 'steps' })])) : {};
+  const steps = scope.steps ? Object.fromEntries(kits.map((f) => [f.id, numberSchema({ kind: 'count', min: 5, max: 500, unit: 'steps' })])) : {};
   return z.object({
     known: z.object(known),
     steps: z.object(steps),
@@ -246,18 +246,18 @@ export function schemaFor(saved: Settings, features: readonly Feature[], scope: 
 }
 
 /** Only what differs from what is stored, as the backend's texts; durations compare by length, so "1m" equals "1m0s". */
-export function changes(values: Values, saved: Settings, features: readonly Feature[], scope: Scope): Settings {
-  const base = toValues(saved, features, scope);
+export function changes(values: Values, saved: Settings, kits: readonly Kit[], scope: Scope): Settings {
+  const base = toValues(saved, kits, scope);
   const body: Settings = {};
   for (const [key, value] of Object.entries(values.known)) {
     const spec = SPECS[key];
     if (spec && value !== base.known[key]) body[key] = toText(spec.kind, value);
   }
   for (const [key, value] of Object.entries(values.other)) if (value !== saved[key]) body[key] = value;
-  if (scope.steps && features.some((f) => values.steps[f.id] !== base.steps[f.id])) {
-    // Features at their default leave the map; ones this page does not know stay as stored.
+  if (scope.steps && kits.some((f) => values.steps[f.id] !== base.steps[f.id])) {
+    // Kits at their default leave the map; ones this page does not know stay as stored.
     const map = parseSteps(saved[STEPS_KEY]);
-    for (const f of features) {
+    for (const f of kits) {
       if (values.steps[f.id] === f.default_max_steps) delete map[f.id];
       else map[f.id] = values.steps[f.id];
     }

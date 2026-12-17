@@ -99,7 +99,7 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 		{
 			id:    StepRepository,
 			title: "Add a repository",
-			description: "Choose a repository the connection can see and which features to switch on. OakAssistant then checks it regularly " +
+			description: "Choose a repository the connection can see and which workflows run on it. OakAssistant then checks it regularly " +
 				"for new pull requests and issues. This step is done when the repository is readable and has been checked once without problems.",
 			run:    a.checkRepository,
 			stored: a.storedRepository,
@@ -107,7 +107,7 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 		{
 			id:    StepTestRun,
 			title: "Try a test run",
-			description: "Run one feature on a real pull request or issue without posting anything. You see the comment OakAssistant " +
+			description: "Dry run a workflow on a real pull request or issue without posting anything. You see what OakAssistant " +
 				"would write, so you can judge it before it goes live.",
 			run:   a.checkTestRun,
 			local: true,
@@ -623,7 +623,7 @@ func (a *API) checkRepository(ctx context.Context, force bool) stepResult {
 	}
 	if len(enabled) == 0 {
 		return stepResult{Status: stepTodo, Message: "No repository is being watched yet.",
-			Hint: "Open the Repositories page, choose \"Add repository\", pick one the connection can see and choose which features to switch on."}
+			Hint: "Open the Repositories page, choose \"Add repository\", pick one the connection can see and choose which workflows run on it."}
 	}
 	var first stepResult
 	for i, r := range enabled {
@@ -731,7 +731,7 @@ func (a *API) checkTestRun(ctx context.Context, _ bool) stepResult {
 		return a.internalFailure(ctx, err)
 	case !ok:
 		return stepResult{Status: stepTodo, Message: "No test run has finished yet.",
-			Hint: "Open a repository, choose \"Test run\" and pick a pull request or issue. Nothing is posted to the forge; you see the result here."}
+			Hint: "Open a workflow, choose \"Dry run\" and pick a repository and a pull request or issue. Nothing is posted to the forge; you see the result in the run."}
 	}
 	return stepResult{Status: stepDone, Message: "A test run finished successfully.",
 		Checks: []checkJSON{okCheck("dry_run", "A test run finished successfully.")}}

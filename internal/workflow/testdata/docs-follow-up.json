@@ -1,0 +1,62 @@
+{
+  "name": "Docs follow-up",
+  "repositories": [
+    "github:oakestra/oakestra"
+  ],
+  "triggers": [
+    {
+      "event": "pull.opened"
+    }
+  ],
+  "once_per": "item",
+  "if_running": "skip",
+  "if": {
+    "all": [
+      {
+        "field": "item.draft",
+        "is": false
+      },
+      {
+        "ask": "Does this pull request change behaviour that the Oakestra docs describe?",
+        "threshold": 0.7
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "write",
+      "uses": "agent",
+      "with": {
+        "context": [
+          "item",
+          "item.diff"
+        ],
+        "output": {
+          "summary": "string",
+          "title": "string"
+        },
+        "prompt": "Update the docs for the pull request {{ item.url }} titled \"{{ item.title }}\".\nKeep the existing structure.\n",
+        "repository": "github:oakestra/docs",
+        "tools": "edit"
+      }
+    },
+    {
+      "id": "docs_pr",
+      "uses": "forge.open_pull",
+      "with": {
+        "body": "{{ steps.write.output.summary }}",
+        "changes": "{{ steps.write.changes }}",
+        "repository": "github:oakestra/docs",
+        "request_review": false,
+        "title": "{{ steps.write.output.title }}"
+      }
+    },
+    {
+      "id": "link",
+      "uses": "forge.comment",
+      "with": {
+        "body": "Docs update: {{ steps.docs_pr.url }}"
+      }
+    }
+  ]
+}

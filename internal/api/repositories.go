@@ -4,17 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
+	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 const (
@@ -23,58 +25,49 @@ const (
 	maxCommandLen  = 4096
 	maxNotesLen    = 8192
 	maxModelLen    = 200
-	// maxOptionsBytes bounds a feature's options object; the largest real
-	// one (triage with a 100 label allowlist) is far below it.
-	maxOptionsBytes = 16 << 10
+	// maxAttach bounds the workflows one create may attach the repository
+	// to; each is a save with its own checks.
+	maxAttach = 50
 )
 
 // placementRe matches Oakestra cluster and node names as the direct
 // constraint compares them.
 var placementRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,63}$`)
 
-// featureJSON is one feature's setting on a repository as the API shows
-// it. Options is the stored options object ({} when nothing is stored);
-// GET /features lists every feature's default_options.
-type featureJSON struct {
-	Mode    features.Mode   `json:"mode"`
-	Options json.RawMessage `json:"options"`
-}
-
-// featureInputJSON is one feature's change in a create or update body.
-// Either field may be left out to keep it; options null resets the
-// options to {} (all defaults).
-type featureInputJSON struct {
-	Mode    features.Mode   `json:"mode"`
-	Options json.RawMessage `json:"options"`
+// repoWorkflowJSON is a workflow that applies to a repository: its
+// current version listens there.
+type repoWorkflowJSON struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
 }
 
 type repositoryJSON struct {
-	ID                  string                 `json:"id"`
-	ConnectionID        string                 `json:"connection_id"`
-	FullName            string                 `json:"full_name"`
-	Owner               string                 `json:"owner"`
-	Name                string                 `json:"name"`
-	Enabled             bool                   `json:"enabled"`
-	Features            map[string]featureJSON `json:"features"`
-	PollIntervalSeconds *int64                 `json:"poll_interval_seconds,omitempty"`
-	ReproductionEnabled bool                   `json:"reproduction_enabled"`
-	SetupCommand        string                 `json:"setup_command"`
-	TestCommand         string                 `json:"test_command"`
-	AgentNotes          string                 `json:"agent_notes"`
-	PlacementCluster    string                 `json:"placement_cluster"`
-	PlacementNode       string                 `json:"placement_node"`
-	LLMEndpointID       string                 `json:"llm_endpoint_id,omitempty"`
-	Model               string                 `json:"model"`
-	LastPolledAt        *int64                 `json:"last_polled_at,omitempty"`
-	LastError           string                 `json:"last_error,omitempty"`
-	CreatedAt           int64                  `json:"created_at"`
-	UpdatedAt           int64                  `json:"updated_at"`
+	ID                  string             `json:"id"`
+	ConnectionID        string             `json:"connection_id"`
+	FullName            string             `json:"full_name"`
+	Owner               string             `json:"owner"`
+	Name                string             `json:"name"`
+	Enabled             bool               `json:"enabled"`
+	Workflows           []repoWorkflowJSON `json:"workflows"`
+	PollIntervalSeconds *int64             `json:"poll_interval_seconds,omitempty"`
+	ReproductionEnabled bool               `json:"reproduction_enabled"`
+	SetupCommand        string             `json:"setup_command"`
+	TestCommand         string             `json:"test_command"`
+	AgentNotes          string             `json:"agent_notes"`
+	PlacementCluster    string             `json:"placement_cluster"`
+	PlacementNode       string             `json:"placement_node"`
+	LLMEndpointID       string             `json:"llm_endpoint_id,omitempty"`
+	Model               string             `json:"model"`
+	LastPolledAt        *int64             `json:"last_polled_at,omitempty"`
+	LastError           string             `json:"last_error,omitempty"`
+	CreatedAt           int64              `json:"created_at"`
+	UpdatedAt           int64              `json:"updated_at"`
 }
 
-func repositoryView(r forge.Repository, settings map[string]features.FeatureSetting) repositoryJSON {
-	fm := make(map[string]featureJSON, len(settings))
-	for id, s := range settings {
-		fm[id] = featureJSON{Mode: s.Mode, Options: s.Options}
+func repositoryView(r forge.Repository, wfs []repoWorkflowJSON) repositoryJSON {
+	if wfs == nil {
+		wfs = []repoWorkflowJSON{}
 	}
 	var interval *int64
 	if r.PollInterval > 0 {
@@ -83,7 +76,7 @@ func repositoryView(r forge.Repository, settings map[string]features.FeatureSett
 	}
 	return repositoryJSON{
 		ID: r.ID, ConnectionID: r.ConnectionID, FullName: r.Repo.FullName(), Owner: r.Repo.Owner, Name: r.Repo.Name,
-		Enabled: r.Enabled, Features: fm, PollIntervalSeconds: interval, ReproductionEnabled: r.Reproduce,
+		Enabled: r.Enabled, Workflows: wfs, PollIntervalSeconds: interval, ReproductionEnabled: r.Reproduce,
 		SetupCommand: r.SetupCommand, TestCommand: r.TestCommand, AgentNotes: r.AgentNotes,
 		PlacementCluster: r.PlacementCluster, PlacementNode: r.PlacementNode, LLMEndpointID: r.LLMEndpointID,
 		Model: r.Model, LastPolledAt: optMillis(r.LastPolledAt), LastError: r.LastError,
@@ -91,12 +84,35 @@ func repositoryView(r forge.Repository, settings map[string]features.FeatureSett
 	}
 }
 
+// repoWorkflows maps repository ids to the workflows that apply to them.
+// Without an engine nothing applies.
+func (a *API) repoWorkflows(ctx context.Context) (map[string][]repoWorkflowJSON, error) {
+	out := map[string][]repoWorkflowJSON{}
+	if a.opts.Engine == nil {
+		return out, nil
+	}
+	list, err := a.opts.Engine.Workflows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, wf := range list {
+		ids, err := a.opts.Engine.RepositoryIDs(ctx, wf.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			out[id] = append(out[id], repoWorkflowJSON{ID: wf.ID, Name: wf.Name, Enabled: wf.Enabled})
+		}
+	}
+	return out, nil
+}
+
 func (a *API) repositoryJSON(ctx context.Context, r forge.Repository) (repositoryJSON, error) {
-	settings, err := a.reg.Settings(ctx, a.opts.DB, r.ID)
+	all, err := a.repoWorkflows(ctx)
 	if err != nil {
 		return repositoryJSON{}, err
 	}
-	return repositoryView(r, settings), nil
+	return repositoryView(r, all[r.ID]), nil
 }
 
 func (a *API) listRepositories(w http.ResponseWriter, r *http.Request) {
@@ -105,14 +121,14 @@ func (a *API) listRepositories(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	all, err := features.SettingsAll(r.Context(), a.opts.DB)
+	all, err := a.repoWorkflows(r.Context())
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
 	out := make([]repositoryJSON, 0, len(repos))
 	for _, repo := range repos {
-		out = append(out, repositoryView(repo, a.reg.SettingsForRepository(all[repo.ID])))
+		out = append(out, repositoryView(repo, all[repo.ID]))
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
@@ -137,35 +153,14 @@ func (a *API) writeRepository(w http.ResponseWriter, r *http.Request, status int
 
 // repositoryFields are the settings shared by create and update.
 type repositoryFields struct {
-	Enabled             *bool                       `json:"enabled"`
-	ReproductionEnabled *bool                       `json:"reproduction_enabled"`
-	SetupCommand        *string                     `json:"setup_command"`
-	TestCommand         *string                     `json:"test_command"`
-	AgentNotes          *string                     `json:"agent_notes"`
-	PlacementCluster    *string                     `json:"placement_cluster"`
-	PlacementNode       *string                     `json:"placement_node"`
-	Model               *string                     `json:"model"`
-	Features            map[string]featureInputJSON `json:"features"`
-}
-
-// featureChanges are the validated feature modes and options of a body.
-type featureChanges struct {
-	modes   map[string]features.Mode
-	options map[string]json.RawMessage
-}
-
-// apply stores the changes for a repository. Everything was validated
-// before the repository was written, so only the database can fail here.
-func (c featureChanges) apply(ctx context.Context, reg *features.Registry, q store.Querier, repositoryID string) error {
-	if err := reg.SetModes(ctx, q, repositoryID, c.modes); err != nil {
-		return err
-	}
-	for id, o := range c.options {
-		if err := reg.SetOptions(ctx, q, repositoryID, id, o); err != nil {
-			return err
-		}
-	}
-	return nil
+	Enabled             *bool   `json:"enabled"`
+	ReproductionEnabled *bool   `json:"reproduction_enabled"`
+	SetupCommand        *string `json:"setup_command"`
+	TestCommand         *string `json:"test_command"`
+	AgentNotes          *string `json:"agent_notes"`
+	PlacementCluster    *string `json:"placement_cluster"`
+	PlacementNode       *string `json:"placement_node"`
+	Model               *string `json:"model"`
 }
 
 type createRepositoryBody struct {
@@ -173,6 +168,9 @@ type createRepositoryBody struct {
 	FullName            string  `json:"full_name"`
 	PollIntervalSeconds *int64  `json:"poll_interval_seconds"`
 	LLMEndpointID       *string `json:"llm_endpoint_id"`
+	// Workflows are workflow ids the new repository is attached to, each
+	// as a new version of the workflow, in the same request.
+	Workflows []string `json:"workflows"`
 	repositoryFields
 }
 
@@ -183,9 +181,8 @@ type updateRepositoryBody struct {
 }
 
 // patch validates the shared fields against cur (the stored values, or the
-// defaults on create) and returns the patch and the feature changes.
-func (f repositoryFields) patch(reg *features.Registry, cur forge.Repository) (forge.RepositoryPatch, featureChanges, error) {
-	var none featureChanges
+// defaults on create) and returns the patch.
+func (f repositoryFields) patch(cur forge.Repository) (forge.RepositoryPatch, error) {
 	var p forge.RepositoryPatch
 	p.Enabled, p.Reproduce = f.Enabled, f.ReproductionEnabled
 	for _, s := range []struct {
@@ -206,7 +203,7 @@ func (f repositoryFields) patch(reg *features.Registry, cur forge.Repository) (f
 		}
 		v := strings.TrimSpace(*s.in)
 		if utf8.RuneCountInString(v) > s.max {
-			return p, none, fieldError(s.field, "must be at most %d characters", s.max)
+			return p, fieldError(s.field, "must be at most %d characters", s.max)
 		}
 		*s.out = &v
 	}
@@ -219,43 +216,18 @@ func (f repositoryFields) patch(reg *features.Registry, cur forge.Repository) (f
 		node = *p.PlacementNode
 	}
 	if cluster != "" && !placementRe.MatchString(cluster) {
-		return p, none, fieldError("placement_cluster", "must be an Oakestra cluster name (letters, digits, '.', '_', '-')")
+		return p, fieldError("placement_cluster", "must be an Oakestra cluster name (letters, digits, '.', '_', '-')")
 	}
 	if node != "" && !placementRe.MatchString(node) {
-		return p, none, fieldError("placement_node", "must be an Oakestra node name (letters, digits, '.', '_', '-')")
+		return p, fieldError("placement_node", "must be an Oakestra node name (letters, digits, '.', '_', '-')")
 	}
 	// Oakestra's direct constraint names a cluster and optionally a node in
 	// it; a node alone cannot be expressed.
 	if node != "" && cluster == "" {
-		return p, none, fieldError("placement_node", "needs placement_cluster as well")
+		return p, fieldError("placement_node", "needs placement_cluster as well")
 	}
 
-	fc := featureChanges{modes: map[string]features.Mode{}, options: map[string]json.RawMessage{}}
-	for id, in := range f.Features {
-		if in.Mode == "" && in.Options == nil {
-			return p, none, fieldError("features."+id, "needs mode, options or both")
-		}
-		if in.Mode != "" {
-			if err := reg.ValidateMode(id, in.Mode); err != nil {
-				return p, none, fieldError("features."+id+".mode", "%v", err)
-			}
-			fc.modes[id] = in.Mode
-		}
-		if in.Options != nil {
-			opts := in.Options
-			if string(opts) == "null" {
-				opts = json.RawMessage(`{}`)
-			}
-			if len(opts) > maxOptionsBytes {
-				return p, none, fieldError("features."+id+".options", "must be at most %d bytes", maxOptionsBytes)
-			}
-			if err := reg.ValidateOptions(id, opts); err != nil {
-				return p, none, fieldError("features."+id+".options", "%v", err)
-			}
-			fc.options[id] = opts
-		}
-	}
-	return p, fc, nil
+	return p, nil
 }
 
 func pollInterval(secs int64) (time.Duration, error) {
@@ -280,8 +252,12 @@ func (a *API) createRepository(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, fieldError("connection_id", "is required"))
 		return
 	}
-	p, fc, err := b.patch(a.reg, forge.Repository{})
+	p, err := b.patch(forge.Repository{})
 	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if err := a.checkAttach(r.Context(), b.Workflows); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -343,11 +319,7 @@ func (a *API) createRepository(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, storeError(err))
 		return
 	}
-	// The features were validated above, so only a database failure can
-	// stop this; undo the repository then, rather than leave it half
-	// configured.
-	if err := fc.apply(r.Context(), a.reg, a.opts.DB, created.ID); err != nil {
-		_ = a.opts.Forges.DeleteRepository(context.WithoutCancel(r.Context()), created.ID)
+	if err := a.attachAll(r, created, b.Workflows); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -365,7 +337,7 @@ func (a *API) updateRepository(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, storeError(err))
 		return
 	}
-	p, fc, err := b.patch(a.reg, cur)
+	p, err := b.patch(cur)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -393,10 +365,6 @@ func (a *API) updateRepository(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, storeError(err))
 		return
 	}
-	if err := fc.apply(r.Context(), a.reg, a.opts.DB, updated.ID); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	a.writeRepository(w, r, http.StatusOK, updated)
 }
 
@@ -419,12 +387,110 @@ func (a *API) checkChatEndpoint(ctx context.Context, id string) error {
 	return nil
 }
 
+// deleteRepository first detaches the repository from every workflow
+// (a new version of each without it): a version that names a repository
+// that is gone could not be saved again, and the workflow would be stuck
+// on it.
 func (a *API) deleteRepository(w http.ResponseWriter, r *http.Request) {
-	if err := a.opts.Forges.DeleteRepository(r.Context(), r.PathValue("id")); err != nil {
+	repo, err := a.opts.Forges.GetRepository(r.Context(), r.PathValue("id"))
+	if err != nil {
+		httpx.WriteError(w, r, storeError(err))
+		return
+	}
+	if a.opts.Engine != nil {
+		ids, err := a.opts.Engine.WorkflowIDsForRepository(r.Context(), repo.ID)
+		if err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
+		defer cancel()
+		for _, id := range ids {
+			if _, err := a.setRepository(ctx, a.opts.Engine, id, repo, false, 0, userName(r)); err != nil {
+				a.log.WarnContext(ctx, "cannot detach a repository from a workflow", "workflow", id, "repository", repo.ID, "err", err)
+				httpx.WriteError(w, r, attachError(ctx, a.opts.Engine, id, "", err))
+				return
+			}
+		}
+	}
+	if err := a.opts.Forges.DeleteRepository(r.Context(), repo.ID); err != nil {
 		httpx.WriteError(w, r, storeError(err))
 		return
 	}
 	httpx.NoContent(w)
+}
+
+// checkAttach refuses a create body whose workflows do not all exist,
+// before anything is written.
+func (a *API) checkAttach(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if a.opts.Engine == nil {
+		return httpx.Unavailable("the workflow engine is not running")
+	}
+	if len(ids) > maxAttach {
+		return fieldError("workflows", "at most %d at a time", maxAttach)
+	}
+	for i, id := range ids {
+		if _, err := a.opts.Engine.Workflow(ctx, id); err != nil {
+			if errors.Is(err, engine.ErrNotFound) {
+				return fieldError(fmt.Sprintf("workflows[%d]", i), "names no workflow")
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// attachAll attaches a repository that was just created to the named
+// workflows. It is all or nothing: when one save is refused, the versions
+// saved before are taken back by saving them again without the
+// repository, the repository is deleted, and the answer names the
+// workflow and why, so the admin can fix it and add the repository again.
+func (a *API) attachAll(r *http.Request, repo forge.Repository, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	en := a.opts.Engine
+	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
+	defer cancel()
+	by := userName(r)
+	var done []string
+	for i, id := range ids {
+		if _, err := a.setRepository(ctx, en, id, repo, true, 0, by); err != nil {
+			undo := context.WithoutCancel(ctx)
+			for _, d := range done {
+				if _, uerr := a.setRepository(undo, en, d, repo, false, 0, by); uerr != nil {
+					a.log.WarnContext(undo, "cannot take back a workflow's repository", "workflow", d, "repository", repo.ID, "err", uerr)
+				}
+			}
+			if derr := a.opts.Forges.DeleteRepository(undo, repo.ID); derr != nil {
+				a.log.WarnContext(undo, "cannot delete a repository after a failed attach", "repository", repo.ID, "err", derr)
+			}
+			return attachError(ctx, en, id, fmt.Sprintf("workflows[%d]", i), err)
+		}
+		done = append(done, id)
+	}
+	return nil
+}
+
+// attachError says which workflow refused the change of its repositories
+// and why: a refused save is a 422 naming the field, anything else keeps
+// its own mapping.
+func attachError(ctx context.Context, en Engine, id, field string, err error) error {
+	name := id
+	if wf, werr := en.Workflow(ctx, id); werr == nil {
+		name = wf.Name
+	}
+	if ps, ok := errors.AsType[workflow.Problems](err); ok && len(ps) > 0 {
+		msg := ps[0].Message
+		if field == "" {
+			return httpx.InvalidState("The workflow %q cannot be saved without the repository: %s", name, msg)
+		}
+		return fieldError(field, "the workflow %q cannot be saved with the repository: %s", name, msg)
+	}
+	return workflowError(err)
 }
 
 func (a *API) verifyRepository(w http.ResponseWriter, r *http.Request) {

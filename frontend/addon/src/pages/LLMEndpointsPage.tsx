@@ -31,7 +31,6 @@ import {
   errorText,
   type LLMEndpoint,
   useDeleteLLMEndpoint,
-  useFeatures,
   useIsAdmin,
   useLLMEndpoints,
   useMakeDefaultEndpoint,
@@ -39,6 +38,7 @@ import {
 } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
 import { CheckDialog, CheckList, PendingStatus } from '../components/checks';
+import { KITS, kitLabel } from '../lib';
 import { LLMEndpointForm } from '../components/llm-endpoint-form';
 import { DecisionModelCard } from '../components/decision-model-card';
 import { SetupBanner } from '../components/setup-banner';
@@ -47,7 +47,6 @@ import { SetupBanner } from '../components/setup-banner';
 const searchValue = (endpoint: LLMEndpoint) => `${endpoint.name} ${endpoint.base_url} ${endpoint.default_model}`;
 
 function EndpointDialog({ endpoint, onClose }: { endpoint?: LLMEndpoint; onClose: () => void }) {
-  const features = useFeatures();
   const verify = useVerifyLLMEndpoint();
   const [checks, setChecks] = useState<Check[]>();
   const [checking, setChecking] = useState(false);
@@ -75,7 +74,7 @@ function EndpointDialog({ endpoint, onClose }: { endpoint?: LLMEndpoint; onClose
           <LLMEndpointForm
             idPrefix="llm"
             endpoint={endpoint}
-            features={features.data}
+            features={[...KITS]}
             withOverrides
             submitLabel="Save and check"
             onSaved={async (saved) => {
@@ -183,17 +182,16 @@ function EndpointRow({ endpoint, admin, featureLabel }: { endpoint: LLMEndpoint;
 
 export function LLMEndpointsPage() {
   const query = useLLMEndpoints();
-  const features = useFeatures();
   const admin = useIsAdmin();
   const [adding, setAdding] = useState(false);
-  const featureLabel = (id: string) => features.data?.find((f) => f.id === id)?.label ?? id;
+  const featureLabel = kitLabel;
   const addButton = admin ? (
     <Button onClick={() => setAdding(true)}>
       <PlusIcon aria-hidden /> Add endpoint
     </Button>
   ) : null;
   return (
-    <Page title="Models" description="The language model writes the reviews. An optional decision model makes the quick decisions.">
+    <Page title="Models" description="The language model does the work. An optional decision model answers quick questions.">
       <SetupBanner />
       <QueryState query={query} skeleton="cards" errorTitle="Could not load the models">
         {(rows) => {
@@ -202,7 +200,7 @@ export function LLMEndpointsPage() {
             <>
               <SectionCard
                 title="Language model"
-                description="The servers that write the reviews. The default one is used unless a repository picks another."
+                description="The servers that run the language models. The default one is used unless a repository picks another."
                 actions={hasChat ? addButton : undefined}
               >
                 {hasChat ? (
@@ -220,7 +218,7 @@ export function LLMEndpointsPage() {
                     size="sm"
                     icon={<BrainCircuitIcon />}
                     title="No LLM endpoints yet"
-                    description={admin ? 'Add the address of a language model server so OakAssistant can write reviews.' : 'An administrator has to add a language model server.'}
+                    description={admin ? 'Add the address of a language model server so OakAssistant can start working.' : 'An administrator has to add a language model server.'}
                     actions={addButton}
                   />
                 )}

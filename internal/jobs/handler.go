@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
@@ -154,15 +153,30 @@ func (m *Manager) startTokenReused(ctx context.Context, j Job) {
 
 func (m *Manager) serveSpec(w http.ResponseWriter, r *http.Request, j Job, session string) {
 	ctx := r.Context()
-	spec, err := m.buildSpec(ctx, j)
+	spec, checkoutID, err := m.buildSpec(ctx, j)
 	if err != nil {
-		if skip, ok := errors.AsType[*features.SkipError](err); ok {
+		if skip, ok := errors.AsType[*SkipError](err); ok {
 			m.setState(ctx, j, StateCancelled, `error = ?`, skip.Reason)
 			httpx.WriteError(w, r, httpx.InvalidState("the job was cancelled: %s", skip.Reason))
 			return
 		}
 		m.log.WarnContext(ctx, "jobs: cannot build job spec", "job", j.ID, "err", err)
 		m.note(ctx, j.ID, "Preparing the job spec failed; the runner will exit and the job is retried.")
+		httpx.WriteError(w, r, httpx.Unavailable("the job spec could not be prepared; try again later"))
+		return
+	}
+	// The repository the clone token is for is recorded before the token
+	// leaves the server: a change set can only come after this answer, and
+	// whoever commits it goes by this record, never by the runner's word.
+	res, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET checkout_repository_id = ?, updated_at = ?
+		WHERE id = ? AND state IN ('launching', 'running')`, checkoutID, store.Millis(m.now()), j.ID)
+	if err == nil {
+		if n, _ := res.RowsAffected(); n == 0 {
+			err = errors.New("the job is no longer launching or running")
+		}
+	}
+	if err != nil {
+		m.log.WarnContext(ctx, "jobs: cannot record the checked-out repository", "job", j.ID, "err", err)
 		httpx.WriteError(w, r, httpx.Unavailable("the job spec could not be prepared; try again later"))
 		return
 	}
@@ -189,48 +203,53 @@ func runMemoryMB(jobMB int) int {
 // maxRunCommand caps one run command of a reproduction job.
 const maxRunCommand = 10 * time.Minute
 
-// buildSpec assembles the runner's spec: the feature's prepared inputs, a
-// freshly minted read-only clone token, the resolved model and the limits.
-func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
-	f, ok := m.o.Features.Lookup(j.Feature)
+// buildSpec assembles the runner's spec: the owner's prepared inputs, a
+// freshly minted read-only clone token for the repository it checks out,
+// the resolved model and the limits. checkoutID is the id of that
+// repository.
+func (m *Manager) buildSpec(ctx context.Context, j Job) (spec jobapi.Spec, checkoutID string, err error) {
+	spec, checkout, err := m.buildSpecFor(ctx, j)
+	return spec, checkout.ID, err
+}
+
+func (m *Manager) buildSpecFor(ctx context.Context, j Job) (jobapi.Spec, forge.Repository, error) {
+	o, ok := m.owner(j.Owner)
 	if !ok {
-		return jobapi.Spec{}, fmt.Errorf("unknown feature %q", j.Feature)
+		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("no owner %q", j.Owner)
+	}
+	prep, err := o.Prepare(ctx, j)
+	if err != nil {
+		return jobapi.Spec{}, forge.Repository{}, err
+	}
+	schema, err := o.ResultSchema(j)
+	if err != nil {
+		return jobapi.Spec{}, forge.Repository{}, err
 	}
 	repo, err := m.o.Repos.GetRepository(ctx, j.RepositoryID)
 	if err != nil {
-		return jobapi.Spec{}, err
+		return jobapi.Spec{}, forge.Repository{}, err
 	}
-	mode, opts, err := m.o.Features.Setting(ctx, m.o.DB, repo.ID, j.Feature)
+	checkout := repo
+	if prep.Repository != "" && prep.Repository != repo.ID {
+		if checkout, err = m.o.Repos.GetRepository(ctx, prep.Repository); err != nil {
+			return jobapi.Spec{}, forge.Repository{}, err
+		}
+	}
+	fg, err := m.o.Forges.ForConnection(ctx, checkout.ConnectionID)
 	if err != nil {
-		return jobapi.Spec{}, err
+		return jobapi.Spec{}, forge.Repository{}, err
 	}
-	if j.DryRun || mode == features.ModeOff {
-		mode = j.Mode
-	}
-	fg, err := m.o.Forges.ForConnection(ctx, repo.ConnectionID)
+	creds, err := fg.CloneCredentials(ctx, checkout.Repo, true)
+	m.o.Forges.Observe(checkout.ConnectionID, err)
 	if err != nil {
-		return jobapi.Spec{}, err
-	}
-	fj, err := m.featureJob(ctx, j, mode, opts)
-	if err != nil {
-		return jobapi.Spec{}, err
-	}
-	prep, err := f.Prepare(ctx, fg, repo, fj)
-	if err != nil {
-		m.o.Forges.Observe(repo.ConnectionID, err)
-		return jobapi.Spec{}, err
-	}
-	creds, err := fg.CloneCredentials(ctx, repo.Repo, true)
-	m.o.Forges.Observe(repo.ConnectionID, err)
-	if err != nil {
-		return jobapi.Spec{}, err
+		return jobapi.Spec{}, forge.Repository{}, err
 	}
 	rt := m.runtime(ctx)
 	lim := m.limitsOf(ctx, j)
 	spec := jobapi.Spec{
-		JobID: j.ID, Feature: j.Feature, Mode: string(mode), DryRun: j.DryRun, Phase: j.Phase, Model: j.Model,
+		JobID: j.ID, Feature: j.Feature, Mode: prep.Mode, DryRun: j.DryRun, Phase: j.Phase, Model: j.Model,
 		Subject: prep.Subject, Comments: prep.Comments, Inputs: prep.Inputs, ToolSet: prep.ToolSet,
-		ResultSchema: f.ResultSchema(), AgentNotes: repo.AgentNotes,
+		ResultSchema: schema, AgentNotes: checkout.AgentNotes,
 		Limits: jobapi.Limits{
 			MaxSteps: lim.MaxSteps, ContextTokens: lim.ContextTokens, MaxCompletionTokens: lim.MaxCompletionTokens,
 			// Earlier attempts since the last manual retry share the ceiling;
@@ -247,20 +266,20 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 		// Jobs on a pull request check out its head, so the commit that
 		// holds the repository's instruction files has to be named here: the
 		// runner reads them from the default branch only.
-		def, err := fg.DefaultBranch(ctx, repo.Repo)
+		def, err := fg.DefaultBranch(ctx, checkout.Repo)
 		switch {
 		case err == nil:
 			spec.Repo.DefaultRef, spec.Repo.DefaultSHA = def.Name, def.SHA
 		case !errors.Is(err, forge.ErrNotFound):
-			m.o.Forges.Observe(repo.ConnectionID, err)
-			return jobapi.Spec{}, err
+			m.o.Forges.Observe(checkout.ConnectionID, err)
+			return jobapi.Spec{}, forge.Repository{}, err
 		}
 	}
-	spec.Repo.FullName = repo.Repo.FullName()
+	spec.Repo.FullName = checkout.Repo.FullName()
 	spec.Repo.CloneURL, spec.Repo.CloneUsername, spec.Repo.CloneToken = creds.URL, creds.Username, creds.Token
-	spec.ToolSet = grantToolSet(prep.ToolSet, repo.Reproduce, prep.Subject)
+	spec.ToolSet = grantToolSet(prep.ToolSet, checkout.Reproduce, prep.Checkout)
 	if spec.ToolSet == jobapi.ToolSetRun || spec.ToolSet == jobapi.ToolSetEditRun {
-		spec.Reproduction = &jobapi.Reproduction{SetupCommand: repo.SetupCommand, TestCommand: repo.TestCommand}
+		spec.Reproduction = &jobapi.Reproduction{SetupCommand: checkout.SetupCommand, TestCommand: checkout.TestCommand}
 		// Commands share half the job's time, so the agent always has time
 		// left to read code and write its result after a slow build.
 		budget := max(time.Minute, rt.jobTimeout/2)
@@ -269,30 +288,32 @@ func (m *Manager) buildSpec(ctx context.Context, j Job) (jobapi.Spec, error) {
 		spec.Limits.RunMemoryMB = runMemoryMB(rt.memoryMB)
 	}
 	if _, ok := featurekit.Lookup(j.Feature); !ok {
-		return jobapi.Spec{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
+		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
 	}
 	if j.DecisionModel != "" {
 		spec.Decisions = &jobapi.DecisionSpec{Model: j.DecisionModel}
 	}
-	return spec, nil
+	return spec, checkout, nil
 }
 
-// grantToolSet is the tool set a job gets for the one its feature's
-// Prepare asked for. Features are server code, so the edit tools are
-// granted as asked: what an editing job changes only reaches the forge
-// through the feature's Publish, which validates it. The run tool executes
-// repository code, so it needs the repository's reproduction switch and
-// code a maintainer stands behind: an issue's job checks out the default
-// branch, and a pull request's only when its head is in the repository
-// itself (fork code never runs). Anything else, or an unknown name, gets
-// the read-only tools.
-func grantToolSet(asked string, reproduce bool, subject jobapi.Subject) string {
-	runnable := reproduce && (subject.Kind == jobapi.SubjectIssue || (subject.Kind == jobapi.SubjectPull && !subject.Fork))
+// grantToolSet is the tool set a job gets for the one its owner asked
+// for, judged by the repository that is checked out (reproduce is its
+// switch) and what its head is, never by what the job is about. Owners
+// are server code, so the edit tools are granted as asked: what an editing
+// job changes only reaches the forge through the server, which validates
+// it. The run tool executes the checked-out code, so it needs that
+// repository's reproduction switch and code a maintainer stands behind:
+// its default branch head, or for edit_run also a head of a branch of
+// the repository itself. Fork code never runs. Anything else, or an
+// unknown name, gets the read-only tools.
+func grantToolSet(asked string, reproduce bool, ref CheckoutRef) string {
+	runnable := reproduce && (ref == CheckoutDefaultHead || ref == CheckoutOwnHead)
 	switch asked {
 	case jobapi.ToolSetRun:
-		// Reproduction jobs predate edit jobs and only ever ran on issues;
-		// a pull request's run tool comes with editing or not at all.
-		if reproduce && subject.Kind == jobapi.SubjectIssue {
+		// Reproduction jobs predate edit jobs and only ever ran on the
+		// default branch; another head's run tool comes with editing or not
+		// at all.
+		if reproduce && ref == CheckoutDefaultHead {
 			return jobapi.ToolSetRun
 		}
 	case jobapi.ToolSetEdit:
@@ -321,12 +342,18 @@ func (m *Manager) serveResult(w http.ResponseWriter, r *http.Request, j Job) {
 	}
 	transcript, _ := json.Marshal(env.Transcript)
 	if env.Status == jobapi.StatusCompleted {
-		f, ok := m.o.Features.Lookup(j.Feature)
+		var schema json.RawMessage
+		o, ok := m.owner(j.Owner)
+		if ok {
+			var err error
+			schema, err = o.ResultSchema(j)
+			ok = err == nil
+		}
 		if !ok {
 			httpx.WriteError(w, r, httpx.Unprocessable("unknown feature"))
 			return
 		}
-		if err := m.validateResult(j.Feature, f.ResultSchema(), env.Result); err != nil {
+		if err := m.validateResult(schema, env.Result); err != nil {
 			msg := "The runner's result does not match the feature's schema: " + truncate(err.Error(), 600)
 			m.setState(ctx, j, StateFailed, `error = ?, outcome = ?, error_kind = ?, transcript = ?`,
 				msg, jobapi.StatusCompleted, jobapi.ErrorInvalidResult, string(transcript))

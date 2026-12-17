@@ -1,80 +1,33 @@
 package jobs
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/prreview"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
-	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
-// editFeature stands in for an editing feature under the id of one that
-// has a runner kit (buildSpec needs one): it asks for prep's tool set and
-// records what Publish was handed.
-type editFeature struct {
-	features.Feature
-	prep features.Prepared
-
-	mu        sync.Mutex
-	published []features.Job
-}
-
-func (f *editFeature) Prepare(_ context.Context, _ forge.Forge, _ forge.Repository, j features.Job) (features.Prepared, error) {
-	p := f.prep
-	p.Subject.Number = j.Subject.Number
-	if p.Subject.Kind == "" {
-		p.Subject.Kind = jobapi.SubjectIssue
-	}
-	return p, nil
-}
-
-func (f *editFeature) Publish(_ context.Context, _ forge.Forge, _ forge.Repository, j features.Job, _ json.RawMessage, _ bool) (features.Preview, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.published = append(f.published, j)
-	return features.Preview{Kind: "comment", Body: "stub", Posted: true}, nil
-}
-
-func (f *editFeature) lastPublished(t *testing.T) features.Job {
+// editHarness runs editing jobs: every job asks for prep's tool set under
+// the id of a feature with a runner kit (buildSpec needs one). keep makes
+// the owner a ChangeKeeper, which reads the change set after the job.
+func editHarness(t *testing.T, prep Prepared, keep bool) *harness {
 	t.Helper()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.published) == 0 {
-		t.Fatal("Publish was not called")
-	}
-	return f.published[len(f.published)-1]
+	return newHarness(t, nil, withOwner(func(o *testOwner) { o.prep, o.keep = &prep, keep }))
 }
 
-func editHarness(t *testing.T, prep features.Prepared) (*harness, *editFeature) {
-	t.Helper()
-	f := &editFeature{Feature: features.Planned(features.IssueTriageInfo), prep: prep}
-	reg := features.Builtin(prreview.New(), f)
-	h := newHarness(t, nil, withOptions(func(o *Options) { o.Features = reg }))
-	h.reg = reg
-	if err := reg.SetModes(t.Context(), h.db, h.repo.ID, map[string]features.Mode{features.IssueTriage: features.ModeApply}); err != nil {
-		t.Fatal(err)
-	}
-	return h, f
-}
-
-// enqueuePhase queues an issue job of the edit feature in phase, as asked
+// enqueuePhase queues an issue job of the edit owner in phase, as asked
 // by author.
 func (h *harness) enqueuePhase(n int, phase, author string) Job {
 	h.t.Helper()
-	j, created, err := h.m.Enqueue(h.t.Context(), Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: features.IssueTriage,
-		Trigger: features.Trigger{Subject: forge.IssueSubject(n), Key: "k-" + phase, Phase: phase, Author: author, Manual: true},
-		Mode:    features.ModeApply})
+	j, created, err := h.queue(testJob{Repo: h.repo, Feature: featurekit.IssueTriageID, Subject: forge.IssueSubject(n),
+		Key: "k-" + phase, Phase: phase, Author: author, Manual: true})
 	if err != nil || !created {
 		h.t.Fatalf("enqueue: created=%v err=%v", created, err)
 	}
@@ -98,8 +51,8 @@ func changeSet(files ...jobapi.FileChange) jobapi.ChangeSet {
 }
 
 func TestChangesRoute(t *testing.T) {
-	h, f := editHarness(t, features.Prepared{ToolSet: jobapi.ToolSetEdit})
-	j, session := h.launch(h.enqueuePhase(7, features.PhaseImplement, "carol").ID)
+	h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, true)
+	j, session := h.launch(h.enqueuePhase(7, featurekit.PhaseImplement, "carol").ID)
 	path := jobapi.PathPrefix + j.ID + jobapi.RouteChanges
 	c := h.client(j.ID, session)
 
@@ -167,23 +120,27 @@ func TestChangesRoute(t *testing.T) {
 	if status, _ := h.call(http.MethodPost, path, session, `{"base_sha":"abc","files":[]}`); status != http.StatusUnauthorized {
 		t.Errorf("upload after the result: %d, want 401", status)
 	}
-	h.tick() // to publishing
-	h.tick() // publish
-	h.wantState(j.ID, StateDone)
+	h.tick()
+	done := h.wantState(j.ID, StateDone)
 
-	pub := f.lastPublished(t)
-	if pub.Changes == nil || pub.Changes.BaseSHA != "abc123" || len(pub.Changes.Files) != 2 ||
-		string(pub.Changes.Files[0].Content) != "#!/bin/sh\n" || pub.Changes.Files[0].Mode != jobapi.ModeExecutable {
-		t.Errorf("Publish got changes %+v", pub.Changes)
+	// The owner keeps changes, so it reads the upload after the end.
+	got, err := h.m.Changes(t.Context(), j.ID)
+	if err != nil || got == nil || got.BaseSHA != "abc123" || len(got.Files) != 2 ||
+		string(got.Files[0].Content) != "#!/bin/sh\n" || got.Files[0].Mode != jobapi.ModeExecutable {
+		t.Errorf("changes after the end = %+v, %v", got, err)
 	}
-	if pub.Runner.ChangedFiles != 2 {
-		t.Errorf("runner report = %+v", pub.Runner)
+	var tr jobapi.Transcript
+	if err := json.Unmarshal(done.Transcript, &tr); err != nil || tr.ChangedFiles != 2 {
+		t.Errorf("runner report = %+v, %v", tr, err)
 	}
-	if pub.Phase != features.PhaseImplement {
-		t.Errorf("Publish got phase %q", pub.Phase)
+	if done.Phase != featurekit.PhaseImplement {
+		t.Errorf("phase on the row = %q", done.Phase)
+	}
+	if err := h.m.ReleaseChanges(t.Context(), j.ID); err != nil {
+		t.Fatal(err)
 	}
 	if got := h.storedChanges(j.ID); got != nil {
-		t.Errorf("changes outlived the job: %+v", got)
+		t.Errorf("changes outlived the release: %+v", got)
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(secretContent))
 	if logs := h.logText(); strings.Contains(logs, "content-marker-7f3a") || strings.Contains(logs, encoded) {
@@ -191,17 +148,16 @@ func TestChangesRoute(t *testing.T) {
 	}
 }
 
-func TestChangesWithoutUploadPublishNil(t *testing.T) {
-	h, f := editHarness(t, features.Prepared{ToolSet: jobapi.ToolSetEdit})
-	j, session := h.launch(h.enqueuePhase(3, features.PhasePlan, "").ID)
+func TestChangesWithoutUploadAreNil(t *testing.T) {
+	h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, true)
+	j, session := h.launch(h.enqueuePhase(3, featurekit.PhasePlan, "").ID)
 	if err := h.client(j.ID, session).PostResult(t.Context(), completed(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	h.tick()
-	h.tick()
 	h.wantState(j.ID, StateDone)
-	if pub := f.lastPublished(t); pub.Changes != nil {
-		t.Errorf("Publish got changes %+v from a job that uploaded none", pub.Changes)
+	if cs, err := h.m.Changes(t.Context(), j.ID); err != nil || cs != nil {
+		t.Errorf("changes = %+v, %v from a job that uploaded none", cs, err)
 	}
 }
 
@@ -221,8 +177,8 @@ func TestChangesBelongToOneAttempt(t *testing.T) {
 	}
 
 	t.Run("automatic retry", func(t *testing.T) {
-		h, _ := editHarness(t, features.Prepared{ToolSet: jobapi.ToolSetEdit})
-		j, session := h.launch(h.enqueuePhase(1, features.PhaseImplement, "").ID)
+		h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, false)
+		j, session := h.launch(h.enqueuePhase(1, featurekit.PhaseImplement, "").ID)
 		upload(h, j, session)
 		if err := h.oakF.ExitInstance(j.ServiceID, 2); err != nil {
 			t.Fatal(err)
@@ -240,8 +196,8 @@ func TestChangesBelongToOneAttempt(t *testing.T) {
 	})
 
 	t.Run("manual retry", func(t *testing.T) {
-		h, _ := editHarness(t, features.Prepared{ToolSet: jobapi.ToolSetEdit})
-		j, session := h.launch(h.enqueuePhase(1, features.PhaseImplement, "").ID)
+		h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, false)
+		j, session := h.launch(h.enqueuePhase(1, featurekit.PhaseImplement, "").ID)
 		upload(h, j, session)
 		// Planted as if the delete at the end had been lost, so the launch
 		// is what must remove it.
@@ -281,8 +237,8 @@ func TestChangesBelongToOneAttempt(t *testing.T) {
 	}
 	for _, tt := range ends {
 		t.Run(tt.name, func(t *testing.T) {
-			h, _ := editHarness(t, features.Prepared{ToolSet: jobapi.ToolSetEdit})
-			j, session := h.launch(h.enqueuePhase(1, features.PhaseImplement, "").ID)
+			h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, false)
+			j, session := h.launch(h.enqueuePhase(1, featurekit.PhaseImplement, "").ID)
 			upload(h, j, session)
 			tt.end(h, j)
 			if got := h.job(j.ID); !got.State.Terminal() {
@@ -298,9 +254,9 @@ func TestChangesBelongToOneAttempt(t *testing.T) {
 // TestPhaseRoundTrip follows Trigger.Phase and Trigger.Author from the
 // queue through the row, the limits and the spec.
 func TestPhaseRoundTrip(t *testing.T) {
-	h, _ := editHarness(t, features.Prepared{ToolSet: jobapi.ToolSetEdit, MaxChangedFiles: 7})
-	q := h.enqueuePhase(4, features.PhaseFeedback, "carol")
-	if q.Phase != features.PhaseFeedback || q.Author != "carol" {
+	h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit, MaxChangedFiles: 7}, false)
+	q := h.enqueuePhase(4, featurekit.PhaseFeedback, "carol")
+	if q.Phase != featurekit.PhaseFeedback || q.Author != "carol" {
 		t.Fatalf("queued phase %q author %q", q.Phase, q.Author)
 	}
 	j, tok := h.start(q.ID)
@@ -308,45 +264,45 @@ func TestPhaseRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spec.Phase != features.PhaseFeedback || spec.ToolSet != jobapi.ToolSetEdit || spec.Limits.MaxChangedFiles != 7 {
+	if spec.Phase != featurekit.PhaseFeedback || spec.ToolSet != jobapi.ToolSetEdit || spec.Limits.MaxChangedFiles != 7 {
 		t.Errorf("spec phase %q tools %q limits %+v", spec.Phase, spec.ToolSet, spec.Limits)
 	}
-	want, _ := featurekit.StepsFor(features.IssueTriage, features.PhaseFeedback)
+	want, _ := featurekit.StepsFor(featurekit.IssueTriageID, featurekit.PhaseFeedback)
 	if j.Limits.MaxSteps != want {
 		t.Errorf("steps = %d, want %d", j.Limits.MaxSteps, want)
 	}
 	listed, err := h.m.List(t.Context(), Filter{RepositoryID: h.repo.ID})
-	if err != nil || len(listed) != 1 || listed[0].Phase != features.PhaseFeedback {
+	if err != nil || len(listed) != 1 || listed[0].Phase != featurekit.PhaseFeedback {
 		t.Errorf("list = %+v, %v", listed, err)
 	}
 }
 
 func TestJobLimitsPhase(t *testing.T) {
-	for _, phase := range []string{"", features.PhasePlan, features.PhaseImplement, features.PhaseFeedback} {
-		want, ok := featurekit.StepsFor(features.FixIssue, phase)
+	for _, phase := range []string{"", featurekit.PhasePlan, featurekit.PhaseImplement, featurekit.PhaseFeedback} {
+		want, ok := featurekit.StepsFor(featurekit.FixIssueID, phase)
 		if !ok {
 			want = fallbackMaxSteps
 		}
-		if got := jobLimits(features.FixIssue, phase, limitSettings{}, 0, false).MaxSteps; got != want {
+		if got := jobLimits(featurekit.FixIssueID, phase, limitSettings{}, 0, false).MaxSteps; got != want {
 			t.Errorf("phase %q: steps %d, want %d", phase, got, want)
 		}
 		// job_max_steps is per feature and wins over every phase default.
-		s := limitSettings{maxSteps: map[string]int{features.FixIssue: 9}}
-		if got := jobLimits(features.FixIssue, phase, s, 0, false).MaxSteps; got != 9 {
+		s := limitSettings{maxSteps: map[string]int{featurekit.FixIssueID: 9}}
+		if got := jobLimits(featurekit.FixIssueID, phase, s, 0, false).MaxSteps; got != 9 {
 			t.Errorf("phase %q with the setting: steps %d, want 9", phase, got)
 		}
 	}
 }
 
 func TestGrantToolSet(t *testing.T) {
-	issue := jobapi.Subject{Kind: jobapi.SubjectIssue}
-	pull := jobapi.Subject{Kind: jobapi.SubjectPull}
-	fork := jobapi.Subject{Kind: jobapi.SubjectPull, Fork: true}
+	// An issue's job checks out the default branch head, a pull request's
+	// its head, which is the repository's own unless it comes from a fork.
+	issue, pull, fork := CheckoutDefaultHead, CheckoutOwnHead, CheckoutForkHead
 	tests := []struct {
 		name      string
 		asked     string
 		reproduce bool
-		subject   jobapi.Subject
+		ref       CheckoutRef
 		want      string
 	}{
 		{"nothing asked", "", true, issue, jobapi.ToolSetReadOnly},
@@ -361,11 +317,11 @@ func TestGrantToolSet(t *testing.T) {
 		{"edit and run on an own pull request", jobapi.ToolSetEditRun, true, pull, jobapi.ToolSetEditRun},
 		{"edit and run on a fork", jobapi.ToolSetEditRun, true, fork, jobapi.ToolSetEdit},
 		{"edit and run without reproduction", jobapi.ToolSetEditRun, false, issue, jobapi.ToolSetEdit},
-		{"edit and run on an unknown subject", jobapi.ToolSetEditRun, true, jobapi.Subject{}, jobapi.ToolSetEdit},
+		{"edit and run on an unknown subject", jobapi.ToolSetEditRun, true, CheckoutUnknown, jobapi.ToolSetEdit},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := grantToolSet(tt.asked, tt.reproduce, tt.subject); got != tt.want {
+			if got := grantToolSet(tt.asked, tt.reproduce, tt.ref); got != tt.want {
 				t.Errorf("grantToolSet = %q, want %q", got, tt.want)
 			}
 		})
@@ -387,15 +343,15 @@ func TestEditRunSpec(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h, _ := editHarness(t, features.Prepared{ToolSet: tt.asked,
-				Subject: jobapi.Subject{Kind: jobapi.SubjectPull, Fork: tt.fork}})
+			h := editHarness(t, Prepared{ToolSet: tt.asked,
+				Subject: jobapi.Subject{Kind: jobapi.SubjectPull, Fork: tt.fork}}, false)
 			setSetting(t, h.db, store.SettingJobTimeout, "40m")
 			on, setup, test := true, "make deps", "make test"
 			if _, err := h.repos.UpdateRepository(t.Context(), h.repo.ID, forge.RepositoryPatch{Reproduce: &on,
 				SetupCommand: &setup, TestCommand: &test}); err != nil {
 				t.Fatal(err)
 			}
-			j, tok := h.start(h.enqueuePhase(2, features.PhaseFeedback, "").ID)
+			j, tok := h.start(h.enqueuePhase(2, featurekit.PhaseFeedback, "").ID)
 			spec, err := h.client(j.ID, tok).Spec(t.Context())
 			if err != nil {
 				t.Fatal(err)

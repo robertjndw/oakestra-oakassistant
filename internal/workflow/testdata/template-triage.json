@@ -1,0 +1,279 @@
+{
+  "name": "Issue triage",
+  "description": "Suggests a type, labels from the repository's own, likely duplicates and an assignee for new issues.",
+  "settings": {
+    "apply_changes": {
+      "value": false,
+      "type": "boolean",
+      "label": "Make the changes",
+      "help": "Sets the issue type, the labels and the assignee it found. Switched off, it only comments with what it suggests.",
+      "group": "Changes the workflow makes"
+    },
+    "label_allowlist": {
+      "value": [],
+      "type": "labels",
+      "label": "Labels to choose from",
+      "help": "Only these labels may be chosen; empty for every label of the repository. Not together with the labels never chosen.",
+      "group": "Labels"
+    },
+    "label_denylist": {
+      "value": [],
+      "type": "labels",
+      "label": "Labels never chosen",
+      "help": "The repository's labels the assistant never puts on an issue.",
+      "group": "Labels"
+    },
+    "label_instructions": {
+      "value": {},
+      "type": "map",
+      "label": "Label instructions",
+      "help": "Say when a label applies, for labels whose description is missing or vague. The assistant reads it next to the description.",
+      "group": "Labels",
+      "max_length": 500
+    },
+    "max_labels": {
+      "value": 3,
+      "type": "integer",
+      "label": "Most labels per issue",
+      "help": "0 means no labels at all.",
+      "group": "Labels",
+      "min": 0,
+      "max": 10
+    },
+    "assign": {
+      "value": true,
+      "type": "boolean",
+      "label": "Assign someone",
+      "help": "Lets the assistant assign the person it finds most likely to fit.",
+      "group": "Changes the workflow makes"
+    },
+    "issue_type": {
+      "value": true,
+      "type": "boolean",
+      "label": "Set the issue type",
+      "help": "Gives an issue without a type the issue type that fits, such as Bug or Feature.",
+      "group": "Changes the workflow makes"
+    },
+    "needs_info_label": {
+      "value": "",
+      "type": "label",
+      "label": "Label for bugs that lack information",
+      "help": "Added to bug reports that lack steps, versions or logs. No label turns it off.",
+      "group": "Changes the workflow makes"
+    },
+    "comment": {
+      "value": "always",
+      "type": "choice",
+      "label": "Triage comment",
+      "help": "Only when needed posts it for duplicates, missing information or labels it was unsure about, or when it changed nothing. Never only sets labels, the assignee and the type. Without the changes the comment is always posted.",
+      "group": "Changes the workflow makes",
+      "options": [
+        {
+          "value": "always",
+          "label": "Always"
+        },
+        {
+          "value": "when_needed",
+          "label": "Only when needed"
+        },
+        {
+          "value": "never",
+          "label": "Never"
+        }
+      ]
+    },
+    "min_confidence": {
+      "value": 0.7,
+      "type": "number",
+      "label": "Minimum confidence",
+      "help": "How sure the assistant must be before it assigns someone, sets labels or sets the issue type. 0.7 means 70 percent.",
+      "group": "Changes the workflow makes",
+      "min": 0,
+      "max": 1
+    },
+    "depth": {
+      "value": "fast",
+      "type": "choice",
+      "label": "Depth",
+      "help": "Fast lets the decision model triage alone when there is one; thorough always reads the code.",
+      "group": "Triage",
+      "options": [
+        {
+          "value": "fast",
+          "label": "Fast"
+        },
+        {
+          "value": "thorough",
+          "label": "Thorough"
+        }
+      ]
+    },
+    "enrichment_workflow": {
+      "value": "Bug enrichment",
+      "type": "text",
+      "label": "Workflow for bugs",
+      "help": "The workflow started on an issue the triage finds to be a bug, such as Bug enrichment. Empty starts none.",
+      "group": "Triage",
+      "max_length": 100
+    }
+  },
+  "repositories": [],
+  "triggers": [
+    {
+      "event": "issue.opened"
+    },
+    {
+      "event": "issue.reopened"
+    },
+    {
+      "command": "triage",
+      "on": "issue",
+      "once_per": "event"
+    }
+  ],
+  "once_per": "item",
+  "if_running": "replace",
+  "if": {
+    "all": [
+      {
+        "field": "item.by_assistant",
+        "is": false
+      },
+      {
+        "field": "item.state",
+        "is": "open"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "triage",
+      "uses": "triage",
+      "with": {
+        "apply": "{{ settings.apply_changes }}",
+        "assign": "{{ settings.assign }}",
+        "comment": "{{ settings.comment }}",
+        "depth": "{{ settings.depth }}",
+        "issue_type": "{{ settings.issue_type }}",
+        "label_allowlist": "{{ settings.label_allowlist }}",
+        "label_denylist": "{{ settings.label_denylist }}",
+        "label_instructions": "{{ settings.label_instructions }}",
+        "max_labels": "{{ settings.max_labels }}",
+        "min_confidence": "{{ settings.min_confidence }}",
+        "needs_info_label": "{{ settings.needs_info_label }}"
+      }
+    },
+    {
+      "id": "issue_type",
+      "if": {
+        "field": "settings.apply_changes",
+        "is": true
+      },
+      "uses": "forge.set_issue_type",
+      "with": {
+        "issue_type": "{{ steps.triage.issue_type }}",
+        "only_if_unset": true
+      }
+    },
+    {
+      "id": "comment",
+      "if": {
+        "any": [
+          {
+            "field": "settings.apply_changes",
+            "is": false
+          },
+          {
+            "all": [
+              {
+                "not": {
+                  "field": "steps.issue_type.refused",
+                  "is": true
+                }
+              },
+              {
+                "field": "steps.triage.post_comment",
+                "is": true
+              }
+            ]
+          }
+        ]
+      },
+      "uses": "forge.comment",
+      "with": {
+        "body": "{{ steps.triage.comment }}",
+        "marker": "issue_triage"
+      }
+    },
+    {
+      "id": "comment_refused",
+      "if": {
+        "all": [
+          {
+            "field": "settings.apply_changes",
+            "is": true
+          },
+          {
+            "field": "steps.issue_type.refused",
+            "is": true
+          },
+          {
+            "field": "steps.triage.post_comment_refused",
+            "is": true
+          }
+        ]
+      },
+      "uses": "forge.comment",
+      "with": {
+        "body": "{{ steps.triage.comment_refused }}",
+        "marker": "issue_triage"
+      }
+    },
+    {
+      "id": "labels",
+      "if": {
+        "field": "settings.apply_changes",
+        "is": true
+      },
+      "uses": "forge.add_labels",
+      "with": {
+        "labels": "{{ steps.triage.labels }}"
+      }
+    },
+    {
+      "id": "assign",
+      "if": {
+        "field": "settings.apply_changes",
+        "is": true
+      },
+      "uses": "forge.assign",
+      "with": {
+        "assignees": [
+          "{{ steps.triage.assignee }}"
+        ],
+        "only_if_unassigned": true
+      }
+    },
+    {
+      "id": "enrich",
+      "if": {
+        "all": [
+          {
+            "field": "steps.triage.type",
+            "is": "bug"
+          },
+          {
+            "not": {
+              "field": "settings.enrichment_workflow",
+              "is": ""
+            }
+          }
+        ]
+      },
+      "uses": "start_workflow",
+      "with": {
+        "workflow": "{{ settings.enrichment_workflow }}"
+      }
+    }
+  ]
+}

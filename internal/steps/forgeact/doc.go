@@ -1,0 +1,56 @@
+// Package forgeact holds the generic action step types that write to an
+// issue or pull request: forge.comment, forge.add_labels, forge.assign,
+// forge.set_issue_type, forge.open_pull and forge.unassign_assistant. Each
+// is safe on its own, whatever feeds it:
+//
+//   - A label or issue type is checked against the repository's list at
+//     write time (never created), an assignee against its assignable users
+//     (never the assistant's own account: assigning it starts the fix workflow).
+//     What is dropped is named in the preview.
+//   - Labels and assignees are only added, never removed; an assignee or an
+//     issue type is only set on an item that has none unless the step says
+//     otherwise.
+//   - A comment goes through safetext.SafeText (no notifying mention, no
+//     marker) unless the engine says where the text came from
+//     (steps.Env.Provenance): the definition author's own words, or the
+//     exact output of a step type that renders vetted text (the triage and
+//     enrich comments). That is decided from the definition and the catalog
+//     (workflow.Output.Rendered), never from what the text says. The comment
+//     is one per marker (input marker, prefixed "oakassistant:" so a triage
+//     workflow's comment is the one the old feature wrote) and is edited in
+//     place; without a marker it is the run's own comment for the step, so a
+//     retry edits instead of posting twice.
+//   - Each step saves a claim before its write (steps.Claim), so a crash
+//     between the claim and the write is retried without a second write,
+//     and a cancelled run (ErrStopped) writes nothing. In a dry run nothing
+//     is written, and the preview shows what would be.
+//   - The on input may name only an item of the run's repository.
+//   - forge.open_pull commits an editing agent's change set as fix_issue
+//     does, whatever step made it: the files are checked again
+//     (fixplan.CheckChanges: safe paths, protected prefixes, .github/ when
+//     the input is left out, the file limit, regular files only), the
+//     parent is the change set's base (which the engine checked against
+//     the commit the job was pinned to), and the branch is the first free
+//     name of <prefix>issue-<n> and -2 to -9, saved in the claim before the
+//     first commit, as is the commit's id before the branch moves to it.
+//     Only a head that is that commit makes a branch the run's own: a
+//     branch that appears under the name before the commit is a conflict,
+//     never overwritten and never adopted by a retry; the default branch is
+//     never written, nothing is forced. The pull request is a
+//     draft unless the input says otherwise and its labels come from the
+//     repository's list. The claim records commit, pull request, labels
+//     and reviewer, so a retry continues where the last try stopped.
+//   - forge.open_pull opens its pull request in its target repository (its
+//     repository input, else the run's), which may be on another
+//     connection. Before anything else it refuses a change set unless
+//     steps.Changes.Repository, the repository the job checked out by the
+//     job's own record, is that target; an unknown one is refused too. The
+//     branch is named after the issue input only when that issue belongs to
+//     the target, else <prefix>run-<id>, claimed the same way. Labels,
+//     reviewer, default branch, preview and watch all belong to the target.
+//   - forge.unassign_assistant only takes the assistant's own account and
+//     its handle off an issue.
+//
+// The package imports steps, forge, safetext, issuekit and fixplan, and no
+// engine or adapter.
+package forgeact

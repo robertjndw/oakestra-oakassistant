@@ -12,7 +12,6 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
@@ -61,10 +60,15 @@ type Options struct {
 	// time.Now when nil.
 	Now func() time.Time
 
-	// Features is the feature registry; features.Builtin() when nil.
-	Features *features.Registry
 	// Jobs serves the job routes; they answer 503 when nil.
 	Jobs JobService
+	// Engine stores and runs workflows; the workflow and run routes
+	// answer 503 when nil.
+	Engine Engine
+	// FeatureOutcomes reads the outcomes the fixed features stored on
+	// their jobs before workflows took over, so a workflow's statistics
+	// keep them; nil leaves them out.
+	FeatureOutcomes FeatureOutcomeSource
 
 	AuthMode     config.AdminAuthMode
 	Introspector *auth.Introspector
@@ -76,19 +80,15 @@ type API struct {
 	opts  Options
 	log   *slog.Logger
 	setup *setupState
-	reg   *features.Registry
 	// registrations are the registrations waiting to come back.
 	registrations registrationStates
 }
 
 // New returns the admin API.
 func New(o Options) *API {
-	a := &API{opts: o, log: o.Logger, setup: &setupState{}, reg: o.Features}
+	a := &API{opts: o, log: o.Logger, setup: &setupState{}}
 	if a.log == nil {
 		a.log = slog.Default()
-	}
-	if a.reg == nil {
-		a.reg = features.Builtin()
 	}
 	return a
 }
@@ -106,7 +106,7 @@ func (a *API) Handler() http.Handler {
 	}
 
 	mux.HandleFunc("GET "+Prefix+"/me", a.me)
-	mux.HandleFunc("GET "+Prefix+"/features", a.listFeatures)
+	mux.HandleFunc("GET "+Prefix+"/import", a.importReport)
 
 	mux.HandleFunc("GET "+Prefix+"/platforms", a.listPlatforms)
 	mux.HandleFunc("GET "+Prefix+"/connections", a.listConnections)
@@ -126,6 +126,8 @@ func (a *API) Handler() http.Handler {
 	write("POST "+Prefix+"/connections/{id}/verify", a.verifyConnection)
 
 	a.jobRoutes(mux, write)
+	a.workflowRoutes(mux, write)
+	a.runRoutes(mux, write)
 
 	mux.HandleFunc("GET "+Prefix+"/repositories", a.listRepositories)
 	write("POST "+Prefix+"/repositories", a.createRepository)
@@ -133,11 +135,9 @@ func (a *API) Handler() http.Handler {
 	write("PATCH "+Prefix+"/repositories/{id}", a.updateRepository)
 	write("DELETE "+Prefix+"/repositories/{id}", a.deleteRepository)
 	write("POST "+Prefix+"/repositories/{id}/verify", a.verifyRepository)
-	mux.HandleFunc("GET "+Prefix+"/repositories/{id}/outcomes/{feature}", a.repositoryOutcomes)
 	// Admin only although it changes nothing: it reads the forge with the
 	// connection's credentials, for pickers only admins can use.
 	write("GET "+Prefix+"/repositories/{id}/labels", a.repositoryLabels)
-	a.backfillRoutes(write)
 
 	a.llmRoutes(mux, write)
 	mux.HandleFunc("GET "+Prefix+"/settings", a.getSettings)
@@ -160,10 +160,6 @@ type meJSON struct {
 func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := auth.UserFrom(r.Context())
 	httpx.WriteJSON(w, http.StatusOK, meJSON{Username: u.Name, Admin: u.Admin})
-}
-
-func (a *API) listFeatures(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, a.reg.List())
 }
 
 // storeError maps the forge.Store errors to HTTP errors. Anything else is a

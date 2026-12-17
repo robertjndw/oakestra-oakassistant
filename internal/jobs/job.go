@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
@@ -74,8 +73,11 @@ type Job struct {
 	// RetryBase is Attempt at the last manual requeue; automatic retries
 	// are counted from it.
 	RetryBase int
-	Mode      features.Mode
-	DryRun    bool
+	// Owner names the Owner that queued the job (see AddOwner).
+	Owner string
+	// Mode is the owner's word for how the job acts, stored as it came.
+	Mode   string
+	DryRun bool
 	// ParentJobID is the job whose result queued this one as a follow-up.
 	ParentJobID string
 	// Author is who triggered the job when that is known (always for an
@@ -86,6 +88,10 @@ type Job struct {
 	// Phase is the Trigger.Phase the job was queued with, "" for features
 	// whose jobs come in one kind.
 	Phase string
+	// CheckoutRepositoryID is the repository the runner was given a clone
+	// token for, recorded when it fetched its spec; "" before that. A
+	// change set the job uploaded was made in this repository and no other.
+	CheckoutRepositoryID string
 
 	ServiceName    string
 	ServiceID      string
@@ -142,7 +148,7 @@ const jobCols = `id, repository_id, feature, dedupe_key, number, head_sha, subje
 	llm_endpoint_id, model, outcome, error_kind, result, preview, transcript, error,
 	llm_requests, llm_prompt_tokens, llm_completion_tokens, publish_attempts, next_attempt_at,
 	state_since, created_at, started_at, finished_at, updated_at, retry_base, parent_job_id, bootstrap_hash, author, automatic,
-	decision_model, decision_endpoint_id, limits, phase`
+	decision_model, decision_endpoint_id, limits, phase, owner, checkout_repository_id`
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
@@ -155,14 +161,15 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 		&j.ServiceDeleted, &deployed, &j.TokenHash, &j.LLMEndpointID, &j.Model, &j.Outcome, &j.ErrorKind,
 		&result, &preview, &transcript, &j.Error, &j.LLMRequests, &j.LLMPromptTokens, &j.LLMCompletionTokens,
 		&j.PublishAttempts, &next, &since, &created, &started, &finished, &updated, &j.RetryBase, &j.ParentJobID,
-		&j.BootstrapHash, &j.Author, &j.Automatic, &j.DecisionModel, &j.DecisionEndpointID, &limits, &j.Phase)
+		&j.BootstrapHash, &j.Author, &j.Automatic, &j.DecisionModel, &j.DecisionEndpointID, &limits, &j.Phase, &j.Owner,
+		&j.CheckoutRepositoryID)
 	if err != nil {
 		return Job{}, err
 	}
 	// Unreadable limits read as none; the job API then derives them anew
 	// rather than failing the job.
 	j.Limits, _ = decodeLimits(limits)
-	j.Event, j.State, j.Mode = json.RawMessage(event), State(state), features.Mode(mode)
+	j.Event, j.State, j.Mode = json.RawMessage(event), State(state), mode
 	if result.Valid {
 		j.Result = json.RawMessage(result.String)
 	}
@@ -318,23 +325,4 @@ func addEvent(ctx context.Context, q store.Querier, jobID, msg string, at time.T
 	}
 	n, _ := res.RowsAffected()
 	return n == 1, nil
-}
-
-// previousRun is the last published job of feature on the same subject
-// other than exclude, for the next round's prompt.
-func previousRun(ctx context.Context, q store.Querier, repoID, feature string, number int, exclude string) (*features.PreviousRun, error) {
-	var p features.PreviousRun
-	var result string
-	err := q.QueryRowContext(ctx, `SELECT id, head_sha, result FROM jobs
-		WHERE repository_id = ? AND feature = ? AND number = ? AND id != ? AND state = 'done' AND dry_run = 0
-		  AND result IS NOT NULL
-		ORDER BY finished_at DESC, id DESC LIMIT 1`, repoID, feature, number, exclude).Scan(&p.JobID, &p.HeadSHA, &result)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("jobs: previous run: %w", err)
-	}
-	p.Result = json.RawMessage(result)
-	return &p, nil
 }

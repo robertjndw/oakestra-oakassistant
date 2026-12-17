@@ -20,8 +20,8 @@ const maxBaseSHA = 64
 // serveChanges stores the change set an editing job's runner uploaded.
 // The checks here are only about shape (paths that git could not hold,
 // modes it does not know, a path twice); whether a path may be written,
-// and how many files a change may have, is the feature's Publish to
-// judge, since it knows the repository's rules. File contents never reach
+// and how many files a change may have, is the job's owner's to judge,
+// since it knows the repository's rules. File contents never reach
 // a log line or an error.
 func (m *Manager) serveChanges(w http.ResponseWriter, r *http.Request, j Job) {
 	ctx := r.Context()
@@ -50,7 +50,8 @@ func (m *Manager) serveChanges(w http.ResponseWriter, r *http.Request, j Job) {
 	}
 	// One statement, guarded by the job's state: an upload that races the
 	// result, a timeout or a cancel either lands before the job moves on
-	// (and the terminal update deletes it) or finds nothing to attach to.
+	// (and the terminal update deletes it, or keeps it for an owner that
+	// asked) or finds nothing to attach to.
 	res, err := m.o.DB.ExecContext(ctx, `INSERT INTO job_changes (job_id, base_sha, files, bytes, created_at)
 		SELECT id, ?, ?, ?, ? FROM jobs WHERE id = ? AND state = 'running' AND outcome = ''
 		ON CONFLICT (job_id) DO UPDATE SET base_sha = excluded.base_sha, files = excluded.files,
@@ -93,6 +94,22 @@ func checkChangeSet(cs jobapi.ChangeSet) error {
 	return nil
 }
 
+// Changes returns the change set the runner uploaded for job id's current
+// attempt, nil when there is none. A job whose owner is a ChangeKeeper
+// keeps it after it ended, until ReleaseChanges.
+func (m *Manager) Changes(ctx context.Context, id string) (*jobapi.ChangeSet, error) {
+	return jobChanges(ctx, m.o.DB, id)
+}
+
+// ReleaseChanges deletes job id's change set once its owner is done with
+// it. Releasing a set that is gone already is no error.
+func (m *Manager) ReleaseChanges(ctx context.Context, id string) error {
+	if _, err := m.o.DB.ExecContext(ctx, `DELETE FROM job_changes WHERE job_id = ?`, id); err != nil {
+		return fmt.Errorf("jobs: release changes: %w", err)
+	}
+	return nil
+}
+
 // jobChanges reads the change set stored for a job, nil when there is
 // none.
 func jobChanges(ctx context.Context, q store.Querier, jobID string) (*jobapi.ChangeSet, error) {
@@ -113,13 +130,15 @@ func jobChanges(ctx context.Context, q store.Querier, jobID string) (*jobapi.Cha
 
 // execEnding runs q, an update that may move a job to a terminal state,
 // and in the same transaction deletes the job's change set when q moved
-// the row. Contents are published or worthless once a job ended, and
-// doing both at once means no failure in between can leave them behind.
-// It returns the rows q affected. to is the state q moves the row to; a
-// move into failed or cancelled is reported to the feature (jobEnded)
-// once the transaction is committed, so every terminal path passes here.
+// the row, unless the job's owner keeps it (ChangeKeeper). For every
+// other owner the contents are published or worthless once the job
+// ended, and doing both at once means no failure in between can leave
+// them behind. It returns the rows q affected. to is the state q moves
+// the row to; the owner hears of the move (Owner.JobEnded) once the
+// transaction is committed, so every terminal path passes here.
 func (m *Manager) execEnding(ctx context.Context, jobID string, to State, q string, args ...any) (int64, error) {
 	var n int64
+	var owner string
 	err := m.o.DB.Tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, q, args...)
 		if err != nil {
@@ -128,14 +147,20 @@ func (m *Manager) execEnding(ctx context.Context, jobID string, to State, q stri
 		if n, _ = res.RowsAffected(); n == 0 {
 			return nil
 		}
+		if err := tx.QueryRowContext(ctx, `SELECT owner FROM jobs WHERE id = ?`, jobID).Scan(&owner); err != nil {
+			return err
+		}
+		if m.keepsChanges(owner) {
+			return nil
+		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM job_changes WHERE job_id = ?`, jobID)
 		return err
 	})
 	if err != nil {
 		return 0, err
 	}
-	if n == 1 && (to == StateFailed || to == StateCancelled) {
-		m.jobEnded(ctx, jobID)
+	if o, ok := m.owner(owner); ok && n == 1 {
+		o.JobEnded(ctx, jobID, to)
 	}
 	return n, nil
 }

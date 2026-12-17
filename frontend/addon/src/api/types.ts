@@ -5,24 +5,8 @@ export interface Me {
   admin: boolean;
 }
 
+/** Only old jobs of the removed fixed features carry a mode. */
 export type Mode = 'off' | 'suggest' | 'apply';
-
-export interface Feature {
-  /** Known ids are listed for convenience; the backend registry may add more. */
-  id: 'pr_review' | 'issue_triage' | 'bug_enrichment' | 'fix_issue' | (string & {});
-  label: string;
-  description: string;
-  modes: Mode[];
-  /** Every option at its default; empty for a feature without options. */
-  default_options?: FeatureOptions;
-  /** Steps (model turns) a job of this feature may take unless the settings say otherwise. */
-  default_max_steps: number;
-  /** The feature can run on what a repository had before it was watched (`/backfill/{feature}`). */
-  backfill?: boolean;
-}
-
-/** A feature's options object. An absent key means the feature's default. */
-export type FeatureOptions = Record<string, unknown>;
 
 /** One line of a verification: what was looked at and, when it failed, how to fix it. */
 export interface Check {
@@ -147,8 +131,8 @@ export interface Repository {
   owner: string;
   name: string;
   enabled: boolean;
-  /** Keyed by Feature.id. `options` is `{}` while nothing is stored: every key is at its default. */
-  features: Record<string, { mode: Mode; options: FeatureOptions }>;
+  /** The workflows whose current version listens here. */
+  workflows: WorkflowRef[];
   poll_interval_seconds?: number;
   reproduction_enabled: boolean;
   setup_command: string;
@@ -170,15 +154,14 @@ export interface Repository {
 export interface RepositoryCreate {
   connection_id: string;
   full_name: string;
-  features?: Record<string, { mode: Mode }>;
+  /** Workflows to attach it to, as new versions of each. All or nothing. */
+  workflows?: string[];
   enabled?: boolean;
 }
 
 /** PATCH body; `null` for the two nullable fields clears them back to the default. */
 export interface RepositoryPatch {
   enabled?: boolean;
-  /** Either field alone is fine; `options: null` resets the options to the defaults. */
-  features?: Record<string, { mode?: Mode; options?: FeatureOptions | null }>;
   poll_interval_seconds?: number | null;
   /** An empty string selects the default endpoint. */
   llm_endpoint_id?: string | null;
@@ -196,7 +179,7 @@ export interface LLMEndpoint {
   name: string;
   base_url: string;
   default_model: string;
-  /** Model override per feature id. */
+  /** Model override per runner kit id. */
   feature_models: Record<string, string>;
   is_default: boolean;
   /** The key itself is never returned. */
@@ -304,8 +287,10 @@ export type JobPhase = 'plan' | 'implement' | 'feedback' | '';
 export interface Job {
   id: string;
   repository_id: string;
-  /** Feature.id. */
+  /** The runner kit: pr_review, issue_triage, bug_enrichment, fix_issue or agent. */
   feature: string;
+  /** The run of a workflow this job belongs to; absent on old jobs of the removed features. */
+  run_id?: string;
   /** fix_issue only: which step of the fix this job is. */
   phase?: JobPhase;
   subject: JobSubject;
@@ -318,6 +303,7 @@ export interface Job {
   started_at?: number;
   finished_at?: number;
   dry_run: boolean;
+  /** Only on jobs of the removed fixed features. */
   mode?: Mode;
   head_sha?: string;
   attempt: number;
@@ -423,52 +409,6 @@ export interface RepositoryLabel {
   description: string;
 }
 
-/** Where an existing issue stands for a backfill: only `new` and `failed` can be queued. */
-export type BackfillStatus = 'new' | 'failed' | 'active' | 'done';
-
-export interface BackfillItem {
-  number: number;
-  title: string;
-  url: string;
-  author: string;
-  labels: string[];
-  created_at: number;
-  status: BackfillStatus;
-  /** The job behind the status, absent for `new`. */
-  job_id?: string;
-}
-
-export interface BackfillPlan {
-  feature: string;
-  /** The repository's mode of the feature; `off` only takes dry runs. */
-  mode: Mode;
-  /** The forge's listing stopped at its cap, so older issues are missing. */
-  truncated: boolean;
-  /** The most numbers one request may queue. */
-  max_batch: number;
-  /** Newest first. */
-  items: BackfillItem[];
-}
-
-export interface BackfillInput {
-  repositoryId: string;
-  feature: string;
-  numbers: number[];
-  dry_run: boolean;
-}
-
-export interface BackfillResult {
-  queued: Job[];
-  skipped: { number: number; reason: string }[];
-}
-
-export interface RunJobInput {
-  repository_id: string;
-  feature: string;
-  number: number;
-  dry_run: boolean;
-}
-
 export type SetupStepId =
   | 'oakestra'
   | 'public_url'
@@ -552,8 +492,8 @@ export interface TriageOutcomeSummary {
   by_depth: { fast?: TriageDepthOutcomes; thorough?: TriageDepthOutcomes };
 }
 
+/** What the triage panel shows: one window of a workflow's outcomes with the period it covers. */
 export interface TriageOutcomes {
-  feature: string;
   days: number;
   /** Each triage is checked once, this many days after it was posted. */
   delay_days: number;
@@ -566,4 +506,318 @@ export interface TriageOutcomes {
 /** The backend's error envelope. */
 export interface ErrorBody {
   error?: { code?: string; message?: string; details?: Record<string, unknown> };
+}
+
+// Workflows. A definition is edited as the backend's canonical JSON; only the parts the settings form
+// and the pickers read are typed, the rest passes through untouched.
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+export interface Match {
+  event?: string;
+  command?: string;
+  on?: string;
+  of?: string;
+  from?: string[];
+  early?: boolean;
+  once_per?: string;
+  [key: string]: Json | undefined;
+}
+
+export type Cases = Record<string, Match[]>;
+
+export interface Condition {
+  all?: Condition[];
+  any?: Condition[];
+  not?: Condition;
+  field?: string;
+  is?: Json;
+  in?: Json[];
+  contains?: Json;
+  ask?: string;
+  [key: string]: Json | Condition | Condition[] | undefined;
+}
+
+export interface WorkflowStep {
+  id?: string;
+  uses?: string;
+  with?: Record<string, Json>;
+  if?: Condition;
+  wait?: { for: Cases; timeout: string; on_timeout?: string };
+  repeat?: { max: number; until?: Condition; cancel_on?: Cases; steps: WorkflowStep[] };
+  end?: { state: string; outcome?: string; reason?: string };
+  on_failure?: string;
+  [key: string]: unknown;
+}
+
+export interface WorkflowDefinition {
+  name: string;
+  description?: string;
+  repositories: string[];
+  triggers: Match[];
+  once_per?: string;
+  if_running?: string;
+  cancel_on?: Cases;
+  if?: Condition;
+  steps: WorkflowStep[];
+  finally?: WorkflowStep[];
+  allow_private_to_public?: boolean;
+  [key: string]: unknown;
+}
+
+export interface WorkflowRef {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+export interface Workflow {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  version: number;
+  definition: WorkflowDefinition;
+  /** As written in the definition: `connection:owner/name`. */
+  repositories: string[];
+  /** What the references resolved to. */
+  repository_ids: string[];
+  created_at: number;
+  updated_at: number;
+}
+
+/** What a save answers: the workflow as stored, with what the server found worth saying. */
+export interface WorkflowSaved extends Workflow {
+  warnings: string[];
+}
+
+export interface WorkflowVersion {
+  version: number;
+  definition: WorkflowDefinition;
+  created_by: string;
+  created_at: number;
+}
+
+export interface WorkflowTemplate {
+  id: string;
+  name: string;
+  description: string;
+  yaml: string;
+  definition: WorkflowDefinition;
+}
+
+export interface Problem {
+  path: string;
+  message: string;
+}
+
+export interface Validation {
+  problems: Problem[];
+  warnings: string[];
+}
+
+export interface CatalogInput {
+  name: string;
+  type: string;
+  description: string;
+  required?: boolean;
+  default?: Json;
+  literal?: boolean;
+  enum?: string[];
+}
+
+export interface CatalogStep {
+  id: string;
+  kind: 'agent' | 'action' | (string & {});
+  description: string;
+  kit?: string;
+  reads?: boolean;
+  writes?: boolean;
+  inputs: CatalogInput[];
+}
+
+export interface CatalogEvent {
+  name: string;
+  description: string;
+}
+
+export interface Catalog {
+  events: CatalogEvent[];
+  steps: CatalogStep[];
+  types: { name: string; description: string }[];
+}
+
+export type RunState = 'running' | 'waiting' | 'done' | 'skipped' | 'failed' | 'cancelled';
+
+export interface RunItem {
+  kind: 'issue' | 'pull' | (string & {});
+  number: number;
+  title: string;
+  url: string;
+}
+
+/** What the model that decided a condition answered, kept before anything acted on it. */
+export interface RunDecision {
+  yes: boolean;
+  probability: number;
+  reason?: string;
+  source?: string;
+  model?: string;
+  fallback?: boolean;
+}
+
+export interface Run {
+  id: string;
+  workflow_id: string;
+  workflow_name: string;
+  version: number;
+  repository_id: string;
+  item: RunItem;
+  state: RunState;
+  finally_state?: string;
+  outcome?: string;
+  reason?: string;
+  end_step?: string;
+  note?: string;
+  problem?: string;
+  problem_since?: number;
+  decisions: Record<string, RunDecision>;
+  automatic: boolean;
+  author?: string;
+  dry_run: boolean;
+  imported?: boolean;
+  parent_run_id?: string;
+  created_at: number;
+  updated_at: number;
+  ended_at?: number;
+}
+
+export type RunStepState = 'pending' | 'running' | 'waiting' | 'done' | 'skipped' | 'failed' | 'cancelled' | (string & {});
+
+export interface RunWait {
+  cases: Cases;
+  timeout: string;
+  on_timeout: string;
+}
+
+export interface RunStep {
+  id: string;
+  /** `steps[2].repeat.steps[0]` or `finally[1]`. */
+  path: string;
+  /** Which round of a repeat, as text; absent outside repeats. */
+  iteration?: string;
+  step_id?: string;
+  kind: string;
+  uses?: string;
+  state: RunStepState;
+  outcome?: string;
+  outputs: Record<string, unknown>;
+  event?: Record<string, unknown>;
+  preview?: Preview;
+  inputs?: Record<string, unknown>;
+  error?: string;
+  note?: string;
+  attempt: number;
+  job_id?: string;
+  deadline?: number;
+  waits_for?: RunWait;
+  started_at: number;
+  finished_at?: number;
+}
+
+export interface RunDetail extends Run {
+  steps: RunStep[];
+}
+
+export interface RunFilter {
+  repositoryId?: string;
+  workflowId?: string;
+  state?: RunState;
+}
+
+export interface StartRunInput {
+  workflowId: string;
+  repository_id: string;
+  kind: 'issue' | 'pull';
+  number: number;
+  dry_run: boolean;
+}
+
+/** Where an existing issue stands for a backfill: only `new` and `failed` can be started. */
+export type BackfillStatus = 'new' | 'failed' | 'active' | 'done';
+
+export interface BackfillItem {
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  labels: string[];
+  created_at: number;
+  status: BackfillStatus;
+  /** The run behind the status, absent for `new`. */
+  run_id?: string;
+}
+
+export interface BackfillPlan {
+  workflow_id: string;
+  repository_id: string;
+  /** The forge's listing stopped at its cap, so older issues are missing. */
+  truncated: boolean;
+  /** The most numbers one request may start. */
+  max_batch: number;
+  /** Newest first. */
+  items: BackfillItem[];
+}
+
+export interface BackfillInput {
+  workflowId: string;
+  repository_id: string;
+  numbers: number[];
+  dry_run: boolean;
+}
+
+export interface BackfillResult {
+  started: Run[];
+  skipped: { number: number; reason: string }[];
+}
+
+export interface OutcomeWindow {
+  step_id: string;
+  uses: string;
+  checked: number;
+  before_workflows: number;
+  pending: number;
+  /** The step type's aggregate; null when nothing counts. For triage it is a TriageOutcomeSummary. */
+  summary: unknown;
+}
+
+export interface WorkflowOutcomes {
+  workflow_id: string;
+  repository_id: string;
+  days: number;
+  delay_days: number;
+  windows: OutcomeWindow[];
+}
+
+export interface ImportProblem {
+  repository_id: string;
+  repository: string;
+  feature: string;
+  issue?: number;
+  message: string;
+}
+
+export interface ImportReport {
+  at: number;
+  workflows: { id: string; name: string; feature: string; mode: string; repositories: string[] }[];
+  waiting_runs: number;
+  ended_runs: number;
+  handled_items: number;
+  cancelled_jobs: number;
+  problems: ImportProblem[];
+}
+
+export interface ImportState {
+  done: boolean;
+  report: ImportReport | null;
 }

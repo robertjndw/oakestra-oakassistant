@@ -12,7 +12,11 @@ import { LandingPage } from './pages/LandingPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { RepositoryCrumb, RepositoryPage } from './pages/RepositoryPage';
 import { AdvancedPage, AutomationPage, CapacityPage, LimitsPage } from './pages/settings/pages';
+import { RunCrumb, RunPage } from './pages/RunPage';
+import { RunsPage } from './pages/RunsPage';
 import { SetupPage } from './pages/SetupPage';
+import { WorkflowCrumb, WorkflowPage } from './pages/WorkflowPage';
+import { WorkflowsPage } from './pages/WorkflowsPage';
 
 export default defineAddon({
   id: ADDON_ID,
@@ -27,6 +31,22 @@ export default defineAddon({
       children: [
         { index: true, Component: RepositoriesPage },
         { path: ':repositoryId', crumb: RepositoryCrumb, Component: RepositoryPage },
+      ],
+    },
+    {
+      path: 'workflows',
+      crumb: 'Workflows',
+      children: [
+        { index: true, Component: WorkflowsPage },
+        { path: ':workflowId', crumb: WorkflowCrumb, Component: WorkflowPage },
+      ],
+    },
+    {
+      path: 'runs',
+      crumb: 'Runs',
+      children: [
+        { index: true, Component: RunsPage },
+        { path: ':runId', crumb: RunCrumb, Component: RunPage },
       ],
     },
     {
@@ -68,6 +88,8 @@ export default defineAddon({
         children: [
           { id: 'setup', label: 'Setup', path: 'setup' },
           { id: 'repositories', label: 'Repositories', path: 'repositories' },
+          { id: 'workflows', label: 'Workflows', path: 'workflows' },
+          { id: 'runs', label: 'Runs', path: 'runs' },
           { id: 'jobs', label: 'Jobs', path: 'jobs' },
           { id: 'connections', label: 'Connections', path: 'connections' },
           { id: 'llm-endpoints', label: 'Models', path: 'llm-endpoints' },

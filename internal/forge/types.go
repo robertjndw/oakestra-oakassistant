@@ -358,6 +358,11 @@ type NewCommit struct {
 	ParentSHA string       `json:"parent_sha"`
 	Message   string       `json:"message"`
 	Files     []FileChange `json:"files"`
+	// Created, when set, is told the commit's id after the commit was made
+	// and before Branch points at it; an error leaves the branch alone.
+	// A caller that stores the id can tell after a crash whether the head
+	// of the branch is its own commit or somebody else's.
+	Created func(ctx context.Context, sha string) error `json:"-"`
 }
 
 // MaxCommitFiles bounds the files of one NewCommit; the features cap far
@@ -554,7 +559,7 @@ type Capabilities struct {
 	// lines. Without it a suggestion is shown as a plain code block.
 	Suggestions bool
 	// MaxCommentRunes is the longest comment or review body the forge
-	// takes; 0 means features.MaxCommentRunes.
+	// takes; 0 means safetext.MaxCommentRunes.
 	MaxCommentRunes int
 }
 

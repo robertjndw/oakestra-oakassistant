@@ -1,0 +1,28 @@
+// Package agent is the workflow step type agent: a task the workflow's
+// author wrote, run by the model over a checkout of a repository.
+//
+// The checkout is always the default branch head of the step's target
+// repository (its repository input, else the run's), pinned in Prepare, so
+// a pull request's head, a fork's above all, is never checked out, and the
+// job's clone token is minted for that one repository. The tools input asks
+// for a tool set; jobs.grantToolSet decides what the job gets for the
+// checked-out repository and commit.
+//
+// The prompt input is the only instruction: the engine resolves it to
+// workflow parts, and every value a template placed into it travels apart
+// from the author's text to the runner, which fences each one
+// (featurekit.AgentID). The context input names what Prepare reads about
+// the run's item from the run's repository (item, item.diff,
+// item.comments), cut to the kit's caps with a record of what was cut.
+//
+// The result schema is built from the output input (featurekit.CustomSchema);
+// the job API checks a result against it when it is posted, the engine
+// before Finalize and Finalize once more. The output output is model text
+// and never rendered. With tools edit or edit_run a non-empty change set
+// becomes the changes output; an empty one is no output and a note, so
+// the steps that need it skip. Only the repository the job checked out may
+// receive the changes (steps.Changes.Repository).
+//
+// The package imports steps, workflow, featurekit, jobs, jobapi and forge, and
+// no engine or adapter.
+package agent

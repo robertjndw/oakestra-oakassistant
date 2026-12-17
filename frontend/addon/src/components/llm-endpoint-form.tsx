@@ -20,7 +20,7 @@ import {
 import { RefreshCwIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import { errorText, type Feature, type LLMEndpoint, useProbeModels, useSaveLLMEndpoint } from '../api';
+import { errorText, type LLMEndpoint, useProbeModels, useSaveLLMEndpoint } from '../api';
 import { errorFor, formLevelError } from '../lib';
 import { BackendErrorAlert } from './backend-error';
 
@@ -72,7 +72,7 @@ export function LLMEndpointForm({
   onCancel,
 }: {
   endpoint?: LLMEndpoint;
-  features?: Feature[];
+  features?: { id: string; label: string }[];
   idPrefix: string;
   submitLabel?: string;
   /** Per-feature model overrides; the checklist leaves them out. */
@@ -303,8 +303,8 @@ export function LLMEndpointForm({
         </Field>
         {withOverrides && features.length > 0 ? (
           <FieldSet className="oas:gap-3">
-            <FieldLegend variant="label">Different model for one feature (optional)</FieldLegend>
-            <FieldDescription>Leave a feature on "same as above" to use the model chosen above for it.</FieldDescription>
+            <FieldLegend variant="label">Different model for one kind of job (optional)</FieldLegend>
+            <FieldDescription>Leave a kind on "same as above" to use the model chosen above for it.</FieldDescription>
             {features.map((feature) => (
               <Field key={feature.id} className="oas:gap-1">
                 <FieldLabel htmlFor={id(`override-${feature.id}`)}>{feature.label}</FieldLabel>

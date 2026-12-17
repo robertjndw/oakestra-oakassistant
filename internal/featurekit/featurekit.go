@@ -59,7 +59,7 @@ type Prompt struct {
 
 // Kit is the runner-side behaviour of one feature.
 type Kit interface {
-	// ID is the feature id, as in repo_features.
+	// ID is the kit id, stored in jobs.feature.
 	ID() string
 	// Schema is the JSON Schema of the result.
 	Schema() json.RawMessage
@@ -108,6 +108,7 @@ func init() {
 	register(issueTriageKit{})
 	register(bugEnrichmentKit{})
 	register(fixIssueKit{})
+	register(agentKit{})
 }
 
 // Lookup returns the kit of a feature.

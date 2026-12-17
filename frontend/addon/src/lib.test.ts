@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   decidedFields,
+  describeCases,
+  formatTimeout,
   decisionTime,
   formatOffset,
   formatSeconds,
@@ -122,5 +124,28 @@ describe('job overview', () => {
     expect(jobDuration({ created_at: created, started_at: created + 200 }, created + 65_000)).toBe('Running for 1 min 5 s');
     expect(jobDuration({ created_at: created, started_at: created + 4_000, finished_at: created + 184_000 }, 0)).toBe('3 min 0 s, after waiting 4 s');
     expect(jobDuration({ created_at: created, finished_at: created + 5_000 }, 0)).toBeUndefined();
+  });
+});
+
+describe('wait wording', () => {
+  it('writes a timeout in words', () => {
+    expect(formatTimeout('14d')).toBe('14 days');
+    expect(formatTimeout('1h')).toBe('1 hour');
+    expect(formatTimeout('30m')).toBe('30 minutes');
+    expect(formatTimeout('soon')).toBe('soon');
+  });
+
+  it('describes what each case of a wait matches', () => {
+    expect(
+      describeCases({
+        approved: [{ command: 'approve', from: ['alice', 'bob'] }, { event: 'comment.thumbs_up', of: 'plan' }],
+        feedback: [{ event: 'pull.feedback' }],
+        done: [{ event: 'pull.closed' }],
+      }),
+    ).toEqual([
+      'approved: the "/oak approve" command by alice or bob or a thumbs-up on the comment of the step plan',
+      'feedback: review feedback on the pull request',
+      'done: the pull request being closed or merged',
+    ]);
   });
 });

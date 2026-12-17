@@ -1,122 +1,92 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/config"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/prreview"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/triage"
-	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
-	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
-	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/legacyimport"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/triageplan"
 )
 
-func TestRepositoryOutcomes(t *testing.T) {
-	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return now }
-	db, err := store.Open(t.Context(), t.TempDir())
+// legacyTriageJob stores a published issue_triage job of the fixed
+// features with its checked outcome, as the features left them.
+func (e *flowEnv) legacyTriageJob(id string, n int, o triageplan.Outcome, finished time.Time) {
+	e.t.Helper()
+	raw, err := json.Marshal(o)
 	if err != nil {
+		e.t.Fatal(err)
+	}
+	ms := store.Millis(finished)
+	if _, err := e.db.ExecContext(e.t.Context(), `INSERT INTO jobs (id, repository_id, feature, dedupe_key, number, state,
+		published_mode, outcome_check, outcome_checked_at, state_since, created_at, finished_at, updated_at)
+		VALUES (?, ?, 'issue_triage', ?, ?, 'done', 'apply', ?, ?, ?, ?, ?, ?)`,
+		id, e.repo.ID, "legacy|"+id, n, string(raw), ms, ms, ms, ms, ms); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestWorkflowOutcomes(t *testing.T) {
+	e := newFlowEnv(t)
+	wf := e.createWorkflow(e.template("triage"))
+	path := Prefix + "/workflows/" + wf.ID + "/outcomes?repository_id=" + e.repo.ID
+
+	kept := triageplan.Outcome{Depth: "fast", Mode: "apply", Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelKept}},
+		Missed: []string{}}
+	removed := triageplan.Outcome{Depth: "thorough", Mode: "apply", Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelRemoved}},
+		Missed: []string{}}
+	e.legacyTriageJob("j_1", 1, kept, e.now.Add(-48*time.Hour))
+	e.legacyTriageJob("j_2", 2, removed, e.now.Add(-24*time.Hour))
+	e.legacyTriageJob("j_old", 3, kept, e.now.Add(-60*24*time.Hour))
+
+	// Without the import the feature's outcomes are not the workflow's.
+	var out outcomesJSON
+	e.call(http.MethodGet, path, "", http.StatusOK, &out)
+	if out.Days != 30 || len(out.Windows) != 0 {
+		t.Fatalf("before the import = %+v", out)
+	}
+
+	rep := legacyimport.Report{At: store.Millis(e.now), Workflows: []legacyimport.ReportWorkflow{{ID: wf.ID, Name: wf.Name,
+		Feature: "issue_triage", Mode: "apply", Repositories: []string{e.repo.ID}}}}
+	if err := store.PutSetting(t.Context(), e.db, store.SettingLegacyImport, rep); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	box, err := store.NewSecretBox(bytes.Repeat([]byte{7}, store.SecretKeyLen))
-	if err != nil {
-		t.Fatal(err)
+	code, raw := e.example("Outcomes of a workflow", http.MethodGet, path, "")
+	out = outcomesJSON{}
+	mustDecode(t, raw, &out)
+	if code != http.StatusOK || len(out.Windows) != 1 {
+		t.Fatalf("outcomes = %d %s", code, raw)
 	}
-	fake := forgetest.New("oak-bot[bot]")
-	r := forge.Repo{Owner: "oak", Name: "app"}
-	fake.AddRepo(r)
-	forges := forge.NewStore(db, box)
-	factory := forge.NewFactory(forges, nil, nil, forgetest.Driver(fake))
-	conn, err := forges.CreateConnection(t.Context(), forge.ConnectionInput{Name: "fake", Kind: forgetest.Kind,
-		BaseURL: "https://forge.example/api", Secret: []byte("token")})
-	if err != nil {
-		t.Fatal(err)
+	w := out.Windows[0]
+	if w.StepID != "triage" || w.Uses != "triage" || w.Checked != 2 || w.BeforeWorkflows != 2 || string(w.Summary) == "null" {
+		t.Fatalf("window = %+v", w)
 	}
-	repo, err := forges.CreateRepository(t.Context(), forge.Repository{ConnectionID: conn.ID, Repo: r, Enabled: true})
-	if err != nil {
-		t.Fatal(err)
+	var sum triageplan.Summary
+	mustDecode(t, w.Summary, &sum)
+	if sum.Jobs != 2 {
+		t.Fatalf("summary = %s", w.Summary)
 	}
-	reg := features.Builtin(prreview.New(), triage.New())
-	m := jobs.New(jobs.Options{DB: db, Repos: forges, Forges: factory, Features: reg, Now: clock, OutcomeInterval: -1})
-	h := New(Options{DB: db, Forges: forges, Factory: factory, AuthMode: config.AdminAuthNone, Features: reg, Jobs: m, Now: clock}).Handler()
-	e := &testEnv{t: t, h: h, db: db, fake: fake, forges: forges, factory: factory}
 
-	day := 24 * time.Hour
-	keptBug, _ := json.Marshal(triage.Outcome{Depth: "fast", Mode: "apply", Labels: []triage.LabelOutcome{{Name: "bug", State: triage.LabelKept}},
-		Missed: []string{}})
-	insert := func(id string, published time.Duration, mode string, outcome string) {
-		t.Helper()
-		var check any
-		checkedAt := int64(0)
-		if outcome != "" {
-			check, checkedAt = outcome, store.Millis(now)
-		}
-		ms := store.Millis(now.Add(-published))
-		_, err := db.ExecContext(t.Context(), `INSERT INTO jobs (id, repository_id, feature, dedupe_key, number, state, published_mode,
-				outcome_check, outcome_checked_at, state_since, created_at, finished_at, updated_at)
-			VALUES (?, ?, 'issue_triage', ?, 1, 'done', ?, ?, ?, ?, ?, ?, ?)`,
-			id, repo.ID, "k-"+id, mode, check, checkedAt, ms, ms, ms, ms)
-		if err != nil {
-			t.Fatal(err)
+	// The window reaches back as far as asked.
+	e.call(http.MethodGet, path+"&days=90", "", http.StatusOK, &out)
+	if out.Windows[0].BeforeWorkflows != 3 {
+		t.Fatalf("90 days = %+v", out.Windows[0])
+	}
+
+	// Another workflow on the same repository does not get them.
+	other := e.createWorkflow(e.template("review"))
+	e.call(http.MethodGet, Prefix+"/workflows/"+other.ID+"/outcomes?repository_id="+e.repo.ID, "", http.StatusOK, &out)
+	if len(out.Windows) != 0 {
+		t.Fatalf("review outcomes = %+v", out)
+	}
+
+	for _, q := range []string{"", "?repository_id=" + e.repo.ID + "&days=0", "?repository_id=" + e.repo.ID + "&days=400"} {
+		if code, raw := e.do(http.MethodGet, Prefix+"/workflows/"+wf.ID+"/outcomes"+q, "", ""); code != http.StatusUnprocessableEntity {
+			t.Errorf("%q = %d %s", q, code, raw)
 		}
 	}
-	path := Prefix + "/repositories/" + repo.ID + "/outcomes/issue_triage"
-
-	var empty outcomesJSON
-	e.call(http.MethodGet, path, "", http.StatusOK, &empty)
-	if empty.Feature != "issue_triage" || empty.Days != 30 || empty.DelayDays != 7 || empty.Pending != 0 || string(empty.Summary) != "null" {
-		t.Errorf("empty = %+v (summary %s)", empty, empty.Summary)
-	}
-
-	insert("kept", 10*day, "apply", string(keptBug))
-	insert("gone", 9*day, "apply", `{"gone":true}`)
-	insert("young", 2*day, "suggest", "")
-	insert("dry", 2*day, "", "")
-	insert("old", 40*day, "apply", string(keptBug))
-
-	var got struct {
-		outcomesJSON
-		Summary *triage.Summary `json:"summary"`
-	}
-	e.call(http.MethodGet, path, "", http.StatusOK, &got)
-	if got.Pending != 1 || got.Summary == nil || got.Summary.Jobs != 1 || got.Summary.Labels.Kept != 1 ||
-		got.Summary.ByDepth.Fast.Jobs != 1 || len(got.Summary.PerLabel) != 1 {
-		t.Errorf("30 days = %+v, summary %+v", got.outcomesJSON, got.Summary)
-	}
-	e.call(http.MethodGet, path+"?days=60", "", http.StatusOK, &got)
-	if got.Days != 60 || got.Summary == nil || got.Summary.Jobs != 2 {
-		t.Errorf("60 days = %+v, summary %+v", got.outcomesJSON, got.Summary)
-	}
-	e.call(http.MethodGet, path+"?days=1", "", http.StatusOK, &got)
-	if got.Pending != 0 || got.Summary != nil {
-		t.Errorf("1 day = %+v, summary %+v", got.outcomesJSON, got.Summary)
-	}
-
-	for _, tt := range []struct {
-		path string
-		code int
-	}{
-		{path + "?days=0", http.StatusUnprocessableEntity},
-		{path + "?days=366", http.StatusUnprocessableEntity},
-		{path + "?days=week", http.StatusUnprocessableEntity},
-		{Prefix + "/repositories/" + repo.ID + "/outcomes/pr_review", http.StatusBadRequest},
-		{Prefix + "/repositories/" + repo.ID + "/outcomes/nope", http.StatusBadRequest},
-		{Prefix + "/repositories/rp_missing/outcomes/issue_triage", http.StatusNotFound},
-	} {
-		if code, raw := e.do(http.MethodGet, tt.path, "", ""); code != tt.code {
-			t.Errorf("GET %s = %d %s, want %d", tt.path, code, raw, tt.code)
-		}
-	}
-	for _, method := range []string{"GetIssue", "IssueLabelEvents", "ListSubjectComments", "ListLabels"} {
-		if n := fake.Calls(method); n != 0 {
-			t.Errorf("the route called the forge: %s %d times", method, n)
-		}
-	}
+	e.call(http.MethodGet, Prefix+"/workflows/"+wf.ID+"/outcomes?repository_id=r_missing", "", http.StatusNotFound, nil)
+	e.call(http.MethodGet, Prefix+"/workflows/w_missing/outcomes?repository_id="+e.repo.ID, "", http.StatusNotFound, nil)
 }

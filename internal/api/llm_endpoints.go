@@ -22,9 +22,10 @@ const maxAPIKeyLen = 4096
 var errKeyForOtherHost = fieldError("api_key", "is required when base_url points to another host, port or scheme: "+
 	"the stored key is only ever sent to the server it was entered for, so enter the API key again")
 
-// featureIDRe is the shape of a feature id. Whether the feature exists is
-// the feature registry's business: the registry is still changing, and an
-// override for a feature that does not exist is never read.
+// featureIDRe is the shape of a model override key: a runner kit id such
+// as pr_review, or workflow_condition for the language model that decides
+// ask conditions. Whether anything reads the key is not checked: an
+// override nobody reads does no harm.
 var featureIDRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 
 // llmEndpointJSON is an endpoint as the UI sees it. The API key is never

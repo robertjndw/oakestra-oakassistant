@@ -5,6 +5,7 @@ go 1.26.12
 require (
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/pressly/goose/v3 v3.30.2
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )

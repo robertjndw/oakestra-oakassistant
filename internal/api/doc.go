@@ -7,8 +7,9 @@
 // and error hints come from the drivers registered in the forge.Factory.
 //
 //	GET    /me                              {username, admin}
-//	GET    /features                        the feature list with modes, default_options
-//	                                        and default_max_steps
+//	GET    /import                          {done, report}: what the one-off import of the
+//	                                        fixed features' settings into workflows did
+//	                                        (legacyimport.Report), report null before it ran
 //	GET    /platforms                       the registered adapters (bare array, by kind):
 //	                                        {kind, name, identity, default_base_url,
 //	                                        base_url_help, fields: [{key, label, help,
@@ -42,25 +43,24 @@
 //	POST   /connections/{id}/sync           admin; rediscover the accounts and list
 //	                                        the repositories the connection sees
 //	POST   /connections/{id}/verify         admin; {checks: [{id, ok, message, hint}]}
-//	GET    /repositories                    list (bare array)
-//	POST   /repositories                    admin
+//	GET    /repositories                    list (bare array); each carries workflows:
+//	                                        [{id, name, enabled}], the workflows whose
+//	                                        current version listens there
+//	POST   /repositories                    admin; optional workflows: [ids] attaches the new
+//	                                        repository to each (a new version of each), all
+//	                                        or nothing: a refused attach takes back the
+//	                                        versions saved before, deletes the repository
+//	                                        and answers 422 naming workflows[i]
 //	GET    /repositories/{id}
 //	PATCH  /repositories/{id}               admin; null clears poll_interval_seconds
-//	                                        and llm_endpoint_id; features.<id> takes
-//	                                        {mode}, {options} or both (options null
-//	                                        resets to {}), validated by the feature
-//	DELETE /repositories/{id}               admin; also deletes its feature modes and jobs
+//	                                        and llm_endpoint_id
+//	DELETE /repositories/{id}               admin; first saves a version of every workflow
+//	                                        that names it without it, then deletes it and
+//	                                        its jobs
 //	POST   /repositories/{id}/verify        admin; {checks: [...]}
 //	GET    /repositories/{id}/labels        admin; {labels: [{name, color, description}]}
 //	                                        read from the forge now, sorted by name;
 //	                                        color is six hex digits or empty
-//	GET    /repositories/{id}/outcomes/{feature}?days=30
-//	                                        what became of the feature's published
-//	                                        results (days 1 to 365, by publish time):
-//	                                        {feature, days, delay_days, pending, summary};
-//	                                        summary is the feature's SummarizeOutcomes
-//	                                        answer, null when none; 400 for a feature
-//	                                        without outcomes; reads only the database
 //	GET    /jobs                            list (bare array), newest first, at most 200;
 //	                                        ?repository_id= and ?state= filter
 //	GET    /jobs/{id}                       one job plus outcome, result, preview, transcript
@@ -70,14 +70,54 @@
 //	                                        detail carry llm_usage.steps, error_kind (when
 //	                                        the runner classified a failure) and limits
 //	                                        (once launched)
-//	POST   /jobs                            admin; {repository_id, feature, number, dry_run}:
-//	                                        201 with a new job, 200 with the job that exists
-//	                                        for the same trigger; 422 for a feature that cannot
-//	                                        run jobs, 409 while the feature is off (a dry run
-//	                                        runs anyway), 404 for an unknown issue or pull
-//	                                        request, forge failures as plain sentences
-//	POST   /jobs/{id}/retry                 admin; requeues a failed or cancelled job
 //	POST   /jobs/{id}/cancel                admin; ends a job that has not ended
+//	GET    /workflow-templates              bare array of {id, name, description, yaml,
+//	                                        definition}: the built-in templates
+//	GET    /workflow-catalog                the catalog definitions are checked against:
+//	                                        {events, steps, types, settings}
+//	GET    /workflows                       bare array; ?repository_id= keeps those whose
+//	                                        current version listens there
+//	POST   /workflows                       admin; {definition} or {yaml}, enabled? -> 201
+//	                                        {...workflow, warnings}
+//	POST   /workflows/validate              admin (it reads the forge for visibility);
+//	                                        {definition} or {yaml} -> 200 {problems: [{path,
+//	                                        message}], warnings}, problems or not
+//	GET    /workflows/{id}                  {id, name, description, enabled, version,
+//	                                        definition (as written, settings included),
+//	                                        repositories (refs), repository_ids,
+//	                                        created_at, updated_at}
+//	PUT    /workflows/{id}                  admin; {definition} or {yaml}, base_version,
+//	                                        enabled? -> a new version; 409 when base_version
+//	                                        is not the current one
+//	DELETE /workflows/{id}                  admin; cancels its live runs
+//	POST   /workflows/{id}/enable           admin; also /disable; the workflow
+//	GET    /workflows/{id}/versions         bare array of {version, definition, created_by,
+//	                                        created_at}, newest first
+//	GET    /workflows/{id}/versions/{n}     one version, also of a deleted workflow
+//	GET    /workflows/{id}/export           application/yaml; ?version=n
+//	POST   /workflows/{id}/repositories/{repository_id}
+//	                                        admin; also DELETE; attaches or detaches as a
+//	                                        new version (?base_version= guards it like PUT);
+//	                                        no change, no version
+//	POST   /workflows/{id}/runs             admin; {repository_id, kind (issue|pull), number,
+//	                                        dry_run} -> 201 the run, as GET /runs/{id}
+//	GET    /workflows/{id}/backfill         admin; ?repository_id= -> {workflow_id,
+//	                                        repository_id, truncated, max_batch, items:
+//	                                        [{number, title, url, author, labels, created_at,
+//	                                        status (new|failed|active|done), run_id?}]}
+//	POST   /workflows/{id}/backfill         admin; {repository_id, numbers, dry_run} ->
+//	                                        {started: [runs], skipped: [{number, reason}]},
+//	                                        201 when one started
+//	GET    /workflows/{id}/outcomes         ?repository_id=&days=30 (1 to 365) -> {workflow_id,
+//	                                        repository_id, days, delay_days, windows:
+//	                                        [{step_id, uses, checked, before_workflows,
+//	                                        pending, summary}]}; reads only the database
+//	GET    /runs                            bare array, newest first, at most 200;
+//	                                        ?repository_id=, workflow_id=, state=, and kind
+//	                                        with number for one item
+//	GET    /runs/{id}                       the run with its steps
+//	POST   /runs/{id}/retry                 admin; a failed or cancelled run again
+//	POST   /runs/{id}/cancel                admin; a run that has not ended
 //	GET    /llm-endpoints                   list (bare array); never the key, only has_api_key
 //	POST   /llm-endpoints                   admin; {name, base_url, api_key, default_model,
 //	                                        feature_models, is_default, decision_model};
@@ -105,7 +145,8 @@
 //	                                        max_concurrent_jobs_per_repo, default_poll_interval,
 //	                                        runner_image, runner_image_overrides, job_timeout,
 //	                                        job_launch_timeout, job_token_budget ("" or
-//	                                        null: automatic), job_max_steps, job_memory_mb,
+//	                                        null: automatic), job_max_steps (by runner kit),
+//	                                        job_memory_mb,
 //	                                        max_auto_jobs_per_repo,
 //	                                        max_auto_jobs_per_author_hour; all-or-nothing,
 //	                                        422 names the key
@@ -136,19 +177,51 @@
 // step works the same way on the decision model's stored last check
 // (llm.EndpointStore.LastDecisionVerification): todo when none is set, it
 // was never checked or its settings changed, failing when the current check
-// failed, done when it passed. The test_run step asks the job
-// system (*jobs.Manager) through the TestRunSource option and stays todo without one.
+// failed, done when it passed. The test_run step asks the TestRunSource
+// option whether a dry run finished (a workflow's, or a dry-run job from
+// before workflows) and stays todo without one.
 //
-// The job routes read and drive package jobs through the JobService option;
-// without it they answer 503. A dry run started through POST /jobs that
-// ends done is what completes the test_run step.
+// The job routes read and drive package jobs through the JobService option,
+// the workflow and run routes package engine through the Engine option;
+// without them they answer 503. Jobs are started by workflow runs, never by
+// a route: retrying is the run's retry. A job of the fixed features still
+// shows the mode it ran in; a job of a workflow has none.
 //
-// GET /repositories/{id}/backfill/{feature} lists the feature's backfill
-// candidates (open issues for issue_triage) with the status of their jobs,
-// the repository's mode and max_batch; POST to the same path with
-// {numbers, dry_run} queues jobs on up to max_batch of them and answers
-// {queued, skipped}, each skip with a sentence. Both are admin only, as the
-// plan reads the forge. A feature without a backfill is a 422 on feature.
+// Workflow definitions travel as the canonical JSON of workflow.Definition
+// ({definition}) or as YAML text ({yaml}), exactly one of them, inside a
+// JSON body; GET answers JSON and export YAML that decodes to the same
+// definition. A definition Save refuses is a 422 whose message names the
+// first problem and whose details are {problems: [{path, message}]}: what
+// workflow.Validate finds, a step type the server lacks, a repository or
+// connection that does not exist, private input feeding a public
+// repository, a second workflow taking assignments of the assistant on a
+// repository, a name another workflow has. Validate answers the same list
+// with 200 and saves nothing. Definitions are readable by every user, as
+// a repository's settings are: they hold admin text and repository
+// references, never a secret. Saving, enabling, attaching, starting and
+// backfilling are admin only; backfill planning too, since it reads the
+// forge. A version is immutable; PUT and the attach routes save a new one
+// on base_version, and the 409 for a stale one names the current version.
+//
+// A run carries {id, workflow_id, workflow_name (of the pinned version),
+// version, repository_id, item {kind, number, title, url}, state,
+// finally_state?, outcome?, reason?, end_step?, note?, problem?,
+// problem_since?, decisions, automatic, author?, dry_run, parent_run_id?,
+// created_at, updated_at, ended_at?}; GET /runs/{id} adds steps: [{id,
+// path, iteration?, step_id?, kind, uses?, state, outcome?, outputs,
+// event?, preview?, inputs?, error?, note?, attempt, job_id?, deadline?,
+// waits_for?, started_at, finished_at?}], where an open wait carries its
+// deadline and waits_for {cases, timeout, on_timeout} from the pinned
+// version. A run that cannot be retried or cancelled in its state is a 409
+// invalid_state with the engine's sentence.
+//
+// Outcomes are the engine's windows (one per writing step that has
+// outcomes or pending checks), each summarized by its step type. Where the
+// legacy import made the workflow take over issue_triage on the
+// repository (legacyimport.Report.FeatureOf), the outcomes the feature
+// stored on its jobs (FeatureOutcomes option) come first in the triage
+// window and are counted in before_workflows, so the numbers do not start
+// again from zero.
 //
 // An endpoint's JSON also carries serves_chat (false without a
 // default_model), decision_model, decision_api (the route the last decision
@@ -158,14 +231,14 @@
 // one (422 default_model).
 //
 // The JSON shapes follow frontend/addon/src/api/types.ts. Timestamps are
-// unix milliseconds. A repository's features map always lists every known
-// feature as {mode, options}, with suggest and {} for those without a
-// stored row; GET /features carries each feature's default_options, so
-// the UI can show what {} means. A rejected options object is a 422 naming
-// features.<id>.options, and nothing of the request is applied.
-// runner_image_overrides and job_max_steps (feature id to steps, 5 to 500,
-// unknown ids rejected) travel as a JSON object string (every setting is
+// unix milliseconds. runner_image_overrides and job_max_steps (runner kit
+// id such as pr_review or agent to steps, 5 to 500, unknown ids rejected)
+// travel as a JSON object string (every setting is
 // a string on the wire); PATCH also accepts a plain object.
+// max_auto_jobs_per_repo and max_auto_jobs_per_author_hour keep their
+// names but cap automatic workflow runs (running ones per repository, and
+// started per author and hour); max_concurrent_jobs and its per repository
+// twin cap the jobs those runs start.
 // job_token_budget is optional: GET shows "" while it is unset, which
 // means the ceiling is derived from the steps, and PATCH with "" or null
 // unsets it.

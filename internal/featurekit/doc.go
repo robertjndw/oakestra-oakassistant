@@ -4,14 +4,29 @@
 //
 // It imports only agent (fencing, instruction files) and jobapi, never the
 // store, the forge clients or the Oakestra client, so the runner image
-// stays free of server code and credentials. The server side of a feature
-// (triggers, Prepare, Publish) lives in internal/features/<feature> and
-// uses the same schema from here, so the runner's self-check and the
-// server's validation before publishing can never drift apart.
+// stays free of server code and credentials. The server side (Prepare and
+// what follows the result) lives in the step types (internal/steps/<name>),
+// which use the same schema from here, so the runner's self-check and the
+// server's validation of a result can never drift apart.
 //
 // Kits: pr_review (prreview.go), issue_triage (triage.go),
-// bug_enrichment (enrich.go) and fix_issue (fixissue.go); issue.go has the issue rendering both issue
-// kits share, with the title, body and comments fenced as untrusted text.
+// bug_enrichment (enrich.go), fix_issue (fixissue.go) and agent (agent.go);
+// issue.go has the issue rendering both issue kits share, with the title,
+// body and comments fenced as untrusted text.
+//
+// The agent kit runs a task a workflow's author wrote. Its prompt arrives
+// as PromptPart values in the JSON shape of workflow.Part: text parts are
+// the author's words and the only instructions, laid out as written; each
+// value part (a templated item field or an earlier step's output) becomes
+// a [value N] mark in the task and is shown on its own in a fence, cut to
+// 16 KiB each and 64 KiB in all. Which piece is which comes from the parts,
+// never from the text. The item, its diff and its comments come as the
+// spec's subject and comments and in AgentInputs, already cut by the server
+// to the caps here; AgentCut says what was cut and the prompt repeats it.
+// The result schema is CustomSchema of the declared fields (catalog types
+// only, every field required, text, list and number bounds, no decisions
+// field); the server sends it as the spec's ResultSchema and
+// CheckCustomResult checks a stored result again.
 // Lists the server passes in (labels, assignable logins, CODEOWNERS, issue
 // titles) are fenced too: they come from the forge and can be written by
 // third parties, and so are a pull request's branch names, changed paths
@@ -84,9 +99,9 @@
 //
 // Each kit names its default steps (DefaultMaxSteps): the server stores a
 // job's limits at launch from them (or the job_max_steps setting), and the
-// Settings page shows them through the features API. A PhasedKit names
+// Settings page shows them. A PhasedKit names
 // them per phase (PhaseMaxSteps, StepsFor).
 //
-// Adding a feature means a file here with its Kit (registered in kits)
-// and a package under internal/features implementing features.Feature.
+// Adding a kit means a file here with its Kit (registered in kits) and a
+// step type under internal/steps whose jobs use it.
 package featurekit

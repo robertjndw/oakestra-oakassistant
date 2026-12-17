@@ -1,18 +1,16 @@
-import { useAddonPath } from '@oakestra/dashboard-sdk';
 import { Button, EmptyState, Inline, Page, QueryState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@oakestra/ui';
 import { DataList, type DataListSortOption } from '@oakestra/ui/data-table';
-import { ListChecksIcon, PlayIcon, RefreshCwIcon } from 'lucide-react';
+import { ListChecksIcon, RefreshCwIcon } from 'lucide-react';
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 
-import { type Job, type JobState, useFeatures, useIsAdmin, useJobs, useRepositories } from '../api';
+import { type Job, type JobState, useJobs, useRepositories } from '../api';
 import { JobRow, runMs, tokensOf } from '../components/job-row';
-import { RunNowDialog } from '../components/run-now-dialog';
 import { SetupBanner } from '../components/setup-banner';
-import { JOB_STATE_LABELS } from '../lib';
+import { JOB_STATE_LABELS, kitLabel } from '../lib';
 
 // Module scope: these feed the row model and must keep their identity.
-const searchValue = (job: Job) => `${job.subject.title} #${job.subject.number} ${job.feature}`;
+const searchValue = (job: Job) => `${job.subject.title} #${job.subject.number} ${kitLabel(job.feature)}`;
 
 const SORT_OPTIONS: readonly DataListSortOption<Job>[] = [
   { id: 'newest', label: 'Newest', value: (job) => job.created_at, desc: true },
@@ -32,13 +30,6 @@ export function JobsPage() {
     state: state === ALL ? undefined : (state as JobState),
   });
   const repositories = useRepositories();
-  // Load features alongside the jobs. If only the rows asked, they would show raw feature ids
-  // on the first render.
-  useFeatures();
-  const admin = useIsAdmin();
-  const [running, setRunning] = useState(false);
-  const path = useAddonPath();
-  const navigate = useNavigate();
   const filtered = repositoryId !== ALL || state !== ALL;
   // With one repository in view its name on every row is noise.
   const showRepository = repositoryId === ALL && (repositories.data?.length ?? 0) > 1;
@@ -85,18 +76,12 @@ export function JobsPage() {
     </Inline>
   );
 
-  const runButton = admin ? (
-    <Button onClick={() => setRunning(true)}>
-      <PlayIcon aria-hidden /> Run now
-    </Button>
-  ) : null;
-
   return (
     <>
       <Page
         title="Jobs"
-        description="Every review, triage, enrichment and fix run, newest first."
-        actions={runButton}
+        description="Every job started by the agent steps of workflows, newest first. Jobs of the removed features are listed too."
+        actions={null}
       >
         <SetupBanner />
         <QueryState query={query} skeleton="list" errorTitle="Could not load the jobs">
@@ -117,9 +102,8 @@ export function JobsPage() {
                   description={
                     filtered
                       ? 'Choose "All repositories" and "All states" to see every job.'
-                      : 'Jobs appear here once a watched repository has a pull request or issue to handle. You can also start one by hand.'
+                      : 'Jobs appear here once a workflow has an agent step to run. Start a run from the Workflows page.'
                   }
-                  actions={filtered ? undefined : runButton}
                 />
               }
               renderItem={(job) => (
@@ -129,20 +113,6 @@ export function JobsPage() {
           )}
         </QueryState>
       </Page>
-      <RunNowDialog
-        open={running}
-        onOpenChange={setRunning}
-        onStarted={(job) => {
-          setRunning(false);
-          // Straight to the new job: whoever starts one by hand wants to watch it.
-          void navigate(path('jobs', job.id));
-        }}
-        onViewJobs={(id) => {
-          setRunning(false);
-          setRepositoryId(id);
-          setState(ALL);
-        }}
-      />
     </>
   );
 }

@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
+	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
@@ -81,18 +81,20 @@ func optionalSetting(s setting) setting {
 	return s
 }
 
-// Bounds of a feature's steps in job_max_steps. Fewer than 5 cannot read
+// Bounds of a kit's steps in job_max_steps. Fewer than 5 cannot read
 // a file and write a result; more than 500 is a model in circles.
 const (
 	minMaxSteps = 5
 	maxMaxSteps = 500
 )
 
-// parseMaxSteps validates job_max_steps, a JSON object from feature id to
-// steps (in a string or as an object, like runner_image_overrides). A
-// feature it does not name gets its default.
+// parseMaxSteps validates job_max_steps, a JSON object from a runner kit
+// id (pr_review, issue_triage, bug_enrichment, fix_issue, agent) to steps,
+// in a string or as an object like runner_image_overrides. Every agent
+// step of a workflow runs one of these kits; a kit it does not name gets
+// its default.
 func parseMaxSteps(raw string) (any, error) {
-	const want = `must be a JSON object mapping a feature id to its steps, such as {"pr_review":120}`
+	const want = `must be a JSON object mapping a kit id to its steps, such as {"pr_review":120}`
 	m := map[string]json.Number{}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()
@@ -101,8 +103,8 @@ func parseMaxSteps(raw string) (any, error) {
 	}
 	out := make(map[string]int, len(m))
 	for id, v := range m {
-		if _, ok := features.DefaultMaxSteps(id); !ok {
-			return nil, fmt.Errorf("%q is not a feature id; %s", id, want)
+		if _, ok := featurekit.Lookup(id); !ok {
+			return nil, fmt.Errorf("%q is not a kit id; %s", id, want)
 		}
 		n, err := strconv.Atoi(v.String())
 		if err != nil || n < minMaxSteps || n > maxMaxSteps {

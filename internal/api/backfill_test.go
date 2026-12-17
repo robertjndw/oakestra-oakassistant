@@ -1,144 +1,78 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/triage"
-	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
-	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 )
 
-func TestBackfillRoutes(t *testing.T) {
-	e, repo, reg := newJobsEnv(t, triage.New())
-	old := e.fake.AddIssue(repo.Repo, "alice", "Old crash", "It crashes.")
-	e.fake.UpdateIssue(repo.Repo, old.Number, func(is *forge.Issue) { is.Labels = []string{"bug"} })
-	e.fake.AddIssue(repo.Repo, "oak-bot[bot]", "Opened by the bot", "")
-	busy := e.fake.AddIssue(repo.Repo, "bob", "Slow start", "")
-	closed := e.fake.AddIssue(repo.Repo, "carol", "Fixed already", "")
-	e.fake.UpdateIssue(repo.Repo, closed.Number, func(is *forge.Issue) { is.State = forge.StateClosed })
-	e.fake.AddPull(repo.Repo, forge.PullRequest{Title: "A change", Author: forge.User{Login: "dave"}})
+func TestWorkflowBackfill(t *testing.T) {
+	e := newFlowEnv(t)
+	wf := e.createWorkflow(e.template("triage"))
+	first := e.fake.AddIssue(e.repo.Repo, "carol", "Crash on start", "It crashes.")
+	second := e.fake.AddIssue(e.repo.Repo, "dave", "Typo in README", "")
+	e.fake.AddIssue(e.repo.Repo, "oak-bot[bot]", "Opened by the assistant", "")
 
-	path := Prefix + "/repositories/" + repo.ID + "/backfill/" + features.IssueTriage
-	var manual jobJSON
-	e.call(http.MethodPost, Prefix+"/jobs", fmt.Sprintf(`{"repository_id":%q,"feature":"issue_triage","number":%d}`, repo.ID, busy.Number),
-		http.StatusCreated, &manual)
-
+	path := Prefix + "/workflows/" + wf.ID + "/backfill"
+	code, raw := e.example("Plan a backfill", http.MethodGet, path+"?repository_id="+e.repo.ID, "")
 	var plan backfillPlanJSON
-	e.call(http.MethodGet, path, "", http.StatusOK, &plan)
-	got := []string{}
+	mustDecode(t, raw, &plan)
+	if code != http.StatusOK || len(plan.Items) != 2 || plan.MaxBatch != engine.MaxBackfill {
+		t.Fatalf("plan = %d %s", code, raw)
+	}
 	for _, it := range plan.Items {
-		got = append(got, fmt.Sprintf("#%d %s %s", it.Number, it.Status, strings.Join(it.Labels, ",")))
-	}
-	want := []string{fmt.Sprintf("#%d active ", busy.Number), fmt.Sprintf("#%d new bug", old.Number)}
-	if !slices.Equal(got, want) || plan.Truncated || plan.MaxBatch != jobs.MaxBackfill || plan.Mode != features.ModeSuggest {
-		t.Fatalf("plan = %v (truncated %v, max %d, mode %s), want %v", got, plan.Truncated, plan.MaxBatch, plan.Mode, want)
-	}
-	if plan.Items[0].JobID != manual.ID || plan.Items[1].Author != "alice" || plan.Items[1].CreatedAt == 0 {
-		t.Errorf("plan items = %+v", plan.Items)
-	}
-
-	body := func(dry bool, numbers ...int) string {
-		ns := make([]string, len(numbers))
-		for i, n := range numbers {
-			ns[i] = fmt.Sprint(n)
+		if it.Status != engine.BackfillNew || it.Labels == nil {
+			t.Errorf("item = %+v", it)
 		}
-		return fmt.Sprintf(`{"numbers":[%s],"dry_run":%v}`, strings.Join(ns, ","), dry)
 	}
+
+	body := mustJSON(map[string]any{"repository_id": e.repo.ID, "numbers": []int{first.Number}})
+	code, raw = e.example("Start a backfill", http.MethodPost, path, body)
 	var res backfillResultJSON
-	e.call(http.MethodPost, path, body(false, old.Number, busy.Number, closed.Number, old.Number), http.StatusCreated, &res)
-	if len(res.Queued) != 1 || res.Queued[0].Subject.Number != old.Number || res.Queued[0].DryRun {
-		t.Fatalf("queued = %+v", res.Queued)
-	}
-	if skipped := skippedNumbers(res); !slices.Equal(skipped, []int{busy.Number, closed.Number}) {
-		t.Errorf("skipped = %v, want #%d and #%d", res.Skipped, busy.Number, closed.Number)
-	}
-	first := res.Queued[0].ID
-
-	// A second click while the job waits queues nothing.
-	e.call(http.MethodPost, path, body(false, old.Number), http.StatusOK, &res)
-	if len(res.Queued) != 0 || len(res.Skipped) != 1 {
-		t.Errorf("second backfill = %+v", res)
+	mustDecode(t, raw, &res)
+	if code != http.StatusCreated || len(res.Started) != 1 || len(res.Skipped) != 0 || res.Started[0].Automatic {
+		t.Fatalf("backfill = %d %s", code, raw)
 	}
 
-	// A cancelled run may be backfilled again, as the same job.
-	e.call(http.MethodPost, Prefix+"/jobs/"+first+"/cancel", "", http.StatusOK, nil)
-	e.call(http.MethodGet, path, "", http.StatusOK, &plan)
-	if plan.Items[1].Status != jobs.BackfillFailed || plan.Items[1].JobID != first {
-		t.Errorf("after cancel = %+v", plan.Items[1])
-	}
-	e.call(http.MethodPost, path, body(false, old.Number), http.StatusCreated, &res)
-	if len(res.Queued) != 1 || res.Queued[0].ID != first || res.Queued[0].State != jobs.StateQueued {
-		t.Errorf("backfill after cancel = %+v", res)
-	}
-
-	if err := reg.SetModes(t.Context(), e.db, repo.ID, map[string]features.Mode{features.IssueTriage: features.ModeOff}); err != nil {
-		t.Fatal(err)
-	}
-	code, raw := e.do(http.MethodPost, path, body(false, old.Number), "")
-	if code != http.StatusConflict || errCode(t, raw) != "invalid_state" {
-		t.Errorf("real backfill of an off feature = %d %s", code, raw)
-	}
-	e.call(http.MethodGet, path, "", http.StatusOK, &plan)
-	if plan.Mode != features.ModeOff {
-		t.Errorf("plan mode = %s", plan.Mode)
+	// The same issue again is skipped with a reason; the other starts.
+	body = mustJSON(map[string]any{"repository_id": e.repo.ID, "numbers": []int{first.Number, second.Number}})
+	code, raw = e.example("Backfill an issue that already ran", http.MethodPost, path, body)
+	res = backfillResultJSON{}
+	mustDecode(t, raw, &res)
+	if code != http.StatusCreated || len(res.Started) != 1 || len(res.Skipped) != 1 || res.Skipped[0].Number != first.Number ||
+		res.Skipped[0].Reason == "" {
+		t.Fatalf("second backfill = %d %s", code, raw)
 	}
 
-	many := make([]int, jobs.MaxBackfill+1)
-	for i := range many {
-		many[i] = i + 1
+	plan = backfillPlanJSON{}
+	e.call(http.MethodGet, path+"?repository_id="+e.repo.ID, "", http.StatusOK, &plan)
+	for _, it := range plan.Items {
+		if it.Status != engine.BackfillActive || it.RunID == "" {
+			t.Errorf("after the backfill = %+v", it)
+		}
 	}
+
+	other := e.createRepo(e.conn.ID, "oak/other")
 	tests := []struct {
-		name, method, path, body string
-		want                     int
+		name, method, path, body, field string
+		want                            int
 	}{
-		{"no numbers", http.MethodPost, path, `{"numbers":[]}`, http.StatusUnprocessableEntity},
-		{"too many", http.MethodPost, path, body(true, many...), http.StatusUnprocessableEntity},
-		{"bad number", http.MethodPost, path, body(true, 0), http.StatusUnprocessableEntity},
-		{"no backfill", http.MethodGet, Prefix + "/repositories/" + repo.ID + "/backfill/pr_review", "", http.StatusUnprocessableEntity},
-		{"planned feature", http.MethodGet, Prefix + "/repositories/" + repo.ID + "/backfill/bug_enrichment", "", http.StatusUnprocessableEntity},
-		{"unknown repository", http.MethodGet, Prefix + "/repositories/r_x/backfill/issue_triage", "", http.StatusNotFound},
+		{"plan without repository", http.MethodGet, path, "", "repository_id", 422},
+		{"plan on a repository the workflow does not run on", http.MethodGet, path + "?repository_id=" + other.ID, "", "", 409},
+		{"plan of an unknown workflow", http.MethodGet, Prefix + "/workflows/w_missing/backfill?repository_id=" + e.repo.ID, "", "", 404},
+		{"no numbers", http.MethodPost, path, `{"repository_id":"` + e.repo.ID + `","numbers":[]}`, "numbers", 422},
+		{"bad number", http.MethodPost, path, `{"repository_id":"` + e.repo.ID + `","numbers":[0]}`, "numbers", 422},
+		{"too many", http.MethodPost, path, mustJSON(map[string]any{"repository_id": e.repo.ID, "numbers": make([]int, engine.MaxBackfill+1)}), "numbers", 422},
+		{"no repository", http.MethodPost, path, `{"numbers":[1]}`, "repository_id", 422},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if code, raw := e.do(tt.method, tt.path, tt.body, ""); code != tt.want {
-				t.Errorf("%s %s = %d, want %d: %s", tt.method, tt.path, code, tt.want, raw)
+			code, raw := e.do(tt.method, tt.path, tt.body, "")
+			if code != tt.want || !strings.Contains(string(raw), tt.field) {
+				t.Fatalf("= %d %s, want %d naming %q", code, raw, tt.want, tt.field)
 			}
 		})
-	}
-
-	// A dry run works while the feature is off and never stands in for
-	// the real job.
-	e.call(http.MethodPost, Prefix+"/jobs/"+first+"/cancel", "", http.StatusOK, nil)
-	e.call(http.MethodPost, path, body(true, old.Number), http.StatusCreated, &res)
-	if len(res.Queued) != 1 || !res.Queued[0].DryRun || res.Queued[0].ID == first {
-		t.Errorf("dry backfill = %+v", res)
-	}
-	e.call(http.MethodGet, path, "", http.StatusOK, &plan)
-	if plan.Items[1].Status != jobs.BackfillFailed {
-		t.Errorf("after a dry run = %+v", plan.Items[1])
-	}
-}
-
-func skippedNumbers(res backfillResultJSON) []int {
-	out := []int{}
-	for _, s := range res.Skipped {
-		out = append(out, s.Number)
-	}
-	return out
-}
-
-func TestFeaturesListBackfill(t *testing.T) {
-	e, _, _ := newJobsEnv(t, triage.New())
-	var list []features.Info
-	e.call(http.MethodGet, Prefix+"/features", "", http.StatusOK, &list)
-	for _, f := range list {
-		if want := f.ID == features.IssueTriage; f.Backfill != want {
-			t.Errorf("%s backfill = %v, want %v", f.ID, f.Backfill, want)
-		}
 	}
 }

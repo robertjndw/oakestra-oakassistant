@@ -1,0 +1,306 @@
+import { createFakeBackend, type FakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
+import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
+import { NavLink } from 'react-router';
+import { ADDON_ID } from 'virtual:oakestra-addon';
+import { describe, expect, it } from 'vitest';
+
+import { adminMe, connection, githubPlatform, jobDetail, memberMe, repository, run, runDetail, runStep, setupFixture, workflow } from '../../test/fixtures';
+import { RunPage } from './RunPage';
+import { RunsPage } from './RunsPage';
+
+function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
+  return <NavLink to={href} {...props} />;
+}
+
+const base = (admin: boolean): FakeRoutes => ({
+  'GET /v1/me': () => (admin ? adminMe() : memberMe()),
+  'GET /v1/platforms': () => [githubPlatform()],
+  'GET /v1/connections': () => [connection()],
+  'GET /v1/setup': () => setupFixture({ oakestra: 'done' }),
+  'GET /v1/repositories': () => [repository(), repository({ id: 'r2', full_name: 'oakestra/docs' })],
+  'GET /v1/workflows': () => [workflow(), workflow({ id: 'w2', name: 'Issue triage' })],
+});
+
+const renderRuns = (routes: FakeRoutes = {}, { admin = true, search = '' } = {}) => {
+  const backend = createFakeBackend({ ...base(admin), ...routes });
+  const host = renderInHost(
+    <TooltipProvider>
+      <PageChromeProvider Link={RouterLink}>
+        <RunsPage />
+      </PageChromeProvider>
+    </TooltipProvider>,
+    { addon: { addonId: ADDON_ID }, backend, route: `/addons/${ADDON_ID}/runs${search}` },
+  );
+  return { ...host, backend, user: userEvent.setup() };
+};
+
+const renderRun = (routes: FakeRoutes = {}, { admin = true, id = 'run1' } = {}) => {
+  const backend: FakeBackend = createFakeBackend({ ...base(admin), ...routes });
+  const host = renderInHost(
+    <TooltipProvider>
+      <PageChromeProvider Link={RouterLink}>
+        <RunPage />
+      </PageChromeProvider>
+    </TooltipProvider>,
+    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/runs/:runId`, route: `/addons/${ADDON_ID}/runs/${id}` },
+  );
+  const calls = (method: string, path: string) => backend.calls.filter((c) => c.method === method && c.path.split('?')[0] === path);
+  return { ...host, backend, calls, user: userEvent.setup() };
+};
+
+describe('RunsPage', () => {
+  it('shows the empty state and asks for runs without a filter', async () => {
+    const { backend } = renderRuns({ 'GET /v1/runs': () => [] });
+    expect(await screen.findByText('No runs yet')).toBeInTheDocument();
+    expect(backend.calls.find((c) => c.path.startsWith('/v1/runs'))?.path).toBe('/v1/runs');
+  });
+
+  it('shows the backend message when the call fails', async () => {
+    renderRuns({ 'GET /v1/runs': () => json({ error: { code: 'internal', message: 'database is locked' } }, { status: 500 }) });
+    expect(await screen.findByText(/database is locked/)).toBeInTheDocument();
+  });
+
+  it('lists runs by item with the workflow, the state and why a failed or skipped one ended', async () => {
+    renderRuns({
+      'GET /v1/runs': () => [
+        run(),
+        run({ id: 'run2', state: 'failed', reason: 'The model did not answer.', workflow_name: 'Issue triage', item: { kind: 'issue', number: 7, title: 'Crash on start', url: '' } }),
+        run({ id: 'run3', state: 'skipped', reason: 'The issue is not a bug.', item: { kind: 'issue', number: 8, title: 'Question', url: '' } }),
+        run({ id: 'run4', state: 'waiting', dry_run: true, item: { kind: 'issue', number: 9, title: 'Waiting one', url: '' } }),
+      ],
+    });
+    expect(await screen.findByRole('link', { name: '#42 Fix the scheduler' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run1`);
+    expect(screen.getByText('The model did not answer.')).toBeInTheDocument();
+    expect(screen.getByText('The issue is not a bug.')).toBeInTheDocument();
+    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getByText('Skipped')).toBeInTheDocument();
+    expect(screen.getByText('Waiting')).toBeInTheDocument();
+    expect(screen.getByText('Dry run')).toBeInTheDocument();
+  });
+
+  it('filters by repository, workflow and state through the query', async () => {
+    const { user, backend } = renderRuns({ 'GET /v1/runs': () => [run()] });
+    await screen.findByRole('link', { name: '#42 Fix the scheduler' });
+    await user.click(screen.getByRole('combobox', { name: 'Filter by repository' }));
+    await user.click(await screen.findByRole('option', { name: 'oakestra/docs' }));
+    await user.click(screen.getByRole('combobox', { name: 'Filter by workflow' }));
+    await user.click(await screen.findByRole('option', { name: 'Issue triage' }));
+    await user.click(screen.getByRole('combobox', { name: 'Filter by state' }));
+    await user.click(await screen.findByRole('option', { name: 'Failed' }));
+    await waitFor(() => expect(backend.calls.some((c) => c.path === '/v1/runs?repository_id=r2&workflow_id=w2&state=failed')).toBe(true));
+  });
+
+  it('starts filtered when linked from a repository or a workflow', async () => {
+    const { backend } = renderRuns({ 'GET /v1/runs': () => [] }, { search: '?repository=r2&workflow=w1' });
+    await screen.findByText('No runs match these filters');
+    expect(backend.calls.some((c) => c.path === '/v1/runs?repository_id=r2&workflow_id=w1')).toBe(true);
+  });
+
+  it('cancels a live run and retries a failed one from the menu, for an administrator only', async () => {
+    const { user, backend } = renderRuns({
+      'GET /v1/runs': () => [run({ id: 'live', state: 'running' }), run({ id: 'bad', state: 'failed', item: { kind: 'issue', number: 7, title: 'Crash on start', url: '' } }), run({ id: 'old', state: 'failed', imported: true, item: { kind: 'issue', number: 8, title: 'Imported', url: '' } })],
+      'POST /v1/runs/live/cancel': () => run({ id: 'live', state: 'cancelled' }),
+      'POST /v1/runs/bad/retry': () => run({ id: 'bad', state: 'running' }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Actions for #42 Fix the scheduler' }));
+    expect(screen.queryByRole('menuitem', { name: /Retry run/ })).toBeNull();
+    await user.click(await screen.findByRole('menuitem', { name: /Cancel run/ }));
+    await waitFor(() => expect(backend.calls.filter((c) => c.path === '/v1/runs/live/cancel')).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Actions for #7 Crash on start' }));
+    expect(screen.queryByRole('menuitem', { name: /Cancel run/ })).toBeNull();
+    await user.click(await screen.findByRole('menuitem', { name: /Retry run/ }));
+    await waitFor(() => expect(backend.calls.filter((c) => c.path === '/v1/runs/bad/retry')).toHaveLength(1));
+    // A run the import carried over cannot be retried.
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Actions for #8 Imported' }));
+    expect(screen.queryByRole('menuitem', { name: /Retry run/ })).toBeNull();
+  });
+
+  it('offers no cancel or retry to someone who is not an administrator', async () => {
+    const { user } = renderRuns({ 'GET /v1/runs': () => [run({ state: 'running' })] }, { admin: false });
+    await user.click(await screen.findByRole('button', { name: 'Actions for #42 Fix the scheduler' }));
+    expect(await screen.findByRole('menuitem', { name: /Open run/ })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Cancel run/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Retry run/ })).toBeNull();
+  });
+});
+
+describe('RunPage', () => {
+  it('names the item, its workflow and state, and lists the steps', async () => {
+    renderRun({ 'GET /v1/runs/run1': () => runDetail() });
+    expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeInTheDocument();
+    expect(screen.getByText('Pull request review, pull request')).toBeInTheDocument();
+    const steps = await screen.findByRole('list', { name: 'Steps' });
+    expect(within(steps).getByText('review')).toBeInTheDocument();
+    expect(within(steps).getByText('post')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', `/addons/${ADDON_ID}/workflows/w1`);
+  });
+
+  it('says so when the run does not exist', async () => {
+    renderRun({ 'GET /v1/runs/gone': () => json({ error: { code: 'not_found', message: 'No such run.' } }, { status: 404 }) }, { id: 'gone' });
+    expect(await screen.findByText('Run not found')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to runs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs`);
+  });
+
+  it('nests the steps of a repeat by round and puts the finally steps after the run', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({
+          steps: [
+            runStep({ id: 'a', path: 'steps[0]', step_id: 'plan', uses: 'fix.plan' }),
+            runStep({ id: 'b', path: 'steps[1]', step_id: 'rounds', kind: 'repeat', uses: undefined }),
+            runStep({ id: 'c', path: 'steps[1].repeat.steps[0]', iteration: '0', step_id: 'wait_feedback', kind: 'wait', uses: undefined }),
+            runStep({ id: 'd', path: 'steps[1].repeat.steps[0]', iteration: '1', step_id: 'wait_feedback', kind: 'wait', uses: undefined }),
+            runStep({ id: 'e', path: 'finally[0]', step_id: 'status', uses: 'fix.post_status' }),
+          ],
+        }),
+    });
+    const rounds = await screen.findByRole('list', { name: 'Rounds of rounds' });
+    expect(within(rounds).getByText(/^Round 1/)).toBeInTheDocument();
+    expect(within(rounds).getByText(/^Round 2/)).toBeInTheDocument();
+    expect(within(rounds).getAllByText('wait_feedback')).toHaveLength(2);
+    const after = screen.getByRole('list', { name: 'Steps after the run' });
+    expect(within(after).getByText('status')).toBeInTheDocument();
+    // The step of the finally list is not among the main steps.
+    expect(within(screen.getByRole('list', { name: 'Steps' })).queryByText('status')).toBeNull();
+  });
+
+  it('shows a step that settings switched off as calm text, and folds several in a row into one line', async () => {
+    const off = (n: number, id: string) => runStep({ id: `o${n}`, path: `steps[${n}]`, step_id: id, uses: `forge.${id}`, state: 'skipped', error: "It is switched off in the workflow's settings." });
+    renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({
+          steps: [runStep({ id: 'a', path: 'steps[0]', step_id: 'triage' }), off(1, 'assign'), off(2, 'issue_type'), off(3, 'add_labels'), runStep({ id: 'z', path: 'steps[4]', step_id: 'comment' })],
+        }),
+    });
+    const steps = await screen.findByRole('list', { name: 'Steps' });
+    const line = within(steps).getByText(/3 steps are switched off in the workflow's settings: assign, issue_type, add_labels\./);
+    expect(line).toHaveClass('oas:text-muted-foreground');
+    expect(within(steps).queryByText('assign')).toBeNull();
+    expect(within(steps).getByText('comment')).toBeInTheDocument();
+    expect(steps.querySelector('.oas\\:text-destructive')).toBeNull();
+  });
+
+  it('shows a single switched-off step as its own muted line, not as an error', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () => runDetail({ steps: [runStep({ id: 'a', path: 'steps[0]', step_id: 'assign', state: 'skipped', error: "It is switched off in the workflow's settings." })] }),
+    });
+    const text = await screen.findByText("It is switched off in the workflow's settings.");
+    expect(text).toHaveClass('oas:text-muted-foreground');
+    expect(text).not.toHaveClass('oas:text-destructive');
+  });
+
+  it('says what an open wait waits for and until when', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({
+          state: 'waiting',
+          steps: [
+            runStep({
+              state: 'waiting',
+              kind: 'wait',
+              step_id: 'approval',
+              uses: undefined,
+              deadline: Date.now() + 86_400_000,
+              waits_for: {
+                cases: { approved: [{ command: 'approve', from: ['alice'] }, { event: 'comment.thumbs_up' }], cancelled: [{ command: 'stop' }] },
+                timeout: '14d',
+                on_timeout: 'expired',
+              },
+            }),
+          ],
+        }),
+    });
+    const wait = await screen.findByLabelText('What approval waits for');
+    expect(wait).toHaveTextContent(/^Waiting until .* for:/);
+    expect(wait).toHaveTextContent('14 days');
+    expect(wait).toHaveTextContent('approved: the "/oak approve" command by alice or a thumbs-up');
+    expect(wait).toHaveTextContent('cancelled: the "/oak stop" command');
+  });
+
+  it('shows why a skipped or failed run ended, and the problem of a stuck one', async () => {
+    const { unmount } = renderRun({ 'GET /v1/runs/run1': () => runDetail({ state: 'skipped', reason: 'The issue is not a bug.' }) });
+    expect(await screen.findByText('This run was skipped')).toBeInTheDocument();
+    expect(screen.getByText(/The issue is not a bug\./)).toBeInTheDocument();
+    unmount();
+
+    renderRun({ 'GET /v1/runs/run1': () => runDetail({ state: 'running', problem: 'GitHub is rate limiting the token.', problem_since: Date.now() - 3_600_000 }) });
+    expect(await screen.findByText('The run is stuck on a problem')).toBeInTheDocument();
+    expect(screen.getByText(/GitHub is rate limiting the token\./)).toBeInTheDocument();
+  });
+
+  it('shows the decisions with the question, the answer, how sure and which model', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({
+          decisions: {
+            'Is this a bug report?': { yes: true, probability: 0.93, model: 'judge', source: 'decision' },
+            'Is it about the scheduler?': { yes: false, probability: 0, reason: 'It mentions the dashboard.', model: 'qwen-7b', source: 'language', fallback: true },
+          },
+        }),
+    });
+    const list = await screen.findByRole('list', { name: 'Decisions' });
+    const first = within(list).getByText('Is this a bug report?').closest('li') as HTMLElement;
+    expect(first).toHaveTextContent('Yes (93% sure)');
+    expect(first).toHaveTextContent('answered by the decision model judge');
+    const second = within(list).getByText('Is it about the scheduler?').closest('li') as HTMLElement;
+    expect(second).toHaveTextContent('No');
+    expect(second).toHaveTextContent('answered by the language model qwen-7b, since the decision model did not answer');
+    expect(second).toHaveTextContent('It mentions the dashboard.');
+  });
+
+  it('links a step to its job and shows what it wrote as text, with only http links clickable', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({
+          steps: [
+            runStep({
+              job_id: 'j1',
+              note: 'Posted <b>nothing</b>',
+              preview: { kind: 'comment', body: '<script>alert(1)</script> hello', posted: true, url: 'javascript:alert(1)' },
+            }),
+          ],
+        }),
+      'GET /v1/jobs/j1': () => jobDetail(),
+    });
+    expect(await screen.findByRole('link', { name: 'Job log' })).toHaveAttribute('href', `/addons/${ADDON_ID}/jobs/j1`);
+    expect(screen.getByText('Posted <b>nothing</b>')).toBeInTheDocument();
+    expect(screen.getByText(/<script>alert\(1\)<\/script> hello/)).toBeInTheDocument();
+    expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
+  });
+
+  it('retries a failed run and cancels a live one, only in the states the backend allows', async () => {
+    const { user, calls, unmount } = renderRun({
+      'GET /v1/runs/run1': () => runDetail({ state: 'failed', reason: 'The model did not answer.' }),
+      'POST /v1/runs/run1/retry': () => run({ state: 'running' }),
+    });
+    expect(screen.queryByRole('button', { name: /Cancel run/ })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: /Retry run/ }));
+    await waitFor(() => expect(calls('POST', '/v1/runs/run1/retry')).toHaveLength(1));
+    unmount();
+
+    const live = renderRun({
+      'GET /v1/runs/run1': () => runDetail({ state: 'running' }),
+      'POST /v1/runs/run1/cancel': () => run({ state: 'cancelled' }),
+    });
+    expect(screen.queryByRole('button', { name: /Retry run/ })).toBeNull();
+    await live.user.click(await screen.findByRole('button', { name: /Cancel run/ }));
+    await waitFor(() => expect(live.calls('POST', '/v1/runs/run1/cancel')).toHaveLength(1));
+  });
+
+  it('offers no retry for a run the import carried over, and says so', async () => {
+    renderRun({ 'GET /v1/runs/run1': () => runDetail({ state: 'failed', imported: true }) });
+    expect(await screen.findByText('Carried over from before workflows')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Retry run/ })).toBeNull();
+  });
+
+  it('offers neither to someone who is not an administrator', async () => {
+    renderRun({ 'GET /v1/runs/run1': () => runDetail({ state: 'failed' }) }, { admin: false });
+    await screen.findByText('This run failed');
+    expect(screen.queryByRole('button', { name: /Retry run/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Cancel run/ })).toBeNull();
+  });
+});

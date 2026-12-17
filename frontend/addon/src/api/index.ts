@@ -13,11 +13,12 @@ import type {
   BackfillInput,
   BackfillPlan,
   BackfillResult,
+  Catalog,
   Check,
   Connection,
   ConnectionInput,
   DecisionVerifyResult,
-  Feature,
+  ImportState,
   Job,
   JobDetail,
   JobFilter,
@@ -33,19 +34,28 @@ import type {
   RepositoryCreate,
   RepositoryLabel,
   RepositoryPatch,
-  RunJobInput,
+  Run,
+  RunDetail,
+  RunFilter,
   Settings,
   Setup,
   SetupStep,
+  StartRunInput,
   SyncResult,
-  TriageOutcomes,
+  Validation,
+  Workflow,
+  WorkflowDefinition,
+  WorkflowOutcomes,
+  WorkflowSaved,
+  WorkflowTemplate,
+  WorkflowVersion,
 } from './types';
 
 export type * from './types';
 
 /**
  * The backend words a validation failure as one 422 whose message is "field: text" (dotted for
- * nested fields, `features.pr_review.options`), not as a field map, so the SDK client finds no
+ * nested fields, `workflows[1]`), not as a field map, so the SDK client finds no
  * `fieldErrors` in it. They are added here, which is what lets a schema form put the text at
  * its field.
  */
@@ -60,11 +70,13 @@ function liftFieldError(error: unknown): never {
 /** `{ field, message }` of a 422 worded "field: message", else undefined. */
 export function fieldOf(error: unknown): { field: string; message: string } | undefined {
   if (typeof error !== 'object' || error === null || (error as { status?: unknown }).status !== 422) return undefined;
-  const match = /^([a-z][a-z0-9_.]*): (.+)$/s.exec((error as { message?: string }).message ?? '');
+  const match = /^([a-z][a-z0-9_.[\]]*): (.+)$/s.exec((error as { message?: string }).message ?? '');
   return match ? { field: match[1] as string, message: match[2] as string } : undefined;
 }
 
 const enc = encodeURIComponent;
+
+const baseQuery = (version: number | undefined) => (version === undefined ? '' : `?base_version=${version}`);
 
 /** The typed backend calls on top of the SDK's JSON client. */
 export function createClient(json: AddonClient) {
@@ -72,10 +84,10 @@ export function createClient(json: AddonClient) {
     json.get<T>(path, { signal, query });
   const post = <T>(path: string, body?: unknown) => json.post<T>(path, { body }).catch(liftFieldError);
   const patch = <T>(path: string, body: unknown) => json.patch<T>(path, { body }).catch(liftFieldError);
+  const put = <T>(path: string, body: unknown) => json.put<T>(path, { body }).catch(liftFieldError);
   const del = (path: string) => json.delete<void>(path);
   return {
     me: (signal?: AbortSignal) => get<Me>('/v1/me', signal),
-    features: (signal?: AbortSignal) => get<Feature[]>('/v1/features', signal),
 
     setup: (signal?: AbortSignal) => get<Setup>('/v1/setup', signal),
     verifyStep: (id: string) => post<SetupStep>(`/v1/setup/${enc(id)}/verify`),
@@ -124,18 +136,45 @@ export function createClient(json: AddonClient) {
     jobs: (filter: JobFilter, signal?: AbortSignal) =>
       get<Job[]>('/v1/jobs', signal, { repository_id: filter.repositoryId, state: filter.state }),
     job: (id: string, signal?: AbortSignal) => get<JobDetail>(`/v1/jobs/${enc(id)}`, signal),
-    runJob: (input: RunJobInput) => post<Job>('/v1/jobs', input),
-    backfillPlan: (repositoryId: string, feature: string, signal?: AbortSignal) =>
-      get<BackfillPlan>(`/v1/repositories/${enc(repositoryId)}/backfill/${enc(feature)}`, signal),
-    backfill: ({ repositoryId, feature, ...body }: BackfillInput) =>
-      post<BackfillResult>(`/v1/repositories/${enc(repositoryId)}/backfill/${enc(feature)}`, body),
+    cancelJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/cancel`),
     repositoryLabels: (repositoryId: string, signal?: AbortSignal) =>
       get<{ labels: RepositoryLabel[] }>(`/v1/repositories/${enc(repositoryId)}/labels`, signal).then((r) => r.labels),
-    retryJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/retry`),
-    cancelJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/cancel`),
 
-    triageOutcomes: (repositoryId: string, days: number, signal?: AbortSignal) =>
-      get<TriageOutcomes>(`/v1/repositories/${enc(repositoryId)}/outcomes/issue_triage`, signal, { days }),
+    importState: (signal?: AbortSignal) => get<ImportState>('/v1/import', signal),
+    workflowTemplates: (signal?: AbortSignal) => get<WorkflowTemplate[]>('/v1/workflow-templates', signal),
+    workflowCatalog: (signal?: AbortSignal) => get<Catalog>('/v1/workflow-catalog', signal),
+    workflows: (signal?: AbortSignal) => get<Workflow[]>('/v1/workflows', signal),
+    workflow: (id: string, signal?: AbortSignal) => get<Workflow>(`/v1/workflows/${enc(id)}`, signal),
+    workflowVersions: (id: string, signal?: AbortSignal) => get<WorkflowVersion[]>(`/v1/workflows/${enc(id)}/versions`, signal),
+    /** The canonical YAML of a version, as text. */
+    exportWorkflow: (id: string, version?: number, signal?: AbortSignal) =>
+      get<string>(`/v1/workflows/${enc(id)}/export`, signal, { version }),
+    createWorkflow: (body: { definition?: WorkflowDefinition; yaml?: string; enabled?: boolean }) =>
+      post<WorkflowSaved>('/v1/workflows', body),
+    validateWorkflow: (body: { definition?: WorkflowDefinition; yaml?: string }) =>
+      post<Validation>('/v1/workflows/validate', body),
+    saveWorkflow: (id: string, body: { definition?: WorkflowDefinition; yaml?: string; base_version: number; enabled?: boolean }) =>
+      put<WorkflowSaved>(`/v1/workflows/${enc(id)}`, body),
+    deleteWorkflow: (id: string) => del(`/v1/workflows/${enc(id)}`),
+    setWorkflowEnabled: (id: string, enabled: boolean) =>
+      post<Workflow>(`/v1/workflows/${enc(id)}/${enabled ? 'enable' : 'disable'}`),
+    attachRepository: (id: string, repositoryId: string, baseVersion?: number) =>
+      post<WorkflowSaved>(`/v1/workflows/${enc(id)}/repositories/${enc(repositoryId)}${baseQuery(baseVersion)}`),
+    detachRepository: (id: string, repositoryId: string, baseVersion?: number) =>
+      json.delete<WorkflowSaved>(`/v1/workflows/${enc(id)}/repositories/${enc(repositoryId)}${baseQuery(baseVersion)}`),
+    startRun: ({ workflowId, ...body }: StartRunInput) => post<RunDetail>(`/v1/workflows/${enc(workflowId)}/runs`, body),
+    backfillPlan: (workflowId: string, repositoryId: string, signal?: AbortSignal) =>
+      get<BackfillPlan>(`/v1/workflows/${enc(workflowId)}/backfill`, signal, { repository_id: repositoryId }),
+    backfill: ({ workflowId, ...body }: BackfillInput) =>
+      post<BackfillResult>(`/v1/workflows/${enc(workflowId)}/backfill`, body),
+    workflowOutcomes: (workflowId: string, repositoryId: string, days: number, signal?: AbortSignal) =>
+      get<WorkflowOutcomes>(`/v1/workflows/${enc(workflowId)}/outcomes`, signal, { repository_id: repositoryId, days }),
+
+    runs: (filter: RunFilter, signal?: AbortSignal) =>
+      get<Run[]>('/v1/runs', signal, { repository_id: filter.repositoryId, workflow_id: filter.workflowId, state: filter.state }),
+    run: (id: string, signal?: AbortSignal) => get<RunDetail>(`/v1/runs/${enc(id)}`, signal),
+    retryRun: (id: string) => post<RunDetail>(`/v1/runs/${enc(id)}/retry`),
+    cancelRun: (id: string) => post<RunDetail>(`/v1/runs/${enc(id)}/cancel`),
 
     settings: (signal?: AbortSignal) => get<Settings>('/v1/settings', signal),
     saveSettings: (changes: Settings) => patch<Settings>('/v1/settings', changes),
@@ -169,16 +208,6 @@ export const useMe = () => {
 
 /** False until /me has answered, so admin controls stay hidden rather than failing with a 403. */
 export const useIsAdmin = (): boolean => useMe().data?.admin ?? false;
-
-// The registry only changes with a backend release.
-export const useFeatures = () => {
-  const client = useClient();
-  return useQuery({
-    queryKey: key('features'),
-    queryFn: ({ signal }) => client.features(signal),
-    staleTime: Infinity,
-  });
-};
 
 export const useSetup = (options: { enabled?: boolean } = {}) => {
   const client = useClient();
@@ -263,12 +292,116 @@ export const useJobs = (filter: JobFilter = {}) => {
   });
 };
 
-/** Outcomes are checked once a day at most, so there is no polling and no refetch on focus. */
-export const useTriageOutcomes = (repositoryId: string, days: number) => {
+const ACTIVE_RUN_STATES = new Set(['running', 'waiting']);
+/** Runs that can still change: a waiting one is polled too, since events end its wait. */
+export const isLiveRun = (state: string) => ACTIVE_RUN_STATES.has(state);
+
+export const useRuns = (filter: RunFilter = {}) => {
   const client = useClient();
   return useQuery({
-    queryKey: key('outcomes', repositoryId, 'issue_triage', String(days)),
-    queryFn: ({ signal }) => client.triageOutcomes(repositoryId, days, signal),
+    queryKey: key('runs', filter.repositoryId ?? '', filter.workflowId ?? '', filter.state ?? ''),
+    queryFn: ({ signal }) => client.runs(filter, signal),
+    placeholderData: keepPreviousData,
+    refetchInterval: (query) => (query.state.data?.some((r) => r.state === 'running') ? ACTIVE_JOB_POLL_MS : POLL_MS),
+  });
+};
+
+export const useRun = (id: string | undefined) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('run', id ?? ''),
+    queryFn: ({ signal }) => client.run(id as string, signal),
+    enabled: !!id,
+    refetchInterval: (query) => {
+      if (query.state.status === 'error') return false;
+      const state = query.state.data?.state;
+      if (!state) return 2_000;
+      // A waiting run changes when an event arrives, which the poller finds every minute or so.
+      return state === 'running' ? 2_000 : state === 'waiting' ? POLL_MS : false;
+    },
+  });
+};
+
+// The templates only change with a backend release.
+export const useWorkflowTemplates = () => {
+  const client = useClient();
+  return useQuery({ queryKey: key('workflow-templates'), queryFn: ({ signal }) => client.workflowTemplates(signal), staleTime: Infinity });
+};
+
+export const useWorkflowCatalog = () => {
+  const client = useClient();
+  return useQuery({ queryKey: key('workflow-catalog'), queryFn: ({ signal }) => client.workflowCatalog(signal), staleTime: Infinity });
+};
+
+export const useWorkflows = () => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('workflows'),
+    queryFn: ({ signal }) => client.workflows(signal),
+    refetchInterval: POLL_MS,
+  });
+};
+
+/** One workflow out of the polled list's own query, so a page opened from the list has no second spinner. */
+export const useWorkflow = (id: string | undefined) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('workflow', id ?? ''),
+    queryFn: ({ signal }) => client.workflow(id as string, signal),
+    enabled: !!id,
+  });
+};
+
+export const useWorkflowVersions = (id: string | undefined, enabled = true) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('workflow-versions', id ?? ''),
+    queryFn: ({ signal }) => client.workflowVersions(id as string, signal),
+    enabled: enabled && !!id,
+  });
+};
+
+/** The YAML of one version. Not refetched on focus, so the text and the version it was read at stay a pair. */
+export const useWorkflowExport = (id: string | undefined, version?: number, enabled = true) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('workflow-export', id ?? '', String(version ?? 'current')),
+    queryFn: ({ signal }) => client.exportWorkflow(id as string, version, signal),
+    enabled: enabled && !!id,
+    refetchOnWindowFocus: false,
+    staleTime: 0,
+  });
+};
+
+export const useImportState = () => {
+  const client = useClient();
+  return useQuery({ queryKey: key('import'), queryFn: ({ signal }) => client.importState(signal), staleTime: 5 * 60_000 });
+};
+
+/**
+ * Reads the forge on every fetch, so it only runs while the dialog is open, never polls and is
+ * dropped soon after: the dialog should always start from what the forge says now.
+ */
+export const useBackfillPlan = (workflowId: string, repositoryId: string, enabled: boolean) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('backfill', workflowId, repositoryId),
+    queryFn: ({ signal }) => client.backfillPlan(workflowId, repositoryId, signal),
+    enabled,
+    staleTime: 0,
+    gcTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+};
+
+/** Outcomes are checked once a day at most, so there is no polling and no refetch on focus. */
+export const useWorkflowOutcomes = (workflowId: string, repositoryId: string, days: number, enabled = true) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('outcomes', workflowId, repositoryId, String(days)),
+    queryFn: ({ signal }) => client.workflowOutcomes(workflowId, repositoryId, days, signal),
+    enabled: enabled && !!repositoryId,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
@@ -371,7 +504,7 @@ export const useSyncConnection = () =>
 
 export const useCreateRepository = () =>
   useApiMutation((c, input: RepositoryCreate) => c.createRepository(input), {
-    invalidate: ['repositories', 'discovery'],
+    invalidate: ['repositories', 'discovery', 'workflows', 'workflow', 'workflow-export'],
     success: (repository) => `Repository ${repository.full_name} added`,
   });
 
@@ -384,7 +517,7 @@ export const useUpdateRepository = (options: { errorMessage?: string; quiet?: bo
 
 export const useDeleteRepository = () =>
   useApiMutation((c, repository: Repository) => c.deleteRepository(repository.id), {
-    invalidate: ['repositories', 'jobs', 'discovery'],
+    invalidate: ['repositories', 'jobs', 'runs', 'discovery', 'workflows', 'workflow', 'workflow-export'],
     success: (_, repository) => `Repository ${repository.full_name} removed`,
     errorMessage: 'Could not remove the repository',
   });
@@ -452,28 +585,6 @@ export const useSetDecisionModel = () =>
 export const useVerifyDecision = () =>
   useApiMutation((c, id: string) => c.verifyDecision(id), { invalidate: ['llm-endpoints'] });
 
-export const useRunJob = () =>
-  useApiMutation((c, input: RunJobInput) => c.runJob(input), {
-    invalidate: ['jobs', 'job'],
-  });
-
-/**
- * Reads the forge on every fetch, so it only runs while the dialog is open, never polls and is
- * dropped soon after: the dialog should always start from what the forge says now.
- */
-export const useBackfillPlan = (repositoryId: string, feature: string, enabled: boolean) => {
-  const client = useClient();
-  return useQuery({
-    queryKey: key('backfill', repositoryId, feature),
-    queryFn: ({ signal }) => client.backfillPlan(repositoryId, feature, signal),
-    enabled,
-    staleTime: 0,
-    gcTime: 30_000,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
-};
-
 /**
  * The repository's labels for the pickers. Every fetch reads the forge, so it is not repeated within
  * a minute and not retried: the picker shows the failure with a button to try again.
@@ -489,23 +600,81 @@ export const useRepositoryLabels = (repositoryId: string | undefined, enabled = 
   });
 };
 
-export const useBackfill = () =>
-  useApiMutation((c, input: BackfillInput) => c.backfill(input), {
-    invalidate: ['jobs', 'job', 'backfill'],
-  });
-
-export const useRetryJob = () =>
-  useApiMutation((c, id: string) => c.retryJob(id), {
-    invalidate: ['jobs', 'job'],
-    success: () => 'The job was queued again',
-    errorMessage: 'Could not retry the job',
-  });
-
 export const useCancelJob = () =>
   useApiMutation((c, id: string) => c.cancelJob(id), {
-    invalidate: ['jobs', 'job'],
+    invalidate: ['jobs', 'job', 'runs', 'run'],
     success: () => 'The job was cancelled',
     errorMessage: 'Could not cancel the job',
+  });
+
+const WORKFLOW_KEYS = ['workflows', 'workflow', 'workflow-versions', 'workflow-export', 'repositories'];
+
+/** `quiet` is for a caller that creates several and reports them together. */
+export const useCreateWorkflow = ({ quiet = false }: { quiet?: boolean } = {}) =>
+  useApiMutation((c, body: Parameters<Client['createWorkflow']>[0]) => c.createWorkflow(body), {
+    invalidate: WORKFLOW_KEYS,
+    ...(quiet ? {} : { success: (workflow: Workflow) => `Workflow ${workflow.name} created` }),
+  });
+
+export const useValidateWorkflow = () => {
+  const client = useClient();
+  return useAddonMutation({
+    mutationFn: (body: Parameters<Client['validateWorkflow']>[0]) => client.validateWorkflow(body),
+    errorMessage: false,
+  });
+};
+
+export const useSaveWorkflow = () =>
+  useApiMutation((c, { id, ...body }: { id: string } & Parameters<Client['saveWorkflow']>[1]) => c.saveWorkflow(id, body), {
+    invalidate: WORKFLOW_KEYS,
+    success: (workflow) => `Saved version ${workflow.version}`,
+  });
+
+export const useDeleteWorkflow = () =>
+  useApiMutation((c, workflow: Workflow) => c.deleteWorkflow(workflow.id), {
+    invalidate: [...WORKFLOW_KEYS, 'runs', 'run'],
+    success: (_, workflow) => `Workflow ${workflow.name} deleted`,
+    errorMessage: 'Could not delete the workflow',
+  });
+
+export const useSetWorkflowEnabled = () =>
+  useApiMutation((c, v: { id: string; enabled: boolean }) => c.setWorkflowEnabled(v.id, v.enabled), {
+    invalidate: WORKFLOW_KEYS,
+    errorMessage: 'Could not change the workflow',
+  });
+
+/** Attach or detach one repository: a new version of the workflow, so the base version guards a lost update. */
+export const useSetWorkflowRepository = () =>
+  useApiMutation(
+    (c, v: { id: string; repositoryId: string; attach: boolean; baseVersion?: number }) =>
+      v.attach ? c.attachRepository(v.id, v.repositoryId, v.baseVersion) : c.detachRepository(v.id, v.repositoryId, v.baseVersion),
+    {
+      invalidate: WORKFLOW_KEYS,
+    },
+  );
+
+export const useStartRun = () =>
+  useApiMutation((c, input: StartRunInput) => c.startRun(input), {
+    invalidate: ['runs', 'run', 'jobs', 'job'],
+  });
+
+export const useBackfill = () =>
+  useApiMutation((c, input: BackfillInput) => c.backfill(input), {
+    invalidate: ['runs', 'run', 'jobs', 'job', 'backfill'],
+  });
+
+export const useRetryRun = () =>
+  useApiMutation((c, id: string) => c.retryRun(id), {
+    invalidate: ['runs', 'run', 'jobs', 'job'],
+    success: () => 'The run was started again',
+    errorMessage: 'Could not retry the run',
+  });
+
+export const useCancelRun = () =>
+  useApiMutation((c, id: string) => c.cancelRun(id), {
+    invalidate: ['runs', 'run', 'jobs', 'job'],
+    success: () => 'The run was cancelled',
+    errorMessage: 'Could not cancel the run',
   });
 
 export const useSaveSettings = () =>
