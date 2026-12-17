@@ -14,6 +14,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/integrations"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
@@ -39,6 +40,15 @@ type Options struct {
 	// for each driver's default.
 	RegistrationClient *http.Client
 
+	// Integrations and IntegrationClient serve the integration routes,
+	// which answer 503 while either is nil.
+	Integrations      *integrations.Store
+	IntegrationClient *integrations.Client
+	// IntegrationUsers names the workflows that use the integration called
+	// name; deleting or renaming one that is used is refused with their
+	// names. Nil means none (nothing counts uses yet).
+	IntegrationUsers func(ctx context.Context, name string) ([]string, error)
+
 	// LLM stores the LLM endpoints.
 	LLM *llm.EndpointStore
 	// Oakestra is the client the setup checklist verifies.
@@ -48,6 +58,9 @@ type Options struct {
 	Poller RepositoryPoller
 	// PublicURL is OAS_PUBLIC_URL, which the setup checklist verifies.
 	PublicURL string
+	// WebhookURL is OAS_WEBHOOK_URL, the base of webhook addresses shown
+	// for triggers; PublicURL when empty.
+	WebhookURL string
 	// HTTPClient makes the public URL probe; a client with a 10 second
 	// timeout when nil.
 	HTTPClient *http.Client
@@ -140,6 +153,7 @@ func (a *API) Handler() http.Handler {
 	write("GET "+Prefix+"/repositories/{id}/labels", a.repositoryLabels)
 
 	a.llmRoutes(mux, write)
+	a.integrationRoutes(mux, write)
 	mux.HandleFunc("GET "+Prefix+"/settings", a.getSettings)
 	write("PATCH "+Prefix+"/settings", a.patchSettings)
 	a.setupRoutes(mux, func(h http.HandlerFunc) http.Handler { return auth.RequireAdmin(h) })

@@ -56,6 +56,10 @@ const (
 	// author's issues, pull requests and comments may start on one
 	// repository within an hour.
 	SettingMaxAutoJobsPerAuthorHour = "max_auto_jobs_per_author_hour"
+	// SettingMaxAutoRunsPerWorkflow (int) caps the automatic runs without a
+	// repository (webhook and schedule triggers) of one workflow that are
+	// running at once. A trigger over it is refused: a webhook answers 429.
+	SettingMaxAutoRunsPerWorkflow = "max_auto_runs_per_workflow"
 
 	// SettingLegacyImport (legacyimport.Report) marks the one-off import of
 	// the fixed features' modes, options and fix runs into workflows as
@@ -72,6 +76,7 @@ const (
 	DefaultJobMemoryMB              = 2048
 	DefaultMaxAutoJobsPerRepo       = 20
 	DefaultMaxAutoJobsPerAuthorHour = 10
+	DefaultMaxAutoRunsPerWorkflow   = 10
 )
 
 // Defaults for the settings above when nothing is stored. The Settings page

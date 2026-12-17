@@ -19,9 +19,6 @@ import (
 // StepType is the id of the step type in the catalog.
 const StepType = "agent"
 
-// Register adds the agent step type to r.
-func Register(r *steps.Registry) error { return r.Register(StepType, New()) }
-
 // Agent is the generic agent step type: a task the workflow's author wrote,
 // run over a checkout of the default branch head of the step's target
 // repository.
@@ -70,8 +67,22 @@ func (*Agent) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error)
 		return jobs.Prepared{}, steps.Fail("The step's prompt could not be read.", err)
 	}
 	ctxList := stringList(env.Inputs["context"])
+	if env.Run.ItemLess {
+		// The default context is the run's item, which this run has not.
+		ctxList = nil
+	}
 	in := featurekit.AgentInputs{Prompt: parts, Output: fields, Context: ctxList}
-	if env.Target.ID != env.Repository.ID {
+	if workspace(env) == workflow.WorkspaceNone {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return jobs.Prepared{}, err
+		}
+		return jobs.Prepared{Inputs: raw, ToolSet: jobapi.ToolSetReadOnly, Workspace: jobapi.WorkspaceNone}, nil
+	}
+	if env.Target.ID == "" {
+		return jobs.Prepared{}, steps.Fail("The step has no repository to check out; name one under repository or set workspace: none.", nil)
+	}
+	if env.Target.ID != env.Repository.ID && !env.Run.ItemLess {
 		in.Source = env.Repository.Repo.FullName()
 	}
 	subject, comments, err := readItem(ctx, env, &in)
@@ -110,7 +121,7 @@ func (*Agent) Finalize(_ context.Context, env steps.Env, res steps.AgentResult) 
 	outputs := map[string]any{"output": out}
 	pv := steps.Preview{Kind: "agent"}
 	note := ""
-	if workflow.AgentEdits(toolsInput(env)) {
+	if workflow.AgentEdits(toolsInput(env)) && workspace(env) != workflow.WorkspaceNone {
 		if res.Changes == nil || len(res.Changes.Files) == 0 {
 			note = ReasonNoChanges
 			pv.Notes = append(pv.Notes, ReasonNoChanges)
@@ -137,6 +148,11 @@ func toolSet(env steps.Env) string {
 		return jobapi.ToolSetEditRun
 	}
 	return jobapi.ToolSetReadOnly
+}
+
+func workspace(env steps.Env) string {
+	s, _ := env.Inputs["workspace"].(string)
+	return s
 }
 
 func toolsInput(env steps.Env) string {
@@ -338,4 +354,29 @@ func cut(s string, n int) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// Block is the catalog entry and implementation of the step type agent.
+func Block() steps.Block {
+	return steps.Block{Impl: New(), Type: workflow.StepType{ID: StepType, Kind: workflow.KindAgent,
+		Title: "Agent", Category: workflow.CategoryAgents, Icon: "bot", Needs: workflow.NeedsRepository, Kit: "agent", Reads: true, DynamicOutput: "output",
+		Description: "Gives the model a task you write. It works in a checkout of a repository's default branch or, with workspace none, without a repository. When a later step posts the output, mentions in it notify nobody.",
+		Inputs: []workflow.Input{
+			{Name: "workspace", Type: workflow.TypeString, Literal: true, Default: workflow.WorkspaceRepository, Enum: []string{workflow.WorkspaceRepository, workflow.WorkspaceNone},
+				Description: "repository checks out a repository's default branch head for the model to work in; none checks nothing out, so the model works on the prompt alone with no tool but finish (a workflow started by a webhook, a schedule or a form needs no repository for it)."},
+			{Name: "repository", Type: workflow.TypeRepository, Literal: true,
+				Description: "The repository to check out, as connection:owner/name; the run's repository when left out. The runner gets a read-only clone token for this repository alone, and its changes can only be committed there."},
+			{Name: "tools", Type: workflow.TypeString, Literal: true, Default: workflow.AgentToolsRead, Enum: workflow.AgentTools,
+				Description: "read gives read-only tools; run adds commands without network where the checked-out repository has reproduction on; edit lets the model change files, which become the changes output; edit_run is edit with commands. The server grants what the checked-out repository allows and never more."},
+			{Name: "context", Type: "list<string>", Literal: true, Default: []any{workflow.ContextItem}, Enum: workflow.AgentContext, MaxItems: len(workflow.AgentContext),
+				Description: "What the server fetches about the run's item and shows the model, fenced as untrusted: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Each is capped, and the prompt says what was cut."},
+			{Name: "prompt", Type: workflow.TypeString, Required: true, MaxLength: 16000, Fenced: true,
+				Description: "The task. Only the text written here reads as instructions; values placed into it with templates are untrusted data, fenced apart from it."},
+			{Name: "output", Type: workflow.TypeSchema, Literal: true, Default: map[string]any{},
+				Description: "The fields the model must return, at most 20, each mapped to string, integer, number, boolean or list<string>. Text is at most 8000 characters, a list at most 50 entries of 500."},
+		},
+		Outputs: []workflow.Output{
+			{Name: "output", Type: workflow.TypeAny, Description: "The fields declared in the output input. Model text, never rendered."},
+			{Name: "changes", Type: "changes", Description: "The files the model changed; only with tools edit or edit_run, and missing when it changed none."},
+		}}}
 }

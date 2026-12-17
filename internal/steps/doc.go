@@ -1,6 +1,10 @@
 // Package steps is the contract between the workflow engine and the step
-// types of the catalog (workflow.Builtin). A step type implements one of
-// two interfaces and registers under its catalog id in a Registry:
+// types of the catalog. A step type's package exports it as a Block: its
+// catalog entry (workflow.StepType) beside its implementation, so the two
+// change together. internal/blocks lists the blocks and builds the
+// workflow.Catalog and the Registry from them. An implementation is one of
+// two interfaces, checked against the entry's kind when it is registered
+// under its catalog id:
 //
 //   - AgentStep for the catalog's agent kind: Prepare builds the job's part
 //     of the runner spec (jobs.Prepared, with the repository to check out
@@ -13,6 +17,16 @@
 //     In a dry run it writes nothing and returns a Preview of what it
 //     would do (the shape of the dashboard's job preview).
 //
+// Integrations (Env.Integrations) is how a step reaches an outside service
+// an admin set up: Lookup, Request (HTTP) and Send (chat), by name only.
+// SendOnce makes such a call at most once where repeating it is unsafe: it
+// marks the call pending in the claim before making it and keeps the
+// answer after, retries what never left, retries a 429 or 503 with
+// Retry-After, and fails with a sentence when a write may have gone out
+// without an answer. ReadOnlyIntegrations refuses every call in dry runs.
+// CreatedMarker and CreatedByRun are the marker forge.create_issue puts on
+// an issue and how the engine reads the run back from it.
+//
 // Both get an Env: the inputs already resolved against the run's data
 // (fenced inputs as []workflow.Part, so model-facing text keeps untrusted
 // values apart), the run's repository and forge, the step's Target
@@ -23,7 +37,11 @@
 // run (a plan to revise, a review to compare against), and Earlier, the
 // rows of the same step that finished before in this run (inside a repeat:
 // what the iterations before took and did, such as the feedback a failed
-// round left unanswered).
+// round left unanswered). In a run without an item (Run.ItemLess: a
+// webhook, a schedule or a form started it) the run's repository, forge and
+// item are zero and a step reaches only its Target, or for an action with
+// an on input the repository of the item an earlier step produced; no step
+// may read the zero ones.
 //
 // Finalize gets AgentResult.Checkout, the commit the job's runner was
 // given as the engine recorded it at Prepare. The engine has already
@@ -75,6 +93,11 @@
 // mentions and markers. Done.Writes lists the steps that took a step's
 // outputs and wrote for real, which is what an OutcomeChecker of a step
 // that only decides (triage) looks at.
+//
+// start_workflow is the one step type without an implementation here: it
+// starts runs, which only the engine may, so the engine implements it and
+// its entry (StartWorkflowBlock) lives in this package, where the engine
+// and internal/blocks both see it (EngineImplemented).
 //
 // The package imports workflow, jobs, jobapi and forge, and nothing of the
 // engine, so step types never reach into engine internals.

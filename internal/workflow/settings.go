@@ -100,12 +100,12 @@ func SettingTypes() []SettingType {
 		{Name: SettingText, Description: "One line of text, which may be empty.", MaxLength: 1000},
 		{Name: SettingLongText, Description: "Text over several lines, which may be empty.", MaxLength: maxTextLength},
 		{Name: SettingChoice, Description: "One of its options' values."},
-		{Name: SettingLabel, Description: "One label name; empty for none.", MaxLength: maxLabelLen},
-		{Name: SettingLabels, Description: "A list of label names.", MaxLength: maxLabelLen, MaxItems: maxListedLabels},
+		{Name: SettingLabel, Description: "One label name; empty for none.", MaxLength: MaxLabelLength},
+		{Name: SettingLabels, Description: "A list of label names.", MaxLength: MaxLabelLength, MaxItems: MaxListedLabels},
 		{Name: SettingList, Description: "A list of lines of text, such as path prefixes.", MaxLength: 500, MaxItems: 100},
 		{Name: SettingLogins, Description: "A list of logins, such as alice.", MaxLength: maxLoginLength, MaxItems: maxFrom},
 		{Name: SettingMap, Description: "A mapping of names to text, such as a rule per label name. Always in long form.",
-			MaxLength: maxTextLength, MaxItems: maxListedLabels},
+			MaxLength: maxTextLength, MaxItems: MaxListedLabels},
 	}
 }
 
@@ -585,8 +585,8 @@ func checkSettingValue(s Setting, p string, maxLen, maxItems int, ps *Problems) 
 		}
 		for _, k := range sortedKeys(m) {
 			at := p + "." + clip(k, 60)
-			if strings.TrimSpace(k) == "" || utf8.RuneCountInString(k) > maxLabelLen || !plainLine(k) {
-				ps.add(at, "%q is not a name of 1 to %d characters on one line.", clip(k, 40), maxLabelLen)
+			if strings.TrimSpace(k) == "" || utf8.RuneCountInString(k) > MaxLabelLength || !plainLine(k) {
+				ps.add(at, "%q is not a name of 1 to %d characters on one line.", clip(k, 40), MaxLabelLength)
 			}
 			x, ok := m[k].(string)
 			if !ok {

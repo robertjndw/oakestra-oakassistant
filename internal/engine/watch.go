@@ -85,7 +85,7 @@ func (e *Engine) watchRun(ctx context.Context, fg forge.Forge, repo forge.Reposi
 		if r.Kind != kindWait || r.State != StateWaiting {
 			continue
 		}
-		s := stepAt(st.def, r.Path)
+		s := st.def.StepAt(r.Path)
 		if s == nil || s.Wait == nil {
 			continue
 		}

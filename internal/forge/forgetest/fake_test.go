@@ -137,3 +137,21 @@ func TestIssueLabelEventsAndOutcomeFields(t *testing.T) {
 		t.Fatalf("comments = %+v, %v", cs, err)
 	}
 }
+
+func TestFakeCreateIssueRefusals(t *testing.T) {
+	f := New("oak[bot]")
+	r := forge.Repo{Owner: "acme", Name: "widgets"}
+	n := forge.NewIssue{Title: "t", Marker: "oakassistant:x"}
+	f.DisableIssues(r, true)
+	if _, err := f.CreateIssue(t.Context(), r, n); !errors.Is(err, forge.ErrForbidden) {
+		t.Errorf("issues disabled: %v, want forge.ErrForbidden", err)
+	}
+	f.DisableIssues(r, false)
+	f.FailNext("CreateIssue", &forge.RateLimitError{})
+	if _, err := f.CreateIssue(t.Context(), r, n); err == nil {
+		t.Error("an injected failure did not reach CreateIssue")
+	}
+	if _, err := f.CreateIssue(t.Context(), r, n); err != nil {
+		t.Errorf("after the failure: %v", err)
+	}
+}

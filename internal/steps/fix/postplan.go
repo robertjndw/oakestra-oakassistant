@@ -78,3 +78,18 @@ func (s *PostPlan) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (
 		Note:    "Posted the plan.",
 	}, nil
 }
+
+// PostPlanBlock is the catalog entry and implementation of the step type fix.post_plan. trigger starts comment commands in what it writes (forge.DefaultTrigger when empty).
+func PostPlanBlock(trigger string) steps.Block {
+	return steps.Block{Impl: &PostPlan{Trigger: trigger}, Type: workflow.StepType{ID: PostPlanStep, Kind: workflow.KindAction,
+		Title: "Post plan", Category: workflow.CategoryFix, Icon: "clipboard-check", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Upserts the plan comment, the one comment the assistant keeps on the issue; for outcome cannot_plan it says why.",
+		Inputs: []workflow.Input{
+			{Name: "plan", Type: "fix_plan", Required: true, Description: "The plan step's plan."},
+			workflow.AfterPlanInput("What follows the plan, which its last line says: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now."),
+		},
+		Outputs: []workflow.Output{
+			{Name: "comment", Type: "comment", Description: "The plan comment."},
+			{Name: "url", Type: workflow.TypeString, Description: "Link to it."},
+		}}}
+}

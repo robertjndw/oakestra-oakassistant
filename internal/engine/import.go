@@ -143,13 +143,14 @@ func (e *Engine) importRunTx(ctx context.Context, tx *sql.Tx, workflowID string,
 		path string
 		step *workflow.Step
 	}{}
-	eachStep(def, func(s *workflow.Step, p string) {
+	def.Walk(func(s *workflow.Step, p string) workflow.Visit {
 		if s.ID != "" {
 			places[s.ID] = struct {
 				path string
 				step *workflow.Step
 			}{p, s}
 		}
+		return workflow.Continue
 	})
 	now := e.now()
 	created := r.CreatedAt

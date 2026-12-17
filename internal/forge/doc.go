@@ -47,7 +47,11 @@
 //
 // Writes are idempotent where it matters: PostReview skips a head SHA the
 // bot already reviewed and never approves; UpsertComment finds the bot's
-// own comment by a hidden marker (MarkerText) and edits it.
+// own comment by a hidden marker (MarkerText) and edits it; CreateIssue
+// puts the marker into the issue's body and, before creating, looks for the
+// bot's own issue carrying it in a bounded, newest-first listing (never the
+// lagging search), so a retry after a crash returns the first issue.
+// NewIssue.Validate keeps callers' text from carrying a marker of its own.
 // ChangedLines, SplitReviewComments, RangeInHunk and ReviewBody are shared
 // by implementations and features so inline comments are checked and
 // folded the same way everywhere. ChangedLines records each new-side line

@@ -1,4 +1,4 @@
-package workflow
+package workflow_test
 
 import (
 	"errors"
@@ -6,19 +6,22 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // expandYAML decodes src and expands it, failing the test on any problem.
-func expandYAML(t *testing.T, src string) *Definition {
+func expandYAML(t *testing.T, src string) *workflow.Definition {
 	t.Helper()
-	d, err := DecodeYAML([]byte(src))
+	d, err := workflow.DecodeYAML([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ps := Validate(d, Builtin()); len(ps) > 0 {
+	if ps := workflow.Validate(d, blocks.MustCatalog()); len(ps) > 0 {
 		t.Fatalf("validate: %v", ps)
 	}
-	x, err := Expand(d, Builtin())
+	x, err := workflow.Expand(d, blocks.MustCatalog())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,21 +29,21 @@ func expandYAML(t *testing.T, src string) *Definition {
 }
 
 // problemsOf decodes src and returns what Validate reports.
-func settingProblems(t *testing.T, src string) Problems {
+func settingProblems(t *testing.T, src string) workflow.Problems {
 	t.Helper()
-	d, err := DecodeYAML([]byte(src))
+	d, err := workflow.DecodeYAML([]byte(src))
 	if err != nil {
-		ps, ok := errors.AsType[Problems](err)
+		ps, ok := errors.AsType[workflow.Problems](err)
 		if !ok {
 			t.Fatal(err)
 		}
 		return ps
 	}
-	return Validate(d, Builtin())
+	return workflow.Validate(d, blocks.MustCatalog())
 }
 
 // wantProblem fails unless ps has a problem at path whose message holds text.
-func wantProblem(t *testing.T, ps Problems, path, text string) {
+func wantProblem(t *testing.T, ps workflow.Problems, path, text string) {
 	t.Helper()
 	for _, p := range ps {
 		if p.Path == path && strings.Contains(p.Message, text) {
@@ -159,11 +162,11 @@ func TestExpandEveryType(t *testing.T) {
 // and YAML, byte for byte, with the settings in their written order and
 // each in the short form when it can be.
 func TestSettingsRoundTrip(t *testing.T) {
-	d, err := DecodeYAML([]byte(settingsFlow))
+	d, err := workflow.DecodeYAML([]byte(settingsFlow))
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertRoundTrip(t, d)
+	workflow.AssertRoundTrip(t, d)
 	var names []string
 	for _, s := range d.Settings {
 		names = append(names, s.Name)
@@ -221,7 +224,7 @@ steps:
 	if got := x.Steps[1].With["comment_template"]; got != "{{severity}}: {{title}}\n\n{{body}}\n\n{{suggestion}}" {
 		t.Errorf("comment_template = %#v", got)
 	}
-	again, err := Expand(x, Builtin())
+	again, err := workflow.Expand(x, blocks.MustCatalog())
 	if err != nil || !reflect.DeepEqual(again.Steps, x.Steps) {
 		t.Errorf("expanding twice changed the definition: %v", err)
 	}
@@ -232,7 +235,7 @@ steps:
 // settings take {{ and pass it on unchanged.
 func TestHostileTextSettings(t *testing.T) {
 	const hostile = "{{ steps.review.result }} {{ item.body }}"
-	for _, tp := range Templates() {
+	for _, tp := range workflow.Templates() {
 		d, err := tp.Definition()
 		if err != nil {
 			t.Fatal(err)
@@ -240,13 +243,13 @@ func TestHostileTextSettings(t *testing.T) {
 		for _, s := range d.Settings {
 			var v any
 			switch s.Type {
-			case SettingText, SettingLongText:
+			case workflow.SettingText, workflow.SettingLongText:
 				v = hostile
-			case SettingLabel:
+			case workflow.SettingLabel:
 				v = "{{ item.body }}"
-			case SettingList, SettingLabels:
+			case workflow.SettingList, workflow.SettingLabels:
 				v = []string{"{{ item.body }}"}
-			case SettingMap:
+			case workflow.SettingMap:
 				v = map[string]any{"bug": hostile}
 			default:
 				continue
@@ -256,9 +259,9 @@ func TestHostileTextSettings(t *testing.T) {
 				if err := d.SetSetting(s.Name, v); err != nil {
 					t.Fatal(err)
 				}
-				ps := Validate(d, Builtin())
+				ps := workflow.Validate(d, blocks.MustCatalog())
 				if s.Name == "comment_template" || s.Name == "summary_template" {
-					x, err := Expand(d, Builtin())
+					x, err := workflow.Expand(d, blocks.MustCatalog())
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -273,18 +276,18 @@ func TestHostileTextSettings(t *testing.T) {
 					if len(ps) > 0 {
 						t.Fatalf("refused: %v", ps)
 					}
-					x, err := Expand(d, Builtin())
+					x, err := workflow.Expand(d, blocks.MustCatalog())
 					if err != nil {
 						t.Fatal(err)
 					}
 					found := false
-					var look func([]Step)
-					look = func(list []Step) {
+					var look func([]workflow.Step)
+					look = func(list []workflow.Step) {
 						for _, st := range list {
 							if got, ok := st.With[s.Name]; ok {
 								found = true
-								typ, _ := Builtin().Step(st.Uses)
-								out, _ := ResolveInputs(typ, map[string]any{s.Name: got}, map[string]any{"item": map[string]any{"body": "untrusted"}})
+								typ, _ := blocks.MustCatalog().Step(st.Uses)
+								out, _ := workflow.ResolveInputs(typ, map[string]any{s.Name: got}, map[string]any{"item": map[string]any{"body": "untrusted"}})
 								if !reflect.DeepEqual(got, v) || (out != nil && !reflect.DeepEqual(out[s.Name], v)) {
 									t.Errorf("%s of %s = %#v, resolved %#v, want it as written", s.Name, st.ID, got, out)
 								}
@@ -343,7 +346,7 @@ steps:
 	}
 	// A setting that names a repository counts as that repository for the
 	// flows the privacy check judges.
-	d, err := DecodeYAML([]byte(`
+	d, err := workflow.DecodeYAML([]byte(`
 name: S
 settings:
   docs: fake:o/docs
@@ -356,11 +359,11 @@ steps:
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := Expand(d, Builtin())
+	x, err := workflow.Expand(d, blocks.MustCatalog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := Repositories(x, Builtin())
+	fs := workflow.Repositories(x, blocks.MustCatalog())
 	if len(fs) != 1 || !slices.Contains(fs[0].Reads, "fake:o/docs") {
 		t.Errorf("flows = %+v", fs)
 	}
@@ -402,25 +405,53 @@ func TestSettingsProblems(t *testing.T) {
 	if len(ps) == 0 {
 		t.Error("a workflow whose every trigger is switched off was accepted")
 	}
-	if got := UnusedSettings(mustDecode(t, "name: S\nsettings:\n  a: x\n  b: y\nrepositories: [fake:o/r]\ntriggers: [{command: go, on: issue}]\nsteps:\n  - {uses: forge.comment, with: {body: \"{{ settings.a }}\"}}\n"), Builtin()); !reflect.DeepEqual(got, []string{"b"}) {
+	if got := workflow.UnusedSettings(mustDecode(t, "name: S\nsettings:\n  a: x\n  b: y\nrepositories: [fake:o/r]\ntriggers: [{command: go, on: issue}]\nsteps:\n  - {uses: forge.comment, with: {body: \"{{ settings.a }}\"}}\n"), blocks.MustCatalog()); !reflect.DeepEqual(got, []string{"b"}) {
 		t.Errorf("unused = %v", got)
 	}
 }
 
-func mustDecode(t *testing.T, src string) *Definition {
+func mustDecode(t *testing.T, src string) *workflow.Definition {
 	t.Helper()
-	d, err := DecodeYAML([]byte(src))
+	d, err := workflow.DecodeYAML([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return d
 }
 
+// templatePlaceholders are the text settings of templates that must name
+// something before the workflow is saved (a repository, an integration):
+// empty, they are refused with a sentence that names the setting.
+var templatePlaceholders = map[string][]string{
+	"alert-to-issue":   {"repository", "chat"},
+	"weekly-docs":      {"repository"},
+	"question-to-chat": {"chat"},
+}
+
+func TestTemplatePlaceholdersAreRefusedEmpty(t *testing.T) {
+	for id, names := range templatePlaceholders {
+		for _, name := range names {
+			tp, ok := workflow.LookupTemplate(id)
+			if !ok {
+				t.Fatalf("no template %s", id)
+			}
+			d, _ := tp.Definition()
+			if err := d.SetSetting(name, ""); err != nil {
+				t.Fatal(err)
+			}
+			ps := workflow.Validate(d, blocks.MustCatalog())
+			if !slices.ContainsFunc(ps, func(p workflow.Problem) bool { return p.Path == "settings."+name+".value" }) {
+				t.Errorf("%s with %s empty: %v", id, name, ps)
+			}
+		}
+	}
+}
+
 // Every built-in template validates with every value of each of its
 // switches (booleans both ways, each option of a choice), alone and
 // together with every other switch at its non-default value.
 func TestTemplatesEverySwitch(t *testing.T) {
-	for _, tp := range Templates() {
+	for _, tp := range workflow.Templates() {
 		d, err := tp.Definition()
 		if err != nil {
 			t.Fatal(err)
@@ -429,18 +460,20 @@ func TestTemplatesEverySwitch(t *testing.T) {
 		flipped := map[string]any{}
 		for _, s := range d.Settings {
 			switch s.Type {
-			case SettingBoolean:
+			case workflow.SettingBoolean:
 				cases = append(cases, map[string]any{s.Name: true}, map[string]any{s.Name: false})
 				flipped[s.Name] = s.Value != true
-			case SettingChoice:
+			case workflow.SettingChoice:
 				for _, o := range s.Options {
 					cases = append(cases, map[string]any{s.Name: o.Value})
 					if o.Value != s.Value {
 						flipped[s.Name] = o.Value
 					}
 				}
-			case SettingText, SettingLabel:
-				cases = append(cases, map[string]any{s.Name: ""})
+			case workflow.SettingText, workflow.SettingLabel:
+				if !slices.Contains(templatePlaceholders[tp.ID], s.Name) {
+					cases = append(cases, map[string]any{s.Name: ""})
+				}
 			}
 		}
 		cases = append(cases, flipped)
@@ -451,10 +484,10 @@ func TestTemplatesEverySwitch(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if ps := Validate(d, Builtin()); len(ps) > 0 {
+			if ps := workflow.Validate(d, blocks.MustCatalog()); len(ps) > 0 {
 				t.Errorf("%s %v: %v", tp.ID, vals, ps)
 			}
-			assertRoundTrip(t, d)
+			workflow.AssertRoundTrip(t, d)
 		}
 	}
 }
@@ -466,12 +499,12 @@ func TestTriageEnrichmentSetting(t *testing.T) {
 	if s := d.StepByID("enrich"); s.SwitchedOff() || s.With["workflow"] != "Bug enrichment" {
 		t.Errorf("enrich = %+v", s)
 	}
-	tp, _ := LookupTemplate("triage")
+	tp, _ := workflow.LookupTemplate("triage")
 	off, _ := tp.Definition()
 	if err := off.SetSetting("enrichment_workflow", ""); err != nil {
 		t.Fatal(err)
 	}
-	x, err := Expand(off, Builtin())
+	x, err := workflow.Expand(off, blocks.MustCatalog())
 	if err != nil {
 		t.Fatal(err)
 	}

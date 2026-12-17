@@ -1,15 +1,20 @@
 import { createFakeBackend, type FakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { NavLink } from 'react-router';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
+import { catalogFixture } from '../../test/designer';
+import { stubFlowDom } from '../../test/designer-harness';
 import { adminMe, connection, githubPlatform, jobDetail, memberMe, repository, run, runDetail, runStep, setupFixture, workflow } from '../../test/fixtures';
+import type { WorkflowDefinition } from '../api';
 import { RunPage } from './RunPage';
 import { RunsPage } from './RunsPage';
+
+stubFlowDom();
 
 function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
   return <NavLink to={href} {...props} />;
@@ -302,5 +307,86 @@ describe('RunPage', () => {
     await screen.findByText('This run failed');
     expect(screen.queryByRole('button', { name: /Retry run/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Cancel run/ })).toBeNull();
+  });
+});
+
+const pinned = (): WorkflowDefinition => ({
+  name: 'Pull request review',
+  repositories: [],
+  triggers: [{ command: 'review', on: 'pull' }],
+  steps: [
+    { id: 'plan', uses: 'agent', with: { prompt: 'Plan' } },
+    { id: 'loop', repeat: { max: 3, steps: [{ id: 'attempt', uses: 'agent', with: { prompt: 'Try' } }] } },
+    { id: 'fork', branch: { cases: [{ name: 'big', if: { field: 'item.state', is: 'open' }, steps: [{ id: 'inside', uses: 'agent', with: { prompt: 'Big' } }] }], else: [{ id: 'other', uses: 'agent', with: { prompt: 'Other' } }] } },
+  ],
+});
+
+const diagramSteps = () => [
+  runStep({ id: 'a', path: 'steps[0]', step_id: 'plan', uses: 'agent' }),
+  runStep({ id: 'b', path: 'steps[1]', step_id: 'loop', kind: 'repeat', uses: undefined }),
+  runStep({ id: 'c', path: 'steps[1].repeat.steps[0]', iteration: '0', step_id: 'attempt', uses: 'agent', note: 'The first round went fine.' }),
+  runStep({ id: 'd', path: 'steps[1].repeat.steps[0]', iteration: '1', step_id: 'attempt', uses: 'agent', state: 'failed', error: 'The model gave up.' }),
+  runStep({ id: 'e', path: 'steps[2]', step_id: 'fork', kind: 'branch', uses: undefined, outcome: 'else' }),
+  runStep({ id: 'f', path: 'steps[2].branch.else[0]', step_id: 'other', uses: 'agent', state: 'running' }),
+];
+
+describe('RunPage diagram', () => {
+  const open = () =>
+    renderRun({
+      'GET /v1/runs/run1': () => runDetail({ steps: diagramSteps() }),
+      'GET /v1/workflows/w1/versions/3': () => ({ version: 3, definition: pinned(), created_by: 'a', created_at: 1 }),
+      'GET /v1/workflow-catalog': () => catalogFixture(),
+    });
+
+  it('keeps the timeline as the default and shows the same rows on the pinned version, each state by icon and word', async () => {
+    const { user, calls } = open();
+    expect(await screen.findByRole('list', { name: 'Steps' })).toBeInTheDocument();
+    // The timeline reads the pinned version too, for the names of branch cases; the diagram shares the query.
+    expect(calls('GET', '/v1/workflows/w1/versions/3')).toHaveLength(1);
+    await user.click(screen.getByRole('tab', { name: 'Diagram' }));
+    expect(await screen.findByRole('group', { name: 'Agent plan, Done' })).toHaveTextContent('Done');
+    // The last round of the repeat is shown first.
+    expect(screen.getByRole('group', { name: 'Agent attempt, Failed' })).toHaveTextContent('Failed');
+    expect(screen.getByRole('group', { name: 'Agent other, Running' })).toHaveTextContent('Running');
+    expect(screen.getByRole('group', { name: 'Agent inside, Not reached' })).toHaveTextContent('Not reached');
+    expect(screen.getByRole('group', { name: 'Repeat loop, Done' })).toHaveTextContent('2x');
+    expect(calls('GET', '/v1/workflows/w1/versions/3')).toHaveLength(1);
+  });
+
+  it('looks at another round of a repeat and shows the details of the selected step', async () => {
+    const { user } = open();
+    await user.click(await screen.findByRole('tab', { name: 'Diagram' }));
+    const failed = await screen.findByRole('group', { name: 'Agent attempt, Failed' });
+    fireEvent.click(failed);
+    expect(await screen.findByText('The model gave up.')).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Round of loop' }));
+    await user.click(await screen.findByRole('option', { name: 'Round 1 of 2' }));
+    expect(await screen.findByRole('group', { name: 'Agent attempt, Done' })).toBeInTheDocument();
+    expect(await screen.findByText('The first round went fine.')).toBeInTheDocument();
+  });
+
+  it('says which arm a branch took', async () => {
+    const { user } = open();
+    await user.click(await screen.findByRole('tab', { name: 'Diagram' }));
+    fireEvent.click(await screen.findByRole('group', { name: 'Branch fork, Done' }));
+    expect(await screen.findByText('Took the else arm')).toBeInTheDocument();
+  });
+});
+
+describe('a run without a repository or item', () => {
+  const bare = (over = {}) => ({ repository_id: null, item: null, ...over });
+
+  it('is listed by its workflow', async () => {
+    renderRuns({ 'GET /v1/runs': () => [run(bare({ automatic: true }))] });
+    expect(await screen.findByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run1`);
+  });
+
+  it('opens with the workflow and what started it', async () => {
+    renderRun({ 'GET /v1/runs/run1': () => runDetail(bare({ automatic: true, started_by: { kind: 'schedule', name: 'schedule.due', trigger: 'nightly' }, steps: [runStep()] })) });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Pull request review' })).toBeInTheDocument();
+    expect(screen.getByText('Pull request review, started by a schedule (nightly)')).toBeInTheDocument();
+    expect(screen.getByText('No issue or pull request')).toBeInTheDocument();
+    expect(screen.getByText('None')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Open on/ })).toBeNull();
   });
 });

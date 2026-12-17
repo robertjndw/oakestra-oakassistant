@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
@@ -56,7 +58,7 @@ func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
 			"OAS_PUBLIC_URL is not set, so a job container could not reach the server. Set it to the address worker nodes use for the public listener, restart the server and retry the job.")
 		return false
 	}
-	repo, err := m.o.Repos.GetRepository(ctx, j.RepositoryID)
+	repo, err := m.jobRepository(ctx, j)
 	if err != nil {
 		m.log.Warn("jobs: repository of queued job unreadable", "job", j.ID, "err", err)
 		return false
@@ -64,8 +66,7 @@ func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
 	res, err := m.o.LLM.Resolve(ctx, repo.LLMEndpointID, repo.Model, j.Feature)
 	if err != nil {
 		if errors.Is(err, llm.ErrNoEndpoint) {
-			m.setState(ctx, j, StateFailed, `error = ?`,
-				"No LLM endpoint is configured for this repository. Add one under LLM endpoints (or pick one on the repository) and retry the job.")
+			m.setState(ctx, j, StateFailed, `error = ?`, noEndpoint(j))
 			return false
 		}
 		m.log.Warn("jobs: cannot resolve LLM endpoint; will try again", "job", j.ID, "err", err)
@@ -200,7 +201,7 @@ func (m *Manager) createOrAdopt(ctx context.Context, j Job, rt runtime) (string,
 		m.note(ctx, j.ID, "Adopted the job service created before a server restart.")
 		return svc.ID, m.recordServiceID(ctx, j, svc.ID)
 	}
-	repo, err := m.o.Repos.GetRepository(ctx, j.RepositoryID)
+	repo, err := m.jobRepository(ctx, j)
 	if err != nil {
 		return "", err
 	}
@@ -215,7 +216,7 @@ func (m *Manager) createOrAdopt(ctx context.Context, j Job, rt runtime) (string,
 		return "", errors.New("job changed while launching")
 	}
 	image := rt.runnerImage
-	if o := rt.imageOverrides[repo.Repo.FullName()]; o != "" {
+	if o := rt.imageOverrides[repo.Repo.FullName()]; o != "" && repo.ID != "" {
 		image = o
 	}
 	ms, err := oakestra.BuildJobService(oakestra.JobSpec{
@@ -329,4 +330,21 @@ func detailSuffix(d string) string {
 		return ""
 	}
 	return ": " + truncate(d, 200)
+}
+
+// jobRepository is the repository a job belongs to, the zero repository
+// for a job of a run without one: such a job takes the default LLM
+// endpoint and model, the default runner image and no placement.
+func (m *Manager) jobRepository(ctx context.Context, j Job) (forge.Repository, error) {
+	if j.RepositoryID == "" {
+		return forge.Repository{}, nil
+	}
+	return m.o.Repos.GetRepository(ctx, j.RepositoryID)
+}
+
+func noEndpoint(j Job) string {
+	if j.RepositoryID == "" {
+		return "No default LLM endpoint is configured. Add one under LLM endpoints and retry the job."
+	}
+	return "No LLM endpoint is configured for this repository. Add one under LLM endpoints (or pick one on the repository) and retry the job."
 }

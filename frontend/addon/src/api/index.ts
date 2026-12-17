@@ -5,8 +5,8 @@ import {
   useAddonClient,
   useAddonMutation,
 } from '@oakestra/dashboard-sdk';
-import { keepPreviousData, type QueryKey, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { keepPreviousData, type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 
 import type {
@@ -23,6 +23,9 @@ import type {
   JobDetail,
   JobFilter,
   LLMEndpoint,
+  Integration,
+  IntegrationInput,
+  IntegrationTestResult,
   LLMEndpointInput,
   Me,
   Platform,
@@ -40,7 +43,9 @@ import type {
   Settings,
   Setup,
   SetupStep,
+  StartItemLessRunInput,
   StartRunInput,
+  FieldProblem,
   SyncResult,
   Validation,
   Workflow,
@@ -133,6 +138,14 @@ export function createClient(json: AddonClient) {
     probeModels: (input: ProbeModelsInput) =>
       post<ProbeModelsResult>('/v1/llm-endpoints/probe-models', input),
 
+    integrations: (signal?: AbortSignal) => get<Integration[]>('/v1/integrations', signal),
+    createIntegration: (input: IntegrationInput) => post<Integration>('/v1/integrations', input),
+    updateIntegration: (id: string, input: Partial<Omit<IntegrationInput, 'kind'>>) =>
+      patch<Integration>(`/v1/integrations/${enc(id)}`, input),
+    deleteIntegration: (id: string) => del(`/v1/integrations/${enc(id)}`),
+    testIntegration: (id: string, path?: string) =>
+      post<IntegrationTestResult>(`/v1/integrations/${enc(id)}/test`, path ? { path } : {}),
+
     jobs: (filter: JobFilter, signal?: AbortSignal) =>
       get<Job[]>('/v1/jobs', signal, { repository_id: filter.repositoryId, state: filter.state }),
     job: (id: string, signal?: AbortSignal) => get<JobDetail>(`/v1/jobs/${enc(id)}`, signal),
@@ -146,6 +159,7 @@ export function createClient(json: AddonClient) {
     workflows: (signal?: AbortSignal) => get<Workflow[]>('/v1/workflows', signal),
     workflow: (id: string, signal?: AbortSignal) => get<Workflow>(`/v1/workflows/${enc(id)}`, signal),
     workflowVersions: (id: string, signal?: AbortSignal) => get<WorkflowVersion[]>(`/v1/workflows/${enc(id)}/versions`, signal),
+    workflowVersion: (id: string, version: number, signal?: AbortSignal) => get<WorkflowVersion>(`/v1/workflows/${enc(id)}/versions/${version}`, signal),
     /** The canonical YAML of a version, as text. */
     exportWorkflow: (id: string, version?: number, signal?: AbortSignal) =>
       get<string>(`/v1/workflows/${enc(id)}/export`, signal, { version }),
@@ -162,6 +176,10 @@ export function createClient(json: AddonClient) {
       post<WorkflowSaved>(`/v1/workflows/${enc(id)}/repositories/${enc(repositoryId)}${baseQuery(baseVersion)}`),
     detachRepository: (id: string, repositoryId: string, baseVersion?: number) =>
       json.delete<WorkflowSaved>(`/v1/workflows/${enc(id)}/repositories/${enc(repositoryId)}${baseQuery(baseVersion)}`),
+    startItemLessRun: ({ workflowId, ...body }: StartItemLessRunInput) => post<RunDetail>(`/v1/workflows/${enc(workflowId)}/runs`, body),
+    /** The key may hold `#`, which would otherwise start a URL fragment. The secret goes in the body, never the URL. */
+    setTriggerSecret: (workflowId: string, key: string, secret: string) =>
+      put<void>(`/v1/workflows/${enc(workflowId)}/triggers/${enc(key)}/secret`, { secret }),
     startRun: ({ workflowId, ...body }: StartRunInput) => post<RunDetail>(`/v1/workflows/${enc(workflowId)}/runs`, body),
     backfillPlan: (workflowId: string, repositoryId: string, signal?: AbortSignal) =>
       get<BackfillPlan>(`/v1/workflows/${enc(workflowId)}/backfill`, signal, { repository_id: repositoryId }),
@@ -279,6 +297,14 @@ export const useLLMEndpoints = () => {
   });
 };
 
+export const useIntegrations = () => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('integrations'),
+    queryFn: ({ signal }) => client.integrations(signal),
+  });
+};
+
 export const useJobs = (filter: JobFilter = {}) => {
   const client = useClient();
   return useQuery({
@@ -358,6 +384,17 @@ export const useWorkflowVersions = (id: string | undefined, enabled = true) => {
     queryKey: key('workflow-versions', id ?? ''),
     queryFn: ({ signal }) => client.workflowVersions(id as string, signal),
     enabled: enabled && !!id,
+  });
+};
+
+/** One version of a workflow, also of a deleted one: what a run pinned. Versions never change, so it is never refetched. */
+export const useWorkflowVersion = (id: string | undefined, version: number | undefined, enabled = true) => {
+  const client = useClient();
+  return useQuery({
+    queryKey: key('workflow-version', id ?? '', String(version ?? '')),
+    queryFn: ({ signal }) => client.workflowVersion(id as string, version as number, signal),
+    enabled: enabled && !!id && version !== undefined,
+    staleTime: Infinity,
   });
 };
 
@@ -573,6 +610,25 @@ export const useDeleteLLMEndpoint = () =>
     success: (_, endpoint) => `LLM endpoint ${endpoint.name} deleted`,
   });
 
+export const useSaveIntegration = () =>
+  useApiMutation(
+    (c, v: { id?: string; input: IntegrationInput }) => {
+      if (!v.id) return c.createIntegration(v.input);
+      const { kind: _kind, ...changes } = v.input;
+      return c.updateIntegration(v.id, changes);
+    },
+    { invalidate: ['integrations'], success: (integration) => `Integration ${integration.name} saved` },
+  );
+
+export const useDeleteIntegration = () =>
+  useApiMutation((c, integration: Integration) => c.deleteIntegration(integration.id), {
+    invalidate: ['integrations'],
+    success: (_, integration) => `Integration ${integration.name} deleted`,
+  });
+
+export const useTestIntegration = () =>
+  useApiMutation((c, v: { id: string; path?: string }) => c.testIntegration(v.id, v.path), { invalidate: [] });
+
 export const useVerifyLLMEndpoint = () =>
   useApiMutation((c, id: string) => c.verifyLLMEndpoint(id), { invalidate: ['llm-endpoints'] });
 
@@ -652,6 +708,48 @@ export const useSetWorkflowRepository = () =>
       invalidate: WORKFLOW_KEYS,
     },
   );
+
+export const useStartItemLessRun = () =>
+  useApiMutation((c, input: StartItemLessRunInput) => c.startItemLessRun(input), {
+    invalidate: ['runs', 'run', 'jobs', 'job', 'workflow'],
+  });
+
+/** The refused fields of a manual run, from the 422's details; empty for any other error. */
+export function fieldProblemsOf(error: unknown): FieldProblem[] {
+  // The SDK keeps the response's JSON on `body`; `details` is read too for errors built by hand.
+  const e = error as { body?: { error?: { details?: { problems?: unknown } } }; details?: { problems?: unknown } } | null;
+  const details = e?.body?.error?.details ?? e?.details;
+  const list: unknown = details?.problems;
+  if (!Array.isArray(list)) return [];
+  return (list as Partial<FieldProblem>[]).flatMap((p): FieldProblem[] => (typeof p.field === 'string' && typeof p.message === 'string' ? [{ field: p.field, message: p.message }] : []));
+}
+
+/**
+ * Sets a webhook's secret. Deliberately not a mutation: TanStack keeps a mutation's variables in its
+ * cache until it is collected, and the secret must live only as long as the call and the one-time
+ * display the caller keeps in its own state.
+ */
+export function useSetTriggerSecret() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const set = async (workflowId: string, triggerKey: string, secret: string): Promise<boolean> => {
+    setPending(true);
+    setError(undefined);
+    try {
+      await client.setTriggerSecret(workflowId, triggerKey, secret);
+      await queryClient.invalidateQueries({ queryKey: key('workflow') });
+      return true;
+    } catch (e) {
+      setError(e);
+      return false;
+    } finally {
+      setPending(false);
+    }
+  };
+  return { set, pending, error, reset: () => setError(undefined) };
+}
 
 export const useStartRun = () =>
   useApiMutation((c, input: StartRunInput) => c.startRun(input), {

@@ -1,22 +1,25 @@
-package workflow
+package workflow_test
 
 import (
 	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // problemsOf validates a one-step workflow whose step has the inputs given
 // as JSON (a flow mapping), the way a saved workflow carries what the old
 // feature options held.
-func problemsOf(t *testing.T, step, with string) []Problem {
+func problemsOf(t *testing.T, step, with string) []workflow.Problem {
 	t.Helper()
-	d, err := DecodeYAML([]byte(doc(onIssue, "  - {uses: "+step+", with: "+with+"}\n")))
+	d, err := workflow.DecodeYAML([]byte(doc(onIssue, "  - {uses: "+step+", with: "+with+"}\n")))
 	if err != nil {
 		t.Fatalf("%s: %v", with, err)
 	}
-	return Validate(d, Builtin())
+	return workflow.Validate(d, blocks.MustCatalog())
 }
 
 // TestIssueStepInputs holds the bounds the old features' option validation

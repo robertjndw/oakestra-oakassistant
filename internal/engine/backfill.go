@@ -8,6 +8,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // MaxBackfill caps the runs one backfill request starts. Every run may be
@@ -55,6 +56,9 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 	}
 	if !w.Enabled && !req.DryRun {
 		return BackfillResult{}, &StateError{Msg: "The workflow is disabled; only a dry run can run it."}
+	}
+	if workflow.IsItemLess(w.run, e.catalog) {
+		return BackfillResult{}, &StateError{Msg: "The workflow's triggers have no issue or pull request, so there are no open issues to start it on."}
 	}
 	var n int
 	if err := e.o.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_repositories WHERE workflow_id = ? AND repository_id = ?`,

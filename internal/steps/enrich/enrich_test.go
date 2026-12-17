@@ -34,7 +34,7 @@ func setup(t *testing.T) (*forgetest.Fake, forge.Repository) {
 
 func inputs(t *testing.T, opts string) map[string]any {
 	t.Helper()
-	typ, ok := workflow.Builtin().Step(StepType)
+	typ, ok := testCatalog(t).Step(StepType)
 	if !ok {
 		t.Fatal("no enrich step type")
 	}
@@ -308,4 +308,15 @@ func TestVerdictLabelOutput(t *testing.T) {
 	if _, err := New().Finalize(t.Context(), envFor(f, repo, is.Number, inputs(t, ``)), steps.AgentResult{Result: json.RawMessage(`{"x":1}`)}); err == nil {
 		t.Error("accepted an unknown field")
 	}
+}
+
+// testCatalog is the catalog of this package's own blocks: the package
+// cannot import internal/blocks, which imports it.
+func testCatalog(t *testing.T) *workflow.Catalog {
+	t.Helper()
+	c, err := workflow.NewCatalog([]workflow.StepType{Block().Type})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

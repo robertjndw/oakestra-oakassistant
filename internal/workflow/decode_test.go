@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"strings"
@@ -219,5 +220,37 @@ func TestYAMLExportQuotesTrickyText(t *testing.T) {
 		d := &Definition{Name: "n", Repositories: []string{}, Triggers: []Match{{Event: "issue.opened"}}, OncePer: OncePerItem,
 			IfRunning: IfRunningSkip, Steps: []Step{{Uses: "forge.comment", With: map[string]any{"body": s}}}}
 		assertRoundTrip(t, d)
+	}
+}
+
+// assertRoundTrip checks that d survives JSON and YAML both ways without
+// a change, as data and as canonical bytes.
+func assertRoundTrip(t *testing.T, d *Definition) {
+	t.Helper()
+	j, err := d.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromJSON, err := DecodeJSON(j)
+	if err != nil {
+		t.Fatalf("decode canonical JSON: %v\n%s", err, j)
+	}
+	if !reflect.DeepEqual(d, fromJSON) {
+		t.Errorf("JSON round trip changed the definition\n%s", j)
+	}
+	y, err := d.EncodeYAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromYAML, err := DecodeYAML(y)
+	if err != nil {
+		t.Fatalf("decode exported YAML: %v\n%s", err, y)
+	}
+	j2, err := fromYAML.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(j, j2) || !reflect.DeepEqual(d, fromYAML) {
+		t.Errorf("YAML round trip changed the definition\nYAML:\n%s\nbefore: %s\nafter:  %s", y, j, j2)
 	}
 }

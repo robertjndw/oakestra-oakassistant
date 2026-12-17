@@ -1,17 +1,41 @@
-import { Alert, AlertDescription, AlertTitle, Button, Skeleton, Textarea } from '@oakestra/ui';
-import { CircleCheckIcon, CircleAlertIcon } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Alert, AlertDescription, AlertTitle, Button, Skeleton, Tabs, TabsList, TabsTrigger, Textarea } from '@oakestra/ui';
+import { CircleAlertIcon, CircleCheckIcon } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
-import { errorText, type Problem, useSaveWorkflow, useValidateWorkflow, useWorkflow, useWorkflowExport, type Validation, type Workflow, type WorkflowSaved } from '../api';
+import {
+  errorText,
+  type Problem,
+  useSaveWorkflow,
+  useValidateWorkflow,
+  useWorkflow,
+  useWorkflowCatalog,
+  useWorkflowExport,
+  type Validation,
+  type Workflow,
+  type WorkflowSaved,
+} from '../api';
+import type { WorkflowDefinition } from '../api/types';
+import { useDraft } from '../designer/draft';
 import { useBaseline } from '../workflows/baseline';
 import { BackendErrorAlert } from './backend-error';
 import { ProblemList, problemsOf } from './problem-list';
 
+// React Flow is most of the weight of the designer, so the other tabs and pages never load it.
+const Designer = lazy(() => import('../designer/designer'));
+
 const isConflict = (error: unknown) => (error as { status?: number } | null)?.status === 409;
+
+type View = 'designer' | 'yaml';
+
+/** How long the designer waits after an edit before it asks the server what it thinks. */
+const CHECK_DELAY_MS = 700;
 
 function EditorBody({
   workflow,
   admin,
+  visible,
+  view,
+  onView,
   onDirty,
   onLoadLatest,
   onSaved,
@@ -20,41 +44,164 @@ function EditorBody({
   /** The version this text was read at; saving is only allowed on top of it. */
   workflow: Workflow;
   admin: boolean;
+  /** React Flow needs a box with a size, so the canvas is only mounted while the tab shows. */
+  visible: boolean;
+  /** Kept by the parent, so loading a newer version does not throw the user back to the other view. */
+  view: View;
+  onView: (view: View) => void;
   onDirty: (dirty: boolean) => void;
   onLoadLatest: () => Promise<void>;
   onSaved: (saved: WorkflowSaved) => void;
   initialWarnings: string[];
 }) {
   const exported = useWorkflowExport(workflow.id, workflow.version);
+  const catalog = useWorkflowCatalog();
   const validate = useValidateWorkflow();
+  const check = useValidateWorkflow();
   const save = useSaveWorkflow();
-  const [draft, setDraft] = useState<string>();
+  const draft = useDraft(workflow.definition, exported.data);
+  // Counts every change of the draft, so an answer that was asked for an older draft can be told from a current one.
+  const rev = useRef(0);
+  const act = {
+    setDefinition: (next: WorkflowDefinition, key?: string) => {
+      rev.current++;
+      draft.setDefinition(next, key);
+    },
+    setYaml: (text: string) => {
+      rev.current++;
+      draft.setYaml(text);
+    },
+    undo: () => {
+      rev.current++;
+      draft.undo();
+    },
+    redo: () => {
+      rev.current++;
+      draft.redo();
+    },
+    discard: () => {
+      rev.current++;
+      draft.discard();
+    },
+  };
   const [validation, setValidation] = useState<Validation>();
+  const [lastChecked, setChecked] = useState<Validation>();
+  const [notice, setNotice] = useState<string>();
   const [warnings, setWarnings] = useState<string[]>(initialWarnings);
   const [loading, setLoading] = useState(false);
-  const text = draft ?? exported.data ?? '';
-  const dirty = draft !== undefined;
+  const [switching, setSwitching] = useState(false);
+  const { dirty } = draft;
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
+  // An answer about edits that were undone or left for the YAML view says nothing about what is shown.
+  const checked = admin && view === 'designer' && draft.source === 'definition' ? lastChecked : undefined;
   const conflict = isConflict(save.error);
-  const problems: Problem[] = save.error ? problemsOf(save.error) : (validation?.problems ?? []);
-  const shownWarnings = save.error ? [] : validation ? validation.warnings : warnings;
+  const problems: Problem[] = save.error ? problemsOf(save.error) : (validation?.problems ?? checked?.problems ?? []);
+  const shownWarnings = save.error ? [] : (validation ?? checked)?.warnings ?? warnings;
 
-  const edit = (next: string) => {
-    setDraft(next === exported.data ? undefined : next);
+  const stale = () => {
     setValidation(undefined);
     setWarnings([]);
+    setNotice(undefined);
     save.reset();
   };
 
-  if (exported.isPending) return <Skeleton className="oas:h-96 oas:w-full" />;
-  if (exported.isError) return <BackendErrorAlert title="Could not load the definition" error={exported.error} />;
+  // The designer asks the server after a pause, and a slow answer for an older edit is ignored.
+  const latest = useRef(0);
+  const definition = draft.definition;
+  const designerEdits = draft.source === 'definition';
+  useEffect(() => {
+    const mine = ++latest.current;
+    if (!admin || view !== 'designer' || !designerEdits) return;
+    const timer = setTimeout(() => {
+      check.mutateAsync({ definition }).then(
+        (result) => mine === latest.current && setChecked(result),
+        () => undefined,
+      );
+    }, CHECK_DELAY_MS);
+    return () => clearTimeout(timer);
+    // `check` is a new object every render; only the edits and the view start a check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [admin, view, designerEdits, definition]);
+
+  const switchTo = async (next: View) => {
+    if (next === view || switching) return;
+    setNotice(undefined);
+    const asked = rev.current;
+    // Edits made while the server answers would be lost by adopting its answer, so the answer is dropped instead.
+    const moved = () => {
+      if (rev.current === asked) return false;
+      setNotice('The draft changed while the server was answering, so the view was not switched. Switch again to use your latest edits.');
+      return true;
+    };
+    if (next === 'yaml' && draft.source === 'definition') {
+      setSwitching(true);
+      try {
+        const result = await validate.mutateAsync({ definition: draft.definition });
+        if (moved()) return;
+        if (result.yaml === undefined) {
+          setValidation(result);
+          setNotice('The server could not write this definition as YAML, so the view was not switched. Your edits are still in the designer.');
+          return;
+        }
+        draft.adoptYaml(result.yaml);
+      } catch {
+        setNotice('The server could not be asked to write this as YAML, so the view was not switched. Your edits are still in the designer.');
+        return;
+      } finally {
+        setSwitching(false);
+      }
+    }
+    if (next === 'designer' && draft.source === 'yaml') {
+      setSwitching(true);
+      try {
+        const result = await validate.mutateAsync({ yaml: draft.yaml });
+        if (moved()) return;
+        if (result.definition === undefined) {
+          setValidation(result);
+          setNotice('The YAML cannot be read yet, so the designer cannot show it. Fix the problems below, then switch.');
+          return;
+        }
+        draft.adoptDefinition(result.definition);
+        setValidation(undefined);
+      } catch {
+        setNotice('The server could not be asked to read this YAML, so the view was not switched. Your text is still here.');
+        return;
+      } finally {
+        setSwitching(false);
+      }
+    }
+    onView(next);
+  };
+
+  const body = () => (view === 'yaml' ? { yaml: draft.yaml } : { definition: draft.definition });
+
+  if (view === 'yaml' && exported.isPending) return <Skeleton className="oas:h-96 oas:w-full" />;
+  if (exported.isError && view === 'yaml') return <BackendErrorAlert title="Could not load the definition" error={exported.error} />;
 
   return (
     <div className="oas:space-y-4">
-      <p className="oas:text-sm oas:text-muted-foreground">
-        This is version {workflow.version} as the server keeps it. Comments and formatting are not kept: a saved definition is written out again in the server&apos;s own layout.
-      </p>
+      <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
+        <p className="oas:text-sm oas:text-muted-foreground">
+          This is version {workflow.version} as the server keeps it. Comments and formatting are not kept: a saved definition is written out again in the server&apos;s own layout.
+        </p>
+        <Tabs value={view} onValueChange={(v) => void switchTo(v as View)}>
+          <TabsList aria-label="Editor view">
+            <TabsTrigger value="designer" disabled={switching}>
+              Designer
+            </TabsTrigger>
+            <TabsTrigger value="yaml" disabled={switching}>
+              YAML
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+      {notice ? (
+        <Alert variant="warning">
+          <CircleAlertIcon aria-hidden />
+          <AlertDescription>{notice}</AlertDescription>
+        </Alert>
+      ) : null}
       {conflict ? (
         <Alert variant="warning">
           <CircleAlertIcon aria-hidden />
@@ -79,18 +226,49 @@ function EditorBody({
       ) : save.error && problems.length === 0 ? (
         <BackendErrorAlert title="Could not save the workflow" error={save.error} />
       ) : null}
-      <Textarea
-        aria-label="Workflow definition (YAML)"
-        value={text}
-        onChange={(e) => edit(e.target.value)}
-        readOnly={!admin}
-        rows={28}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoComplete="off"
-        className="oas:min-h-96 oas:font-mono oas:text-xs"
-      />
-      <ProblemList problems={problems} warnings={shownWarnings} />
+      {view === 'yaml' ? (
+        <>
+          <Textarea
+            aria-label="Workflow definition (YAML)"
+            value={draft.yaml}
+            onChange={(e) => {
+              act.setYaml(e.target.value);
+              stale();
+            }}
+            readOnly={!admin || switching}
+            rows={28}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+            className="oas:min-h-96 oas:font-mono oas:text-xs"
+          />
+          <ProblemList problems={problems} warnings={shownWarnings} />
+        </>
+      ) : visible ? (
+        catalog.isError ? (
+          <BackendErrorAlert title="Could not load the list of blocks" error={catalog.error} />
+        ) : catalog.data ? (
+          <Suspense fallback={<Skeleton className="oas:h-[42rem] oas:w-full" />}>
+            <Designer
+              definition={draft.definition}
+              catalog={catalog.data}
+              problems={problems}
+              readOnly={!admin || switching}
+              canUndo={draft.canUndo}
+              canRedo={draft.canRedo}
+              onUndo={act.undo}
+              onRedo={act.redo}
+              onChange={(next, key) => {
+                act.setDefinition(next, key);
+                stale();
+              }}
+            />
+          </Suspense>
+        ) : (
+          <Skeleton className="oas:h-[42rem] oas:w-full" />
+        )
+      ) : null}
+      {view === 'designer' ? <ProblemList problems={[]} warnings={shownWarnings} /> : null}
       {validation && problems.length === 0 && !save.error ? (
         <Alert variant="success">
           <CircleCheckIcon aria-hidden />
@@ -102,10 +280,11 @@ function EditorBody({
         <div className="oas:flex oas:flex-wrap oas:gap-2">
           <Button
             variant="outline"
-            loading={validate.isPending}
+            loading={validate.isPending && !switching}
             onClick={() => {
               save.reset();
-              validate.mutate({ yaml: text }, { onSuccess: setValidation });
+              const asked = rev.current;
+              validate.mutate(body(), { onSuccess: (result) => asked === rev.current && setValidation(result) });
             }}
           >
             Validate
@@ -115,10 +294,10 @@ function EditorBody({
             loading={save.isPending}
             onClick={() =>
               save.mutate(
-                { id: workflow.id, yaml: text, base_version: workflow.version },
+                { id: workflow.id, ...(draft.source === 'yaml' ? { yaml: draft.yaml } : { definition: draft.definition }), base_version: workflow.version },
                 {
                   onSuccess: (saved) => {
-                    setDraft(undefined);
+                    act.discard();
                     setValidation(undefined);
                     onSaved(saved);
                   },
@@ -129,7 +308,13 @@ function EditorBody({
             Save as a new version
           </Button>
           {dirty ? (
-            <Button variant="ghost" onClick={() => edit(exported.data ?? '')}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                act.discard();
+                stale();
+              }}
+            >
               Discard my changes
             </Button>
           ) : null}
@@ -141,12 +326,13 @@ function EditorBody({
 }
 
 /**
- * The definition as YAML. The text and the version it was read at stay together: saving sends that
+ * The definition, in a designer or as YAML over one draft. The draft and the version it was read at stay together: saving sends that
  * version as `base_version`, so a version someone else saved meanwhile is a conflict that keeps
  * this text, never a silent overwrite. A newer version does not replace text being edited.
  */
-export function DefinitionEditor({ workflow, admin, onDirty }: { workflow: Workflow; admin: boolean; onDirty: (dirty: boolean) => void }) {
+export function DefinitionEditor({ workflow, admin, visible = true, onDirty }: { workflow: Workflow; admin: boolean; visible?: boolean; onDirty: (dirty: boolean) => void }) {
   const [dirty, setDirty] = useState(false);
+  const [view, setView] = useState<View>('designer');
   const [notes, setNotes] = useState<string[]>([]);
   const latest = useWorkflow(workflow.id);
   const { base, stale, adopt } = useBaseline(workflow, dirty);
@@ -178,6 +364,9 @@ export function DefinitionEditor({ workflow, admin, onDirty }: { workflow: Workf
         key={base.version}
         workflow={base}
         admin={admin}
+        visible={visible}
+        view={view}
+        onView={setView}
         onDirty={report}
         initialWarnings={notes}
         onSaved={(saved) => {

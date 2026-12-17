@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { adminMe, memberMe, setupFixture } from '../../../test/fixtures';
 import { AdvancedPage, AutomationPage, CapacityPage, LimitsPage } from './pages';
+import { SPECS } from './specs';
 
 function renderSettings(page: ReactElement, stored: Record<string, string>, routes: FakeRoutes = {}, admin = true) {
   const backend = createFakeBackend({
@@ -61,6 +62,20 @@ describe('Settings', () => {
     expect(screen.getByRole('region', { name: 'Polling' })).toContainElement(poll);
     expect(screen.getByRole('region', { name: 'Automatic jobs' })).toContainElement(screen.getByLabelText('Automatic jobs per person and hour'));
     expect(backend.calls.some((c) => c.path === '/v1/features')).toBe(false);
+  });
+
+  it('offers a cap on automatic runs per workflow, from 1 to 1000, default 10', async () => {
+    const { user, patches } = renderSettings(<AutomationPage />, { max_auto_runs_per_workflow: '10' });
+    const field = await screen.findByLabelText<HTMLInputElement>('Automatic runs going per workflow');
+    expect(screen.getByRole('region', { name: 'Automatic jobs' })).toContainElement(field);
+    expect(field.value).toBe('10');
+    await user.clear(field);
+    await user.type(field, '25');
+    await user.click(save());
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0]?.body).toEqual({ max_auto_runs_per_workflow: '25' });
+    // The backend's bounds are the spec's, so a counter cannot offer more.
+    expect(SPECS.max_auto_runs_per_workflow).toMatchObject({ min: 1, max: 1000, def: 10 });
   });
 
   it('offers a steps counter for the agent kit of workflows with its default of 80', async () => {

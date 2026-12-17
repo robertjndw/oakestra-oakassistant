@@ -45,10 +45,14 @@ const (
 	OncePerEvent = "event"
 )
 
-// IfRunning values.
+// IfRunning values. Allow starts another run beside the live ones; it is
+// the default of a workflow whose triggers have no item, where "the same
+// item" would mean every run of the workflow and simultaneous webhooks
+// would otherwise be dropped.
 const (
 	IfRunningSkip    = "skip"
 	IfRunningReplace = "replace"
+	IfRunningAllow   = "allow"
 )
 
 // Match describes events: a forge event by neutral name, or a comment
@@ -56,6 +60,10 @@ const (
 // cases it matches events on the run's item, or with Of on what an earlier
 // step opened or posted.
 type Match struct {
+	// ID names a trigger, so what belongs to it outside the definition
+	// (later a webhook's address and secret) survives edits. Only in
+	// triggers, unique among them.
+	ID      string `json:"id,omitempty"`
 	Event   string `json:"event,omitempty"`
 	Command string `json:"command,omitempty"`
 	// On narrows a trigger to commands or comments on an issue or a pull
@@ -82,6 +90,9 @@ type Match struct {
 	// the expanded definition at all, so a trigger switched off in the
 	// settings never starts or stores a run.
 	If *Condition `json:"if,omitempty"`
+	// With sets the inputs the trigger's event declares
+	// (EventType.Inputs). Only in triggers, and only for such events.
+	With map[string]any `json:"with,omitempty"`
 }
 
 // On values.
@@ -94,9 +105,10 @@ const (
 // does; the name is the outcome that results.
 type Cases map[string][]Match
 
-// Step is one entry of a step list. Exactly one of Uses, Wait, Repeat and
-// End is set: Uses runs a step type from the catalog with With as its
-// inputs, the other three are control steps the engine handles itself.
+// Step is one entry of a step list. Exactly one of Uses, Wait, Repeat,
+// End, Branch and Parallel is set: Uses runs a step type from the catalog
+// with With as its inputs, the others are control steps the engine handles
+// itself.
 type Step struct {
 	// ID names the step for references (steps.<id>) and run.step. Wait,
 	// repeat and end steps must have one.
@@ -107,10 +119,12 @@ type Step struct {
 	// OnFailure "continue" lets the run go on when this step fails: its
 	// record says failed and its outputs are missing, so the steps that
 	// need them are skipped. Left out, a failure fails the run.
-	OnFailure string  `json:"on_failure,omitempty"`
-	Wait      *Wait   `json:"wait,omitempty"`
-	Repeat    *Repeat `json:"repeat,omitempty"`
-	End       *End    `json:"end,omitempty"`
+	OnFailure string    `json:"on_failure,omitempty"`
+	Wait      *Wait     `json:"wait,omitempty"`
+	Repeat    *Repeat   `json:"repeat,omitempty"`
+	End       *End      `json:"end,omitempty"`
+	Branch    *Branch   `json:"branch,omitempty"`
+	Parallel  *Parallel `json:"parallel,omitempty"`
 }
 
 // OnFailureContinue is the one value of Step.OnFailure; Decode turns an
@@ -170,6 +184,39 @@ const (
 	OutcomeUntil = "until"
 	OutcomeMax   = "max"
 )
+
+// Branch runs the steps of its first case whose condition holds, or Else
+// when none does. The arm is chosen once, when the branch starts, and
+// steps.<id>.outcome is the case's name, OutcomeElse, or "" when nothing
+// matched and there is no else. Steps of the arms not taken read as
+// skipped.
+type Branch struct {
+	Cases []BranchCase `json:"cases"`
+	Else  []Step       `json:"else,omitempty"`
+}
+
+// BranchCase is one arm of a branch.
+type BranchCase struct {
+	Name  string     `json:"name"`
+	If    *Condition `json:"if"`
+	Steps []Step     `json:"steps"`
+}
+
+// OutcomeElse is a branch's outcome when its else arm ran.
+const OutcomeElse = "else"
+
+// Parallel runs its lanes side by side; it is done when every lane is. A
+// lane cannot read another lane's steps, and holds no wait, end or
+// parallel at any depth, since a run waits in one place only.
+type Parallel struct {
+	Lanes []Lane `json:"lanes"`
+}
+
+// Lane is one lane of a parallel.
+type Lane struct {
+	Name  string `json:"name"`
+	Steps []Step `json:"steps"`
+}
 
 // End stops the run on purpose. Steps after it do not run; Finally does.
 type End struct {
@@ -310,30 +357,4 @@ func marshalCanonical(v any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
-}
-
-// walkSteps calls fn for every step of steps and the steps nested in
-// repeats, in document order, with its path.
-func walkSteps(steps []Step, base string, fn func(s *Step, path string)) {
-	for i := range steps {
-		p := fmt.Sprintf("%s[%d]", base, i)
-		fn(&steps[i], p)
-		if steps[i].Repeat != nil {
-			walkSteps(steps[i].Repeat.Steps, p+".repeat.steps", fn)
-		}
-	}
-}
-
-// StepByID returns the step with the given id, wherever it is (main steps,
-// repeats, finally). Validate makes ids unique across the definition.
-func (d *Definition) StepByID(id string) *Step {
-	var found *Step
-	find := func(s *Step, _ string) {
-		if found == nil && s.ID == id {
-			found = s
-		}
-	}
-	walkSteps(d.Steps, "steps", find)
-	walkSteps(d.Finally, "finally", find)
-	return found
 }

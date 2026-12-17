@@ -41,6 +41,10 @@ type Config struct {
 	// PublicURL is the base URL job containers on worker nodes use to reach
 	// the public listener. It is not a Docker-internal name.
 	PublicURL string `env:"OAS_PUBLIC_URL"`
+	// WebhookURL is the base URL outside services call webhooks at
+	// (POST <url>/hooks/<id>), when the public listener is reached there
+	// under another address than the workers use; PublicURL when empty.
+	WebhookURL string `env:"OAS_WEBHOOK_URL"`
 	// DataDir holds the SQLite database.
 	DataDir string `env:"OAS_DATA_DIR" envDefault:"/data"`
 	// LogLevel is debug, info, warn or error.
@@ -132,6 +136,11 @@ func (c Config) Validate() error {
 	if c.PublicURL != "" {
 		if err := checkHTTPURL(c.PublicURL); err != nil {
 			add("OAS_PUBLIC_URL: %v", err)
+		}
+	}
+	if c.WebhookURL != "" {
+		if err := checkHTTPURL(c.WebhookURL); err != nil {
+			add("OAS_WEBHOOK_URL: %v", err)
 		}
 	}
 	if c.DataDir == "" {

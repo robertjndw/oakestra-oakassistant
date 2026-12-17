@@ -20,23 +20,6 @@ const (
 	UnassignStep     = "forge.unassign_assistant"
 )
 
-// Register adds the six step types to r.
-func Register(r *steps.Registry) error {
-	for id, impl := range map[string]any{
-		CommentStep:      NewComment(),
-		AddLabelsStep:    NewAddLabels(),
-		AssignStep:       NewAssign(),
-		SetIssueTypeStep: NewSetIssueType(),
-		OpenPullStep:     NewOpenPull(),
-		UnassignStep:     NewUnassignAssistant(),
-	} {
-		if err := r.Register(id, impl); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // target is the issue or pull request an action writes to: the on input, or
 // the run's item when it is left out. An item of another repository is
 // refused, whatever a template brought: the run's forge credentials are

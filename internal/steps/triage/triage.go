@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
@@ -21,12 +23,6 @@ import (
 
 // StepType is the id of the step type in the catalog.
 const StepType = "triage"
-
-// Register adds the triage step type to r. trigger is the comment trigger
-// the footer of a fast triage names ("/oak"); empty takes the default.
-func Register(r *steps.Registry, trigger string) error {
-	return r.Register(StepType, New(trigger))
-}
 
 // Triage is the agent step type triage: the model works out the issue's
 // type, labels, duplicates and assignee candidates in a job, and Finalize
@@ -281,4 +277,46 @@ func floatOf(v any) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+// Block is the catalog entry and implementation of the step type triage. trigger is the comment trigger the footer of a fast triage names ("/oak"); empty takes the default.
+func Block(trigger string) steps.Block {
+	return steps.Block{Impl: New(trigger), Type: workflow.StepType{ID: StepType, Kind: workflow.KindAgent,
+		Title: "Triage issue", Category: workflow.CategoryIssues, Icon: "tags", Needs: workflow.NeedsItem, Kit: "issue_triage", Reads: true,
+		Description: "Works out an issue's type, labels from the repository's own, likely duplicates and an assignee, and renders the triage comment.",
+		Inputs: []workflow.Input{
+			{Name: "label_allowlist", Type: "list<string>", Literal: true, Default: []any{}, MaxItems: workflow.MaxListedLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
+				Description: "Only these labels may be chosen; empty for every label. Not together with label_denylist."},
+			{Name: "label_denylist", Type: "list<string>", Literal: true, Default: []any{}, MaxItems: workflow.MaxListedLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
+				Description: "Labels that are never chosen."},
+			{Name: "max_labels", Type: workflow.TypeInteger, Default: int64(3), Min: workflow.Bound(0), Max: workflow.Bound(10), Description: "The most labels per issue."},
+			{Name: "assign", Type: workflow.TypeBoolean, Default: true,
+				Description: "Offers the top candidate as the assignee output when the issue has none."},
+			{Name: "min_confidence", Type: workflow.TypeNumber, Default: 0.7, Min: workflow.Bound(0), Max: workflow.Bound(1),
+				Description: "The confidence the triage needs before labels and the assignee become outputs."},
+			{Name: "issue_type", Type: workflow.TypeBoolean, Default: true,
+				Description: "Offers the forge's issue type that fits the triage type as the issue_type output."},
+			{Name: "depth", Type: workflow.TypeString, Literal: true, Default: "fast", Enum: []string{"fast", "thorough"},
+				Description: "fast lets the decision model triage alone when there is one; thorough always reads the code."},
+			{Name: "label_instructions", Type: "map<string>", Literal: true, Verbatim: true, Default: map[string]any{}, MaxItems: workflow.MaxListedLabels, MaxLength: 500, Format: workflow.FormatInstruction,
+				Description: "The admins' rule for when a label applies, by label name."},
+			{Name: "needs_info_label", Type: workflow.TypeString, Literal: true, Default: "", MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
+				Description: "A label for bugs whose report lacks information; empty for none."},
+			{Name: "comment", Type: workflow.TypeString, Default: "always", Enum: []string{"always", "when_needed", "never"},
+				Description: "When the post_comment output is true."},
+			{Name: "apply", Type: workflow.TypeBoolean, Default: false,
+				Description: "Word the comment as if the labels, assignee and type are set; turn it on when the workflow sets them."},
+		},
+		Outputs: []workflow.Output{
+			{Name: "result", Type: "triage", Description: "The vetted triage."},
+			{Name: "type", Type: workflow.TypeString, Enum: []string{"bug", "feature", "question", "docs", "chore", "other"}, Description: "The issue's type."},
+			{Name: "confidence", Type: workflow.TypeNumber, Description: "How sure the triage is, 0 to 1."},
+			{Name: "labels", Type: "list<string>", Description: "Labels to set: repository labels only, at most max_labels, given the confidence. Empty unless apply is on."},
+			{Name: "assignee", Type: workflow.TypeLogin, Description: "An assignable user, missing when none fits, assign is off, the issue has an assignee or apply is off."},
+			{Name: "issue_type", Type: workflow.TypeString, Description: "The forge's issue type, missing when none fits, the issue has one, issue_type is off or apply is off."},
+			{Name: "comment", Type: workflow.TypeString, Rendered: true, Description: "The rendered triage comment."},
+			{Name: "post_comment", Type: workflow.TypeBoolean, Description: "Whether the comment option asks for the comment."},
+			{Name: "comment_refused", Type: workflow.TypeString, Rendered: true, Description: "The comment for the case that the forge refuses the issue_type: it does not say the type was set."},
+			{Name: "post_comment_refused", Type: workflow.TypeBoolean, Description: "post_comment for that case: a triage whose only change was the refused type has nothing else to show, so when_needed still posts the comment."},
+		}}}
 }

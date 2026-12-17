@@ -19,8 +19,20 @@ type Catalog struct {
 
 // EventType is one neutral event name.
 type EventType struct {
-	Name        string `json:"name"`
+	Name string `json:"name"`
+	// Title, Category and Icon are how a builder shows the event: a short
+	// name, the group it is listed under and a lucide icon name in
+	// kebab-case.
+	Title       string `json:"title"`
+	Category    string `json:"category"`
+	Icon        string `json:"icon"`
 	Description string `json:"description"`
+	// Source is where the event comes from (SourceRepository,
+	// SourceWorkflow), which decides what a run it starts is about.
+	Source string `json:"source"`
+	// Inputs are what a trigger on the event may set under with, checked
+	// like a step's inputs. An event without inputs takes no with.
+	Inputs []Input `json:"inputs,omitempty"`
 	// ForgeEvent is the forge's event kind it comes from (forge.EventKind),
 	// "" for events the engine finds by watching instead.
 	ForgeEvent string `json:"forge_event,omitempty"`
@@ -37,13 +49,40 @@ type EventType struct {
 	// Rerun lets the event start a failed or cancelled run with the same
 	// key again, like a command does, although it names no sender.
 	Rerun bool `json:"rerun,omitempty"`
+	// Fields are what event.* holds in a run the event starts, for events
+	// without an item (Source webhook, schedule or manual): templates and
+	// field checks are judged against them. A field of type TypeForm holds
+	// the values of the form the trigger declares in its input of type
+	// TypeFields. Events with an item use the catalog's event type instead.
+	Fields []Output `json:"fields,omitempty"`
+	// NeedsID is true when a trigger on the event must have an id, because
+	// something outside the definition belongs to it (a webhook's address
+	// and secret).
+	NeedsID bool `json:"needs_id,omitempty"`
+}
+
+// HasItem reports whether a run the event starts is about an issue or a
+// pull request of a repository. Events from triggers without an item
+// (webhook, schedule, manual) start runs about nothing but their payload.
+func (e EventType) HasItem() bool {
+	return e.Source == SourceRepository || e.Source == SourceWorkflow
 }
 
 // StepType describes a step a definition can use.
 type StepType struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"` // agent or action
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // agent or action
+	// Title, Category and Icon are how a builder shows the step type: a
+	// short name, the group it is listed under and a lucide icon name in
+	// kebab-case.
+	Title       string `json:"title"`
+	Category    string `json:"category"`
+	Icon        string `json:"icon"`
 	Description string `json:"description"`
+	// Needs says what a run must have for the step to work: NeedsItem when
+	// it acts on the run's issue or pull request, NeedsRepository when it
+	// only needs a repository, which it may name itself; "" for neither.
+	Needs string `json:"needs,omitempty"`
 	// Kit is the runner kit of an agent step (featurekit id).
 	Kit string `json:"kit,omitempty"`
 	// Reads and Writes say whether the step reads repository content and
@@ -63,6 +102,43 @@ type StepType struct {
 const (
 	KindAgent  = "agent"
 	KindAction = "action"
+)
+
+// StepType.Needs values.
+const (
+	NeedsItem       = "item"
+	NeedsRepository = "repository"
+)
+
+// EventType.Source values.
+const (
+	// SourceRepository events happen on a repository's issue or pull
+	// request: the poller finds them, or the engine watches for them.
+	SourceRepository = "repository"
+	// SourceWorkflow events come from another workflow's run.
+	SourceWorkflow = "workflow"
+	// SourceWebhook, SourceSchedule and SourceManual events come from the
+	// triggers without an item (package triggers): an outside caller, the
+	// clock or an admin's form. Runs they start have no repository and no
+	// item.
+	SourceWebhook  = "webhook"
+	SourceSchedule = "schedule"
+	SourceManual   = "manual"
+)
+
+// Categories a builder lists step types and events under.
+const (
+	CategoryAgents   = "Agents"
+	CategoryReview   = "Review"
+	CategoryIssues   = "Issues"
+	CategoryFix      = "Fix issue"
+	CategoryForge    = "Forge"
+	CategoryWorkflow = "Workflow"
+	CategoryPulls    = "Pull requests"
+	CategoryComments = "Comments"
+	CategoryTriggers = "Triggers"
+	// CategoryIntegrations holds the steps that send to outside services.
+	CategoryIntegrations = "Integrations"
 )
 
 // Input is one input of a step type.
@@ -94,6 +170,10 @@ type Input struct {
 	// Format is a further rule for literal text: label, instruction, path_prefix or
 	// branch_prefix.
 	Format string `json:"format,omitempty"`
+	// Exclusive marks a key of what the step writes (a comment's marker):
+	// two steps of the type in different lanes of one parallel may not
+	// give it the same value, since each would overwrite the other.
+	Exclusive bool `json:"exclusive,omitempty"`
 }
 
 // Output is one typed output of a step type, read as steps.<id>.<name>.
@@ -134,6 +214,18 @@ const (
 	TypeBranch     = "branch"
 	TypeSchema     = "schema"
 	TypeAny        = "any"
+	// TypeData is a value from outside the forge whose shape nobody vouches
+	// for: a webhook's body, an HTTP response. It can be looked into (every
+	// field of it is data again) and used as text, a number or a boolean,
+	// but never where a step decides whom it acts on or where it writes (a
+	// login, a label, a branch, a repository, an item, a command, an enum).
+	// TypeAny would allow that, which is why data is a type of its own.
+	TypeData = "data"
+	// TypeFields is a trigger input that declares the fields of a form
+	// (manual.started); TypeForm is the event field holding their values,
+	// each typed as its declaration says.
+	TypeFields = "fields"
+	TypeForm   = "form"
 )
 
 // Event returns the event type named name.
@@ -155,12 +247,17 @@ func (c *Catalog) Step(id string) (StepType, bool) {
 }
 
 // Input returns the input named name.
-func (s StepType) Input(name string) (Input, bool) {
-	i := slices.IndexFunc(s.Inputs, func(in Input) bool { return in.Name == name })
+func (s StepType) Input(name string) (Input, bool) { return inputNamed(s.Inputs, name) }
+
+// Input returns the input named name.
+func (e EventType) Input(name string) (Input, bool) { return inputNamed(e.Inputs, name) }
+
+func inputNamed(ins []Input, name string) (Input, bool) {
+	i := slices.IndexFunc(ins, func(in Input) bool { return in.Name == name })
 	if i < 0 {
 		return Input{}, false
 	}
-	return s.Inputs[i], true
+	return ins[i], true
 }
 
 func (c *Catalog) object(name string) (ObjectType, bool) {
@@ -199,6 +296,9 @@ func (c *Catalog) field(t vtype, name string) (out vtype, ok, lookable bool) {
 	if t.name == TypeAny {
 		return vtype{name: TypeAny}, true, true
 	}
+	if t.name == TypeData {
+		return vtype{name: TypeData}, true, true
+	}
 	if k, e := elemOf(t.name); k == "map" {
 		return vtype{name: e}, true, true
 	}
@@ -219,6 +319,17 @@ func (c *Catalog) field(t vtype, name string) (out vtype, ok, lookable bool) {
 // item, but never the other way round: text from a model must not become
 // a login or a branch.
 func assignable(from, to string) bool {
+	if to == TypeData {
+		// An input of type data sends what it gets out as JSON (an HTTP
+		// request's body): it decides nothing about the forge.
+		return true
+	}
+	if from == TypeData {
+		// Data may only become text, a number or a boolean; whatever is
+		// looked up in it is data too. A value of the wrong shape at run
+		// time fails the step with a sentence.
+		return to == TypeData || to == TypeString || to == TypeNumber || to == TypeBoolean
+	}
 	if from == to || to == TypeAny || from == TypeAny {
 		return true
 	}
@@ -238,7 +349,7 @@ func assignable(from, to string) bool {
 // textual reports whether a value of t can be placed inside text.
 func textual(t string) bool {
 	switch t {
-	case TypeString, TypeInteger, TypeNumber, TypeBoolean, TypeLogin, TypeBranch, TypeRepository, TypeAny:
+	case TypeString, TypeInteger, TypeNumber, TypeBoolean, TypeLogin, TypeBranch, TypeRepository, TypeAny, TypeData:
 		return true
 	}
 	return false

@@ -74,18 +74,31 @@
 //	GET    /workflow-templates              bare array of {id, name, description, yaml,
 //	                                        definition}: the built-in templates
 //	GET    /workflow-catalog                the catalog definitions are checked against:
-//	                                        {events, steps, types, settings}
+//	                                        {events, steps, types, settings}; events and steps
+//	                                        carry title, category and icon for a builder
 //	GET    /workflows                       bare array; ?repository_id= keeps those whose
 //	                                        current version listens there
 //	POST   /workflows                       admin; {definition} or {yaml}, enabled? -> 201
 //	                                        {...workflow, warnings}
 //	POST   /workflows/validate              admin (it reads the forge for visibility);
 //	                                        {definition} or {yaml} -> 200 {problems: [{path,
-//	                                        message}], warnings}, problems or not
+//	                                        message}], warnings, definition, yaml}, problems or
+//	                                        not; definition (canonical JSON) and yaml (the export
+//	                                        encoding) are the input as written, settings
+//	                                        references included, and absent when it did not decode
 //	GET    /workflows/{id}                  {id, name, description, enabled, version,
 //	                                        definition (as written, settings included),
 //	                                        repositories (refs), repository_ids,
-//	                                        created_at, updated_at}
+//	                                        triggers?, created_at, updated_at}; triggers
+//	                                        lists a workflow without an item's triggers:
+//	                                        [{key, event, url?, has_secret, needs_secret,
+//	                                        min_secret?, next_due_at?, last_error?,
+//	                                        last_fired_at?}], url being a webhook's address
+//	                                        (OAS_WEBHOOK_URL, else OAS_PUBLIC_URL, plus
+//	                                        /hooks/<id>); never a secret
+//	PUT    /workflows/{id}/triggers/{key}/secret  admin; {secret} (24 to 512 characters,
+//	                                        no surrounding spaces) -> 204; sealed, never
+//	                                        returned; 422 secret, 404 for another trigger
 //	PUT    /workflows/{id}                  admin; {definition} or {yaml}, base_version,
 //	                                        enabled? -> a new version; 409 when base_version
 //	                                        is not the current one
@@ -100,7 +113,14 @@
 //	                                        new version (?base_version= guards it like PUT);
 //	                                        no change, no version
 //	POST   /workflows/{id}/runs             admin; {repository_id, kind (issue|pull), number,
-//	                                        dry_run} -> 201 the run, as GET /runs/{id}
+//	                                        dry_run} -> 201 the run, as GET /runs/{id}; a
+//	                                        workflow without an item takes {trigger?, inputs?,
+//	                                        body?, dry_run} instead (trigger: a key, left out
+//	                                        for the only trigger or the manual.started one;
+//	                                        inputs: a form's values; body: a sample payload
+//	                                        for a webhook) and refuses repository_id and
+//	                                        number; 422 details {problems: [{field,
+//	                                        message}]} with fields inputs.<name>, body, trigger
 //	GET    /workflows/{id}/backfill         admin; ?repository_id= -> {workflow_id,
 //	                                        repository_id, truncated, max_batch, items:
 //	                                        [{number, title, url, author, labels, created_at,
@@ -134,6 +154,23 @@
 //	                                        latency_ms?, sample?: {question, answers: [{label,
 //	                                        probability}]}}; 422 without a decision_model
 //	GET    /llm-endpoints/{id}/models       admin; {models: [...], capabilities?}
+//	GET    /integrations                    list (bare array of {id, name, kind (http, slack,
+//	                                        mattermost, discord), base_url, auth, username,
+//	                                        header_name, has_secret, allow_private_network,
+//	                                        created_at, updated_at}); never the secret
+//	POST   /integrations                    admin; the same fields plus secret -> 201; 422 names
+//	                                        the field (integrations.FieldError), 409 for a name
+//	                                        taken in any case
+//	GET    /integrations/{id}
+//	PATCH  /integrations/{id}               admin; any field but kind; a secret is kept unless
+//	                                        given, and needed again for another scheme, host or
+//	                                        port or another auth; 409 naming the workflows when a
+//	                                        rename would break them (Options.IntegrationUsers)
+//	DELETE /integrations/{id}               admin; 409 naming the workflows that use it
+//	POST   /integrations/{id}/test          admin; {path?} -> 200 {ok, status?, message}: http
+//	                                        kinds get a GET to path (default the base URL), chat
+//	                                        kinds a fixed test message; only a status and a
+//	                                        sentence come back, never the service's answer
 //	POST   /llm-endpoints/probe-models      admin; {base_url, api_key?, endpoint_id?} -> {models: [...],
 //	                                        capabilities?: {model: ["chat"|"decisions"]}} (only the
 //	                                        models the server reported capabilities for);
@@ -148,7 +185,8 @@
 //	                                        null: automatic), job_max_steps (by runner kit),
 //	                                        job_memory_mb,
 //	                                        max_auto_jobs_per_repo,
-//	                                        max_auto_jobs_per_author_hour; all-or-nothing,
+//	                                        max_auto_jobs_per_author_hour,
+//	                                        max_auto_runs_per_workflow; all-or-nothing,
 //	                                        422 names the key
 //	GET    /setup                           {complete, steps: [{id, title, description,
 //	                                        status, message, hint, checks, action, platform?,
@@ -204,11 +242,16 @@
 // on base_version, and the 409 for a stale one names the current version.
 //
 // A run carries {id, workflow_id, workflow_name (of the pinned version),
-// version, repository_id, item {kind, number, title, url}, state,
-// finally_state?, outcome?, reason?, end_step?, note?, problem?,
+// version, repository_id ("" without an item), item {kind, number, title,
+// url} (null without an item), trigger_event? (the event that started a run
+// without an item), started_by {kind (event, command, webhook, schedule,
+// manual, workflow, backfill), name, trigger? (the trigger's key for a run
+// without an item)} for every run (engine.StartedByOf, best effort for
+// older runs), state, finally_state?, outcome?, reason?, end_step?, note?, problem?,
 // problem_since?, decisions, automatic, author?, dry_run, parent_run_id?,
 // created_at, updated_at, ended_at?}; GET /runs/{id} adds steps: [{id,
-// path, iteration?, step_id?, kind, uses?, state, outcome?, outputs,
+// path, iteration?, step_id?, kind (uses, wait, repeat, end, branch,
+// parallel; a branch's outcome is the arm it took), uses?, state, outcome?, outputs,
 // event?, preview?, inputs?, error?, note?, attempt, job_id?, deadline?,
 // waits_for?, started_at, finished_at?}], where an open wait carries its
 // deadline and waits_for {cases, timeout, on_timeout} from the pinned

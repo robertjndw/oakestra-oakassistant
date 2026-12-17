@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
 	"github.com/robertjndw/oakestra-oakassistant/internal/enrichplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/triageplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
@@ -91,7 +92,7 @@ func buildFrom(t *testing.T, feature, mode, raw string) *workflow.Definition {
 	}
 	d.Name = "x"
 	d.Repositories = []string{"fake:oak/app"}
-	if ps := workflow.Validate(d, workflow.Builtin()); len(ps) > 0 {
+	if ps := workflow.Validate(d, blocks.MustCatalog()); len(ps) > 0 {
 		t.Fatalf("%s %s %s: %v", feature, mode, raw, ps)
 	}
 	return d
@@ -101,7 +102,7 @@ func buildFrom(t *testing.T, feature, mode, raw string) *workflow.Definition {
 // is what the settings did to the steps and structure.
 func expanded(t *testing.T, d *workflow.Definition) *workflow.Definition {
 	t.Helper()
-	x, err := workflow.Expand(d, workflow.Builtin())
+	x, err := workflow.Expand(d, blocks.MustCatalog())
 	if err != nil {
 		t.Fatal(err)
 	}

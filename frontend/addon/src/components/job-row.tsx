@@ -4,14 +4,14 @@ import { ArrowRightIcon, ExternalLinkIcon, ListChecksIcon, SquareIcon, ZapIcon }
 import { Link } from 'react-router';
 
 import { type Job, isActiveJob, useCancelJob, useIsAdmin } from '../api';
-import { formatCount, formatDuration, JOB_PHASE_LABELS, JobStateBadge, kitLabel, safeHref, usageLine } from '../lib';
+import { formatCount, formatDuration, JOB_PHASE_LABELS, JobStateBadge, kitLabel, safeHref, SubjectTitle, subjectName, usageLine } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
 /** How long the job ran, or has been running; 0 before it started. */
 export const runMs = (job: Job) => (job.started_at ? (job.finished_at ?? Date.now()) - job.started_at : 0);
 export const tokensOf = (job: Job) => job.llm_usage.prompt_tokens + job.llm_usage.completion_tokens;
 
-const subjectName = (job: Job) => `#${job.subject.number} ${job.subject.title}`;
+const jobName = (job: Job) => subjectName(job.subject, kitLabel(job.feature));
 
 /**
  * Fixed-width, right-aligned cells so the numbers of every row line up and read as columns. The
@@ -64,15 +64,14 @@ export function JobRow({ job, repository }: { job: Job; repository?: string }) {
   const cancel = useCancelJob();
   const path = useAddonPath();
   const { name: forge } = useRepositoryWording(job.repository_id);
-  const href = safeHref(job.subject.url);
-  const name = subjectName(job);
+  const href = safeHref(job.subject?.url);
+  const name = jobName(job);
   return (
     <Item size="sm" className="oas:relative oas:flex-nowrap oas:gap-4">
       <ItemContent>
         <ItemTitle className="oas:w-full">
           <Link to={path('jobs', job.id)} className={cn('oas:min-w-0 oas:truncate oas:rounded-sm', stretchedLinkClassName)}>
-            <span className="oas:font-normal oas:text-muted-foreground oas:tabular-nums">#{job.subject.number}</span>{' '}
-            {job.subject.title}
+            <SubjectTitle subject={job.subject} fallback={kitLabel(job.feature)} />
           </Link>
         </ItemTitle>
         <MetaList size="xs">

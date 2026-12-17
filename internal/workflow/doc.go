@@ -77,10 +77,11 @@
 // that text is decided by where the value comes from, never by its content.
 //
 // A step is exactly one of uses (a step type from the catalog, with its
-// inputs under with), wait, repeat or end; the last three are control
-// steps the engine handles and need an id. Every step may have an if; a
-// step whose if is false is skipped. A step type step may set on_failure:
-// continue, so its failure only marks it failed instead of failing the run.
+// inputs under with), wait, repeat, end, branch or parallel; wait, repeat
+// and end are control steps the engine handles and need an id. Every step
+// may have an if; a step whose if is false is skipped. A step type step may
+// set on_failure: continue, so its failure only marks it failed instead of
+// failing the run.
 //
 //   - wait: parks the run until one of its cases (for) matches; the case's
 //     name becomes steps.<id>.outcome and the event steps.<id>.event. The
@@ -91,13 +92,29 @@
 //     condition holds after an iteration. Its outcome is until or max.
 //     cancel_on on a repeat cancels the run only while it is inside it
 //     (fix issue: closing the issue while planning).
+//   - branch: cases (1 to MaxBranchCases, each a name in the id pattern,
+//     an if and steps) and else. The first case whose if holds is taken,
+//     else the else steps, else nothing; the arm's name ("else" is
+//     reserved, "" when nothing matched) is steps.<id>.outcome. Arms may be
+//     empty and may hold waits, repeats and ends; an arm may not read the
+//     steps of a sibling arm, and steps after the branch read only what the
+//     arm taken produced. Paths are steps[i].branch.cases[j].steps[k] and
+//     steps[i].branch.else[k].
+//   - parallel: lanes (MinLanes to MaxLanes, each a unique name and at
+//     least one step) that advance side by side, each in order. A lane may
+//     not hold a wait, an end or another parallel at any depth (a repeat
+//     is fine), may not read another lane's steps, and the same literal
+//     value of an Exclusive input (forge.comment's marker) may not appear
+//     in two lanes, since both would write one comment. Steps after the
+//     parallel read every lane. Paths are steps[i].parallel.lanes[j].steps[k].
 //   - end: ends the run early, as done, failed or cancelled, with an
 //     outcome (run.outcome) and a reason (run.reason). This is how a step's
 //     verdict stops a workflow: the step type declares outcomes (fix.plan:
 //     planned or cannot_plan) and an end step with an if acts on it.
 //
 // The run ends as done after its last step. finally runs after done,
-// failed and cancelled (not after a skipped run), only with step types; a
+// failed and cancelled (not after a skipped run), only with step types,
+// branches and parallels; a
 // failing finally step does not change the run's state. In finally run
 // holds state, outcome (done, failed, cancelled for a step that cancelled
 // itself, timeout, a cancel_on case name or an end step's outcome),
@@ -205,13 +222,61 @@
 // repositories) and ListensTo tells who listens to
 // issue.assigned_to_assistant; both take the expanded definition.
 //
+// # Workflows without an item
+//
+// A trigger on an event whose source has no item (webhook, schedule,
+// manual; EventType.HasItem false) makes runs without a repository and
+// without an item. IsItemLess tells such a definition; Decode then defaults
+// once_per to event and if_running to allow (runs go side by side; skip
+// and replace stay available). Validate refuses mixing both kinds of
+// triggers, repositories, cancel_on (also in repeats), once_per item or
+// head, item.* references, waits without of, step types that need the
+// item (unless their on input names an item an earlier step produced) and
+// step types that need a repository without their repository input naming
+// one (an agent with workspace: none needs none, and then takes neither a
+// repository nor tools). event.* is the name plus the fields of the
+// triggers' events (EventType.Fields); a manual trigger's form fields
+// (ParseFields, FillForm, TypeFields and TypeForm) are typed as declared.
+// A webhook trigger needs an id (EventType.NeedsID); TriggerKey names every
+// trigger (its id, or event#index).
+//
+// TypeData is data from outside, a webhook's body: assignable only to
+// text, number and boolean inputs and prompt values, never to a login,
+// label, branch, repository, issue, pull, command or an input with an enum
+// or a format, not even inside templated text. Where a value's shape is
+// only known at run time, ResolveInputs refuses a list or object for text
+// and anything but a number or boolean for those inputs with a
+// MismatchError, which fails the step with its sentence. Agents get such
+// values fenced like every templated value, comments run them through
+// SafeText, and an ask condition reads the event fenced and capped.
+//
 // # Catalog and templates
 //
-// Builtin is the catalog of events (each with the forge event kind it comes
-// from), step types with typed inputs (required, default, literal, verbatim,
-// enum, bounds, format) and outputs, and the object types templates can look
-// into. It is plain JSON-serialisable data; the step implementations are
-// registered by id elsewhere. Templates returns the built-in definitions
+// A Catalog lists the events (each with its source, the forge event kind
+// it comes from and the inputs a trigger on it may set under with), step
+// types with typed inputs (required, default, literal, verbatim, enum,
+// bounds, format) and outputs, and the object types templates can look
+// into; events and step types also carry a title, category and lucide icon
+// for a builder, and a step type what a run needs for it (Needs). It is
+// plain JSON-serialisable data. This package defines the events
+// (Events), object types (ObjectTypes) and the inputs several step types
+// share (InstructionsInput, OnInput, ProtectedPathsInput, ...), but no step
+// type: each lives with its implementation in internal/steps, and
+// internal/blocks hands them to NewCatalog. Tests of this package that need
+// the full catalog are in package workflow_test for that reason.
+//
+// A trigger may have an id, unique among the triggers, and set its event's
+// inputs under with, checked like a step's with (settings expand in it);
+// an event without inputs takes no with, and neither key exists outside
+// triggers.
+//
+// Walk, WalkList and Step.Children are the one traversal of a step tree:
+// every caller that visits nested steps (validation, expansion, the
+// repositories a definition touches, the engine and the admin API) goes
+// through them, so a new kind of container is added to Children alone.
+// StepAt finds a step by the path the engine stores for it.
+//
+// Templates returnsTemplates returns the built-in definitions
 // (templates/*.yaml): review, triage, enrichment and fix-issue. Their options
 // are settings with a label and help. With the defaults they only comment; one
 // setting lets each do more (review: request_changes, triage and enrichment:

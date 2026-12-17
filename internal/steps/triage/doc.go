@@ -28,6 +28,10 @@
 // issue that carries the assistant's triage comment before any run or model
 // call.
 //
-// The package imports steps, triageplan, issuekit, forge, jobs and featurekit,
-// and no engine or adapter.
+// Block returns the step type as a steps.Block: its catalog entry (inputs,
+// outputs, title, category, icon, what a run needs) beside its
+// implementation; internal/blocks lists it.
+//
+// The package imports steps, workflow, triageplan, issuekit, forge, jobs and
+// featurekit, and no engine or adapter.
 package triage

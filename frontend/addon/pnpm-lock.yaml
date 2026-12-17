@@ -178,6 +178,9 @@ importers:
       '@tanstack/react-query':
         specifier: ^5.105.1
         version: 5.108.7(@types/react@19.3.3)(react@19.3.1)
+      '@xyflow/react':
+        specifier: 13.0.3
+        version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
       lucide-react:
         specifier: ^1.66.0
         version: 1.89.0(@types/react@19.3.3)(react@19.3.1)

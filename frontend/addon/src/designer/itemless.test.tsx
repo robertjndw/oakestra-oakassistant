@@ -1,0 +1,290 @@
+import { createFakeBackend, renderInHost } from '@oakestra/dashboard-sdk/testing';
+import { fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ADDON_ID } from 'virtual:oakestra-addon';
+import { describe, expect, it, vi } from 'vitest';
+
+import { catalogFixture } from '../../test/designer';
+import { Harness, pick, render, stubFlowDom } from '../../test/designer-harness';
+import type { Integration, WorkflowDefinition } from '../api/types';
+import { paletteEntries, referencesAt, triggerEntries } from './catalog';
+import { moveStep, placementRefusal } from './model';
+import { IntegrationSelect } from './inspector/integration-input';
+import { cronOf, partsOf, readingOf } from './inspector/schedule-form';
+import { ValuePicker } from './inspector/value-picker';
+import { generateSecret } from '../workflows/secret';
+
+stubFlowDom();
+
+const catalog = catalogFixture();
+const def = (over: Partial<WorkflowDefinition> = {}): WorkflowDefinition => ({ name: 'W', repositories: [], triggers: [], steps: [], ...over });
+
+describe('trigger choices', () => {
+  const entry = (d: WorkflowDefinition, id: string) => triggerEntries(catalog, d).find((e) => e.id === id)!;
+
+  it('groups the triggers without an item apart from the others', () => {
+    const all = triggerEntries(catalog, def());
+    expect(all.find((e) => e.id === 'event:webhook.received')?.category).toBe('Without an issue or pull request');
+    expect(all.find((e) => e.id === 'event:schedule.due')?.category).toBe('Without an issue or pull request');
+    expect(all.find((e) => e.id === 'event:manual.started')?.category).toBe('Without an issue or pull request');
+    expect(all.find((e) => e.id === 'event:issue.opened')?.category).not.toBe('Without an issue or pull request');
+    expect(all.every((e) => e.disabled === undefined)).toBe(true);
+  });
+
+  it('refuses a mix before it is made, with the reason, in both directions', () => {
+    const withIssue = def({ triggers: [{ event: 'issue.opened' }] });
+    expect(entry(withIssue, 'event:webhook.received').disabled).toMatch(/triggers about an issue or pull request/);
+    expect(entry(withIssue, 'event:webhook.received').disabled).toMatch(/second workflow/);
+    expect(entry(withIssue, 'event:issue.closed').disabled).toBeUndefined();
+    const withHook = def({ triggers: [{ id: 'h', event: 'webhook.received' }] });
+    expect(entry(withHook, 'command').disabled).toMatch(/triggers that have no issue or pull request/);
+    expect(entry(withHook, 'event:issue.opened').disabled).toBeDefined();
+    expect(entry(withHook, 'event:schedule.due').disabled).toBeUndefined();
+    expect(entry(def({ triggers: [{ command: 'fix' }] }), 'event:schedule.due').disabled).toBeDefined();
+  });
+
+  it('gives a trigger that needs an id a free one, and a schedule a cron to start from', () => {
+    const d = def({ triggers: [{ id: 'webhook', event: 'webhook.received' }] });
+    expect(entry(d, 'event:webhook.received').make(d)).toEqual({ event: 'webhook.received', id: 'webhook_2' });
+    expect(entry(def(), 'event:schedule.due').make(def())).toEqual({ event: 'schedule.due', with: { cron: '0 * * * *' } });
+    expect(entry(def(), 'event:manual.started').make(def())).toEqual({ event: 'manual.started' });
+  });
+});
+
+describe('what a template may read without an item', () => {
+  const hook = def({ triggers: [{ id: 'a', event: 'webhook.received' }], steps: [{ id: 'x', uses: 'notify.send' }] });
+  const paths = (d: WorkflowDefinition) => referencesAt(d, catalog, 'steps[0]').map((r) => r.path);
+
+  it('offers the body, the time and the delivery of a webhook and no item', () => {
+    expect(paths(hook)).toEqual(expect.arrayContaining(['event.name', 'event.body', 'event.received_at', 'event.delivery']));
+    expect(paths(hook).some((p) => p.startsWith('item'))).toBe(false);
+    expect(referencesAt(hook, catalog, 'steps[0]').find((r) => r.path === 'event.body')?.type).toBe('data');
+  });
+
+  it('offers the scheduled time of a schedule and the declared form fields of a manual trigger', () => {
+    expect(paths(def({ triggers: [{ event: 'schedule.due', with: { cron: '0 6 * * *' } }], steps: [{ id: 'x', uses: 'notify.send' }] }))).toContain('event.scheduled_at');
+    const manual = def({
+      triggers: [{ event: 'manual.started', with: { fields: { reason: { type: 'text' }, count: { type: 'integer' } } } }],
+      steps: [{ id: 'x', uses: 'notify.send' }],
+    });
+    const refs = referencesAt(manual, catalog, 'steps[0]');
+    expect(refs.find((r) => r.path === 'event.inputs.reason')?.type).toBe('string');
+    expect(refs.find((r) => r.path === 'event.inputs.count')?.type).toBe('integer');
+  });
+});
+
+describe('value picker and data', () => {
+  const refs = [
+    { path: 'event.body', type: 'data', description: 'Body.', group: 'The event' },
+    { path: 'event.delivery', type: 'string', description: 'Delivery.', group: 'The event' },
+  ];
+
+  it('offers data and a free path into it where an input accepts data', async () => {
+    const onPick = vi.fn();
+    const user = userEvent.setup();
+    render(<ValuePicker references={refs} label="text" onPick={onPick} />);
+    await user.click(screen.getByRole('button', { name: 'Insert a value into text' }));
+    expect(screen.getByText('event.body')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Path inside the body'), 'alert.title');
+    await user.click(screen.getByRole('button', { name: 'Insert' }));
+    expect(onPick).toHaveBeenCalledWith('event.body.alert.title');
+  });
+
+  it('offers no data, and no body path, where the input cannot take it', async () => {
+    const user = userEvent.setup();
+    render(<ValuePicker references={refs} label="login" onPick={() => undefined} acceptsData={false} />);
+    await user.click(screen.getByRole('button', { name: 'Insert a value into login' }));
+    expect(screen.queryByText('event.body')).toBeNull();
+    expect(screen.queryByLabelText('Path inside the body')).toBeNull();
+    expect(screen.getByText('event.delivery')).toBeInTheDocument();
+  });
+});
+
+describe('schedule', () => {
+  it('reads presets in plain words, in the zone, and leaves anything else to the server', () => {
+    expect(readingOf('0 * * * *', 'UTC')).toBe('Every hour, at the full hour (UTC).');
+    expect(readingOf('30 6 * * *', 'Europe/Berlin')).toBe('Every day at 06:30 (Europe/Berlin).');
+    expect(readingOf('0 9 * * 1', '')).toBe('Every Monday at 09:00 (UTC).');
+    expect(readingOf('0 8 15 * *', 'UTC')).toBe('On day 15 of every month at 08:00 (UTC).');
+    expect(readingOf('*/10 * * * 1-5', 'UTC')).toBeUndefined();
+    expect(partsOf('*/10 * * * 1-5').preset).toBe('custom');
+  });
+
+  it('round-trips each preset through its cron text', () => {
+    for (const cron of ['15 * * * *', '5 4 * * *', '5 4 * * 3', '5 4 9 * *']) expect(cronOf(partsOf(cron))).toBe(cron);
+  });
+
+  it('edits a schedule trigger in the designer: preset, time and zone', async () => {
+    const seen: WorkflowDefinition[] = [];
+    const user = userEvent.setup();
+    render(<Harness initial={def({ triggers: [{ id: 'nightly', event: 'schedule.due', with: { cron: '0 6 * * *', timezone: 'UTC' } }], steps: [{ id: 's', uses: 'agent', with: { workspace: 'none', prompt: 'x' } }] })} onChange={(d) => seen.push(d)} />);
+    await pick('Trigger');
+    expect(await screen.findByText('Every day at 06:00 (UTC).')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('At'), { target: { value: '07:15' } });
+    expect(seen.at(-1)?.triggers[0]?.with?.cron).toBe('15 7 * * *');
+    await user.clear(screen.getByLabelText('Time zone'));
+    await user.type(screen.getByLabelText('Time zone'), 'Europe/Berlin');
+    expect(seen.at(-1)?.triggers[0]?.with?.timezone).toBe('Europe/Berlin');
+  });
+});
+
+describe('manual trigger form fields', () => {
+  it('adds, renames and types a field, and refuses a bad name', async () => {
+    const seen: WorkflowDefinition[] = [];
+    const user = userEvent.setup();
+    render(<Harness initial={def({ triggers: [{ id: 'm', event: 'manual.started' }], steps: [{ id: 's', uses: 'agent', with: { workspace: 'none', prompt: 'x' } }] })} onChange={(d) => seen.push(d)} />);
+    await pick('Trigger');
+    await user.click(await screen.findByRole('button', { name: 'Add a field' }));
+    expect(seen.at(-1)?.triggers[0]?.with?.fields).toEqual({ field_1: { type: 'text' } });
+    await user.click(screen.getByText('field_1'));
+    const name = screen.getByLabelText('Field name');
+    await user.clear(name);
+    await user.type(name, 'Bad Name');
+    await user.tab();
+    expect(await screen.findByText(/lowercase letters/)).toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, 'reason');
+    await user.tab();
+    expect(seen.at(-1)?.triggers[0]?.with?.fields).toEqual({ reason: { type: 'text' } });
+    await user.click(screen.getByLabelText('Field type'));
+    await user.click(await screen.findByRole('option', { name: 'integer' }));
+    expect(seen.at(-1)?.triggers[0]?.with?.fields).toEqual({ reason: { type: 'integer' } });
+  });
+});
+
+describe('agent without a workspace', () => {
+  it('hides what needs a repository and says why', async () => {
+    render(<Harness initial={def({ triggers: [{ id: 'h', event: 'webhook.received' }], steps: [{ id: 'think', uses: 'agent', with: { workspace: 'none', prompt: 'x' } }] })} />);
+    await pick('Agent think');
+    expect(await screen.findByText(/checks out no repository and has no tools or context/)).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /^tools/ })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /^repository/ })).toBeNull();
+  });
+});
+
+describe('integration inputs', () => {
+  const integration = (over: Partial<Integration>): Integration => ({
+    id: 'i1', name: 'ops', kind: 'slack', base_url: '', auth: 'none', username: '', header_name: '', has_secret: true, allow_private_network: false, created_at: 1, updated_at: 1, ...over,
+  });
+  const input = { name: 'integration', type: 'string', description: '', required: true } as never;
+
+  function mount(list: Integration[], uses: string, value = '', onChange: (v: string | undefined) => void = () => undefined) {
+    const backend = createFakeBackend({ 'GET /v1/integrations': () => list });
+    return renderInHost(<IntegrationSelect id="i" input={input} uses={uses} value={value} readOnly={false} onChange={onChange} />, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' });
+  }
+
+  it('offers chat integrations to notify.send and only those', async () => {
+    const user = userEvent.setup();
+    const picked = vi.fn();
+    mount([integration({ id: 'a', name: 'ops', kind: 'slack' }), integration({ id: 'b', name: 'api', kind: 'http' })], 'notify.send', '', picked);
+    await user.click(await screen.findByRole('combobox', { name: 'integration' }));
+    expect(screen.getByRole('option', { name: 'ops (slack)' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /api/ })).toBeNull();
+    await user.click(screen.getByRole('option', { name: 'ops (slack)' }));
+    expect(picked).toHaveBeenCalledWith('ops');
+  });
+
+  it('offers HTTP integrations to http.request, and links to Integrations when none fit', async () => {
+    mount([integration({ id: 'a', name: 'ops', kind: 'slack' })], 'http.request');
+    expect(await screen.findByText(/There is no HTTP integration yet/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add one under Integrations' })).toHaveAttribute('href', expect.stringContaining('integrations'));
+  });
+
+  it('keeps a name that matches nothing visible instead of dropping it', async () => {
+    mount([integration({ name: 'ops' })], 'notify.send', 'gone');
+    expect(await screen.findByRole('combobox', { name: 'integration' })).toHaveTextContent('gone (not found)');
+  });
+
+  it('is what the designer shows for the integration input of a step', async () => {
+    render(<Harness initial={def({ triggers: [{ command: 'run', on: 'issue' }], steps: [{ id: 'tell', uses: 'notify.send', with: { integration: 'ops', text: 'Hi' } }] })} />);
+    await pick('Send a message tell');
+    expect(await screen.findByRole('combobox', { name: 'integration' })).toBeInTheDocument();
+  });
+});
+
+describe('generated secrets', () => {
+  it('has at least 32 bytes of the browser\'s random source, as hex, and differs each time', () => {
+    const spy = vi.spyOn(crypto, 'getRandomValues');
+    const a = generateSecret();
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(generateSecret()).not.toBe(a);
+    expect(generateSecret(8)).toHaveLength(64);
+    within(document.body);
+  });
+});
+
+describe('what a lane or finally may hold', () => {
+  const waitStep = { id: 'w', wait: { for: { go: [{ command: 'continue' }] }, timeout: '1d' } };
+  const lanes = def({
+    steps: [
+      { id: 'a', uses: 'agent' },
+      waitStep,
+      { id: 'rep', repeat: { max: 2, steps: [{ id: 'inner_wait', wait: { for: { go: [{ command: 'continue' }] }, timeout: '1d' } }] } },
+      { id: 'rep_ok', repeat: { max: 2, steps: [{ id: 'x', uses: 'agent' }] } },
+      { id: 'par', parallel: { lanes: [{ name: 'one', steps: [{ id: 'l1', uses: 'agent' }] }, { name: 'two', steps: [{ id: 'l2', uses: 'agent' }] }] } },
+      { id: 'br', branch: { cases: [{ name: 'c', steps: [{ id: 'e', end: { state: 'done' } }] }] } },
+    ],
+  });
+  const lane = 'steps[4].parallel.lanes[0].steps';
+
+  it('refuses a wait, an end and a parallel at any depth, and lets a clean repeat through', () => {
+    expect(placementRefusal(lanes.steps[1]!, lane)).toMatch(/wait/);
+    expect(placementRefusal(lanes.steps[2]!, lane)).toMatch(/inside this wait/);
+    expect(placementRefusal(lanes.steps[5]!, lane)).toMatch(/inside this end/);
+    expect(placementRefusal(lanes.steps[4]!, lane)).toMatch(/parallel/);
+    expect(placementRefusal(lanes.steps[3]!, lane)).toBeUndefined();
+    expect(placementRefusal(lanes.steps[0]!, lane)).toBeUndefined();
+    expect(placementRefusal(lanes.steps[1]!, 'steps')).toBeUndefined();
+  });
+
+  it('refuses the move itself, not only the palette', () => {
+    expect(moveStep(lanes, 'steps[1]', lane, 1)).toBeUndefined();
+    expect(moveStep(lanes, 'steps[2]', lane, 1)).toBeUndefined();
+    expect(moveStep(lanes, 'steps[3]', lane, 1)).toBeDefined();
+    expect(moveStep(lanes, 'steps[0]', lane, 1)).toBeDefined();
+  });
+
+  it('offers the palette the same: no wait, end or parallel in a lane or a repeat in it, no wait, repeat or end in finally', () => {
+    const blocked = (list: string) => paletteEntries(lanes, catalog, list).filter((e) => e.disabled && e.id.startsWith('control:')).map((e) => e.id);
+    expect(blocked(lane)).toEqual(['control:wait', 'control:parallel', 'control:end']);
+    expect(blocked('steps[3].repeat.steps')).toEqual([]);
+    expect(blocked('finally')).toEqual(['control:wait', 'control:repeat', 'control:end']);
+  });
+});
+
+describe('workflow panel without an item', () => {
+  const hook = (over: Partial<WorkflowDefinition> = {}) => def({ triggers: [{ id: 'h', event: 'webhook.received' }], steps: [{ id: 's', uses: 'agent', with: { workspace: 'none', prompt: 'x' } }], ...over });
+
+  it('hides what the server refuses, unless the definition has it, and then offers to remove it', async () => {
+    const seen: WorkflowDefinition[] = [];
+    const user = userEvent.setup();
+    const { unmount } = render(<Harness initial={hook()} onChange={(d) => seen.push(d)} />);
+    expect(await screen.findByText(/listens to no repository/)).toBeInTheDocument();
+    expect(screen.queryByText('Cancel the run when')).toBeNull();
+    expect(screen.queryByText('Repositories')).toBeNull();
+    unmount();
+    render(<Harness initial={hook({ cancel_on: { stop: [{ command: 'stop' }] } })} onChange={(d) => seen.push(d)} />);
+    expect(await screen.findByText(/the server refuses them/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove the cancel conditions' }));
+    expect(seen.at(-1)).not.toHaveProperty('cancel_on');
+  });
+});
+
+describe('a free JSON body', () => {
+  it('keeps what reads as JSON as that value, a lone template as text, and the draft while it is invalid', async () => {
+    const seen: WorkflowDefinition[] = [];
+    render(<Harness initial={def({ triggers: [{ id: 'h', event: 'webhook.received' }], steps: [{ id: 'call', uses: 'http.request', with: { integration: 'api', method: 'POST' } }] })} onChange={(d) => seen.push(d)} />);
+    await pick('HTTP request call');
+    const body = await screen.findByRole('textbox', { name: /^body/ });
+    fireEvent.change(body, { target: { value: '{"n": 3, "t": "{{ event.body.x }}"}' } });
+    expect(seen.at(-1)?.steps[0]?.with?.body).toEqual({ n: 3, t: '{{ event.body.x }}' });
+    fireEvent.change(body, { target: { value: '{"n": ' } });
+    expect(screen.getByText(/not valid JSON yet/)).toBeInTheDocument();
+    expect(seen.at(-1)?.steps[0]?.with?.body).toEqual({ n: 3, t: '{{ event.body.x }}' });
+    fireEvent.change(body, { target: { value: '{{ event.body }}' } });
+    expect(seen.at(-1)?.steps[0]?.with?.body).toBe('{{ event.body }}');
+    fireEvent.change(body, { target: { value: '' } });
+    expect(seen.at(-1)?.steps[0]?.with).not.toHaveProperty('body');
+  });
+});

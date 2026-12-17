@@ -14,6 +14,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/triggers"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
@@ -94,6 +95,14 @@ type Options struct {
 	// Workers is how many runs are advanced at once (DefaultWorkers when
 	// zero), so one slow call holds up only its own run.
 	Workers int
+	// Triggers are the triggers without an item (webhook, schedule,
+	// manual) whose events the catalog lists; nil has none.
+	Triggers *triggers.Registry
+	// Box seals the secrets of triggers that take one.
+	Box *store.SecretBox
+	// Integrations reaches the outside services steps send to; nil has
+	// none, so steps that name one fail with a sentence.
+	Integrations steps.Integrations
 }
 
 // Engine stores workflows and runs them. It is safe for concurrent use;
@@ -124,6 +133,9 @@ type Engine struct {
 	// hook is called at every point a crash test may stop the engine: each
 	// database write and each step call. Nil outside tests.
 	hook func(point string)
+
+	// triggerWake tells the schedule runner that a due time moved.
+	triggerWake func()
 }
 
 type defKey struct {
@@ -147,6 +159,9 @@ func New(o Options) *Engine {
 	}
 	if o.Workers <= 0 {
 		o.Workers = DefaultWorkers
+	}
+	if o.Integrations == nil {
+		o.Integrations = steps.NoIntegrations
 	}
 	e := &Engine{o: o, log: o.Logger, catalog: o.Steps.Catalog(), wakeCh: make(chan struct{}, 1),
 		busy: map[string]bool{}, slots: make(chan struct{}, o.Workers)}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
@@ -123,4 +125,22 @@ func setStatus(ctx context.Context, env steps.Env, claim *steps.Claim, posted bo
 	}
 	pv.Posted, pv.URL = true, out.URL
 	return steps.Result{Preview: &pv}, nil
+}
+
+// PostStatusBlock is the catalog entry and implementation of the step type fix.post_status. trigger starts comment commands in what it writes (forge.DefaultTrigger when empty).
+func PostStatusBlock(trigger string) steps.Block {
+	return steps.Block{Impl: &PostStatus{Trigger: trigger}, Type: workflow.StepType{ID: PostStatusStep, Kind: workflow.KindAction,
+		Title: "Post status", Category: workflow.CategoryFix, Icon: "list-checks", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Replaces the last line of the plan comment with where the run stands.",
+		Inputs: []workflow.Input{
+			{Name: "status", Type: workflow.TypeString, Literal: true, Required: true,
+				Enum:        []string{"approved", "opened", "merged", "closed", "stopped", "expired", "no_plan", "no_pull"},
+				Description: "Which status line to write."},
+			{Name: "by", Type: workflow.TypeLogin, Description: "Who approved or stopped."},
+			{Name: "pull", Type: workflow.OnPull, Description: "The run's pull request, when it has one."},
+			{Name: "reason", Type: workflow.TypeString, MaxLength: 1000, Description: "A plain sentence saying why, for no_plan and no_pull."},
+			{Name: "days", Type: workflow.TypeInteger, Literal: true, Min: workflow.Bound(1), Max: workflow.Bound(90), Default: int64(14), Description: "How long the plan waited, for expired."},
+			{Name: "posted", Type: workflow.TypeString, Description: "The state of the step that posts the plan comment (steps.<id>.state). Once it ran, a status only edits that comment and never posts it again, so a comment somebody deleted stays deleted."},
+		},
+		Outputs: []workflow.Output{}}}
 }

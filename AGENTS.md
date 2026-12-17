@@ -1,7 +1,7 @@
 # AGENTS.md
 
 OakAssistant: an Oakestra root addon for AI-assisted repository maintenance (PR review, issue
-triage, bug enrichment, fix issue). It polls the forge (no inbound webhooks), runs every job as its own
+triage, bug enrichment, fix issue). It polls the forge (no inbound forge webhooks; workflows may expose webhook triggers of their own), runs every job as its own
 Oakestra one_shot service, and publishes results from the server. Go 1.26 module
 `github.com/robertjndw/oakestra-oakassistant`, `CGO_ENABLED=0`, env prefix `OAS_`, Oakestra
 application `oakassistant` in namespace `oas`.
@@ -81,12 +81,26 @@ internal/jobs         container executor: queue, state machine, Oakestra service
 internal/legacyimport the one-off import of the fixed features at startup: repo_features, fix_runs and the
                       features' jobs become workflows, waiting or ended runs and records of handled items, in
                       one transaction marked by the setting legacy_import (its report, GET /admin/v1/import)
-internal/workflow     workflow definitions: decode (YAML, JSON), the catalog of events, step types and object
-                      types (Builtin), settings and their expansion (Expand), Validate, templates and
-                      conditions, the four built-in templates (one per feature, its options as settings)
-internal/steps        the contract step types implement for the engine (AgentStep, ActionStep, Env, Claim,
-                      Skip/Fail/Retry, optional OutcomeChecker, TriggerObserver, Phased, Wording, InputChecker)
-                      and their Registry
+internal/workflow     workflow definitions: decode (YAML, JSON), the catalog's shape (NewCatalog), its events and
+                      object types and the inputs step types share (no step type itself), settings and their
+                      expansion (Expand), Validate, templates and conditions, the one step-tree walker (Walk,
+                      WalkList, Step.Children, StepAt; branch and parallel steps), the built-in templates (one per
+                      feature, its options as settings, plus alert-to-issue, weekly-docs and question-to-chat)
+internal/steps        the contract step types implement for the engine (Block, AgentStep, ActionStep, Env, Claim,
+                      Skip/Fail/Retry, optional OutcomeChecker, TriggerObserver, Phased, Wording, InputChecker),
+                      their Registry and start_workflow's catalog entry (the engine implements it); Integrations
+                      (the interface to outside services cmd hands in), SendOnce, CreatedMarker
+internal/blocks       the list of every step block and every trigger, one line each: builds the workflow.Catalog
+                      (with the triggers' events), the steps.Registry and the triggers.Registry, refusing duplicate
+                      ids and implementations that do not fit their kind; Integrations, the adapter from
+                      package integrations to steps.Integrations
+internal/triggers     the contract of the triggers without an item (Block, Trigger, Scheduled, Addressed,
+                      Secretive, Host: Start, Hook, Due; Registry); the engine implements Host (TriggerHost)
+internal/triggers/webhook  webhook.received: POST /hooks/{id} on the public listener (rate limits and body cap
+                      before the database, Bearer or X-Hub-Signature-256 in constant time, delivery-id dedupe)
+internal/triggers/schedule schedule.due: cron (robfig/cron/v3 parser) in a time zone (embedded tzdata), spacing
+                      check, Runner that fires due schedules
+internal/triggers/manual   manual.started: a form (fields input) an admin fills on POST /workflows/{id}/runs
 internal/steps/review  the step types review (agent) and review.post (action); review.post claims the head
                       before it posts
 internal/steps/triage  the step type triage (agent, with start and outcome checks)
@@ -94,6 +108,10 @@ internal/steps/enrich  the step type enrich (agent): bug analysis and reproducti
 internal/steps/fix     the fix step types: fix.plan, fix.implement, fix.feedback (agents), fix.post_plan,
                       fix.push_and_reply, fix.hand_over, fix.post_status (actions); a fix's state is kept in
                       run rows, claims and the plan comment
+internal/steps/httpreq  http.request (action): one call to an HTTP integration, never resent when it may have gone out
+internal/steps/notify  notify.send (action): one message to a chat integration, never sent twice
+internal/steps/createissue  forge.create_issue (action): opens an issue in the target repository, found again by its
+                      run marker after a crash
 internal/steps/agent  the generic step type agent: a task the workflow's author wrote, over a checkout of the
                       target's default branch head; context fetched and capped on the server, result schema
                       built from its output input, changes output for tools edit and edit_run
@@ -124,6 +142,7 @@ internal/agent        agent loop, tools (read-only, run, edit), schema check, ag
 internal/e2e          in-process end-to-end tests only
 internal/poller       per-repository reconciliation loop, cursors in poll_state, Sink
 internal/auth         dashboard token introspection, OAS_ADMIN_AUTH=none dev mode
+internal/integrations  outside services for workflow steps (HTTP APIs, chat webhooks): sealed secrets, the guarded client
 internal/llm          OpenAI-compatible client, llm_endpoints store (sealed keys, one default, one optional
                       decision model), Resolve, ResolveDecision, Decide (/systemone, /decisions), endpoint self-checks
 internal/api          admin API under /admin/v1 (admin listener only); platforms, connections and the
@@ -131,8 +150,9 @@ internal/api          admin API under /admin/v1 (admin listener only); platforms
                       (also the setup checklist, GET /admin/v1/setup, and the settings routes: max_concurrent_jobs,
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
                       job_timeout, job_launch_timeout, job_max_steps, job_token_budget, job_memory_mb,
-                      max_auto_jobs_per_repo, max_auto_jobs_per_author_hour); workflows (CRUD in JSON or YAML,
-                      versions, export, validate, enable/disable, repositories, runs on a number, backfill,
+                      max_auto_jobs_per_repo, max_auto_jobs_per_author_hour, max_auto_runs_per_workflow); workflows
+                      (CRUD in JSON or YAML, versions, export, validate, enable/disable, repositories, runs on a
+                      number or from a trigger with inputs, trigger secrets, backfill,
                       outcomes), workflow-templates, workflow-catalog, runs (list, get, retry, cancel), import
 frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template
 oakestra-addon.json   marketplace manifest: services oas (host port 8098) and oas_ui, ui block
@@ -151,9 +171,11 @@ pages (`frontend/addon/src/pages/settings/specs.ts`) repeat each setting's defau
 Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`,
 `00002_jobs_runtime.sql`, `00003_jobs_followups.sql` and later): `forge` (connections, repositories), `poller`
 (repositories.poll_state and last_* columns), `jobs` (jobs incl. jobs.phase, jobs.owner,
-jobs.checkout_repository_id, the outcome columns, job_events, job_changes), `llm` (llm_endpoints),
+jobs.checkout_repository_id, the outcome columns, job_events, job_changes), `llm` (llm_endpoints), `integrations` (integrations, `00020_integrations.sql`; the admin routes under
+`/admin/v1/integrations` list, read, create, update, delete and test them, see `internal/api/doc.go`),
 `engine` (workflows, workflow_versions, workflow_repositories, runs incl. runs.imported, run_steps, run_jobs,
-run_events, run_targets; `00016_engine.sql`, `00018_runs_imported.sql`). repo_features and fix_runs belonged to
+run_events, run_targets, workflow_triggers; `00016_engine.sql`, `00018_runs_imported.sql`,
+`00019_runs_without_repository.sql`, which also makes runs.repository_id and jobs.repository_id nullable). repo_features and fix_runs belonged to
 the removed features; nothing writes them any more, and only `legacyimport` reads them. `legacyimport` writes
 workflows and runs only through `engine.ImportTx`, jobs only through `jobs.EndOwnerTx`, and its marker through
 `store.PutSetting`. The frontend lives in `frontend/addon`.
@@ -162,12 +184,14 @@ Import direction: `cmd/oas-server -> api -> {jobs, engine, legacyimport, poller,
 oakestra, store, httpx, config}`; `legacyimport -> {engine, jobs, workflow, steps, forge, store, featurekit,
 reviewfmt, safetext, triageplan, enrichplan, fixplan}`, imported only by `cmd`, `api` (its report) and tests;
 `jobs -> {featurekit, jobapi, agent}` plus the lower layer (it runs containers for any owner);
-`engine -> {workflow, steps, jobs, jobapi, forge, store}` and never `legacyimport` and never `llm` (the decider is
-handed in); `decider -> {engine, llm, agent}`, imported only by `cmd` and tests; `steps -> {workflow, jobs, jobapi,
+`engine -> {workflow, steps, triggers, jobs, jobapi, forge, store}` and never `legacyimport` and never `llm` (the
+decider is handed in); `triggers -> workflow` only, `triggers/<name> -> {triggers, workflow}` only (never `engine`,
+`store`, `forge` or `jobs`: they ask the engine through `triggers.Host`), imported by `blocks`, `cmd` and tests; `decider -> {engine, llm, agent}`, imported only by `cmd` and tests; `steps -> {workflow, jobs, jobapi,
 forge}`, never `engine` (step types see the contract, not engine internals); the step types themselves live in
 `steps/<name>` and import `steps -> {workflow, featurekit, jobs, jobapi, forge, reviewfmt, safetext, issuekit,
-triageplan, enrichplan, fixplan}` but never `engine`, `legacyimport` or `forge/github` (only `cmd` and tests
-register them); `reviewfmt -> {featurekit, forge, safetext}`, `issuekit`, `triageplan`, `enrichplan` and
+triageplan, enrichplan, fixplan}` but never `engine`, `legacyimport`, `integrations` or `forge/github`; each exports its
+`steps.Block` (catalog entry and implementation together), and `blocks -> {steps, steps/<name>, triggers, triggers/<name>, workflow, integrations}` lists
+them, imported only by `cmd` and tests (everything else gets the catalog from the engine or its registry); `reviewfmt -> {featurekit, forge, safetext}`, `issuekit`, `triageplan`, `enrichplan` and
 `fixplan -> {featurekit, forge, safetext, jobapi}` (never `steps` or `engine`) and `safetext -> forge`, so a
 security-relevant function has one copy; `workflow` imports no internal package. The runner side is
 `cmd/oas-runner -> runner -> {featurekit, jobapi, agent, llm}` and must never import `store`,
@@ -231,7 +255,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 
 ## Invariants
 
-- The admin API is never served on the public listener, and the two listeners must differ.
+- The admin API is never served on the public listener, and the two listeners must differ. The public listener
+  serves only the probes, the job API and `POST /hooks/{id}` (webhook triggers).
 - A job service's name is derived from the job id (`oakestra.HashedName`) and stored before the
   service is created, so a crash in between is adopted, not duplicated.
 - A job service is deleted once its job reaches a terminal state, whatever Oakestra reports,
@@ -447,6 +472,50 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Change sets of engine jobs are kept until the step that consumes them finished or the run ended,
   then released by the sweep, also after a crash. Dry runs write nothing to the forge, reactions
   included: their steps get a read-only forge, and a wait ends the dry run with a note.
+- Runs without an item (all triggers webhook, schedule or manual; `workflow.IsItemLess`) store `repository_id`
+  NULL (`Run.RepositoryID` ""), `item_kind` '' and `item_number` 0; their jobs belong to the repository the step
+  checks out, or to none (NULL). No step reads `Env.Repository`, `Env.Forge` or `Env.Item` there
+  (`steps.Run.ItemLess`): a step acts only on what its repository input names, or on the item an earlier step
+  produced through its on input. Validate refuses mixing trigger kinds, `repositories`, `cancel_on`, once_per item
+  or head, `item.*`, waits without `of`, item steps without an on input, and repository steps without a repository
+  input (an agent with `workspace: none` excepted). `if_running` defaults to allow there.
+- A trigger start (`triggers.Host.Start`) is one transaction: the dedupe key
+  `wf|<workflow>|-|trigger:<key>|<scope>` (unique), if_running, the cap `max_auto_runs_per_workflow` (automatic
+  starts only, running runs, before any model call) and a schedule's due-time move, guarded by its old value, so
+  a repeated delivery, two ticks or a crash between any two statements never give two runs. A schedule's due time
+  is recomputed on save and enable (from now), cleared while disabled; after downtime the missed times give one run.
+- A webhook accepts nothing until an admin set its secret (at least 24 characters), sealed through
+  `store.SecretBox` with associated data `workflow_triggers.secret:<id>`, never returned or logged. Rate limits
+  (per address, plus one shared by every address that has not accepted a call yet, so made-up addresses cannot shut out webhooks in use; bounded memory) and the 256 KiB body cap apply before any database work; the
+  credential (Bearer or `X-Hub-Signature-256`) is compared in constant time; unknown, disabled, deleted and
+  secret-less addresses answer the same 404; no credential or raw header is stored. The public id is random and
+  says nothing about the workflow.
+- `data` (a webhook's body) is assignable only to text, number, boolean and data inputs (http.request's body) and prompt values, never to a
+  login, label, branch, repository, issue, pull, command or an input with an enum or format, not even inside
+  templated text; a runtime shape that does not fit fails the step with a sentence (`workflow.MismatchError`). It is
+  fenced for agents, goes through `SafeText` in comments and is fenced and capped for ask conditions.
+- An agent step with `workspace: none` gets a spec without a workspace (`jobapi.WorkspaceNone`): no clone token,
+  no checkout, no tool but finish, no change set; only a runner that announces `jobapi.CapabilityWorkspaceNone`
+  gets it, and an older image fails the job with a sentence.
+- A branch stores its arm (case name, `else` or "") on its row in the transaction that inserts it, with skipped
+  rows for the untaken arms' top steps; a replay or a retry never takes another arm (a retry decides again only
+  when the branch row itself failed). Parallel lanes advance side by side in the run's one worker (never two
+  workers on a run), the run parks until the earliest lane is due, and a lane failing for good ends the run and
+  cancels the other lanes' jobs. Lanes hold no wait, end or parallel at any depth, never read each other, and
+  never share a literal comment marker (`workflow.Input.Exclusive`).
+- Steps reach outside services only through `steps.Env.Integrations` (cmd hands `blocks.Integrations` to the
+  engine; step packages never import `integrations`), by name: no address or credential is in a definition,
+  preview, row or log. `steps.SendOnce` saves "pending" in the claim before a call and the answer after: what
+  never left is retried, a 429 or 503 with Retry-After is retried only because the service answered, GET and
+  HEAD are retried, and any other call that may have gone out without an answer fails with a sentence and is
+  never resent (a person's retry is a new attempt). http.request sends an Idempotency-Key from run, path,
+  iteration and attempt. Save refuses unknown integrations and wrong kinds, and warns when a run that reads a
+  private or unknown-visibility repository sends to an integration unless `allow_private_to_public`. Dry runs
+  call no integration (`steps.ReadOnlyIntegrations`).
+- `forge.create_issue` puts a marker naming the run on the issue (`steps.CreatedMarker`) and saves it in its
+  claim before it writes, so a retry finds the issue instead of opening another; an automatic trigger never
+  starts the workflow of the run that opened an issue (by the assistant, with that marker) again. Commands
+  are read only from comments, never from an issue's text.
 - Workflow text comes in two kinds: output the catalog marks `Rendered` (the triage and enrichment comments)
   and everything else. `steps.Env.Provenance` says which each input of a step is, by provenance (the input is
   one exact reference to a rendered output, or text the workflow's author wrote), never by looking at the

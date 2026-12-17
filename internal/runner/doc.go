@@ -28,6 +28,12 @@
 //
 // # Checkout
 //
+// A spec with Workspace none (jobapi.WorkspaceNone) checks nothing out: no
+// clone, no git, no tools but the agent's finish, no change collection;
+// the kit's prompt says there is no repository. The runner announces that
+// it can do this on every job API call (jobapi.HeaderCapabilities), so the
+// server can refuse such a job to an older image.
+//
 // Checkout runs git init, adds the credential-free clone URL and fetches
 // the head SHA, the base branch and base SHA, and the default branch's
 // head SHA (Repo.DefaultSHA, the one commit prompts read the repository's

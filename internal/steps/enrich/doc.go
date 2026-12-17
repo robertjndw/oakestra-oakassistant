@@ -9,6 +9,10 @@
 // it against the repository and the issue before it writes. The rendering is
 // in package enrichplan.
 //
-// The package imports steps, enrichplan, issuekit, jobs and featurekit, and no
-// engine or adapter.
+// Block returns the step type as a steps.Block: its catalog entry (inputs,
+// outputs, title, category, icon, what a run needs) beside its
+// implementation; internal/blocks lists it.
+//
+// The package imports steps, workflow, enrichplan, issuekit, jobs and
+// featurekit, and no engine or adapter.
 package enrich

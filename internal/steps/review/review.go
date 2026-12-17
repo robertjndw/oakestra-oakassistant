@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
@@ -22,14 +24,6 @@ const (
 	ReviewStep = "review"
 	PostStep   = "review.post"
 )
-
-// Register adds both step types to r.
-func Register(r *steps.Registry) error {
-	if err := r.Register(ReviewStep, NewReview()); err != nil {
-		return err
-	}
-	return r.Register(PostStep, NewPost())
-}
 
 // Value is the vetted review the review step hands on (its result output):
 // the model's review and the head commit it was written for. The model
@@ -234,4 +228,19 @@ func intInput(in map[string]any, name string, def int) int {
 
 func featurekitResult(v Value) featurekit.ReviewResult {
 	return featurekit.ReviewResult{Verdict: v.Verdict, Summary: v.Summary, Findings: v.Findings}
+}
+
+// Block is the catalog entry and implementation of the step type review.
+func Block() steps.Block {
+	return steps.Block{Impl: NewReview(), Type: workflow.StepType{ID: ReviewStep, Kind: workflow.KindAgent,
+		Title: "Review pull request", Category: workflow.CategoryReview, Icon: "scan-search", Needs: workflow.NeedsItem, Kit: "pr_review", Reads: true,
+		Description: "Reviews the run's pull request at its head commit with read-only tools.",
+		Inputs: []workflow.Input{workflow.InstructionsInput("the review"),
+			{Name: "request_changes", Type: workflow.TypeBoolean, Default: true,
+				Description: "Tells the model that a request_changes verdict blocks the merge; off, it is told the verdict is posted as a comment. Set it as review.post's request_changes is."}},
+		Outputs: []workflow.Output{
+			{Name: "result", Type: "review", Description: "The vetted review: verdict, summary, findings and the head commit it is about."},
+			{Name: "verdict", Type: workflow.TypeString, Enum: []string{"comment", "request_changes"}, Description: "What the model concluded."},
+			{Name: "findings", Type: workflow.TypeInteger, Description: "How many findings it has."},
+		}}}
 }

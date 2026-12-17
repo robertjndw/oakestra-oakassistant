@@ -17,6 +17,10 @@ import (
 func (s *Server) controlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+FakePath+"/app", s.getApp)
 	mux.HandleFunc("POST "+FakePath+"/issues", s.createIssue)
+	mux.HandleFunc("GET "+FakePath+"/issues", s.listIssues)
+	mux.HandleFunc(RecorderPath, s.record)
+	mux.HandleFunc("GET "+FakePath+"/calls", s.listCalls)
+	mux.HandleFunc("DELETE "+FakePath+"/calls", s.clearCalls)
 	mux.HandleFunc("GET "+FakePath+"/issues/{n}", s.getSubject)
 	mux.HandleFunc("POST "+FakePath+"/pulls", s.openPull)
 	mux.HandleFunc("GET "+FakePath+"/pulls/{n}", s.getSubject)

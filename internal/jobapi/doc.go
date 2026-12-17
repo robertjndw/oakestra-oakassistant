@@ -18,6 +18,12 @@
 // the runner, which talks to the server's LLM proxy with the session token
 // as its bearer.
 //
+// Spec.Workspace is "" (check out Repo) or WorkspaceNone (nothing to check
+// out: Repo is empty and there is no clone token). The client sends
+// HeaderCapabilities with Capabilities on every call; the server serves a
+// spec without a workspace only to a runner that lists
+// CapabilityWorkspaceNone.
+//
 // A job given a decision model at launch gets Spec.Decisions; the runner
 // asks it through RouteDecide (Client.Decide), again only with the session
 // token. The question and answer types mirror llm's so the wire contract

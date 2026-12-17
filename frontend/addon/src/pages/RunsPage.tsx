@@ -10,7 +10,7 @@ import { SetupBanner } from '../components/setup-banner';
 import { RUN_STATE_LABELS } from '../lib';
 
 // Module scope: these feed the row model and must keep their identity.
-const searchValue = (run: Run) => `${run.item.title} #${run.item.number} ${run.workflow_name}`;
+const searchValue = (run: Run) => `${run.item?.title ?? ''} ${run.item ? `#${run.item.number}` : ''} ${run.workflow_name}`;
 
 const SORT_OPTIONS: readonly DataListSortOption<Run>[] = [
   { id: 'newest', label: 'Newest', value: (run) => run.created_at, desc: true },

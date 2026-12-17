@@ -94,25 +94,38 @@ func Run(ctx context.Context, c Config) error {
 		dec = nil
 	}
 
-	dir := filepath.Join(c.WorkDir, "repo")
-	start := time.Now()
-	err = Checkout(ctx, spec.Repo, dir)
-	// The token was only needed for the fetch; nothing later may see it.
-	spec.Repo.CloneToken = ""
-	if err != nil {
-		return incomplete(jobapi.ErrorWorkspace, "checkout failed: "+err.Error())
-	}
-	event(fmt.Sprintf("Checked out %s at %s in %s.", spec.Repo.FullName, featurekit.ShortSHA(spec.Repo.HeadSHA), time.Since(start).Round(time.Second)))
+	var (
+		dir   string
+		tools []agent.Tool
+		run   runInfo
+		ws    featurekit.Workspace
+	)
+	if spec.Workspace == jobapi.WorkspaceNone {
+		// Nothing to check out and nothing to read: the agent gets only its
+		// finish tool, whatever tool set the spec names.
+		spec.Repo = jobapi.Repo{}
+		event("No workspace: the agent works on its prompt alone.")
+	} else {
+		dir = filepath.Join(c.WorkDir, "repo")
+		start := time.Now()
+		err = Checkout(ctx, spec.Repo, dir)
+		// The token was only needed for the fetch; nothing later may see it.
+		spec.Repo.CloneToken = ""
+		if err != nil {
+			return incomplete(jobapi.ErrorWorkspace, "checkout failed: "+err.Error())
+		}
+		event(fmt.Sprintf("Checked out %s at %s in %s.", spec.Repo.FullName, featurekit.ShortSHA(spec.Repo.HeadSHA), time.Since(start).Round(time.Second)))
 
-	tools, run, err := buildTools(ctx, spec, dir, c, api.Token(), event)
-	if err != nil {
-		return incomplete(jobapi.ErrorWorkspace, "preparing the tools failed: "+err.Error())
+		tools, run, err = buildTools(ctx, spec, dir, c, api.Token(), event)
+		if err != nil {
+			return incomplete(jobapi.ErrorWorkspace, "preparing the tools failed: "+err.Error())
+		}
+		defer agent.CloseAll(tools)
+		ws = featurekit.Workspace{Dir: dir, Git: Git(dir), RunTool: run.offered, RunNetwork: run.network, Setup: run.setup}
 	}
-	defer agent.CloseAll(tools)
 	runTool := run.offered
 
-	prompt, err := kit.Prompt(ctx, spec, featurekit.Workspace{Dir: dir, Git: Git(dir), RunTool: runTool,
-		RunNetwork: run.network, Setup: run.setup})
+	prompt, err := kit.Prompt(ctx, spec, ws)
 	if err != nil {
 		return incomplete(jobapi.ErrorAgent, "building the prompt failed: "+err.Error())
 	}

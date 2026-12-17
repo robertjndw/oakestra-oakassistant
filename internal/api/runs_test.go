@@ -11,7 +11,6 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/legacyimport"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
-	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 func TestRunRoutes(t *testing.T) {
@@ -179,43 +178,5 @@ func TestImportReport(t *testing.T) {
 	if code != http.StatusOK || !got.Done || got.Report == nil || got.Report.HandledItems != 3 ||
 		len(got.Report.Workflows) != 1 || len(got.Report.Problems) != 1 {
 		t.Fatalf("after = %d %s", code, raw)
-	}
-}
-
-func TestStepAt(t *testing.T) {
-	tp, _ := workflow.LookupTemplate("fix-issue")
-	d, err := tp.Definition()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Every step is found again under the path the engine stores for it.
-	waits := 0
-	var walk func(prefix, list string, steps []workflow.Step)
-	walk = func(prefix, list string, steps []workflow.Step) {
-		for i := range steps {
-			p := prefix + list + "[" + strconv.Itoa(i) + "]"
-			if got := stepAt(d, p); got != &steps[i] {
-				t.Errorf("stepAt(%s) = %p, want %p", p, got, &steps[i])
-			}
-			if steps[i].Wait != nil {
-				waits++
-			}
-			if steps[i].Repeat != nil {
-				walk(p+".repeat.", "steps", steps[i].Repeat.Steps)
-			}
-		}
-	}
-	walk("", "steps", d.Steps)
-	walk("", "finally", d.Finally)
-	if waits == 0 {
-		t.Fatal("the fix template has no wait")
-	}
-	for _, p := range []string{"steps[99]", "finally[99]", "nonsense", "steps[0].other", "steps[0].repeat.finally[0]"} {
-		if st := stepAt(d, p); st != nil {
-			t.Errorf("stepAt(%s) = %+v, want nil", p, st)
-		}
-	}
-	if stepAt(nil, "steps[0]") != nil {
-		t.Error("stepAt of no definition")
 	}
 }

@@ -80,6 +80,11 @@ export const SPECS: Record<string, Spec> = {
     help: "How many automatic jobs one person's issues, pull requests and comments may start on a repository within an hour.",
     kind: 'count', unit: 'jobs', min: 1, max: 1000, def: 10,
   },
+  max_auto_runs_per_workflow: {
+    label: 'Automatic runs going per workflow',
+    help: 'How many runs started by a webhook or a schedule one workflow may have going at once. Further calls are refused or skipped. Runs started by hand are never capped.',
+    kind: 'count', unit: 'runs', min: 1, max: 1000, def: 10,
+  },
   job_launch_timeout: {
     label: 'Longest a job may take to start',
     help: 'If Oakestra has not started the job container by then, the job fails. This usually means no node has room for it.',

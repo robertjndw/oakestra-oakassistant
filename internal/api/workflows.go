@@ -70,6 +70,7 @@ func (a *API) workflowRoutes(mux *http.ServeMux, write func(string, http.Handler
 	write("POST "+Prefix+"/workflows/{id}/repositories/{repository_id}", a.attachRepository)
 	write("DELETE "+Prefix+"/workflows/{id}/repositories/{repository_id}", a.detachRepository)
 	write("POST "+Prefix+"/workflows/{id}/runs", a.startRun)
+	write("PUT "+Prefix+"/workflows/{id}/triggers/{trigger}/secret", a.setTriggerSecret)
 	// Both backfill routes are admin only: the plan reads the forge with
 	// the connection's credentials, and a backfill can start a hundred
 	// model runs at once.
@@ -99,8 +100,12 @@ type workflowJSON struct {
 	Definition    json.RawMessage `json:"definition"`
 	Repositories  []string        `json:"repositories"`
 	RepositoryIDs []string        `json:"repository_ids"`
-	CreatedAt     int64           `json:"created_at"`
-	UpdatedAt     int64           `json:"updated_at"`
+	// Triggers are the triggers without an item (webhook, schedule,
+	// manual) of the current version; only the workflow's own route fills
+	// them, lists leave them out.
+	Triggers  []triggerJSON `json:"triggers,omitempty"`
+	CreatedAt int64         `json:"created_at"`
+	UpdatedAt int64         `json:"updated_at"`
 }
 
 // savedJSON is a workflow after a save, with the warnings that did not
@@ -183,6 +188,10 @@ func (a *API) getWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := a.workflowView(r.Context(), en, wf)
 	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if v.Triggers, err = a.triggerViews(r.Context(), wf.ID); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -373,6 +382,13 @@ func (a *API) updateWorkflow(w http.ResponseWriter, r *http.Request) {
 type validateJSON struct {
 	Problems workflow.Problems `json:"problems"`
 	Warnings []string          `json:"warnings"`
+	// Definition and YAML are the input in both encodings, present
+	// whenever it decoded, problems or not, and absent when it did not.
+	// They are the definition as written (settings references stay), so
+	// the editor can switch between its views without a round trip of its
+	// own.
+	Definition json.RawMessage `json:"definition,omitempty"`
+	YAML       string          `json:"yaml,omitempty"`
 }
 
 // validateWorkflow answers 200 with the problems a save would refuse, so
@@ -398,6 +414,16 @@ func (a *API) validateWorkflow(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		httpx.WriteError(w, r, err)
+		return
+	}
+	// Encoded before Validate, which judges the settings' expansion.
+	if out.Definition, err = encodeDefinition(d); err == nil {
+		var y []byte
+		y, err = d.EncodeYAML()
+		out.YAML = string(y)
+	}
+	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -578,14 +604,14 @@ func (a *API) listTemplates(w http.ResponseWriter, r *http.Request) {
 }
 
 // workflowCatalog serves the catalog definitions are validated against:
-// what the builder may offer. Without an engine it is the built-in
-// catalog, which lists every step type the format knows.
+// what the builder may offer. The engine has it from the step registry it
+// was built with, so the API names no step type itself.
 func (a *API) workflowCatalog(w http.ResponseWriter, r *http.Request) {
-	c := workflow.Builtin()
-	if a.opts.Engine != nil {
-		c = a.opts.Engine.Catalog()
+	en, ok := a.engine(w, r)
+	if !ok {
+		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, c)
+	httpx.WriteJSON(w, http.StatusOK, en.Catalog())
 }
 
 // repositoryRef is how workflows name a repository: connection:owner/name.

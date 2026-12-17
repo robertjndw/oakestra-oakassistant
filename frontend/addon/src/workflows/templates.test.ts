@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { workflowTemplates } from '../../test/fixtures';
 import { settingValue } from './settings';
-import { linkEnrichment, planTemplates, uniqueName } from './templates';
+import { linkEnrichment, planTemplates, startsWithoutItem, uniqueName } from './templates';
 
-const all = workflowTemplates();
+const all = workflowTemplates().filter((t) => !startsWithoutItem(t.definition));
 const pick = (id: string) => all.find((t) => t.id === id)!;
 const enrichmentOf = (definition: Parameters<typeof settingValue>[0]) => settingValue(definition, 'enrichment_workflow');
 
@@ -71,5 +71,12 @@ describe('linkEnrichment', () => {
     const def = { name: 'x', repositories: [], triggers: [], steps: [], settings: { enrichment_workflow: 'Bug enrichment' } };
     linkEnrichment(def, new Map([['Bug enrichment', 'Bug enrichment (2)']]), []);
     expect(def.settings.enrichment_workflow).toBe('Bug enrichment (2)');
+  });
+});
+
+describe('startsWithoutItem', () => {
+  it('tells the three templates that start from outside the forge', () => {
+    const itemless = workflowTemplates().filter((t) => startsWithoutItem(t.definition)).map((t) => t.id);
+    expect(itemless).toEqual(['alert-to-issue', 'weekly-docs', 'question-to-chat']);
   });
 });

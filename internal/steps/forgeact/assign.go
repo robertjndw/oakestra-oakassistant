@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -107,4 +109,17 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 	}
 	pv.Posted = true
 	return steps.Result{Outputs: map[string]any{"assigned": strList(add)}, Preview: &pv, Note: "Assigned the issue."}, nil
+}
+
+// AssignBlock is the catalog entry and implementation of the step type forge.assign.
+func AssignBlock() steps.Block {
+	return steps.Block{Impl: NewAssign(), Type: workflow.StepType{ID: AssignStep, Kind: workflow.KindAction,
+		Title: "Assign", Category: workflow.CategoryForge, Icon: "user-plus", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Assigns assignable users; anyone else is dropped and named in the preview. Never unassigns.",
+		Inputs: []workflow.Input{
+			workflow.OnInput(),
+			{Name: "assignees", Type: "list<login>", Required: true, MaxItems: 10, Description: "Who to assign."},
+			{Name: "only_if_unassigned", Type: workflow.TypeBoolean, Default: true, Description: "Leaves an item that has an assignee alone."},
+		},
+		Outputs: []workflow.Output{{Name: "assigned", Type: "list<login>", Description: "Who it assigned."}}}}
 }

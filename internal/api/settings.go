@@ -73,6 +73,7 @@ var settingDefs = []setting{
 	{key: store.SettingRunnerImageOverrides, def: "{}", parse: parseImageOverrides},
 	intSetting(store.SettingMaxAutoJobsPerRepo, 1, 1000, store.DefaultMaxAutoJobsPerRepo),
 	intSetting(store.SettingMaxAutoJobsPerAuthorHour, 1, 1000, store.DefaultMaxAutoJobsPerAuthorHour),
+	intSetting(store.SettingMaxAutoRunsPerWorkflow, 1, 1000, store.DefaultMaxAutoRunsPerWorkflow),
 }
 
 // optionalSetting makes s optional: shown as "" while unset.

@@ -29,20 +29,34 @@ func (e *Engine) env(ctx context.Context, st *state, s *workflow.Step, row *step
 	if err != nil {
 		return steps.Env{}, fmt.Errorf("engine: resolve inputs of %s: %w", stepLabel(s), err)
 	}
-	repo, err := e.o.Repos.GetRepository(ctx, st.run.RepositoryID)
-	if err != nil {
-		return steps.Env{}, err
-	}
-	fg, err := e.forgeFor(ctx, st, repo)
-	if err != nil {
-		return steps.Env{}, err
+	// A run without an item has no repository: Repository and Forge stay
+	// zero, and a step reaches only the repository its input names.
+	var repo forge.Repository
+	var fg forge.Forge
+	if !st.run.ItemLess {
+		if repo, err = e.o.Repos.GetRepository(ctx, st.run.RepositoryID); err != nil {
+			return steps.Env{}, err
+		}
+		if fg, err = e.forgeFor(ctx, st, repo); err != nil {
+			return steps.Env{}, err
+		}
+	} else if ref := onRepository(inputs); ref != "" {
+		// An action on an item an earlier step produced (its on input, an
+		// issue or pull request output) works in that item's repository,
+		// which the producing step named.
+		if repo, err = e.repoByRef(ctx, ref); err != nil {
+			return steps.Env{}, err
+		}
+		if fg, err = e.forgeFor(ctx, st, repo); err != nil {
+			return steps.Env{}, err
+		}
 	}
 	target, tfg := repo, fg
 	if ref := e.targetRef(s); ref != "" {
 		if target, err = e.repoByRef(ctx, ref); err != nil {
 			return steps.Env{}, err
 		}
-		if target.ID != repo.ID {
+		if target.ID != repo.ID || st.run.ItemLess {
 			if tfg, err = e.forgeFor(ctx, st, target); err != nil {
 				return steps.Env{}, err
 			}
@@ -58,14 +72,21 @@ func (e *Engine) env(ctx context.Context, st *state, s *workflow.Step, row *step
 		iteration = loop.index
 	}
 	runID := st.run.ID
-	repoRef, err := e.repoRef(ctx, repo)
-	if err != nil {
-		return steps.Env{}, err
+	var repoRef string
+	if repo.ID != "" {
+		if repoRef, err = e.repoRef(ctx, repo); err != nil {
+			return steps.Env{}, err
+		}
+	}
+	integ := e.o.Integrations
+	if st.run.DryRun {
+		integ = steps.ReadOnlyIntegrations(integ)
 	}
 	return steps.Env{
+		Integrations: integ,
 		Run: steps.Run{ID: runID, WorkflowID: st.run.WorkflowID, WorkflowName: st.name, Version: st.run.Version,
 			DryRun: st.run.DryRun, Automatic: st.run.Automatic, Author: st.run.Author, ParentRunID: st.run.ParentRunID,
-			AllowPrivateToPublic: st.def.AllowPrivateToPublic},
+			AllowPrivateToPublic: st.def.AllowPrivateToPublic, ItemLess: st.run.ItemLess},
 		Step:          steps.Info{ID: s.ID, Path: row.Path, Uses: s.Uses, Iteration: iteration, Attempt: row.Attempt},
 		Repository:    repo,
 		RepositoryRef: repoRef,
@@ -84,6 +105,14 @@ func (e *Engine) env(ctx context.Context, st *state, s *workflow.Step, row *step
 		},
 		Now: e.o.Now,
 	}, nil
+}
+
+// onRepository is the repository reference of a resolved on input, "" when
+// there is none.
+func onRepository(inputs map[string]any) string {
+	m, _ := inputs["on"].(map[string]any)
+	ref, _ := m["repository"].(string)
+	return ref
 }
 
 // provenance says where each string input of s came from, from the pinned
@@ -241,6 +270,9 @@ func (e *Engine) previous(ctx context.Context, st *state, s *workflow.Step) (*st
 	if s.ID == "" {
 		return nil, nil
 	}
+	if st.run.ItemLess {
+		return e.previousItemLess(ctx, st, s)
+	}
 	var runID, outcome, outputs string
 	var preview sql.NullString
 	var finished int64
@@ -257,6 +289,32 @@ func (e *Engine) previous(ctx context.Context, st *state, s *workflow.Step) (*st
 	if err != nil {
 		return nil, err
 	}
+	return previousOf(runID, outcome, outputs, preview, finished), nil
+}
+
+// previousItemLess is previous for a run without an item: the latest
+// output of the step in an earlier real run of the workflow, since every
+// such run is about the same nothing.
+func (e *Engine) previousItemLess(ctx context.Context, st *state, s *workflow.Step) (*steps.Previous, error) {
+	var runID, outcome, outputs string
+	var preview sql.NullString
+	var finished int64
+	err := e.o.DB.QueryRowContext(ctx, `SELECT s.run_id, s.outcome, s.outputs, s.preview, s.finished_at
+		FROM run_steps s JOIN runs r ON r.id = s.run_id
+		WHERE s.step_id = ? AND s.state = 'done' AND r.workflow_id = ? AND r.repository_id IS NULL
+		  AND r.id != ? AND r.dry_run = 0 AND r.created_at <= ?
+		ORDER BY s.finished_at DESC, s.id DESC LIMIT 1`,
+		s.ID, st.run.WorkflowID, st.run.ID, store.Millis(st.run.CreatedAt)).Scan(&runID, &outcome, &outputs, &preview, &finished)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return previousOf(runID, outcome, outputs, preview, finished), nil
+}
+
+func previousOf(runID, outcome, outputs string, preview sql.NullString, finished int64) *steps.Previous {
 	p := &steps.Previous{RunID: runID, Outputs: decodeMap(outputs), Outcome: outcome, FinishedAt: store.FromMillis(finished)}
 	if preview.Valid {
 		var pv steps.Preview
@@ -264,7 +322,7 @@ func (e *Engine) previous(ctx context.Context, st *state, s *workflow.Step) (*st
 			p.Preview = &pv
 		}
 	}
-	return p, nil
+	return p
 }
 
 // earlier lists the rows of step s that finished before row in this run,
@@ -312,9 +370,16 @@ func runnerReport(raw json.RawMessage) steps.RunnerReport {
 	return steps.RunnerReport{RunTool: t.RunTool, RunCalls: calls, ChangedFiles: t.ChangedFiles}
 }
 
-func jobsEnqueue(st *state, row *stepRow, kit, phase, head, title, url string) jobs.Enqueue {
+// jobsEnqueue is the job of an agent step. A run without an item has no
+// repository of its own: its job belongs to the repository the step checks
+// out, or to none for an agent without a workspace.
+func jobsEnqueue(st *state, row *stepRow, target, kit, phase, head, title, url string) jobs.Enqueue {
+	repoID := st.run.RepositoryID
+	if st.run.ItemLess {
+		repoID = target
+	}
 	return jobs.Enqueue{
-		Owner: OwnerName, Key: row.JobKey, RepositoryID: st.run.RepositoryID, Feature: kit, Phase: phase,
+		Owner: OwnerName, Key: row.JobKey, RepositoryID: repoID, Feature: kit, Phase: phase,
 		Subject: st.run.Subject, HeadSHA: head, Title: title, URL: url, Event: forgeEvent(st.run),
 		Mode: "workflow", DryRun: st.run.DryRun, Author: st.run.Author,
 	}
@@ -343,6 +408,11 @@ func (readOnly) RemoveReviewRequest(context.Context, forge.Repo, int, string) er
 // UpsertComment implements forge.Forge.
 func (readOnly) UpsertComment(context.Context, forge.Repo, forge.Subject, string, string) (forge.Comment, error) {
 	return forge.Comment{}, errDryRun
+}
+
+// CreateIssue implements forge.Forge.
+func (readOnly) CreateIssue(context.Context, forge.Repo, forge.NewIssue) (forge.Issue, error) {
+	return forge.Issue{}, errDryRun
 }
 
 // AddLabels implements forge.Forge.

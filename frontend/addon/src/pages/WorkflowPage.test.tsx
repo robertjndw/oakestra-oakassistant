@@ -538,6 +538,8 @@ describe('WorkflowPage settings of the triage template with labels', () => {
 describe('WorkflowPage definition', () => {
   const editor = async (routes: FakeRoutes = {}) => {
     const host = renderWorkflow(routes, { tab: 'definition' });
+    // The Definition tab opens in the designer; these tests are about the text.
+    await host.user.click(await screen.findByRole('tab', { name: 'YAML' }));
     const text = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Workflow definition (YAML)' });
     await waitFor(() => expect(text.value).toBe(YAML));
     return { ...host, text };
@@ -617,7 +619,8 @@ describe('WorkflowPage definition', () => {
   });
 
   it('shows the text read-only to someone who is not an administrator', async () => {
-    renderWorkflow({}, { tab: 'definition', admin: false });
+    const { user } = renderWorkflow({}, { tab: 'definition', admin: false });
+    await user.click(await screen.findByRole('tab', { name: 'YAML' }));
     const text = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Workflow definition (YAML)' });
     expect(text).toHaveAttribute('readonly');
     expect(screen.queryByRole('button', { name: 'Validate' })).toBeNull();

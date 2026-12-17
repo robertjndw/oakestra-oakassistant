@@ -10,7 +10,7 @@ import { SetupBanner } from '../components/setup-banner';
 import { JOB_STATE_LABELS, kitLabel } from '../lib';
 
 // Module scope: these feed the row model and must keep their identity.
-const searchValue = (job: Job) => `${job.subject.title} #${job.subject.number} ${kitLabel(job.feature)}`;
+const searchValue = (job: Job) => `${job.subject?.title ?? ''} ${job.subject ? `#${job.subject.number}` : ''} ${kitLabel(job.feature)}`;
 
 const SORT_OPTIONS: readonly DataListSortOption<Job>[] = [
   { id: 'newest', label: 'Newest', value: (job) => job.created_at, desc: true },

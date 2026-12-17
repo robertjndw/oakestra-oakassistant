@@ -26,8 +26,8 @@ const AUTOMATION: readonly SectionDef[] = [
   {
     id: 'automatic-jobs',
     title: 'Automatic jobs',
-    description: 'Caps on the jobs that issues, pull requests and comments start by themselves. Manual runs and comment commands from people with write access are never capped.',
-    keys: ['max_auto_jobs_per_repo', 'max_auto_jobs_per_author_hour'],
+    description: 'Caps on the jobs and runs that issues, pull requests, comments, webhooks and schedules start by themselves. Manual runs and comment commands from people with write access are never capped.',
+    keys: ['max_auto_jobs_per_repo', 'max_auto_jobs_per_author_hour', 'max_auto_runs_per_workflow'],
   },
 ];
 

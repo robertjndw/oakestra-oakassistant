@@ -277,7 +277,7 @@ func (e *Engine) queueJob(ctx context.Context, st *state, s *workflow.Step, row 
 	title, _ := m["title"].(string)
 	url, _ := m["url"].(string)
 	e.at("job:enqueue")
-	job, _, err := e.o.Jobs.Enqueue(ctx, jobsEnqueue(st, row, typ.Kit, phase, head, title, url))
+	job, _, err := e.o.Jobs.Enqueue(ctx, jobsEnqueue(st, row, env.Target.ID, typ.Kit, phase, head, title, url))
 	if err != nil {
 		return err
 	}
@@ -404,7 +404,7 @@ func (e *Engine) completeRow(ctx context.Context, st *state, s *workflow.Step, r
 		if err := releaseConsumed(ctx, tx, st.run.ID, row.Inputs); err != nil {
 			return err
 		}
-		if res.Watch != nil && res.Watch.Pull > 0 {
+		if res.Watch != nil && res.Watch.Pull > 0 && targetID != "" {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO run_targets (run_id, repository_id, item_kind, item_number)
 				VALUES (?, ?, 'pull', ?) ON CONFLICT DO NOTHING`, st.run.ID, targetID, res.Watch.Pull); err != nil {
 				return err
@@ -629,6 +629,53 @@ func (e *Engine) dryRunWait(ctx context.Context, st *state, s *workflow.Step) er
 	note := fmt.Sprintf("This dry run ends at the wait %s. A real run would wait up to %s for: %s.", s.ID,
 		time.Duration(s.Wait.Timeout).String(), strings.Join(parts, "; "))
 	return e.endRun(ctx, st, []string{StateRunning}, ending{state: StateDone, outcome: "dry_run", reason: note, step: s.ID, note: note})
+}
+
+// SkipArm is why a step of a branch arm that was not taken is skipped.
+const SkipArm = "Its branch took another arm."
+
+// startBranch writes a branch's row with the arm it takes as its outcome,
+// and the first steps of the other arms as skipped, in one transaction: a
+// replay reads the arm from the row and never decides again.
+func (e *Engine) startBranch(ctx context.Context, st *state, s *workflow.Step, p, iter, arm string, finally bool) error {
+	return e.tx(ctx, "start-branch", func(tx *sql.Tx) error {
+		id, err := insertRowTx(ctx, tx, e.now(), st.run.ID, finally, newRow{step: s, path: p, iter: iter, kind: kindBranch,
+			state: StateRunning, outcome: arm})
+		if err != nil || id == "" {
+			return err
+		}
+		for _, l := range s.Children(p) {
+			if arm != "" && s.Arm(p, l.Path) == arm {
+				continue
+			}
+			for i := range l.Steps {
+				c := &l.Steps[i]
+				if _, err := insertRowTx(ctx, tx, e.now(), st.run.ID, finally, newRow{step: c, path: fmt.Sprintf("%s[%d]", l.Path, i),
+					iter: iter, kind: rowKind(c), state: StateSkipped, err: SkipArm}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// finishContainer marks a branch or parallel done once what it holds is;
+// a branch keeps the outcome it started with.
+func (e *Engine) finishContainer(ctx context.Context, st *state, row *stepRow, finally bool) error {
+	now := store.Millis(e.now())
+	return e.tx(ctx, "finish-"+row.Kind, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE run_steps SET state = 'done', finished_at = ?, updated_at = ?
+			WHERE id = ? AND state = 'running' AND `+runGuard(finally), now, now, row.ID, st.run.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE runs SET `+bumpRun+` WHERE id = ?`, now, st.run.ID)
+		return err
+	})
 }
 
 func (e *Engine) finishRepeat(ctx context.Context, st *state, row *stepRow, outcome string, n int, finally bool) error {

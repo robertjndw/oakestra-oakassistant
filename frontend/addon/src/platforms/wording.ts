@@ -26,12 +26,12 @@ export function useWording(kind?: string): Wording {
   return wordingOf(kind, platforms);
 }
 
-export function useConnectionWording(connectionId: string | undefined): Wording {
+export function useConnectionWording(connectionId: string | null | undefined): Wording {
   const connections = useConnections().data;
   return useWording(connections?.find((c) => c.id === connectionId)?.kind);
 }
 
-export function useRepositoryWording(repositoryId: string | undefined): Wording {
+export function useRepositoryWording(repositoryId: string | null | undefined): Wording {
   const repositories = useRepositories().data;
   return useConnectionWording(repositories?.find((r) => r.id === repositoryId)?.connection_id);
 }

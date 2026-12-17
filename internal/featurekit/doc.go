@@ -23,6 +23,8 @@
 // never from the text. The item, its diff and its comments come as the
 // spec's subject and comments and in AgentInputs, already cut by the server
 // to the caps here; AgentCut says what was cut and the prompt repeats it.
+// A spec without a workspace (jobapi.WorkspaceNone) gets a system prompt
+// that says there is no repository, checkout or tool but finish.
 // The result schema is CustomSchema of the declared fields (catalog types
 // only, every field required, text, list and number bounds, no decisions
 // field); the server sends it as the spec's ResultSchema and

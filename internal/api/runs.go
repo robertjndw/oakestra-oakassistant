@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"strconv"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
@@ -36,12 +35,18 @@ type runItemJSON struct {
 // pinned, so it stays readable after a rename or delete. decisions are the
 // stored answers of the workflow's ask conditions, keyed by question.
 type runJSON struct {
-	ID           string                     `json:"id"`
-	WorkflowID   string                     `json:"workflow_id"`
-	WorkflowName string                     `json:"workflow_name"`
-	Version      int                        `json:"version"`
-	RepositoryID string                     `json:"repository_id"`
-	Item         runItemJSON                `json:"item"`
+	ID           string `json:"id"`
+	WorkflowID   string `json:"workflow_id"`
+	WorkflowName string `json:"workflow_name"`
+	Version      int    `json:"version"`
+	RepositoryID string `json:"repository_id"`
+	// Item is null for a run of a workflow whose triggers have no item
+	// (a webhook, a schedule, a form); RepositoryID is "" then, and
+	// TriggerEvent names the event that started it.
+	Item         *runItemJSON `json:"item"`
+	TriggerEvent string       `json:"trigger_event,omitempty"`
+	// StartedBy says what started the run: {kind, name, trigger?}.
+	StartedBy    engine.StartedBy           `json:"started_by"`
 	State        string                     `json:"state"`
 	FinallyState string                     `json:"finally_state,omitempty"`
 	Outcome      string                     `json:"outcome,omitempty"`
@@ -138,9 +143,17 @@ func runView(r engine.Run, def *workflow.Definition) runJSON {
 	if dec == nil {
 		dec = map[string]engine.Decision{}
 	}
+	var it *runItemJSON
+	trigger := ""
+	if r.ItemLess {
+		ev, _ := r.Data["event"].(map[string]any)
+		trigger = strOf(ev, "name")
+	} else {
+		it = &runItemJSON{Kind: kind, Number: r.Subject.Number, Title: strOf(item, "title"), URL: strOf(item, "url")}
+	}
 	return runJSON{
 		ID: r.ID, WorkflowID: r.WorkflowID, WorkflowName: name, Version: r.Version, RepositoryID: r.RepositoryID,
-		Item:  runItemJSON{Kind: kind, Number: r.Subject.Number, Title: strOf(item, "title"), URL: strOf(item, "url")},
+		Item: it, TriggerEvent: trigger, StartedBy: engine.StartedByOf(r),
 		State: r.State, FinallyState: r.FinallyState, Outcome: r.Outcome, Reason: r.Reason, EndStep: r.EndStep, Note: r.Note,
 		Problem: r.Problem, ProblemSince: optMillis(r.ProblemSince), Decisions: dec, Automatic: r.Automatic,
 		Author: r.Author, DryRun: r.DryRun, Imported: r.Imported, ParentRunID: r.ParentRunID,
@@ -237,53 +250,13 @@ func (a *API) writeRun(w http.ResponseWriter, r *http.Request, en Engine, status
 		}
 		if s.Kind == "wait" && s.State == engine.StateWaiting {
 			sj.Deadline = optMillis(s.Deadline)
-			if st := stepAt(def, s.Path); st != nil && st.Wait != nil {
+			if st := def.StepAt(s.Path); st != nil && st.Wait != nil {
 				sj.WaitsFor = &waitJSON{Cases: st.Wait.For, Timeout: st.Wait.Timeout.String(), OnTimeout: st.Wait.OnTimeout}
 			}
 		}
 		out.Steps = append(out.Steps, sj)
 	}
 	httpx.WriteJSON(w, status, out)
-}
-
-var pathPart = regexp.MustCompile(`^(steps|finally)\[(\d+)\]`)
-
-// stepAt finds the step at a run_steps path such as
-// steps[2].repeat.steps[0] or finally[1] in the pinned definition.
-func stepAt(d *workflow.Definition, path string) *workflow.Step {
-	if d == nil {
-		return nil
-	}
-	list := d.Steps
-	var cur *workflow.Step
-	for path != "" {
-		m := pathPart.FindStringSubmatch(path)
-		if m == nil {
-			return nil
-		}
-		if m[1] == "finally" {
-			if cur != nil {
-				return nil
-			}
-			list = d.Finally
-		}
-		i, _ := strconv.Atoi(m[2])
-		if i >= len(list) {
-			return nil
-		}
-		cur = &list[i]
-		path = path[len(m[0]):]
-		if path == "" {
-			break
-		}
-		const rep = ".repeat."
-		if len(path) < len(rep) || path[:len(rep)] != rep || cur.Repeat == nil {
-			return nil
-		}
-		path = path[len(rep):]
-		list = cur.Repeat.Steps
-	}
-	return cur
 }
 
 func (a *API) retryRun(w http.ResponseWriter, r *http.Request) {
@@ -315,11 +288,19 @@ func (a *API) cancelRun(w http.ResponseWriter, r *http.Request) {
 // startRunBody runs a workflow by hand on one issue or pull request. kind
 // is required: on most forges a pull request is also an issue, so the
 // number alone does not say which the admin means.
+//
+// A workflow whose triggers have no item takes trigger (its key; left out
+// for the only trigger or the manual.started one), inputs (a form's values)
+// or body (a sample payload for a webhook) instead, and refuses
+// repository_id, kind and number.
 type startRunBody struct {
-	RepositoryID string `json:"repository_id"`
-	Kind         string `json:"kind"`
-	Number       int    `json:"number"`
-	DryRun       bool   `json:"dry_run"`
+	RepositoryID string         `json:"repository_id"`
+	Kind         string         `json:"kind"`
+	Number       int            `json:"number"`
+	DryRun       bool           `json:"dry_run"`
+	Trigger      string         `json:"trigger"`
+	Inputs       map[string]any `json:"inputs"`
+	Body         any            `json:"body"`
 }
 
 func (a *API) startRun(w http.ResponseWriter, r *http.Request) {
@@ -330,6 +311,26 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request) {
 	var b startRunBody
 	if err := httpx.ReadJSON(r, &b); err != nil {
 		httpx.WriteError(w, r, err)
+		return
+	}
+	itemLess := b.Trigger != "" || b.Inputs != nil || b.Body != nil
+	if !itemLess && b.RepositoryID == "" && b.Kind == "" && b.Number == 0 {
+		// Nothing names an item: the workflow decides whether it needs one.
+		if wf, err := en.Workflow(r.Context(), r.PathValue("id")); err == nil && wf.Definition != nil &&
+			workflow.IsItemLess(wf.Definition, en.Catalog()) {
+			itemLess = true
+		}
+	}
+	if itemLess {
+		switch {
+		case b.RepositoryID != "":
+			httpx.WriteError(w, r, fieldError("repository_id", "is not taken by a workflow whose triggers have no item"))
+			return
+		case b.Kind != "" || b.Number != 0:
+			httpx.WriteError(w, r, fieldError("number", "is not taken by a workflow whose triggers have no item"))
+			return
+		}
+		a.startItemLess(w, r, en, b)
 		return
 	}
 	switch {

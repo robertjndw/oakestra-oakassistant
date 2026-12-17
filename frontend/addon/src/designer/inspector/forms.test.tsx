@@ -1,0 +1,496 @@
+import { fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+
+import { sample } from '../../../test/designer';
+import { Harness, pick, render, stubFlowDom } from '../../../test/designer-harness';
+import type { WorkflowDefinition } from '../../api/types';
+
+stubFlowDom();
+
+const base = (): WorkflowDefinition => ({
+  name: 'Forms',
+  repositories: [],
+  triggers: [{ id: 'hook', event: 'webhook.received', with: { secret_name: 'x' }, vendor: { keep: 1 } }],
+  steps: [
+    { id: 'look', uses: 'agent', ui: { x: 1 }, with: { prompt: 'Look', paths: ['a'], output: { urgent: 'boolean' }, env: { A: '1' } } },
+    { id: 'tell', uses: 'notify.send', with: { text: 'Hi' } },
+    { id: 'sort', uses: 'triage', with: { label_allowlist: ['a'], label_instructions: { A: '1' } } },
+  ],
+});
+
+/** Renders the designer and returns what the last edit produced. */
+function open(def: WorkflowDefinition = base(), readOnly = false) {
+  const seen: WorkflowDefinition[] = [];
+  render(<Harness initial={def} readOnly={readOnly} onChange={(d) => seen.push(d)} />);
+  const last = () => seen[seen.length - 1]!;
+  return { seen, last, user: userEvent.setup() };
+}
+
+const choose = async (user: ReturnType<typeof userEvent.setup>, name: string, option: string | RegExp) => {
+  await user.click(screen.getByRole('combobox', { name }));
+  await user.click(await screen.findByRole('option', { name: option }));
+};
+
+describe('forms from the catalog', () => {
+  it('edits text, and leaves the key out when an optional input is cleared', async () => {
+    const { last, user } = open();
+    await pick('Agent look');
+    const prompt = screen.getByRole('textbox', { name: /^prompt/ });
+    expect(prompt).toHaveValue('Look');
+    await user.type(prompt, ' well');
+    expect(last().steps[0]!.with!.prompt).toBe('Look well');
+    await user.clear(prompt);
+    expect(last().steps[0]!.with).not.toHaveProperty('prompt');
+    // The keys the form does not know are untouched.
+    expect(last().steps[0]!.ui).toEqual({ x: 1 });
+    expect(last().triggers[0]).toEqual(base().triggers[0]);
+  });
+
+  it('picks from an enum and goes back to the default with the empty choice', async () => {
+    const { last, user } = open();
+    await pick('Agent look');
+    await choose(user, 'workspace', 'none');
+    expect(last().steps[0]!.with!.workspace).toBe('none');
+    await choose(user, 'workspace', /^Default/);
+    expect(last().steps[0]!.with).not.toHaveProperty('workspace');
+  });
+
+  it('keeps numbers numeric, within the catalog bounds', async () => {
+    const { last, user } = open();
+    await pick('Triage issue sort');
+    const n = screen.getByRole('spinbutton', { name: /max_labels/ });
+    expect(n).toHaveAttribute('min', '0');
+    expect(n).toHaveAttribute('max', '10');
+    await user.type(n, '7');
+    expect(last().steps[2]!.with!.max_labels).toBe(7);
+    await user.clear(n);
+    expect(last().steps[2]!.with).not.toHaveProperty('max_labels');
+  });
+
+  it('writes a boolean as true and false', async () => {
+    const { last, user } = open();
+    await pick('Triage issue sort');
+    await user.click(screen.getByRole('switch', { name: /^assign/ }));
+    // The catalog's default is on, so the first click writes the opposite.
+    expect(last().steps[2]!.with!.assign).toBe(false);
+    await user.click(screen.getByRole('switch', { name: /^assign/ }));
+    expect(last().steps[2]!.with!.assign).toBe(true);
+  });
+
+  it('edits a list of text', async () => {
+    const { last, user } = open();
+    await pick('Triage issue sort');
+    const group = screen.getByRole('group', { name: 'label_allowlist' });
+    await user.click(within(group).getByRole('button', { name: 'Add' }));
+    await user.type(within(group).getByRole('textbox', { name: 'label_allowlist 2' }), 'src');
+    expect(last().steps[2]!.with!.label_allowlist).toEqual(['a', 'src']);
+    await user.click(within(group).getByRole('button', { name: 'Remove label_allowlist 1' }));
+    expect(last().steps[2]!.with!.label_allowlist).toEqual(['src']);
+  });
+
+  it('edits a map and the fields of the agent result, keeping their order', async () => {
+    const { last, user } = open();
+    await pick('Triage issue sort');
+    const env = screen.getByRole('group', { name: 'label_instructions' });
+    await user.click(within(env).getByRole('button', { name: 'Add' }));
+    expect(Object.keys(last().steps[2]!.with!.label_instructions as object)).toEqual(['A', 'field_2']);
+    await user.type(within(env).getByRole('textbox', { name: 'label_instructions value 1' }), '2');
+    expect(last().steps[2]!.with!.label_instructions).toMatchObject({ A: '12' });
+
+    await pick('Agent look');
+    const output = screen.getByRole('group', { name: 'output' });
+    await user.click(within(output).getByRole('button', { name: 'Add' }));
+    await choose(user, 'output type 2', 'integer');
+    expect(last().steps[0]!.with!.output).toEqual({ urgent: 'boolean', field_2: 'integer' });
+    await user.click(within(output).getByRole('button', { name: 'Remove output 1' }));
+    expect(last().steps[0]!.with!.output).toEqual({ field_2: 'integer' });
+  });
+
+  it('keeps an input that holds a template editable as text, whatever its type', async () => {
+    const def = base();
+    def.steps[2]!.with = { max_labels: '{{ steps.tell.n }}', assign: '{{ event.body.w }}', label_allowlist: '{{ item.labels }}' };
+    def.steps[0]!.with = { prompt: 'x', workspace: '{{ event.body.ws }}' };
+    const { last, user } = open(def);
+    await pick('Triage issue sort');
+    expect(screen.queryByRole('spinbutton', { name: /max_labels/ })).toBeNull();
+    const n = screen.getByRole('textbox', { name: /max_labels/ });
+    expect(n).toHaveValue('{{ steps.tell.n }}');
+    await user.type(n, ' ');
+    expect(last().steps[2]!.with!.max_labels).toBe('{{ steps.tell.n }} ');
+    expect(screen.getByRole('textbox', { name: /^assign/ })).toHaveValue('{{ event.body.w }}');
+    expect(screen.getByRole('textbox', { name: /^label_allowlist/ })).toHaveValue('{{ item.labels }}');
+    await pick('Agent look');
+    expect(screen.getByRole('textbox', { name: /^workspace/ })).toHaveValue('{{ event.body.ws }}');
+  });
+
+  it('shows what a form cannot represent as it is, and never changes it', async () => {
+    const def = base();
+    def.steps[0]!.with = { prompt: 'x', tools: { odd: true }, extra_input: [1, 2] };
+    const { seen } = open(def);
+    await pick('Agent look');
+    expect(screen.getByRole('group', { name: 'tools' })).toHaveTextContent('"odd": true');
+    expect(screen.getByRole('group', { name: 'extra_input' })).toHaveTextContent('The step type does not list this input');
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe('value picker', () => {
+  it('inserts a reference to an earlier step, with its type, and is not offered for a literal input', async () => {
+    const { last, user } = open();
+    await pick('Send a message tell');
+    await user.click(screen.getByRole('button', { name: 'Insert a value into text' }));
+    const list = await screen.findByRole('group', { name: 'Step look' });
+    expect(within(list).getByRole('button', { name: /steps\.look\.output\.urgent/ })).toHaveTextContent('boolean');
+    expect(within(list).getByRole('button', { name: /steps\.look\.changes/ })).toHaveTextContent('changes');
+    expect(screen.queryByRole('group', { name: 'Step tell' })).toBeNull();
+    await user.click(within(list).getByRole('button', { name: /steps\.look\.output\.urgent/ }));
+    expect(last().steps[1]!.with!.text).toMatch(/\{\{ steps\.look\.output\.urgent \}\}/);
+
+    await pick('Agent look');
+    expect(screen.queryByRole('button', { name: 'Insert a value into repository' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Insert a value into prompt' })).toBeInTheDocument();
+  });
+
+  it('puts a reference into a number input as a template', async () => {
+    const { last, user } = open();
+    await pick('Send a message tell');
+    await user.click(screen.getByRole('button', { name: 'Insert a value into text' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Search values' }), 'event.name');
+    await user.click(await screen.findByRole('button', { name: /event\.name/ }));
+    expect(last().steps[1]!.with!.text).toContain('{{ event.name }}');
+  });
+});
+
+describe('ids', () => {
+  it('renames a step and the references to it on Enter, and says why an id is refused', async () => {
+    const { last, user } = open();
+    await pick('Agent look');
+    const id = screen.getByRole('textbox', { name: 'Id' });
+    await user.clear(id);
+    await user.type(id, 'scan');
+    // Nothing is renamed while the id is being typed.
+    expect(screen.getByRole('textbox', { name: 'Id' })).toHaveValue('scan');
+    expect(last()).toBeUndefined();
+    await user.type(id, '{Enter}');
+    expect(last().steps[0]!.id).toBe('scan');
+    expect(last().steps[1]!.with!.text).toBe('Hi');
+    await user.clear(id);
+    await user.type(id, 'Bad Id{Enter}');
+    expect(screen.getByText(/lowercase letters/)).toBeInTheDocument();
+    expect(last().steps[0]!.id).toBe('scan');
+    await user.clear(id);
+    await user.type(id, 'tell{Enter}');
+    expect(screen.getByText('Another step or trigger already has this id.')).toBeInTheDocument();
+    expect(last().steps[0]!.id).toBe('scan');
+  });
+
+  it('commits on blur and restores the old id on Escape', async () => {
+    const { last, user } = open();
+    await pick('Agent look');
+    const id = screen.getByRole('textbox', { name: 'Id' });
+    await user.clear(id);
+    await user.type(id, 'other');
+    await user.type(id, '{Escape}');
+    expect(id).toHaveValue('look');
+    expect(last()).toBeUndefined();
+    await user.clear(id);
+    await user.type(id, 'other');
+    await user.tab();
+    expect(last().steps[0]!.id).toBe('other');
+  });
+
+  it('rewrites the references of other steps when the id changes', async () => {
+    const def = base();
+    def.steps[1]!.with = { text: 'Found {{ steps.look.summary }}' };
+    const { last, user } = open(def);
+    await pick('Agent look');
+    const id = screen.getByRole('textbox', { name: 'Id' });
+    await user.clear(id);
+    await user.type(id, 'x{Enter}');
+    expect(last().steps[1]!.with!.text).toBe('Found {{ steps.x.summary }}');
+  });
+});
+
+describe('conditions', () => {
+  it('builds a check, a group and a negation, and takes them apart', async () => {
+    const { last, user } = open();
+    await pick('Agent look');
+    await user.click(screen.getByRole('button', { name: 'Add run only if' }));
+    expect(last().steps[0]!.if).toEqual({ field: '', is: '' });
+    await user.type(screen.getByRole('textbox', { name: 'Field' }), 'item.state');
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), 'open');
+    expect(last().steps[0]!.if).toEqual({ field: 'item.state', is: 'open' });
+    await choose(user, 'Operator', 'is one of');
+    await user.type(screen.getByRole('textbox', { name: 'Values, separated by commas' }), 'a, 3, true');
+    expect(last().steps[0]!.if).toEqual({ field: 'item.state', in: ['a', 3, true] });
+    await choose(user, 'Kind', 'All of');
+    expect(last().steps[0]!.if).toEqual({ all: [{ field: 'item.state', in: ['a', 3, true] }] });
+    await user.click(screen.getByRole('button', { name: 'Add a check' }));
+    expect((last().steps[0]!.if as { all: unknown[] }).all).toHaveLength(2);
+    await user.click(screen.getAllByRole('button', { name: 'Remove this condition' })[1]!);
+    await user.click(screen.getAllByRole('button', { name: 'Remove this condition' })[0]!);
+    expect(last().steps[0]).not.toHaveProperty('if');
+  });
+
+  it('offers a question for the model only in the workflow own condition', async () => {
+    const { last, user } = open();
+    await pick('Agent look');
+    await user.click(screen.getByRole('button', { name: 'Add run only if' }));
+    await user.click(screen.getByRole('combobox', { name: 'Kind' }));
+    expect(screen.queryByRole('option', { name: 'Ask the model' })).toBeNull();
+    await user.keyboard('{Escape}');
+    // Nothing selected: the workflow itself.
+    fireEvent.click(document.querySelector('.react-flow__pane')!);
+    await user.click(await screen.findByRole('button', { name: 'Add only when' }));
+    await user.click(screen.getAllByRole('combobox', { name: 'Kind' })[0]!);
+    await user.click(await screen.findByRole('option', { name: 'Ask the model' }));
+    await user.type(screen.getByRole('textbox', { name: 'Question' }), 'Is it a bug?');
+    expect(last().if).toEqual({ ask: 'Is it a bug?' });
+  });
+
+  it('shows a condition with a shape it cannot edit as it is', async () => {
+    const def = base();
+    def.steps[0]!.if = { field: 'a', is: 1, exists: true };
+    const { seen } = open(def);
+    await pick('Agent look');
+    expect(screen.getByRole('group', { name: 'Condition' })).toHaveTextContent('"exists": true');
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe('containers', () => {
+  it('adds, renames, reorders and removes the cases of a branch', async () => {
+    const { last, user } = open(sample());
+    await pick('Branch route');
+    await user.click(screen.getByRole('button', { name: 'Add a case' }));
+    expect(last().steps[1]!.branch!.cases.map((c) => c.name)).toEqual(['urgent', 'normal', 'case_3']);
+    const name = screen.getAllByRole('textbox', { name: 'Case name' })[2]!;
+    await user.clear(name);
+    await user.type(name, 'late');
+    expect(last().steps[1]!.branch!.cases[2]!.name).toBe('late');
+    await user.click(screen.getByRole('button', { name: 'Move case late up' }));
+    expect(last().steps[1]!.branch!.cases.map((c) => c.name)).toEqual(['urgent', 'late', 'normal']);
+    // Another case with the same name is flagged.
+    await user.clear(screen.getAllByRole('textbox', { name: 'Case name' })[1]!);
+    await user.type(screen.getAllByRole('textbox', { name: 'Case name' })[1]!, 'urgent');
+    expect(screen.getAllByText('Another one has this name.').length).toBeGreaterThan(0);
+    await user.click(screen.getAllByRole('button', { name: 'Remove case urgent' })[0]!);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Its 2 steps are removed');
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    expect(last().steps[1]!.branch!.cases).toHaveLength(2);
+    expect(last().steps[1]!.ui).toEqual({ tone: 'alert' });
+  });
+
+  it('adds, renames and removes the lanes of a parallel block', async () => {
+    const { last, user } = open(sample());
+    await pick('Parallel both');
+    await user.click(screen.getByRole('button', { name: 'Add a lane' }));
+    expect(last().steps[2]!.parallel!.lanes.map((l) => l.name)).toEqual(['a', 'b', 'lane_3']);
+    const name = screen.getAllByRole('textbox', { name: 'Lane name' })[2]!;
+    await user.clear(name);
+    await user.type(name, 'c');
+    await user.click(screen.getByRole('button', { name: 'Remove lane c' }));
+    expect(last().steps[2]!.parallel!.lanes.map((l) => l.name)).toEqual(['a', 'b']);
+  });
+
+  it('edits the maximum of a repeat', async () => {
+    const { last } = open(sample());
+    await pick('Repeat loop');
+    const max = screen.getByRole('spinbutton', { name: /max/ });
+    fireEvent.change(max, { target: { value: '5' } });
+    expect(last().steps[3]!.repeat!.max).toBe(5);
+    expect(last().steps[3]!.repeat!.until).toEqual({ field: 'steps.check.done', is: true });
+  });
+});
+
+describe('triggers and the workflow', () => {
+  it('edits the id of a trigger and keeps the trigger keys it does not know', async () => {
+    const { last, user } = open();
+    await pick('Trigger');
+    const id = screen.getByRole('textbox', { name: 'Id' });
+    await user.type(id, '2');
+    expect(last().triggers[0]).toEqual({ id: 'hook2', event: 'webhook.received', with: { secret_name: 'x' }, vendor: { keep: 1 } });
+    await user.click(screen.getByRole('button', { name: 'Remove this trigger' }));
+    expect(last().triggers).toEqual([]);
+  });
+
+  it('edits the name, how runs overlap and the unknown keys survive', async () => {
+    const def = base();
+    def.extra_key = { a: 1 };
+    const { last, user } = open(def);
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    await user.clear(name);
+    await user.type(name, 'Renamed');
+    expect(last().name).toBe('Renamed');
+    // A workflow without an item runs everything it is called for, so allow is what it shows until told otherwise.
+    expect(screen.getByRole('combobox', { name: 'When a run is already going' })).toHaveTextContent('allow');
+    expect(screen.queryByRole('combobox', { name: 'One run per' })).toBeNull();
+    await choose(user, 'When a run is already going', 'skip');
+    expect(last().if_running).toBe('skip');
+    expect(last().extra_key).toEqual({ a: 1 });
+    expect(last().steps).toEqual(base().steps);
+  });
+});
+
+describe('repeat maximum', () => {
+  it('stays empty with a message when cleared, and never writes a number nobody typed', async () => {
+    const { last } = open(sample());
+    await pick('Repeat loop');
+    const max = screen.getByRole('spinbutton', { name: /max/ });
+    fireEvent.change(max, { target: { value: '' } });
+    expect(max).toHaveValue(null);
+    expect(screen.getByText('Enter how many rounds, from 1 to 100.')).toBeInTheDocument();
+    expect(last().steps[3]!.repeat).not.toHaveProperty('max');
+    expect(last().steps[3]!.repeat!.until).toEqual({ field: 'steps.check.done', is: true });
+  });
+});
+
+const waiting = (): WorkflowDefinition => ({
+  name: 'Waits',
+  repositories: [],
+  triggers: [{ command: 'fix', on: 'issue' }],
+  cancel_on: { stopped: [{ command: 'stop' }] },
+  steps: [
+    { id: 'plan', uses: 'agent', with: { prompt: 'Plan' } },
+    { id: 'hold', wait: { for: { approved: [{ command: 'approve', early: true, future: { keep: 1 } }, { event: 'comment.thumbs_up', of: 'plan' }], changed: [{ event: 'pull.feedback', of: 'plan' }] }, timeout: '7d', on_timeout: 'continue' } },
+  ],
+});
+
+describe('wait cases', () => {
+  it('edits the matchers of a case and keeps the keys it does not know', async () => {
+    const { last, user } = open(waiting());
+    await pick('Wait hold');
+    const early = screen.getByRole('switch', { name: /Count a command that came while the run was busy/ });
+    expect(early).toBeChecked();
+    await user.click(early);
+    expect(last().steps[1]!.wait!.for.approved![0]).toEqual({ command: 'approve', future: { keep: 1 } });
+    const command = screen.getByRole('textbox', { name: 'Command' });
+    await user.clear(command);
+    await user.type(command, 'go');
+    expect(last().steps[1]!.wait!.for.approved![0]).toMatchObject({ command: 'go' });
+    // Timeout and what happens when it passes stay as they were.
+    expect(last().steps[1]!.wait).toMatchObject({ timeout: '7d', on_timeout: 'continue' });
+  });
+
+  it('asks for the step to watch on an event that is found by watching, and lists only earlier steps', async () => {
+    const def = waiting();
+    def.steps[1]!.wait!.for.changed = [{ event: 'pull.feedback' }];
+    const { last, user } = open(def);
+    await pick('Wait hold');
+    expect(screen.getByText('Choose the step to watch.')).toBeInTheDocument();
+    await user.click(screen.getAllByRole('combobox', { name: 'Step to watch' }).at(-1)!);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(expect.arrayContaining(['plan']));
+    expect(screen.queryByRole('option', { name: 'hold' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('option', { name: 'plan' }));
+    expect(last().steps[1]!.wait!.for.changed).toEqual([{ event: 'pull.feedback', of: 'plan' }]);
+  });
+
+  it('offers events that happen on an item only, adds and removes cases and matchers', async () => {
+    const { last, user } = open(waiting());
+    await pick('Wait hold');
+    await user.click(screen.getAllByRole('combobox', { name: /kind$/ })[0]!);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getAllByRole('combobox', { name: 'Event' })[0]!);
+    const options = screen.getAllByRole('option').map((o) => o.textContent);
+    expect(options).toContain('Thumbs-up on a comment');
+    expect(options).not.toContain('Webhook');
+    expect(options).not.toContain('Schedule');
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Add a case' }));
+    expect(Object.keys(last().steps[1]!.wait!.for)).toEqual(['approved', 'changed', 'case_3']);
+    await user.click(screen.getByRole('button', { name: 'Add a matcher to approved' }));
+    expect(last().steps[1]!.wait!.for.approved).toHaveLength(3);
+    await user.click(screen.getByRole('button', { name: 'Remove case case_3' }));
+    expect(Object.keys(last().steps[1]!.wait!.for)).toEqual(['approved', 'changed']);
+  });
+
+  it('renames a case in place on Enter and refuses a taken or reserved name', async () => {
+    const { last, user } = open(waiting());
+    await pick('Wait hold');
+    const name = screen.getByDisplayValue('approved');
+    await user.clear(name);
+    await user.type(name, 'changed{Enter}');
+    expect(screen.getByText('Another case has this name.')).toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, 'timeout{Enter}');
+    expect(screen.getByText(/timeout is the outcome of the wait running out/)).toBeInTheDocument();
+    expect(last()).toBeUndefined();
+    await user.clear(name);
+    await user.type(name, 'granted{Enter}');
+    expect(Object.keys(last().steps[1]!.wait!.for)).toEqual(['granted', 'changed']);
+  });
+
+  it('shows a wait whose cases it cannot represent as they are', async () => {
+    const def = waiting();
+    (def.steps[1]!.wait as unknown as { for: unknown }).for = { odd: [{ event: 'a', command: 'b' }] };
+    open(def);
+    await pick('Wait hold');
+    expect(screen.getByRole('group', { name: 'Events it waits for' })).toHaveTextContent('Change it in the YAML view');
+  });
+
+  it('edits the workflow-level cancel_on', async () => {
+    const { last, user } = open(waiting());
+    expect(screen.getByRole('group', { name: 'Cancel the run when' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove case stopped' }));
+    expect(last()).not.toHaveProperty('cancel_on');
+  });
+});
+
+const settingsOf = (d: WorkflowDefinition) => d.settings as Record<string, unknown>;
+
+describe('settings declarations', () => {
+  it('adds, edits, renames and removes a setting', async () => {
+    const def = base();
+    const keep = { value: 3, type: 'integer', label: 'Keep', max: 9, vendor: 1 };
+    def.settings = { keep_me: keep };
+    const { last, user } = open(def);
+    await user.click(screen.getByRole('button', { name: 'Add a setting' }));
+    expect(last().settings).toEqual({ keep_me: keep, setting_2: false });
+    const label = screen.getAllByRole('textbox', { name: 'Setting label' })[1]!;
+    await user.type(label, 'Be careful');
+    expect(settingsOf(last()).setting_2).toEqual({ value: false, type: 'boolean', label: 'Be careful' });
+    const name = screen.getAllByRole('textbox', { name: 'Setting name' })[1]!;
+    await user.clear(name);
+    await user.type(name, 'careful{Enter}');
+    expect(Object.keys(settingsOf(last()))).toEqual(['keep_me', 'careful']);
+    // What the form does not know about the other setting is untouched.
+    expect(settingsOf(last()).keep_me).toEqual(keep);
+    await user.click(screen.getByRole('button', { name: 'Remove setting careful' }));
+    expect(last().settings).toEqual({ keep_me: keep });
+    await user.click(screen.getByRole('button', { name: 'Remove setting keep_me' }));
+    expect(last()).not.toHaveProperty('settings');
+  });
+
+  it('changes the type and writes a number setting with its bounds', async () => {
+    const def = base();
+    def.settings = { rounds: 3 };
+    const { last, user } = open(def);
+    await user.type(screen.getByRole('spinbutton', { name: 'Largest' }), '9');
+    expect(settingsOf(last()).rounds).toEqual({ value: 3, type: 'number', max: 9 });
+    await choose(user, 'Setting type', 'boolean');
+    // A boolean with no other keys is what an author writes as its value alone.
+    expect(settingsOf(last()).rounds).toBe(false);
+  });
+
+  it('refuses a bad or taken name inline and leaves the settings alone', async () => {
+    const def = base();
+    def.settings = { a: 1, b: 2 };
+    const { last, user } = open(def);
+    const name = screen.getAllByRole('textbox', { name: 'Setting name' })[0]!;
+    await user.clear(name);
+    await user.type(name, 'b{Enter}');
+    expect(screen.getByText('Another setting has this name.')).toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, 'Bad Name{Enter}');
+    expect(screen.getByText(/lowercase letters/)).toBeInTheDocument();
+    expect(last()).toBeUndefined();
+  });
+
+  it('is read-only for people who cannot edit', () => {
+    const def = base();
+    def.settings = { a: 1 };
+    open(def, true);
+    expect(screen.queryByRole('button', { name: 'Add a setting' })).not.toBeInTheDocument();
+  });
+});

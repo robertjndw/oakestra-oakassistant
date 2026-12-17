@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
@@ -105,6 +106,11 @@ type harness struct {
 	forgesErr error
 	// hook, when set, is installed on every engine the harness builds.
 	hook func(point string)
+	// box seals trigger secrets.
+	box *store.SecretBox
+	// integrations, when set, is what the engines the harness builds
+	// know of integrations.
+	integrations steps.Integrations
 }
 
 func newHarness(t *testing.T) *harness {
@@ -123,6 +129,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	h.repos = forge.NewStore(db, box)
+	h.box = box
 	h.forge = forgetest.New("oak-bot[bot]")
 	h.forge.AddRepo(repoA)
 	h.forge.SetPermission(repoA, "maint", forge.PermissionWrite)
@@ -162,7 +169,7 @@ func newHarness(t *testing.T) *harness {
 	handler = h.m.Handler()
 	h.pubURL = pub.URL
 
-	h.reg = steps.NewRegistry(workflow.Builtin())
+	h.reg = steps.NewRegistry(blocks.MustCatalog())
 	for _, st := range h.reg.Catalog().Steps {
 		if st.ID == startWorkflowStep {
 			continue
@@ -182,8 +189,13 @@ func newHarness(t *testing.T) *harness {
 // rebuild makes a new Engine on the same database, as a restart after a
 // crash would.
 func (h *harness) rebuild() {
+	trigs, err := blocks.DefaultTriggers()
+	if err != nil {
+		h.t.Fatal(err)
+	}
 	h.e = New(Options{DB: h.db, Jobs: h.m, Repos: h.repos, Forges: forgesWrap{h}, Steps: h.reg, Decider: h.decider,
-		Logger: slog.New(slog.NewTextHandler(syncWriter{h}, nil)), Now: h.clock.Now})
+		Logger: slog.New(slog.NewTextHandler(syncWriter{h}, nil)), Now: h.clock.Now, Triggers: trigs, Box: h.box,
+		Integrations: h.integrations})
 	h.e.hook = h.hook
 }
 

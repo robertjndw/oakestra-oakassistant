@@ -17,7 +17,13 @@ function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; en
 }
 
 function Location() {
-  return <output aria-label="Location">{useLocation().pathname}</output>;
+  const location = useLocation();
+  return (
+    <>
+      <output aria-label="Location">{location.pathname}</output>
+      <output aria-label="Query">{location.search}</output>
+    </>
+  );
 }
 
 const render = (routes: FakeRoutes = {}, { admin = true, preferences = createMemoryPreferenceStore() } = {}) => {
@@ -25,6 +31,7 @@ const render = (routes: FakeRoutes = {}, { admin = true, preferences = createMem
     'GET /v1/me': () => (admin ? adminMe() : memberMe()),
     'GET /v1/platforms': () => [githubPlatform()],
     'GET /v1/connections': () => [connection()],
+    'GET /v1/integrations': () => [],
     'GET /v1/setup': () => setupFixture({ oakestra: 'done' }),
     'GET /v1/repositories': () => [repository(), repository({ id: 'r2', full_name: 'oakestra/docs' })],
     'GET /v1/workflow-templates': workflowTemplates,
@@ -230,6 +237,8 @@ describe('WorkflowsPage', () => {
     expect(body.definition.name).toBe('New workflow');
     expect(body.definition.steps.map((s) => s.uses)).toEqual(['agent']);
     expect(body.definition.repositories).toEqual([]);
+    // A blank workflow is a placeholder to build on, so it opens in the designer.
+    expect(await screen.findByLabelText('Query')).toHaveTextContent('?tab=definition');
   });
 
   it('puts a refused name at the name field', async () => {

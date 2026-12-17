@@ -1,0 +1,2142 @@
+{
+  "events": [
+    {
+      "name": "issue.opened",
+      "title": "Issue opened",
+      "category": "Issues",
+      "icon": "circle-dot",
+      "description": "An issue was opened.",
+      "source": "repository",
+      "forge_event": "issue_opened",
+      "item": "issue",
+      "sender": true
+    },
+    {
+      "name": "issue.reopened",
+      "title": "Issue reopened",
+      "category": "Issues",
+      "icon": "rotate-ccw",
+      "description": "An issue was reopened.",
+      "source": "repository",
+      "forge_event": "issue_reopened",
+      "item": "issue",
+      "sender": false
+    },
+    {
+      "name": "issue.updated",
+      "title": "Issue updated",
+      "category": "Issues",
+      "icon": "pencil",
+      "description": "An issue was edited, labeled or otherwise changed in a way no other event covers.",
+      "source": "repository",
+      "forge_event": "issue_updated",
+      "item": "issue",
+      "sender": false
+    },
+    {
+      "name": "issue.closed",
+      "title": "Issue closed",
+      "category": "Issues",
+      "icon": "circle-check",
+      "description": "An issue was closed.",
+      "source": "repository",
+      "forge_event": "issue_closed",
+      "item": "issue",
+      "sender": false
+    },
+    {
+      "name": "issue.assigned_to_assistant",
+      "title": "Assistant assigned",
+      "category": "Issues",
+      "icon": "user-check",
+      "description": "The assistant's account or handle was assigned to an issue. The forge does not say by whom.",
+      "source": "repository",
+      "forge_event": "issue_assigned",
+      "item": "issue",
+      "sender": false
+    },
+    {
+      "name": "pull.opened",
+      "title": "Pull request opened",
+      "category": "Pull requests",
+      "icon": "git-pull-request",
+      "description": "A pull request was opened.",
+      "source": "repository",
+      "forge_event": "pull_opened",
+      "item": "pull",
+      "sender": true
+    },
+    {
+      "name": "pull.reopened",
+      "title": "Pull request reopened",
+      "category": "Pull requests",
+      "icon": "git-pull-request-arrow",
+      "description": "A pull request was reopened.",
+      "source": "repository",
+      "forge_event": "pull_reopened",
+      "item": "pull",
+      "sender": false
+    },
+    {
+      "name": "pull.head_changed",
+      "title": "New commits pushed",
+      "category": "Pull requests",
+      "icon": "git-commit-horizontal",
+      "description": "A pull request got new commits or was force-pushed.",
+      "source": "repository",
+      "forge_event": "pull_head_changed",
+      "item": "pull",
+      "sender": false
+    },
+    {
+      "name": "pull.review_requested",
+      "title": "Review requested",
+      "category": "Pull requests",
+      "icon": "eye",
+      "description": "The assistant's handle was asked to review a pull request. The forge does not say by whom.",
+      "source": "repository",
+      "forge_event": "pull_review_requested",
+      "item": "pull",
+      "sender": false,
+      "rerun": true
+    },
+    {
+      "name": "pull.ready_for_review",
+      "title": "Ready for review",
+      "category": "Pull requests",
+      "icon": "git-pull-request-draft",
+      "description": "A draft pull request was marked ready for review.",
+      "source": "repository",
+      "forge_event": "pull_ready_for_review",
+      "item": "pull",
+      "sender": false
+    },
+    {
+      "name": "pull.updated",
+      "title": "Pull request updated",
+      "category": "Pull requests",
+      "icon": "pencil",
+      "description": "A pull request changed in a way no other event covers.",
+      "source": "repository",
+      "forge_event": "pull_updated",
+      "item": "pull",
+      "sender": false
+    },
+    {
+      "name": "pull.closed",
+      "title": "Pull request closed",
+      "category": "Pull requests",
+      "icon": "git-pull-request-closed",
+      "description": "A pull request was closed or merged; item.merged tells which. A wait with of also sees it from the pull request's state on each poll, when the event came while the run was busy or the pull request was deleted (then item.merged is false).",
+      "source": "repository",
+      "forge_event": "pull_closed",
+      "item": "pull",
+      "sender": false
+    },
+    {
+      "name": "comment.created",
+      "title": "Comment",
+      "category": "Comments",
+      "icon": "message-square",
+      "description": "Someone other than the assistant commented on an issue or pull request. Use command to match a comment command.",
+      "source": "repository",
+      "forge_event": "comment_created",
+      "item": "any",
+      "sender": true
+    },
+    {
+      "name": "workflow.started",
+      "title": "Started by a workflow",
+      "category": "Workflow",
+      "icon": "workflow",
+      "description": "Another workflow's start_workflow step started this one on its item. Only workflows with this trigger can be started that way.",
+      "source": "workflow",
+      "item": "any",
+      "sender": false
+    },
+    {
+      "name": "comment.thumbs_up",
+      "title": "Thumbs-up on a comment",
+      "category": "Comments",
+      "icon": "thumbs-up",
+      "description": "Someone with write access gave a thumbs-up to the comment a step posted, after its current text was written. When the comment is deleted while a wait watches it, the run ends quietly with outcome comment_deleted.",
+      "source": "repository",
+      "item": "any",
+      "sender": true,
+      "watched": true,
+      "target": "comment"
+    },
+    {
+      "name": "pull.feedback",
+      "title": "Review feedback",
+      "category": "Pull requests",
+      "icon": "message-square-reply",
+      "description": "Someone with write access left a review or inline comment on the pull request a step opened that the assistant has not answered. It fires once per new head commit or newest item, so feedback a failed step left unanswered waits for something new. event.feedback lists the items it counted; a later event counts only newer ones.",
+      "source": "repository",
+      "item": "pull",
+      "sender": true,
+      "watched": true,
+      "target": "pull"
+    },
+    {
+      "name": "webhook.received",
+      "title": "Webhook",
+      "category": "Triggers",
+      "icon": "webhook",
+      "description": "An outside service calls POST /hooks/\u003caddress\u003e on the public listener with a JSON body of at most 256 KiB, authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. Until an admin sets the secret, every call is refused.",
+      "source": "webhook",
+      "item": "",
+      "sender": false,
+      "fields": [
+        {
+          "name": "body",
+          "type": "data",
+          "description": "The call's JSON body: data from outside, usable as text, a number or a boolean, never as a login, label, branch or repository."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When the call came, in RFC 3339 (UTC)."
+        },
+        {
+          "name": "delivery",
+          "type": "string",
+          "description": "The delivery id the caller sent, missing when it sent none."
+        }
+      ],
+      "needs_id": true
+    },
+    {
+      "name": "schedule.due",
+      "title": "Schedule",
+      "category": "Triggers",
+      "icon": "calendar-clock",
+      "description": "Starts a run at the times of a cron expression in a time zone, at least 5 minutes apart. After the server was down, the times it missed give one run, not one each.",
+      "source": "schedule",
+      "inputs": [
+        {
+          "name": "cron",
+          "type": "string",
+          "description": "Five cron fields: minute, hour, day of month, month and day of week, such as \"0 6 * * 1\" for Mondays at 6:00.",
+          "required": true,
+          "literal": true,
+          "max_length": 100
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "The time zone the times are in, such as Europe/Berlin; daylight saving is followed.",
+          "default": "UTC",
+          "literal": true,
+          "max_length": 64
+        }
+      ],
+      "item": "",
+      "sender": false,
+      "fields": [
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "The due time the run is for, in RFC 3339 (UTC)."
+        }
+      ]
+    },
+    {
+      "name": "manual.started",
+      "title": "Started by hand",
+      "category": "Triggers",
+      "icon": "play",
+      "description": "An admin starts a run from the workflow's page and fills in the form its fields declare. Runs started by hand are never capped; event.inputs holds the form's values and event.by who started it.",
+      "source": "manual",
+      "inputs": [
+        {
+          "name": "fields",
+          "type": "fields",
+          "description": "The form's fields: each name maps to its type (text, longtext, choice, boolean, number or integer) and optionally label, description, required, default, enum (the values of a choice), min, max and max_length.",
+          "default": {},
+          "literal": true
+        }
+      ],
+      "item": "",
+      "sender": false,
+      "fields": [
+        {
+          "name": "inputs",
+          "type": "form",
+          "description": "The form's values, each typed as its field declares."
+        },
+        {
+          "name": "by",
+          "type": "login",
+          "description": "The login of the admin who started the run."
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "id": "agent",
+      "kind": "agent",
+      "title": "Agent",
+      "category": "Agents",
+      "icon": "bot",
+      "description": "Gives the model a task you write. It works in a checkout of a repository's default branch or, with workspace none, without a repository. When a later step posts the output, mentions in it notify nobody.",
+      "needs": "repository",
+      "kit": "agent",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "workspace",
+          "type": "string",
+          "description": "repository checks out a repository's default branch head for the model to work in; none checks nothing out, so the model works on the prompt alone with no tool but finish (a workflow started by a webhook, a schedule or a form needs no repository for it).",
+          "default": "repository",
+          "literal": true,
+          "enum": [
+            "repository",
+            "none"
+          ]
+        },
+        {
+          "name": "repository",
+          "type": "repository",
+          "description": "The repository to check out, as connection:owner/name; the run's repository when left out. The runner gets a read-only clone token for this repository alone, and its changes can only be committed there.",
+          "literal": true
+        },
+        {
+          "name": "tools",
+          "type": "string",
+          "description": "read gives read-only tools; run adds commands without network where the checked-out repository has reproduction on; edit lets the model change files, which become the changes output; edit_run is edit with commands. The server grants what the checked-out repository allows and never more.",
+          "default": "read",
+          "literal": true,
+          "enum": [
+            "read",
+            "run",
+            "edit",
+            "edit_run"
+          ]
+        },
+        {
+          "name": "context",
+          "type": "list\u003cstring\u003e",
+          "description": "What the server fetches about the run's item and shows the model, fenced as untrusted: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Each is capped, and the prompt says what was cut.",
+          "default": [
+            "item"
+          ],
+          "literal": true,
+          "enum": [
+            "item",
+            "item.diff",
+            "item.comments"
+          ],
+          "max_items": 3
+        },
+        {
+          "name": "prompt",
+          "type": "string",
+          "description": "The task. Only the text written here reads as instructions; values placed into it with templates are untrusted data, fenced apart from it.",
+          "required": true,
+          "fenced": true,
+          "max_length": 16000
+        },
+        {
+          "name": "output",
+          "type": "schema",
+          "description": "The fields the model must return, at most 20, each mapped to string, integer, number, boolean or list\u003cstring\u003e. Text is at most 8000 characters, a list at most 50 entries of 500.",
+          "default": {},
+          "literal": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "any",
+          "description": "The fields declared in the output input. Model text, never rendered."
+        },
+        {
+          "name": "changes",
+          "type": "changes",
+          "description": "The files the model changed; only with tools edit or edit_run, and missing when it changed none."
+        }
+      ],
+      "dynamic_output": "output"
+    },
+    {
+      "id": "review",
+      "kind": "agent",
+      "title": "Review pull request",
+      "category": "Review",
+      "icon": "scan-search",
+      "description": "Reviews the run's pull request at its head commit with read-only tools.",
+      "needs": "item",
+      "kit": "pr_review",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "The admins' guidance for the review, shown to the model as trusted text.",
+          "default": "",
+          "literal": true,
+          "verbatim": true,
+          "max_length": 4000
+        },
+        {
+          "name": "request_changes",
+          "type": "boolean",
+          "description": "Tells the model that a request_changes verdict blocks the merge; off, it is told the verdict is posted as a comment. Set it as review.post's request_changes is.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "type": "review",
+          "description": "The vetted review: verdict, summary, findings and the head commit it is about."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "What the model concluded.",
+          "enum": [
+            "comment",
+            "request_changes"
+          ]
+        },
+        {
+          "name": "findings",
+          "type": "integer",
+          "description": "How many findings it has."
+        }
+      ]
+    },
+    {
+      "id": "review.post",
+      "kind": "action",
+      "title": "Post review",
+      "category": "Review",
+      "icon": "message-square-text",
+      "description": "Posts a review on the run's pull request: one per head commit, never an approval.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "review",
+          "type": "review",
+          "description": "The review step's result.",
+          "required": true
+        },
+        {
+          "name": "request_changes",
+          "type": "boolean",
+          "description": "Lets the review request changes when the model says so; off, it always comments.",
+          "default": true
+        },
+        {
+          "name": "inline_min_severity",
+          "type": "string",
+          "description": "The least severe finding still placed on a line; less severe ones go to a collapsed section.",
+          "default": "minor",
+          "enum": [
+            "critical",
+            "major",
+            "minor",
+            "nit"
+          ]
+        },
+        {
+          "name": "max_inline_comments",
+          "type": "integer",
+          "description": "The most findings placed on lines, the most severe kept.",
+          "default": 15,
+          "min": 0,
+          "max": 25
+        },
+        {
+          "name": "comment_template",
+          "type": "string",
+          "description": "Layout of one finding with the review's own {{name}} placeholders; empty for the built-in one.",
+          "default": "",
+          "verbatim": true,
+          "max_length": 2000
+        },
+        {
+          "name": "summary_template",
+          "type": "string",
+          "description": "Layout of the review body with the review's own {{name}} placeholders; empty for the built-in one.",
+          "default": "",
+          "verbatim": true,
+          "max_length": 4000
+        }
+      ],
+      "outputs": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to the review."
+        },
+        {
+          "name": "posted",
+          "type": "boolean",
+          "description": "False when the head had a review already."
+        }
+      ]
+    },
+    {
+      "id": "triage",
+      "kind": "agent",
+      "title": "Triage issue",
+      "category": "Issues",
+      "icon": "tags",
+      "description": "Works out an issue's type, labels from the repository's own, likely duplicates and an assignee, and renders the triage comment.",
+      "needs": "item",
+      "kit": "issue_triage",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "label_allowlist",
+          "type": "list\u003cstring\u003e",
+          "description": "Only these labels may be chosen; empty for every label. Not together with label_denylist.",
+          "default": [],
+          "literal": true,
+          "max_length": 100,
+          "max_items": 100,
+          "format": "label"
+        },
+        {
+          "name": "label_denylist",
+          "type": "list\u003cstring\u003e",
+          "description": "Labels that are never chosen.",
+          "default": [],
+          "literal": true,
+          "max_length": 100,
+          "max_items": 100,
+          "format": "label"
+        },
+        {
+          "name": "max_labels",
+          "type": "integer",
+          "description": "The most labels per issue.",
+          "default": 3,
+          "min": 0,
+          "max": 10
+        },
+        {
+          "name": "assign",
+          "type": "boolean",
+          "description": "Offers the top candidate as the assignee output when the issue has none.",
+          "default": true
+        },
+        {
+          "name": "min_confidence",
+          "type": "number",
+          "description": "The confidence the triage needs before labels and the assignee become outputs.",
+          "default": 0.7,
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "issue_type",
+          "type": "boolean",
+          "description": "Offers the forge's issue type that fits the triage type as the issue_type output.",
+          "default": true
+        },
+        {
+          "name": "depth",
+          "type": "string",
+          "description": "fast lets the decision model triage alone when there is one; thorough always reads the code.",
+          "default": "fast",
+          "literal": true,
+          "enum": [
+            "fast",
+            "thorough"
+          ]
+        },
+        {
+          "name": "label_instructions",
+          "type": "map\u003cstring\u003e",
+          "description": "The admins' rule for when a label applies, by label name.",
+          "default": {},
+          "literal": true,
+          "verbatim": true,
+          "max_length": 500,
+          "max_items": 100,
+          "format": "instruction"
+        },
+        {
+          "name": "needs_info_label",
+          "type": "string",
+          "description": "A label for bugs whose report lacks information; empty for none.",
+          "default": "",
+          "literal": true,
+          "max_length": 100,
+          "format": "label"
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "When the post_comment output is true.",
+          "default": "always",
+          "enum": [
+            "always",
+            "when_needed",
+            "never"
+          ]
+        },
+        {
+          "name": "apply",
+          "type": "boolean",
+          "description": "Word the comment as if the labels, assignee and type are set; turn it on when the workflow sets them.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "type": "triage",
+          "description": "The vetted triage."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "The issue's type.",
+          "enum": [
+            "bug",
+            "feature",
+            "question",
+            "docs",
+            "chore",
+            "other"
+          ]
+        },
+        {
+          "name": "confidence",
+          "type": "number",
+          "description": "How sure the triage is, 0 to 1."
+        },
+        {
+          "name": "labels",
+          "type": "list\u003cstring\u003e",
+          "description": "Labels to set: repository labels only, at most max_labels, given the confidence. Empty unless apply is on."
+        },
+        {
+          "name": "assignee",
+          "type": "login",
+          "description": "An assignable user, missing when none fits, assign is off, the issue has an assignee or apply is off."
+        },
+        {
+          "name": "issue_type",
+          "type": "string",
+          "description": "The forge's issue type, missing when none fits, the issue has one, issue_type is off or apply is off."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "The rendered triage comment.",
+          "rendered": true
+        },
+        {
+          "name": "post_comment",
+          "type": "boolean",
+          "description": "Whether the comment option asks for the comment."
+        },
+        {
+          "name": "comment_refused",
+          "type": "string",
+          "description": "The comment for the case that the forge refuses the issue_type: it does not say the type was set.",
+          "rendered": true
+        },
+        {
+          "name": "post_comment_refused",
+          "type": "boolean",
+          "description": "post_comment for that case: a triage whose only change was the refused type has nothing else to show, so when_needed still posts the comment."
+        }
+      ]
+    },
+    {
+      "id": "enrich",
+      "kind": "agent",
+      "title": "Enrich bug report",
+      "category": "Issues",
+      "icon": "bug",
+      "description": "Restates a bug report, lists missing information, suspects files and commits and, with reproduction on, tries to reproduce it.",
+      "needs": "item",
+      "kit": "bug_enrichment",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "reproduced_label",
+          "type": "string",
+          "description": "The verdict_label after a reproduced verdict; empty for none.",
+          "default": "reproduced",
+          "literal": true,
+          "max_length": 100,
+          "format": "label"
+        },
+        {
+          "name": "cannot_reproduce_label",
+          "type": "string",
+          "description": "The verdict_label after a not reproduced verdict; empty for none.",
+          "default": "cannot-reproduce",
+          "literal": true,
+          "max_length": 100,
+          "format": "label"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "type": "enrichment",
+          "description": "The vetted enrichment."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "The rendered enrichment comment.",
+          "rendered": true
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "The reproduction verdict, none when nothing ran.",
+          "enum": [
+            "reproduced",
+            "not_reproduced",
+            "inconclusive",
+            "none"
+          ]
+        },
+        {
+          "name": "verdict_label",
+          "type": "string",
+          "description": "The label the verdict earns, missing when none."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "The estimated severity.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical",
+            "unknown"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fix.plan",
+      "kind": "agent",
+      "title": "Plan fix",
+      "category": "Fix issue",
+      "icon": "clipboard-list",
+      "description": "Writes a short plan for fixing the run's issue, or says why it cannot.",
+      "needs": "item",
+      "kit": "fix_issue",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "The admins' guidance for the plan, shown to the model as trusted text.",
+          "default": "",
+          "literal": true,
+          "verbatim": true,
+          "max_length": 4000
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "What the person who asked wrote after the command; templated values are untrusted data, fenced in the prompt.",
+          "fenced": true,
+          "max_length": 8000
+        },
+        {
+          "name": "change_request",
+          "type": "string",
+          "description": "A change asked of the previous plan; templated values are untrusted data, fenced in the prompt.",
+          "fenced": true,
+          "max_length": 8000
+        },
+        {
+          "name": "previous_plan",
+          "type": "fix_plan",
+          "description": "The plan to revise. Untrusted data: a model wrote it from the issue, so the prompt fences it."
+        },
+        {
+          "name": "note_author",
+          "type": "login",
+          "description": "Who wrote the note."
+        },
+        {
+          "name": "change_request_author",
+          "type": "login",
+          "description": "Who asked for the change."
+        },
+        {
+          "name": "after_plan",
+          "type": "string",
+          "description": "What follows the plan: with ask or build the prompt says the plan is the brief of the job that builds it, with stop that it is for people to read.",
+          "default": "stop",
+          "literal": true,
+          "enum": [
+            "stop",
+            "ask",
+            "build"
+          ]
+        },
+        {
+          "name": "protected_paths",
+          "type": "list\u003cstring\u003e",
+          "description": "Path prefixes the assistant never commits to.",
+          "default": [
+            ".github/"
+          ],
+          "literal": true,
+          "max_length": 200,
+          "max_items": 50,
+          "format": "path_prefix"
+        },
+        {
+          "name": "max_changed_files",
+          "type": "integer",
+          "description": "The most files one change may touch.",
+          "default": 20,
+          "min": 1,
+          "max": 100
+        }
+      ],
+      "outputs": [
+        {
+          "name": "plan",
+          "type": "fix_plan",
+          "description": "The plan."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "The plan's summary."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why there is no plan, for outcome cannot_plan."
+        }
+      ],
+      "outcomes": [
+        "planned",
+        "cannot_plan"
+      ]
+    },
+    {
+      "id": "fix.post_plan",
+      "kind": "action",
+      "title": "Post plan",
+      "category": "Fix issue",
+      "icon": "clipboard-check",
+      "description": "Upserts the plan comment, the one comment the assistant keeps on the issue; for outcome cannot_plan it says why.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "plan",
+          "type": "fix_plan",
+          "description": "The plan step's plan.",
+          "required": true
+        },
+        {
+          "name": "after_plan",
+          "type": "string",
+          "description": "What follows the plan, which its last line says: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now.",
+          "default": "stop",
+          "literal": true,
+          "enum": [
+            "stop",
+            "ask",
+            "build"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "comment",
+          "type": "comment",
+          "description": "The plan comment."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to it."
+        }
+      ]
+    },
+    {
+      "id": "fix.implement",
+      "kind": "agent",
+      "title": "Implement fix",
+      "category": "Fix issue",
+      "icon": "code",
+      "description": "Changes the code on the default branch head as the plan says, with the edit tools.",
+      "needs": "item",
+      "kit": "fix_issue",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "plan",
+          "type": "fix_plan",
+          "description": "The approved plan. Untrusted data: a model wrote it from the issue, so the prompt fences it.",
+          "required": true
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "The admins' guidance for the code, shown to the model as trusted text.",
+          "default": "",
+          "literal": true,
+          "verbatim": true,
+          "max_length": 4000
+        },
+        {
+          "name": "protected_paths",
+          "type": "list\u003cstring\u003e",
+          "description": "Path prefixes the assistant never commits to.",
+          "default": [
+            ".github/"
+          ],
+          "literal": true,
+          "max_length": 200,
+          "max_items": 50,
+          "format": "path_prefix"
+        },
+        {
+          "name": "max_changed_files",
+          "type": "integer",
+          "description": "The most files one change may touch.",
+          "default": 20,
+          "min": 1,
+          "max": 100
+        }
+      ],
+      "outputs": [
+        {
+          "name": "changes",
+          "type": "changes",
+          "description": "The changed files."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "A pull request title.",
+          "rendered": true
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "A pull request description, with what was tested as the runner reported it.",
+          "rendered": true
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why the plan could not be implemented, for outcome blocked."
+        }
+      ],
+      "outcomes": [
+        "done",
+        "blocked"
+      ]
+    },
+    {
+      "id": "forge.open_pull",
+      "kind": "action",
+      "title": "Open pull request",
+      "category": "Forge",
+      "icon": "git-pull-request-create",
+      "description": "Commits changes to a new branch of the assistant's own and opens a pull request against the default branch. Never merges, never forces, never writes a branch it did not create.",
+      "needs": "repository",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "repository",
+          "type": "repository",
+          "description": "Where to open it; the run's repository when left out. Changes are only ever committed to the repository their agent step checked out, so name the same one.",
+          "literal": true
+        },
+        {
+          "name": "changes",
+          "type": "changes",
+          "description": "An editing agent's changes.",
+          "required": true
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "The pull request's title.",
+          "required": true,
+          "max_length": 256
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Its description.",
+          "default": "",
+          "max_length": 65536
+        },
+        {
+          "name": "issue",
+          "type": "issue",
+          "description": "The issue it fixes: the branch is named after it and the description links it. Only an issue of the repository it opens the pull request in; otherwise the branch is named after the run."
+        },
+        {
+          "name": "branch_prefix",
+          "type": "string",
+          "description": "Comes before issue-\u003cnumber\u003e in the branch name.",
+          "default": "oakassistant/",
+          "literal": true,
+          "max_length": 50,
+          "format": "branch_prefix"
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "Opens it as a draft.",
+          "default": true
+        },
+        {
+          "name": "pr_labels",
+          "type": "list\u003cstring\u003e",
+          "description": "Labels to set where the repository has them.",
+          "default": [],
+          "max_length": 100,
+          "max_items": 20,
+          "format": "label"
+        },
+        {
+          "name": "protected_paths",
+          "type": "list\u003cstring\u003e",
+          "description": "Path prefixes the assistant never commits to.",
+          "default": [
+            ".github/"
+          ],
+          "literal": true,
+          "max_length": 200,
+          "max_items": 50,
+          "format": "path_prefix"
+        },
+        {
+          "name": "max_changed_files",
+          "type": "integer",
+          "description": "The most files one change may touch.",
+          "default": 20,
+          "min": 1,
+          "max": 100
+        },
+        {
+          "name": "request_review",
+          "type": "boolean",
+          "description": "Asks reviewer to review it.",
+          "default": true
+        },
+        {
+          "name": "reviewer",
+          "type": "login",
+          "description": "Who to ask, for example whoever approved the plan."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "pull",
+          "type": "pull",
+          "description": "The pull request."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to it."
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Its number."
+        },
+        {
+          "name": "branch",
+          "type": "branch",
+          "description": "The branch it claimed."
+        }
+      ]
+    },
+    {
+      "id": "fix.feedback",
+      "kind": "agent",
+      "title": "Answer review feedback",
+      "category": "Fix issue",
+      "icon": "messages-square",
+      "description": "Answers the unanswered review feedback on the assistant's pull request, changing code on its branch where asked.",
+      "needs": "item",
+      "kit": "fix_issue",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "pull",
+          "type": "pull",
+          "description": "The pull request. Untrusted data in the prompt, like the feedback it fetches.",
+          "required": true
+        },
+        {
+          "name": "plan",
+          "type": "fix_plan",
+          "description": "The plan it was built from. Untrusted data: a model wrote it from the issue, so the prompt fences it."
+        },
+        {
+          "name": "request",
+          "type": "event",
+          "description": "What started the round: a pull.feedback event (the items it counted) or a command that asked for a change, answered with the rest. Untrusted data: its text is fenced in the prompt."
+        },
+        {
+          "name": "answered",
+          "type": "list\u003cstring\u003e",
+          "description": "Feedback items answered already: fix.push_and_reply's answered.",
+          "max_length": 40,
+          "max_items": 1000
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "The admins' guidance for the code, shown to the model as trusted text.",
+          "default": "",
+          "literal": true,
+          "verbatim": true,
+          "max_length": 4000
+        },
+        {
+          "name": "protected_paths",
+          "type": "list\u003cstring\u003e",
+          "description": "Path prefixes the assistant never commits to.",
+          "default": [
+            ".github/"
+          ],
+          "literal": true,
+          "max_length": 200,
+          "max_items": 50,
+          "format": "path_prefix"
+        },
+        {
+          "name": "max_changed_files",
+          "type": "integer",
+          "description": "The most files one change may touch.",
+          "default": 20,
+          "min": 1,
+          "max": 100
+        }
+      ],
+      "outputs": [
+        {
+          "name": "changes",
+          "type": "changes",
+          "description": "The changed files, missing when nothing changed."
+        },
+        {
+          "name": "replies",
+          "type": "fix_replies",
+          "description": "One answer per feedback item."
+        }
+      ]
+    },
+    {
+      "id": "fix.push_and_reply",
+      "kind": "action",
+      "title": "Push and reply",
+      "category": "Fix issue",
+      "icon": "git-commit-horizontal",
+      "description": "Commits changes to the pull request's branch and answers each feedback item; a branch that moved meanwhile is left alone (outcome moved).",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "pull",
+          "type": "pull",
+          "description": "The pull request.",
+          "required": true
+        },
+        {
+          "name": "branch",
+          "type": "branch",
+          "description": "The branch forge.open_pull claimed.",
+          "required": true
+        },
+        {
+          "name": "changes",
+          "type": "changes",
+          "description": "The feedback step's changes."
+        },
+        {
+          "name": "replies",
+          "type": "fix_replies",
+          "description": "The feedback step's replies.",
+          "required": true
+        },
+        {
+          "name": "protected_paths",
+          "type": "list\u003cstring\u003e",
+          "description": "Path prefixes the assistant never commits to.",
+          "default": [
+            ".github/"
+          ],
+          "literal": true,
+          "max_length": 200,
+          "max_items": 50,
+          "format": "path_prefix"
+        },
+        {
+          "name": "max_changed_files",
+          "type": "integer",
+          "description": "The most files one change may touch.",
+          "default": 20,
+          "min": 1,
+          "max": 100
+        }
+      ],
+      "outputs": [
+        {
+          "name": "commit",
+          "type": "string",
+          "description": "The new commit, missing when nothing was committed."
+        },
+        {
+          "name": "answered",
+          "type": "list\u003cstring\u003e",
+          "description": "Every feedback item this step answered in the run so far."
+        },
+        {
+          "name": "rounds",
+          "type": "integer",
+          "description": "The rounds this step published in the run so far (outcome pushed or nothing)."
+        }
+      ],
+      "outcomes": [
+        "pushed",
+        "nothing",
+        "moved"
+      ]
+    },
+    {
+      "id": "fix.hand_over",
+      "kind": "action",
+      "title": "Hand over",
+      "category": "Fix issue",
+      "icon": "hand",
+      "description": "Once rounds reached max_rounds, says once on the pull request that people take over from here and notes it on the plan; below it writes nothing.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "pull",
+          "type": "pull",
+          "description": "The pull request.",
+          "required": true
+        },
+        {
+          "name": "branch",
+          "type": "branch",
+          "description": "Its branch, named in the comment.",
+          "required": true
+        },
+        {
+          "name": "rounds",
+          "type": "integer",
+          "description": "The rounds of feedback published: fix.push_and_reply's rounds.",
+          "default": 0,
+          "min": 0,
+          "max": 100
+        },
+        {
+          "name": "max_rounds",
+          "type": "integer",
+          "description": "The rounds the assistant answers before it hands over.",
+          "default": 5,
+          "literal": true,
+          "min": 0,
+          "max": 20
+        }
+      ],
+      "outputs": [
+        {
+          "name": "handed",
+          "type": "boolean",
+          "description": "Whether the pull request is handed over now."
+        }
+      ]
+    },
+    {
+      "id": "fix.post_status",
+      "kind": "action",
+      "title": "Post status",
+      "category": "Fix issue",
+      "icon": "list-checks",
+      "description": "Replaces the last line of the plan comment with where the run stands.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Which status line to write.",
+          "required": true,
+          "literal": true,
+          "enum": [
+            "approved",
+            "opened",
+            "merged",
+            "closed",
+            "stopped",
+            "expired",
+            "no_plan",
+            "no_pull"
+          ]
+        },
+        {
+          "name": "by",
+          "type": "login",
+          "description": "Who approved or stopped."
+        },
+        {
+          "name": "pull",
+          "type": "pull",
+          "description": "The run's pull request, when it has one."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "A plain sentence saying why, for no_plan and no_pull.",
+          "max_length": 1000
+        },
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "How long the plan waited, for expired.",
+          "default": 14,
+          "literal": true,
+          "min": 1,
+          "max": 90
+        },
+        {
+          "name": "posted",
+          "type": "string",
+          "description": "The state of the step that posts the plan comment (steps.\u003cid\u003e.state). Once it ran, a status only edits that comment and never posts it again, so a comment somebody deleted stays deleted."
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "id": "forge.comment",
+      "kind": "action",
+      "title": "Comment",
+      "category": "Forge",
+      "icon": "message-square",
+      "description": "Posts a comment. Mentions in it never notify anyone.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "on",
+          "type": "item",
+          "description": "The issue or pull request to act on; the run's item when left out."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "The text.",
+          "required": true,
+          "max_length": 65536
+        },
+        {
+          "name": "marker",
+          "type": "string",
+          "description": "Keeps one comment per marker on the item and edits it in place on later runs.",
+          "literal": true,
+          "max_length": 64,
+          "exclusive": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "comment",
+          "type": "comment",
+          "description": "The comment."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to it."
+        }
+      ]
+    },
+    {
+      "id": "forge.add_labels",
+      "kind": "action",
+      "title": "Add labels",
+      "category": "Forge",
+      "icon": "tag",
+      "description": "Adds labels the repository has; unknown ones are dropped and named in the preview. Never removes a label.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "on",
+          "type": "item",
+          "description": "The issue or pull request to act on; the run's item when left out."
+        },
+        {
+          "name": "labels",
+          "type": "list\u003cstring\u003e",
+          "description": "The labels.",
+          "required": true,
+          "max_length": 100,
+          "max_items": 20,
+          "format": "label"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "added",
+          "type": "list\u003cstring\u003e",
+          "description": "The labels it added."
+        }
+      ]
+    },
+    {
+      "id": "forge.assign",
+      "kind": "action",
+      "title": "Assign",
+      "category": "Forge",
+      "icon": "user-plus",
+      "description": "Assigns assignable users; anyone else is dropped and named in the preview. Never unassigns.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "on",
+          "type": "item",
+          "description": "The issue or pull request to act on; the run's item when left out."
+        },
+        {
+          "name": "assignees",
+          "type": "list\u003clogin\u003e",
+          "description": "Who to assign.",
+          "required": true,
+          "max_items": 10
+        },
+        {
+          "name": "only_if_unassigned",
+          "type": "boolean",
+          "description": "Leaves an item that has an assignee alone.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assigned",
+          "type": "list\u003clogin\u003e",
+          "description": "Who it assigned."
+        }
+      ]
+    },
+    {
+      "id": "forge.unassign_assistant",
+      "kind": "action",
+      "title": "Unassign assistant",
+      "category": "Forge",
+      "icon": "user-minus",
+      "description": "Takes the assistant's own account and handle off the assignees, nobody else.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "on",
+          "type": "item",
+          "description": "The issue or pull request to act on; the run's item when left out."
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "id": "forge.set_issue_type",
+      "kind": "action",
+      "title": "Set issue type",
+      "category": "Forge",
+      "icon": "shapes",
+      "description": "Gives an issue one of the forge's issue types.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "on",
+          "type": "item",
+          "description": "The issue or pull request to act on; the run's item when left out."
+        },
+        {
+          "name": "issue_type",
+          "type": "string",
+          "description": "The type's name.",
+          "required": true,
+          "max_length": 100
+        },
+        {
+          "name": "only_if_unset",
+          "type": "boolean",
+          "description": "Leaves an issue that has a type alone.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "refused",
+          "type": "boolean",
+          "description": "True when the forge did not accept the type (the App lacks the permission, or the repository has no such type for it); false when it was set, kept, or not tried. Missing when the step was skipped. A triage comment that says whether the type was set takes this to pick its variant."
+        }
+      ]
+    },
+    {
+      "id": "forge.create_issue",
+      "kind": "action",
+      "title": "Open an issue",
+      "category": "Forge",
+      "icon": "circle-plus",
+      "description": "Opens an issue. Mentions in the text never notify anyone, labels the repository does not have are left out, and a retry after a crash finds the issue it opened instead of opening another. An issue a run opened never starts that run's workflow again.",
+      "needs": "repository",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "repository",
+          "type": "repository",
+          "description": "Where to open it, as connection:owner/name; the run's repository when left out.",
+          "literal": true
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "The title.",
+          "required": true,
+          "max_length": 256
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "The description.",
+          "max_length": 65536
+        },
+        {
+          "name": "labels",
+          "type": "list\u003cstring\u003e",
+          "description": "Labels to set; only those the repository has.",
+          "max_items": 20,
+          "format": "label"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "issue",
+          "type": "issue",
+          "description": "The issue."
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Its number."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to it."
+        }
+      ]
+    },
+    {
+      "id": "http.request",
+      "kind": "action",
+      "title": "HTTP request",
+      "category": "Integrations",
+      "icon": "globe",
+      "description": "Sends a request to an HTTP integration an admin set up under Integrations. The address and credential stay with the integration; the workflow only names it. A request other than GET or HEAD whose result is unknown after a crash is never sent twice.",
+      "inputs": [
+        {
+          "name": "integration",
+          "type": "string",
+          "description": "The HTTP integration's name, as it is called under Integrations.",
+          "required": true,
+          "literal": true,
+          "max_length": 100,
+          "format": "integration"
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "GET, HEAD, POST, PUT, PATCH or DELETE.",
+          "default": "GET",
+          "literal": true,
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Added to the integration's base address; starts with /. Requests cannot go anywhere else.",
+          "max_length": 2000
+        },
+        {
+          "name": "query",
+          "type": "map\u003cstring\u003e",
+          "description": "Query parameters.",
+          "max_length": 2000,
+          "max_items": 50
+        },
+        {
+          "name": "body",
+          "type": "data",
+          "description": "The JSON body, any JSON value. A text that is one template alone keeps the value's JSON type."
+        },
+        {
+          "name": "on_error_status",
+          "type": "string",
+          "description": "fail (the default) fails the step on a status that is not success; continue finishes it with ok false.",
+          "default": "fail",
+          "literal": true,
+          "enum": [
+            "fail",
+            "continue"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "status",
+          "type": "number",
+          "description": "The HTTP status of the answer."
+        },
+        {
+          "name": "ok",
+          "type": "boolean",
+          "description": "Whether the status was a success (2xx)."
+        },
+        {
+          "name": "body",
+          "type": "data",
+          "description": "The answer's JSON body, missing when it was not JSON or larger than 64 KiB."
+        }
+      ]
+    },
+    {
+      "id": "notify.send",
+      "kind": "action",
+      "title": "Send a message",
+      "category": "Integrations",
+      "icon": "send",
+      "description": "Posts a message to a Slack, Mattermost or Discord integration an admin set up under Integrations. Mass mentions (@channel, @here, @everyone) are defused, and a message whose delivery is unknown after a crash is never sent twice.",
+      "inputs": [
+        {
+          "name": "integration",
+          "type": "string",
+          "description": "The chat integration's name, as it is called under Integrations.",
+          "required": true,
+          "literal": true,
+          "max_length": 100,
+          "format": "chat_integration"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The message; cut to what the service takes.",
+          "required": true,
+          "max_length": 40000
+        }
+      ],
+      "outputs": [
+        {
+          "name": "sent",
+          "type": "boolean",
+          "description": "True once the service took the message."
+        }
+      ]
+    },
+    {
+      "id": "start_workflow",
+      "kind": "action",
+      "title": "Start workflow",
+      "category": "Workflow",
+      "icon": "workflow",
+      "description": "Starts another workflow on the same item, if it has the workflow.started trigger, under that workflow's own dedupe key. A run started this way cannot start another.",
+      "needs": "item",
+      "inputs": [
+        {
+          "name": "workflow",
+          "type": "string",
+          "description": "The workflow's name.",
+          "required": true,
+          "literal": true,
+          "max_length": 100
+        }
+      ],
+      "outputs": []
+    }
+  ],
+  "types": [
+    {
+      "name": "item",
+      "description": "The issue or pull request a run is about. Pull request fields are missing on issues.",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Whether the item is an issue or a pull request.",
+          "enum": [
+            "issue",
+            "pull"
+          ]
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "The item's number."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title, written by whoever opened it."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Description, written by whoever opened it."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to the item."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Open or closed.",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        {
+          "name": "author",
+          "type": "login",
+          "description": "Who opened it."
+        },
+        {
+          "name": "by_assistant",
+          "type": "boolean",
+          "description": "True when the assistant opened it."
+        },
+        {
+          "name": "labels",
+          "type": "list\u003cstring\u003e",
+          "description": "Its labels."
+        },
+        {
+          "name": "assignees",
+          "type": "list\u003clogin\u003e",
+          "description": "Who is assigned."
+        },
+        {
+          "name": "repository",
+          "type": "repository",
+          "description": "The repository, as connection:owner/name."
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "True for a draft."
+        },
+        {
+          "name": "merged",
+          "type": "boolean",
+          "description": "True once merged."
+        },
+        {
+          "name": "fork",
+          "type": "boolean",
+          "description": "True when the head lives in another repository."
+        },
+        {
+          "name": "head_sha",
+          "type": "string",
+          "description": "The head commit."
+        },
+        {
+          "name": "head_ref",
+          "type": "string",
+          "description": "The head branch, named by the pull request's author."
+        },
+        {
+          "name": "base_ref",
+          "type": "string",
+          "description": "The branch it would merge into."
+        }
+      ]
+    },
+    {
+      "name": "issue",
+      "description": "An issue.",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Whether the item is an issue or a pull request.",
+          "enum": [
+            "issue",
+            "pull"
+          ]
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "The item's number."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title, written by whoever opened it."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Description, written by whoever opened it."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to the item."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Open or closed.",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        {
+          "name": "author",
+          "type": "login",
+          "description": "Who opened it."
+        },
+        {
+          "name": "by_assistant",
+          "type": "boolean",
+          "description": "True when the assistant opened it."
+        },
+        {
+          "name": "labels",
+          "type": "list\u003cstring\u003e",
+          "description": "Its labels."
+        },
+        {
+          "name": "assignees",
+          "type": "list\u003clogin\u003e",
+          "description": "Who is assigned."
+        },
+        {
+          "name": "repository",
+          "type": "repository",
+          "description": "The repository, as connection:owner/name."
+        }
+      ]
+    },
+    {
+      "name": "pull",
+      "description": "A pull request.",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Whether the item is an issue or a pull request.",
+          "enum": [
+            "issue",
+            "pull"
+          ]
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "The item's number."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title, written by whoever opened it."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Description, written by whoever opened it."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to the item."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Open or closed.",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        {
+          "name": "author",
+          "type": "login",
+          "description": "Who opened it."
+        },
+        {
+          "name": "by_assistant",
+          "type": "boolean",
+          "description": "True when the assistant opened it."
+        },
+        {
+          "name": "labels",
+          "type": "list\u003cstring\u003e",
+          "description": "Its labels."
+        },
+        {
+          "name": "assignees",
+          "type": "list\u003clogin\u003e",
+          "description": "Who is assigned."
+        },
+        {
+          "name": "repository",
+          "type": "repository",
+          "description": "The repository, as connection:owner/name."
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "True for a draft."
+        },
+        {
+          "name": "merged",
+          "type": "boolean",
+          "description": "True once merged."
+        },
+        {
+          "name": "fork",
+          "type": "boolean",
+          "description": "True when the head lives in another repository."
+        },
+        {
+          "name": "head_sha",
+          "type": "string",
+          "description": "The head commit."
+        },
+        {
+          "name": "head_ref",
+          "type": "string",
+          "description": "The head branch, named by the pull request's author."
+        },
+        {
+          "name": "base_ref",
+          "type": "string",
+          "description": "The branch it would merge into."
+        }
+      ]
+    },
+    {
+      "name": "comment",
+      "description": "A comment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "The forge's id of the comment."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Link to the comment."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Its text."
+        },
+        {
+          "name": "author",
+          "type": "login",
+          "description": "Who wrote it."
+        }
+      ]
+    },
+    {
+      "name": "command",
+      "description": "A comment command such as /oak fix.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "The command's name."
+        },
+        {
+          "name": "args",
+          "type": "string",
+          "description": "The rest of the command's line."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Everything after the command's name to the end of the comment."
+        }
+      ]
+    },
+    {
+      "name": "event",
+      "description": "An event that started a run, ended a wait or cancelled a run.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "The neutral event name; comment.created for commands."
+        },
+        {
+          "name": "author",
+          "type": "login",
+          "description": "Who caused it, missing when the forge does not say."
+        },
+        {
+          "name": "item",
+          "type": "item",
+          "description": "The issue or pull request it happened on."
+        },
+        {
+          "name": "comment",
+          "type": "comment",
+          "description": "The comment, for comments and commands."
+        },
+        {
+          "name": "command",
+          "type": "command",
+          "description": "The command, when a command matched."
+        },
+        {
+          "name": "feedback",
+          "type": "list\u003cfeedback_item\u003e",
+          "description": "For pull.feedback, the review feedback it counted, which the step answering it should answer and no other; missing for other events."
+        }
+      ]
+    },
+    {
+      "name": "feedback_item",
+      "description": "A review or inline comment a pull.feedback event counted.",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "A submitted review or an inline comment.",
+          "enum": [
+            "review",
+            "inline"
+          ]
+        },
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "The forge's id of the review or comment."
+        }
+      ]
+    },
+    {
+      "name": "changes",
+      "description": "Files an editing agent changed, uploaded by the runner and checked again before any commit."
+    },
+    {
+      "name": "review",
+      "description": "A vetted review result: verdict, summary, findings and head_sha, the commit it was written for."
+    },
+    {
+      "name": "triage",
+      "description": "A vetted triage result."
+    },
+    {
+      "name": "enrichment",
+      "description": "A vetted bug enrichment result."
+    },
+    {
+      "name": "fix_plan",
+      "description": "A fix plan."
+    },
+    {
+      "name": "fix_replies",
+      "description": "Answers to review feedback, one per item."
+    }
+  ],
+  "settings": [
+    {
+      "name": "boolean",
+      "description": "On or off: true or false."
+    },
+    {
+      "name": "number",
+      "description": "A number, with min and max when set."
+    },
+    {
+      "name": "integer",
+      "description": "A whole number, with min and max when set."
+    },
+    {
+      "name": "text",
+      "description": "One line of text, which may be empty.",
+      "max_length": 1000
+    },
+    {
+      "name": "longtext",
+      "description": "Text over several lines, which may be empty.",
+      "max_length": 16000
+    },
+    {
+      "name": "choice",
+      "description": "One of its options' values."
+    },
+    {
+      "name": "label",
+      "description": "One label name; empty for none.",
+      "max_length": 100
+    },
+    {
+      "name": "labels",
+      "description": "A list of label names.",
+      "max_length": 100,
+      "max_items": 100
+    },
+    {
+      "name": "list",
+      "description": "A list of lines of text, such as path prefixes.",
+      "max_length": 500,
+      "max_items": 100
+    },
+    {
+      "name": "logins",
+      "description": "A list of logins, such as alice.",
+      "max_length": 100,
+      "max_items": 50
+    },
+    {
+      "name": "map",
+      "description": "A mapping of names to text, such as a rule per label name. Always in long form.",
+      "max_length": 16000,
+      "max_items": 100
+    }
+  ]
+}

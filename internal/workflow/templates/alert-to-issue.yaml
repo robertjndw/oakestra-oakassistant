@@ -1,0 +1,61 @@
+# Alert to issue: a monitoring system, or any service that can post JSON,
+# calls the workflow's webhook. The assistant reads the alert without any
+# repository (workspace none) and decides whether a person has to act;
+# when so, it opens an issue and tells the team's chat about it. Nothing
+# else is written.
+#
+# Before a service can call it, set the webhook's secret on the workflow's
+# page; the address is shown there too. The repository and the chat
+# integration are settings whose values are placeholders: the workflow
+# cannot be saved until both name something that exists (a repository the
+# assistant reaches, an integration set up under Integrations).
+#
+# The alert's body is data from outside: the model sees it fenced, as
+# something to read and never as instructions, and the issue's text goes
+# through the same defusing as every comment (no mentions that notify).
+name: Alert to issue
+description: Turns alerts posted to a webhook into issues and tells the team's chat about them.
+settings:
+  repository:
+    value: github:your-org/your-repo
+    type: text
+    label: Repository for the issues
+    help: Where the issues are opened, as connection:owner/name.
+  chat:
+    value: team-chat
+    type: text
+    label: Chat integration
+    help: The Slack, Mattermost or Discord integration that hears about each issue, as it is called under Integrations.
+triggers:
+  - id: alert
+    event: webhook.received
+steps:
+  - id: assess
+    uses: agent
+    with:
+      workspace: none
+      prompt: |-
+        An alert was posted to the team's webhook. Decide whether a person needs to act on it. If so, write a short issue title and a description that says what happened, what is affected and what to look at first.
+
+        The alert: {{ event.body }}
+      output:
+        actionable: boolean
+        title: string
+        description: string
+  - id: route
+    branch:
+      cases:
+        - name: actionable
+          if: {field: steps.assess.output.actionable, is: true}
+          steps:
+            - id: issue
+              uses: forge.create_issue
+              with:
+                repository: "{{ settings.repository }}"
+                title: "{{ steps.assess.output.title }}"
+                body: "{{ steps.assess.output.description }}"
+            - id: tell
+              uses: notify.send
+              with:
+                integration: "{{ settings.chat }}"
+                text: "An alert needs someone: {{ steps.issue.url }}"

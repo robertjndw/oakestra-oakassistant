@@ -198,7 +198,21 @@ func (x *expander) steps(list []Step, base string) {
 				r.Until = c
 			}
 			r.CancelOn = x.cases(r.CancelOn, p+".repeat.cancel_on", p+".repeat.cancel_on")
-			x.steps(r.Steps, p+".repeat.steps")
+		}
+		if b := s.Branch; b != nil {
+			for j := range b.Cases {
+				if c := b.Cases[j].If; c != nil {
+					cp := fmt.Sprintf("%s.branch.cases[%d].if", p, j)
+					// A case settled by the settings keeps its place as a
+					// constant: the first case that holds wins, so dropping
+					// it would change which arm a run takes.
+					c, known, val := x.cond(c, cp, cp, false)
+					if known {
+						c = &Condition{Const: new(val)}
+					}
+					b.Cases[j].If = c
+				}
+			}
 		}
 		if e := s.End; e != nil && e.Reason != "" {
 			if r, ok := x.str(e.Reason, p+".end.reason", p+".end.reason", false).(string); ok {
@@ -206,6 +220,9 @@ func (x *expander) steps(list []Step, base string) {
 			} else {
 				x.ps.add(p+".end.reason", "The reason is text, so a setting placed in it must be text too.")
 			}
+		}
+		for _, l := range s.Children(p) {
+			x.steps(l.Steps, l.Path)
 		}
 	}
 }
@@ -254,6 +271,16 @@ func (x *expander) matchers(ms []Match, op, ep string) []Match {
 		}
 		if m.From != nil {
 			m.From = x.logins(m.From, mop+".from", mep+".from")
+		}
+		if m.With != nil {
+			et, _ := x.c.Event(m.Event)
+			for _, k := range sortedKeys(m.With) {
+				verbatim := false
+				if in, ok := et.Input(k); ok {
+					verbatim = in.Verbatim
+				}
+				m.With[k] = x.value(m.With[k], mop+".with."+k, mep+".with."+k, verbatim)
+			}
 		}
 		out = append(out, m)
 		idx = append(idx, i)
@@ -652,6 +679,9 @@ func cloneMatches(ms []Match) []Match {
 	for i, m := range ms {
 		m.From = slices.Clone(m.From)
 		m.If = cloneCondition(m.If)
+		if m.With != nil {
+			m.With, _ = clone(m.With).(map[string]any)
+		}
 		out[i] = m
 	}
 	return out
@@ -723,6 +753,20 @@ func cloneSteps(list []Step) []Step {
 		if s.End != nil {
 			e := *s.End
 			s.End = &e
+		}
+		if s.Branch != nil {
+			b := Branch{Cases: make([]BranchCase, len(s.Branch.Cases)), Else: cloneSteps(s.Branch.Else)}
+			for j, c := range s.Branch.Cases {
+				b.Cases[j] = BranchCase{Name: c.Name, If: cloneCondition(c.If), Steps: cloneSteps(c.Steps)}
+			}
+			s.Branch = &b
+		}
+		if s.Parallel != nil {
+			p := Parallel{Lanes: make([]Lane, len(s.Parallel.Lanes))}
+			for j, l := range s.Parallel.Lanes {
+				p.Lanes[j] = Lane{Name: l.Name, Steps: cloneSteps(l.Steps)}
+			}
+			s.Parallel = &p
 		}
 		out[i] = s
 	}

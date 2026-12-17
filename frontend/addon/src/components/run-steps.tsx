@@ -1,10 +1,12 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, InlineCode, RelativeTime } from '@oakestra/ui';
 import { ChevronDownIcon } from 'lucide-react';
+import { createContext, useContext } from 'react';
 import { Link } from 'react-router';
 
-import type { RunStep } from '../api';
-import { describeCases, formatTime, formatTimeout, StepStateBadge } from '../lib';
+import type { Preview, RunStep, WorkflowDefinition } from '../api';
+import { formatPath, listSteps, parsePath } from '../designer/model';
+import { describeCases, formatTime, formatTimeout, isSent, StepStateBadge } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 import { JobPreview } from './job-preview';
 import { LabelsRepository } from './label-picker';
@@ -15,12 +17,20 @@ interface Round {
   steps: Node[];
 }
 
+/** One arm of a branch (a case or the else) or one lane of a parallel step: the steps it ran. */
+export interface Arm {
+  kind: 'case' | 'else' | 'lane';
+  /** The case or lane number; unused for the else. */
+  index: number;
+  steps: Node[];
+}
+
 export interface Node {
   step: RunStep;
   rounds: Round[];
+  arms: Arm[];
 }
 
-const REPEAT_CHILD = /^(.*)\.repeat\.steps\[(\d+)\]$/;
 const LAST = /\[(\d+)\]$/;
 
 const indexOf = (path: string) => Number(LAST.exec(path)?.[1] ?? 0);
@@ -29,44 +39,82 @@ const roundOf = (iteration: string | undefined) => {
   return { round: Number(parts.at(-1) ?? 0) || 0, parent: parts.slice(0, -1).join('.') };
 };
 
+interface Placement {
+  parent: string;
+  /** A repeat's rounds are told apart by the last part of the iteration; the others share the container's. */
+  repeat: boolean;
+  arm?: Pick<Arm, 'kind' | 'index'>;
+}
+
+/** The container a step row sits in, read from its path, or undefined for a row of the top level. */
+function placementOf(path: string): Placement | undefined {
+  const segs = parsePath(path);
+  if (!segs || typeof segs.at(-1) !== 'number') return undefined;
+  const list = segs.at(-2);
+  if (list === 'else' && segs.at(-3) === 'branch') return { parent: formatPath(segs.slice(0, -3)), repeat: false, arm: { kind: 'else', index: 0 } };
+  if (list !== 'steps') return undefined;
+  const holder = segs.at(-3);
+  if (holder === 'repeat') return { parent: formatPath(segs.slice(0, -3)), repeat: true };
+  const at = segs.at(-4);
+  if (typeof holder === 'number' && at === 'cases' && segs.at(-5) === 'branch') return { parent: formatPath(segs.slice(0, -5)), repeat: false, arm: { kind: 'case', index: holder } };
+  if (typeof holder === 'number' && at === 'lanes' && segs.at(-5) === 'parallel') return { parent: formatPath(segs.slice(0, -5)), repeat: false, arm: { kind: 'lane', index: holder } };
+  return undefined;
+}
+
+const armOrder = (a: Arm, b: Arm) => (a.kind === 'else' ? 1 : 0) - (b.kind === 'else' ? 1 : 0) || a.index - b.index;
+
 /**
- * Nests the flat list of step rows: a step inside a repeat has the path of the repeat plus
+ * Nests the flat list of step rows. A step inside a repeat has the path of the repeat plus
  * `.repeat.steps[i]` and, in `iteration`, the round it ran in (`2`, or `1.0` inside a repeat that
- * is itself in round 1). The main steps and the finally steps come apart.
+ * is itself in round 1). A step inside a branch or a parallel step has `.branch.cases[j].steps[i]`,
+ * `.branch.else[i]` or `.parallel.lanes[j].steps[i]` and the iteration of the container. The main
+ * steps and the finally steps come apart.
  */
 export function buildTimeline(steps: RunStep[]): { main: Node[]; after: Node[] } {
   const nodes = new Map<string, Node>();
   const key = (path: string, iteration: string | undefined) => `${path}|${iteration ?? ''}`;
-  for (const step of steps) nodes.set(key(step.path, step.iteration), { step, rounds: [] });
+  for (const step of steps) nodes.set(key(step.path, step.iteration), { step, rounds: [], arms: [] });
 
   const top: Node[] = [];
   for (const step of steps) {
     const node = nodes.get(key(step.path, step.iteration)) as Node;
-    const child = REPEAT_CHILD.exec(step.path);
-    if (!child) {
+    const place = placementOf(step.path);
+    if (!place) {
       top.push(node);
       continue;
     }
     const { round, parent } = roundOf(step.iteration);
-    const holder = nodes.get(key(child[1] ?? '', parent));
-    // A child whose repeat row is missing still shows, at the top, rather than vanishing.
+    const holder = nodes.get(key(place.parent, place.repeat ? parent : step.iteration));
+    // A child whose container row is missing still shows, at the top, rather than vanishing.
     if (!holder) {
       top.push(node);
       continue;
     }
-    let found = holder.rounds.find((r) => r.index === round);
-    if (!found) {
-      found = { index: round, steps: [] };
-      holder.rounds.push(found);
+    if (place.repeat) {
+      let found = holder.rounds.find((r) => r.index === round);
+      if (!found) {
+        found = { index: round, steps: [] };
+        holder.rounds.push(found);
+      }
+      found.steps.push(node);
+    } else if (place.arm) {
+      const { kind, index } = place.arm;
+      let found = holder.arms.find((x) => x.kind === kind && x.index === index);
+      if (!found) {
+        found = { kind, index, steps: [] };
+        holder.arms.push(found);
+      }
+      found.steps.push(node);
     }
-    found.steps.push(node);
   }
   const order = (a: Node, b: Node) => indexOf(a.step.path) - indexOf(b.step.path) || a.step.started_at - b.step.started_at;
   const sortInner = (list: Node[]) => {
     list.sort(order);
     for (const n of list) {
       n.rounds.sort((a, b) => a.index - b.index);
+      n.arms.sort(armOrder);
       for (const r of n.rounds) sortInner(r.steps);
+      for (const arm of n.arms) sortInner(arm.steps);
     }
   };
   sortInner(top);
@@ -76,7 +124,7 @@ export function buildTimeline(steps: RunStep[]): { main: Node[]; after: Node[] }
 /** What the backend writes on a step that settings switched off. */
 export const SWITCHED_OFF = "It is switched off in the workflow's settings.";
 
-const isSwitchedOff = (node: Node) => node.step.state === 'skipped' && node.step.error === SWITCHED_OFF && node.rounds.length === 0;
+const isSwitchedOff = (node: Node) => node.step.state === 'skipped' && node.step.error === SWITCHED_OFF && node.rounds.length === 0 && node.arms.length === 0;
 
 export type Entry = Node | { switchedOff: Node[] };
 
@@ -103,9 +151,32 @@ export function foldSwitchedOff(nodes: readonly Node[]): Entry[] {
   return out;
 }
 
+/** The names of each branch's cases, by the branch step's path, read from the version the run pinned. */
+export type CaseNames = Readonly<Record<string, readonly string[]>>;
+
+export function caseNamesOf(definition: WorkflowDefinition): CaseNames {
+  const out: Record<string, string[]> = {};
+  for (const { step, path } of listSteps(definition)) if (step.branch) out[path] = step.branch.cases.map((c) => c.name);
+  return out;
+}
+
+const CaseNamesContext = createContext<CaseNames>({});
+
+/** A case by the name its author gave it, "Case 2" only while the version is not at hand. */
+export const armLabel = (arm: Pick<Arm, 'kind' | 'index'>, branchPath?: string, names?: CaseNames) =>
+  arm.kind === 'else' ? 'Else' : arm.kind === 'case' ? ((branchPath && names?.[branchPath]?.[arm.index]) || `Case ${arm.index + 1}`) : `Lane ${arm.index + 1}`;
+
+const everyone = (node: Node): Node[] => [node, ...node.rounds.flatMap((r) => r.steps.flatMap(everyone)), ...node.arms.flatMap((a) => a.steps.flatMap(everyone))];
+
+/** The first step inside a container that failed, which is why the container shows as cancelled and not failed. */
+export const failedInside = (node: Node): RunStep | undefined => everyone(node).find((n) => n !== node && n.step.state === 'failed')?.step;
+
+/** An arm whose steps were all skipped was not taken. */
+export const armNotTaken = (arm: Arm): boolean => arm.steps.length > 0 && arm.steps.every((n) => everyone(n).every((m) => m.step.state === 'skipped'));
+
 const label = (step: RunStep) => step.step_id || step.uses || step.kind;
 
-function StepList({ nodes, repositoryId, dryRun, ...props }: { nodes: readonly Node[]; repositoryId: string; dryRun: boolean } & React.ComponentProps<'ol'>) {
+function StepList({ nodes, repositoryId, dryRun, ...props }: { nodes: readonly Node[]; repositoryId: string | null; dryRun: boolean } & React.ComponentProps<'ol'>) {
   return (
     <ol {...props}>
       {foldSwitchedOff(nodes).map((entry) =>
@@ -121,13 +192,22 @@ function StepList({ nodes, repositoryId, dryRun, ...props }: { nodes: readonly N
   );
 }
 
-function StepLine({ node, repositoryId, dryRun }: { node: Node; repositoryId: string; dryRun: boolean }) {
+function previewHeading(preview: Preview, dryRun: boolean): string {
+  if (preview.kind === 'agent') return 'What it changed in its checkout';
+  if (isSent(preview)) return dryRun ? 'What it would have sent' : 'What it sent';
+  return dryRun || !preview.posted ? 'What it would have written' : 'What it wrote';
+}
+
+/** One step with what it did. `bare` leaves out its rounds and arms, for a view that shows them elsewhere. */
+export function StepLine({ node, repositoryId, dryRun, bare = false }: { node: Node; repositoryId: string | null; dryRun: boolean; bare?: boolean }) {
+  const names = useContext(CaseNamesContext);
   const { step } = node;
   const path = useAddonPath();
   const { name: forge } = useRepositoryWording(repositoryId);
   const waiting = step.state === 'waiting' && step.waits_for;
   const skipped = step.state === 'skipped';
-  const preview = step.preview;
+  // An agent that changed no files has nothing to show here: its result is in the job log.
+  const preview = step.preview?.kind === 'agent' && !step.preview.body && !step.preview.files?.length ? undefined : step.preview;
   return (
     <li className="oas:space-y-1.5 oas:py-2">
       <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-x-2 oas:gap-y-1">
@@ -135,7 +215,11 @@ function StepLine({ node, repositoryId, dryRun }: { node: Node; repositoryId: st
         <span className={skipped ? 'oas:text-sm oas:text-muted-foreground' : 'oas:text-sm oas:font-medium'}>{label(step)}</span>
         {step.uses && step.step_id && step.uses !== step.step_id ? <InlineCode>{step.uses}</InlineCode> : null}
         {step.kind === 'wait' ? <span className="oas:text-xs oas:text-muted-foreground">waits for an event</span> : null}
-        {step.outcome && step.outcome !== 'done' ? <span className="oas:text-xs oas:text-muted-foreground">Outcome: {step.outcome.replaceAll('_', ' ')}</span> : null}
+        {step.kind === 'branch' && step.state === 'done' ? (
+          <span className="oas:text-xs oas:text-muted-foreground">{step.outcome ? (step.outcome === 'else' ? 'Took the else arm' : `Took the case ${step.outcome.replaceAll('_', ' ')}`) : 'No case matched'}</span>
+        ) : step.outcome && step.outcome !== 'done' ? (
+          <span className="oas:text-xs oas:text-muted-foreground">Outcome: {step.outcome.replaceAll('_', ' ')}</span>
+        ) : null}
         {step.attempt > 1 ? <span className="oas:text-xs oas:text-muted-foreground">Attempt {step.attempt}</span> : null}
         {step.job_id ? (
           <Link to={path('jobs', step.job_id)} className="oas:text-xs oas:underline oas:underline-offset-2">
@@ -143,6 +227,7 @@ function StepLine({ node, repositoryId, dryRun }: { node: Node; repositoryId: st
           </Link>
         ) : null}
       </div>
+      {step.state === 'cancelled' && failedInside(node) ? <p className="oas:text-sm oas:text-muted-foreground">Stopped because {label(failedInside(node)!)} inside it failed.</p> : null}
       {step.note ? <p className="oas:text-sm oas:text-muted-foreground">{step.note}</p> : null}
       {step.error ? <p className={skipped ? 'oas:text-sm oas:text-muted-foreground' : 'oas:text-sm oas:text-destructive'}>{step.error}</p> : null}
       {waiting && step.waits_for ? (
@@ -170,17 +255,29 @@ function StepLine({ node, repositoryId, dryRun }: { node: Node; repositoryId: st
       {preview ? (
         <Collapsible defaultOpen className="oas:rounded-md oas:border">
           <CollapsibleTrigger className="oas:group oas:flex oas:w-full oas:items-center oas:justify-between oas:px-3 oas:py-2 oas:text-sm">
-            <span>{dryRun || !preview.posted ? 'What it would have written' : 'What it wrote'}</span>
+            <span>{previewHeading(preview, dryRun)}</span>
             <ChevronDownIcon className="oas:size-4 oas:transition-transform oas:group-data-[state=open]:rotate-180" aria-hidden />
           </CollapsibleTrigger>
           <CollapsibleContent className="oas:border-t oas:p-3">
-            <LabelsRepository value={repositoryId}>
+            <LabelsRepository value={repositoryId ?? undefined}>
               <JobPreview preview={preview} dryRun={dryRun} headingLevel={4} forge={forge} />
             </LabelsRepository>
           </CollapsibleContent>
         </Collapsible>
       ) : null}
-      {node.rounds.length > 0 ? (
+      {!bare && node.arms.length > 0 ? (
+        <ol className="oas:ml-3 oas:space-y-2 oas:border-l oas:pl-4" aria-label={`Arms of ${label(step)}`}>
+          {node.arms.map((arm) => (
+            <li key={`${arm.kind}${arm.index}`}>
+              <p className="oas:text-xs oas:font-medium oas:text-muted-foreground">{armLabel(arm, step.path, names)}
+                {armNotTaken(arm) ? <span className="oas:font-normal"> (not taken)</span> : null}
+              </p>
+              <StepList nodes={arm.steps} repositoryId={repositoryId} dryRun={dryRun} className="oas:divide-y" />
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {!bare && node.rounds.length > 0 ? (
         <ol className="oas:ml-3 oas:space-y-2 oas:border-l oas:pl-4" aria-label={`Rounds of ${label(step)}`}>
           {node.rounds.map((round) => (
             <li key={round.index}>
@@ -198,9 +295,10 @@ function StepLine({ node, repositoryId, dryRun }: { node: Node; repositoryId: st
 }
 
 /** The steps a run took so far, in order, with the rounds of a repeat nested under it. */
-export function RunSteps({ steps, repositoryId, dryRun }: { steps: RunStep[]; repositoryId: string; dryRun: boolean }) {
+export function RunSteps({ steps, repositoryId, dryRun, caseNames = {} }: { steps: RunStep[]; repositoryId: string | null; dryRun: boolean; caseNames?: CaseNames }) {
   const { main, after } = buildTimeline(steps);
   return (
+    <CaseNamesContext value={caseNames}>
     <div className="oas:space-y-4">
       {main.length > 0 ? (
         <StepList nodes={main} repositoryId={repositoryId} dryRun={dryRun} aria-label="Steps" className="oas:divide-y" />
@@ -212,5 +310,6 @@ export function RunSteps({ steps, repositoryId, dryRun }: { steps: RunStep[]; re
         </div>
       ) : null}
     </div>
+    </CaseNamesContext>
   );
 }

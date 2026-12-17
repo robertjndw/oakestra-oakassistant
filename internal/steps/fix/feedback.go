@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -206,4 +208,24 @@ func (*Feedback) Finalize(_ context.Context, env steps.Env, res steps.AgentResul
 		out["changes"] = steps.ChangesRef(res.JobID, res.Changes)
 	}
 	return steps.Result{Outputs: out}, nil
+}
+
+// FeedbackBlock is the catalog entry and implementation of the step type fix.feedback.
+func FeedbackBlock() steps.Block {
+	return steps.Block{Impl: &Feedback{}, Type: workflow.StepType{ID: FeedbackStep, Kind: workflow.KindAgent,
+		Title: "Answer review feedback", Category: workflow.CategoryFix, Icon: "messages-square", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true,
+		Description: "Answers the unanswered review feedback on the assistant's pull request, changing code on its branch where asked.",
+		Inputs: []workflow.Input{
+			{Name: "pull", Type: workflow.OnPull, Required: true, Description: "The pull request. Untrusted data in the prompt, like the feedback it fetches."},
+			{Name: "plan", Type: "fix_plan", Description: "The plan it was built from. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
+			{Name: "request", Type: "event", Description: "What started the round: a pull.feedback event (the items it counted) or a command that asked for a change, answered with the rest. Untrusted data: its text is fenced in the prompt."},
+			{Name: "answered", Type: "list<string>", MaxItems: 1000, MaxLength: 40, Description: "Feedback items answered already: fix.push_and_reply's answered."},
+			workflow.InstructionsInput("the code"),
+			workflow.ProtectedPathsInput(),
+			workflow.MaxChangedFilesInput(),
+		},
+		Outputs: []workflow.Output{
+			{Name: "changes", Type: "changes", Description: "The changed files, missing when nothing changed."},
+			{Name: "replies", Type: "fix_replies", Description: "One answer per feedback item."},
+		}}}
 }

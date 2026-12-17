@@ -373,3 +373,50 @@ func TestEditRunSpec(t *testing.T) {
 		})
 	}
 }
+
+func TestBareSpec(t *testing.T) {
+	h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit, Workspace: jobapi.WorkspaceNone}, false)
+	j, tok := h.start(h.enqueuePhase(3, featurekit.PhaseImplement, "").ID)
+	spec, err := h.client(j.ID, tok).Spec(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Workspace != jobapi.WorkspaceNone || spec.Repo.CloneToken != "" || spec.Repo.CloneURL != "" ||
+		spec.ToolSet != jobapi.ToolSetReadOnly || spec.Limits.MaxChangedFiles != 0 || spec.Reproduction != nil {
+		t.Fatalf("spec = %+v", spec)
+	}
+	got, err := h.m.Get(t.Context(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CheckoutRepositoryID != "" {
+		t.Errorf("checkout repository = %q", got.CheckoutRepositoryID)
+	}
+}
+
+// TestBareSpecOldRunner fails a job without a workspace whose runner does
+// not say it can run one: an older image would clone and offer tools.
+func TestBareSpecOldRunner(t *testing.T) {
+	h := editHarness(t, Prepared{Workspace: jobapi.WorkspaceNone}, false)
+	j, tok := h.start(h.enqueuePhase(4, featurekit.PhaseImplement, "").ID)
+	req, err := http.NewRequest(http.MethodGet, h.pub.URL+jobapi.PathPrefix+j.ID+jobapi.RouteSpec, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		t.Fatal("an old runner got the spec")
+	}
+	got, err := h.m.Get(t.Context(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateFailed || !strings.Contains(got.Error, "runner image is older") {
+		t.Fatalf("job = %s %q", got.State, got.Error)
+	}
+}

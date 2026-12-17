@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/reviewfmt"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -163,4 +165,28 @@ func (*Post) CheckInputs(with map[string]any) []steps.InputProblem {
 		}
 	}
 	return out
+}
+
+// PostBlock is the catalog entry and implementation of the step type review.post.
+func PostBlock() steps.Block {
+	return steps.Block{Impl: NewPost(), Type: workflow.StepType{ID: PostStep, Kind: workflow.KindAction,
+		Title: "Post review", Category: workflow.CategoryReview, Icon: "message-square-text", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Posts a review on the run's pull request: one per head commit, never an approval.",
+		Inputs: []workflow.Input{
+			{Name: "review", Type: "review", Required: true, Description: "The review step's result."},
+			{Name: "request_changes", Type: workflow.TypeBoolean, Default: true,
+				Description: "Lets the review request changes when the model says so; off, it always comments."},
+			{Name: "inline_min_severity", Type: workflow.TypeString, Default: "minor", Enum: []string{"critical", "major", "minor", "nit"},
+				Description: "The least severe finding still placed on a line; less severe ones go to a collapsed section."},
+			{Name: "max_inline_comments", Type: workflow.TypeInteger, Default: int64(15), Min: workflow.Bound(0), Max: workflow.Bound(25),
+				Description: "The most findings placed on lines, the most severe kept."},
+			{Name: "comment_template", Type: workflow.TypeString, Verbatim: true, Default: "", MaxLength: 2000,
+				Description: "Layout of one finding with the review's own {{name}} placeholders; empty for the built-in one."},
+			{Name: "summary_template", Type: workflow.TypeString, Verbatim: true, Default: "", MaxLength: 4000,
+				Description: "Layout of the review body with the review's own {{name}} placeholders; empty for the built-in one."},
+		},
+		Outputs: []workflow.Output{
+			{Name: "url", Type: workflow.TypeString, Description: "Link to the review."},
+			{Name: "posted", Type: workflow.TypeBoolean, Description: "False when the head had a review already."},
+		}}}
 }

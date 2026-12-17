@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -300,4 +302,34 @@ func pullValue(p forge.PullRequest, ref string) map[string]any {
 		"author": p.Author.Login, "by_assistant": true, "labels": labels, "assignees": []any{}, "repository": ref,
 		"draft": p.Draft, "merged": p.Merged, "fork": p.IsFork, "head_sha": p.HeadSHA, "head_ref": p.HeadRef, "base_ref": p.BaseRef,
 	}
+}
+
+// OpenPullBlock is the catalog entry and implementation of the step type forge.open_pull.
+func OpenPullBlock() steps.Block {
+	return steps.Block{Impl: NewOpenPull(), Type: workflow.StepType{ID: OpenPullStep, Kind: workflow.KindAction,
+		Title: "Open pull request", Category: workflow.CategoryForge, Icon: "git-pull-request-create", Needs: workflow.NeedsRepository, Writes: true,
+		Description: "Commits changes to a new branch of the assistant's own and opens a pull request against the default branch. Never merges, never forces, never writes a branch it did not create.",
+		Inputs: []workflow.Input{
+			{Name: "repository", Type: workflow.TypeRepository, Literal: true,
+				Description: "Where to open it; the run's repository when left out. Changes are only ever committed to the repository their agent step checked out, so name the same one."},
+			{Name: "changes", Type: "changes", Required: true, Description: "An editing agent's changes."},
+			{Name: "title", Type: workflow.TypeString, Required: true, MaxLength: 256, Description: "The pull request's title."},
+			{Name: "body", Type: workflow.TypeString, Default: "", MaxLength: workflow.MaxCommentLength, Description: "Its description."},
+			{Name: "issue", Type: workflow.OnIssue, Description: "The issue it fixes: the branch is named after it and the description links it. Only an issue of the repository it opens the pull request in; otherwise the branch is named after the run."},
+			{Name: "branch_prefix", Type: workflow.TypeString, Literal: true, Default: "oakassistant/", MaxLength: workflow.MaxBranchPrefix, Format: workflow.FormatBranchPrefix,
+				Description: "Comes before issue-<number> in the branch name."},
+			{Name: "draft", Type: workflow.TypeBoolean, Default: true, Description: "Opens it as a draft."},
+			{Name: "pr_labels", Type: "list<string>", Default: []any{}, MaxItems: workflow.MaxPRLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
+				Description: "Labels to set where the repository has them."},
+			workflow.ProtectedPathsInput(),
+			workflow.MaxChangedFilesInput(),
+			{Name: "request_review", Type: workflow.TypeBoolean, Default: true, Description: "Asks reviewer to review it."},
+			{Name: "reviewer", Type: workflow.TypeLogin, Description: "Who to ask, for example whoever approved the plan."},
+		},
+		Outputs: []workflow.Output{
+			{Name: "pull", Type: workflow.OnPull, Description: "The pull request."},
+			{Name: "url", Type: workflow.TypeString, Description: "Link to it."},
+			{Name: "number", Type: workflow.TypeInteger, Description: "Its number."},
+			{Name: "branch", Type: workflow.TypeBranch, Description: "The branch it claimed."},
+		}}}
 }

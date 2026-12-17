@@ -60,7 +60,9 @@ type repoState struct {
 	perms      map[string]forge.Permission
 	codeowners string
 	// private is what Discover reports as the repository's visibility.
-	private   bool
+	private bool
+	// noIssues is a repository with issues turned off.
+	noIssues  bool
 	reviews   map[int][]PostedReview
 	reactions []Reaction
 	// labelEvents are label changes on issues, oldest first; Title is
@@ -385,6 +387,14 @@ func (f *Fake) SetCodeowners(r forge.Repo, content string) {
 func (f *Fake) SetPrivate(r forge.Repo, private bool) {
 	f.mu.Lock()
 	f.repo(r).private = private
+	f.mu.Unlock()
+}
+
+// DisableIssues turns issues off (or on again) in r: CreateIssue then
+// wraps forge.ErrForbidden, as GitHub's 410 does.
+func (f *Fake) DisableIssues(r forge.Repo, off bool) {
+	f.mu.Lock()
+	f.repo(r).noIssues = off
 	f.mu.Unlock()
 }
 
@@ -1065,6 +1075,48 @@ func (f *Fake) UpsertComment(_ context.Context, r forge.Repo, s forge.Subject, m
 		}
 	}
 	return *f.addComment(rs, r, s, f.self, text), nil
+}
+
+// CreateIssue implements forge.Forge. Like GitHub's adapter it first looks
+// for the bot's own issue carrying the marker; unlike a real forge it
+// keeps unknown labels as given.
+func (f *Fake) CreateIssue(_ context.Context, r forge.Repo, n forge.NewIssue) (forge.Issue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("CreateIssue"); err != nil {
+		return forge.Issue{}, err
+	}
+	if err := n.Validate(); err != nil {
+		return forge.Issue{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Issue{}, err
+	}
+	if rs.noIssues {
+		return forge.Issue{}, fmt.Errorf("issues are disabled: %w", forge.ErrForbidden)
+	}
+	for _, is := range f.sortedIssues(rs) {
+		if strings.EqualFold(is.Author.Login, f.self.Login) && forge.HasMarker(is.Body, n.Marker) {
+			return cloneIssue(is), nil
+		}
+	}
+	rs.number++
+	now := f.tick()
+	is := &forge.Issue{Number: rs.number, Title: n.Title, Body: forge.WithMarker(n.Marker, n.Body), State: forge.StateOpen,
+		Author: f.self, Labels: append([]string{}, n.Labels...), Assignees: []string{},
+		URL: fmt.Sprintf("https://forge.test/%s/issues/%d", r, rs.number), CreatedAt: now, UpdatedAt: now}
+	rs.issues[is.Number] = is
+	return cloneIssue(*is), nil
+}
+
+func (f *Fake) sortedIssues(rs *repoState) []forge.Issue {
+	out := make([]forge.Issue, 0, len(rs.issues))
+	for _, is := range rs.issues {
+		out = append(out, *is)
+	}
+	slices.SortFunc(out, func(a, b forge.Issue) int { return b.Number - a.Number })
+	return out
 }
 
 func (f *Fake) subjectExists(rs *repoState, s forge.Subject) error {

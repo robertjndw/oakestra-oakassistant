@@ -157,24 +157,19 @@ func hasUses(wins []engine.OutcomeWindow, uses string) bool {
 	return false
 }
 
-// stepIDOf is the id of the first step of type uses, at any depth.
+// stepIDOf is the id of the first step of type uses with an id, at any
+// depth of the main steps.
 func stepIDOf(d *workflow.Definition, uses string) string {
 	if d == nil {
 		return ""
 	}
-	var find func([]workflow.Step) string
-	find = func(list []workflow.Step) string {
-		for _, s := range list {
-			if s.Uses == uses && s.ID != "" {
-				return s.ID
-			}
-			if s.Repeat != nil {
-				if id := find(s.Repeat.Steps); id != "" {
-					return id
-				}
-			}
+	id := ""
+	workflow.WalkList(workflow.StepList{Path: "steps", Steps: d.Steps}, func(s *workflow.Step, _ string) workflow.Visit {
+		if s.Uses == uses && s.ID != "" {
+			id = s.ID
+			return workflow.Stop
 		}
-		return ""
-	}
-	return find(d.Steps)
+		return workflow.Continue
+	})
+	return id
 }

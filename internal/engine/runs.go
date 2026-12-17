@@ -100,7 +100,10 @@ type Run struct {
 	NextAt       time.Time
 	// Imported marks a run the import of the fixed features wrote
 	// (ImportTx); it has no rows of what came before it.
-	Imported  bool
+	Imported bool
+	// ItemLess marks a run of a workflow whose triggers have no item (a
+	// webhook, a schedule, a form): RepositoryID is "" and Subject zero.
+	ItemLess  bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	EndedAt   time.Time
@@ -109,7 +112,8 @@ type Run struct {
 // Live reports whether the run has not ended.
 func (r Run) Live() bool { return r.State == StateRunning || r.State == StateWaiting }
 
-const runCols = `id, workflow_id, version, repository_id, item_kind, item_number, dedupe_key, state, finally_state,
+// A run without an item has no repository: NULL in the table, "" here.
+const runCols = `id, workflow_id, version, COALESCE(repository_id, '') AS repository_id, item_kind, item_number, dedupe_key, state, finally_state,
 	cond_state, decisions, data, automatic, author, dry_run, parent_run_id, outcome, reason, end_step, end_event,
 	end_row, note, problem, problem_since, next_at, imported, created_at, updated_at, ended_at`
 
@@ -125,6 +129,7 @@ func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 		return Run{}, err
 	}
 	r.Subject.Pull = kind == itemPull
+	r.ItemLess = kind == itemNone
 	r.Decisions = map[string]Decision{}
 	_ = json.Unmarshal([]byte(decisions), &r.Decisions)
 	r.Data = decodeMap(data)
@@ -202,7 +207,17 @@ const (
 	kindWait   = "wait"
 	kindRepeat = "repeat"
 	kindEnd    = "end"
+	// kindBranch rows store the arm the branch took as their outcome,
+	// written before any step of the arm starts.
+	kindBranch   = "branch"
+	kindParallel = "parallel"
 )
+
+// container reports whether rows of kind hold other steps: a running one
+// is where the run is only through the steps inside it.
+func container(kind string) bool {
+	return kind == kindRepeat || kind == kindBranch || kind == kindParallel
+}
 
 func terminal(state string) bool {
 	return state == StateDone || state == StateSkipped || state == StateFailed || state == stepCancelled
@@ -332,10 +347,11 @@ func (e *Engine) versionTx(ctx context.Context, q store.Querier, workflowID stri
 	return v, name, nil
 }
 
-// item kinds in runs.item_kind.
+// item kinds in runs.item_kind; a run without an item has none.
 const (
 	itemIssue = "issue"
 	itemPull  = "pull"
+	itemNone  = ""
 )
 
 func kindOf(s forge.Subject) string {
@@ -433,4 +449,59 @@ func mustJSON(v any) string {
 		return "{}"
 	}
 	return s
+}
+
+// StartedBy says what started a run, derived from what the run stored:
+// Kind is event, command, webhook, schedule, manual, workflow or backfill;
+// Name the event, the command or the trigger's event; Trigger the key of
+// the trigger without an item that fired (workflow.TriggerKey), "" for
+// others. Runs stored before every field existed are read as well as they
+// can be: their event name decides.
+type StartedBy struct {
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Trigger string `json:"trigger,omitempty"`
+}
+
+// Kinds of StartedBy.
+const (
+	StartedByEvent    = "event"
+	StartedByCommand  = "command"
+	StartedByWebhook  = "webhook"
+	StartedBySchedule = "schedule"
+	StartedByManual   = "manual"
+	StartedByWorkflow = "workflow"
+	StartedByBackfill = "backfill"
+)
+
+// StartedByOf is what started r.
+func StartedByOf(r Run) StartedBy {
+	ev, _ := r.Data["event"].(map[string]any)
+	name, _ := ev["name"].(string)
+	if cmd, ok := ev["command"].(map[string]any); ok {
+		if n, _ := cmd["name"].(string); n != "" {
+			return StartedBy{Kind: StartedByCommand, Name: n}
+		}
+	}
+	trigger := ""
+	if r.ItemLess {
+		if _, rest, ok := strings.Cut(r.DedupeKey, "|trigger:"); ok {
+			trigger, _, _ = strings.Cut(rest, "|")
+		}
+	}
+	switch {
+	case name == "manual":
+		return StartedBy{Kind: StartedByManual, Name: name}
+	case name == "backfill":
+		return StartedBy{Kind: StartedByBackfill, Name: name}
+	case name == workflowStarted || r.ParentRunID != "":
+		return StartedBy{Kind: StartedByWorkflow, Name: workflowStarted}
+	case name == "webhook.received":
+		return StartedBy{Kind: StartedByWebhook, Name: name, Trigger: trigger}
+	case name == "schedule.due":
+		return StartedBy{Kind: StartedBySchedule, Name: name, Trigger: trigger}
+	case name == "manual.started":
+		return StartedBy{Kind: StartedByManual, Name: name, Trigger: trigger}
+	}
+	return StartedBy{Kind: StartedByEvent, Name: name}
 }

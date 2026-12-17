@@ -10,27 +10,33 @@ import {
   DialogTitle,
   FieldDescription,
   FieldLegend,
+  FieldError,
+  FieldLabel,
   FieldSet,
+  OptionSelect,
   RadioGroup,
   RadioGroupItem,
   Skeleton,
   SubmitButton,
 } from '@oakestra/ui';
 import { Form, FormServerAlert, TextField, useSchemaForm } from '@oakestra/ui/form';
+import { useAddonPath } from '@oakestra/dashboard-sdk';
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { z } from 'zod';
 
-import { type Connection, type Repository, type Workflow, type WorkflowDefinition, type WorkflowTemplate, useConnections, useCreateWorkflow, useRepositories, useWorkflows, useWorkflowTemplates } from '../api';
+import { type Connection, type Integration, type Repository, type Workflow, type WorkflowDefinition, type WorkflowTemplate, useConnections, useCreateWorkflow, useIntegrations, useRepositories, useWorkflows, useWorkflowTemplates } from '../api';
 import { errorFor } from '../lib';
+import { applyNeeds, choicesFor, type Need, needKey, needsOf } from '../workflows/needs';
 import { applySettings, formSchema, formValues, problemFields, readSettings, settingOf, withFieldErrors } from '../workflows/settings';
-import { linkEnrichment, uniqueName } from '../workflows/templates';
+import { linkEnrichment, startsWithoutItem, uniqueName } from '../workflows/templates';
 import { BackendErrorAlert } from './backend-error';
 import { ProblemList, problemsOf } from './problem-list';
 import { SettingFields } from './workflow-settings';
 
 const BLANK = '__blank';
 
-/** What a blank workflow starts as: valid, and obviously a placeholder to edit in the Definition tab. */
+/** What a blank workflow starts as: valid, and obviously a placeholder to edit in the designer. */
 const BLANK_DEFINITION: WorkflowDefinition = {
   name: 'New workflow',
   description: '',
@@ -44,6 +50,7 @@ interface Loaded {
   workflows: Workflow[];
   repositories: Repository[];
   connections: Connection[];
+  integrations: Integration[];
 }
 
 /** The definition a template starts from: its own, with a triage's enrichment workflow made to point at one that exists. */
@@ -58,7 +65,63 @@ function initialOf(templates: readonly WorkflowTemplate[], taken: readonly strin
   return { name: uniqueName(name, taken), settings: formValues(readSettings(startOf(templates, taken, id))) };
 }
 
-function Fields({ templates, workflows, repositories, connections, onCreated, onCancel }: Loaded & { onCreated: (workflow: Workflow) => void; onCancel: () => void }) {
+/** What the template cannot know: asked for, with nothing chosen on the person's behalf. */
+function NeedFields({
+  labels,
+  needs,
+  chosen,
+  missing,
+  integrations,
+  repositories,
+  connections,
+  onChoose,
+}: {
+  labels: Record<string, string>;
+  needs: Need[];
+  chosen: Record<string, string>;
+  missing: ReadonlySet<string>;
+  integrations: Integration[];
+  repositories: Repository[];
+  connections: Connection[];
+  onChoose: (key: string, value: string) => void;
+}) {
+  const path = useAddonPath();
+  return (
+    <FieldSet className="oas:gap-3">
+      <FieldLegend variant="label">To fill in</FieldLegend>
+      {needs.map((n) => {
+        const key = needKey(n);
+        const options = choicesFor(n, integrations, repositories, connections);
+        const noun = n.input === 'integration' ? 'integration' : 'repository';
+        const label = n.setting ? (labels[n.setting] ?? n.setting) : `The ${noun} for ${n.stepId}`;
+        return (
+          <div key={key} className="oas:space-y-1.5" data-invalid={missing.has(key) || undefined}>
+            <FieldLabel htmlFor={`need-${key}`}>{label}</FieldLabel>
+            <OptionSelect id={`need-${key}`} aria-label={label} value={chosen[key] ?? ''} options={options} placeholder={`Choose ${n.input === 'integration' ? 'an' : 'a'} ${noun}`} disabled={options.length === 0} onValueChange={(v) => onChoose(key, v)} />
+            {options.length === 0 ? (
+              <FieldDescription>
+                {n.input === 'integration' ? (
+                  <>
+                    There is no fitting integration yet.{' '}
+                    <Link to={path('integrations')} className="oas:underline oas:underline-offset-2">
+                      Add one under Integrations
+                    </Link>{' '}
+                    first.
+                  </>
+                ) : (
+                  'No repository is added yet.'
+                )}
+              </FieldDescription>
+            ) : null}
+            {missing.has(key) ? <FieldError>{`Choose ${n.input === 'integration' ? 'an' : 'a'} ${noun}.`}</FieldError> : null}
+          </div>
+        );
+      })}
+    </FieldSet>
+  );
+}
+
+function Fields({ templates, workflows, repositories, connections, integrations, onCreated, onCancel }: Loaded & { onCreated: (workflow: Workflow, blank: boolean) => void; onCancel: () => void }) {
   const create = useCreateWorkflow();
   const [source, setSource] = useState<string>();
   const [attach, setAttach] = useState<ReadonlySet<string>>(new Set());
@@ -71,6 +134,13 @@ function Fields({ templates, workflows, repositories, connections, onCreated, on
   const fields = useMemo(() => new Set(settings.filter((s) => s.editable).map((s) => s.name)), [settings]);
   const values = useMemo(() => initialOf(templates, taken, chosen), [templates, taken, chosen]);
   const refs = repositories.filter((r) => attach.has(r.id));
+  // A template for events from outside the forge listens to no repository.
+  const itemless = startsWithoutItem(base);
+  const needs = useMemo(() => needsOf(base), [base]);
+  // A setting that is only a placeholder for something the person picks is asked for above, not as text.
+  const asked = useMemo(() => settings.filter((s) => !needs.some((n) => n.setting === s.name)), [settings, needs]);
+  const [chosenNeeds, setChosenNeeds] = useState<Record<string, string>>({});
+  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
 
   const form = useSchemaForm({
     schema,
@@ -80,12 +150,15 @@ function Fields({ templates, workflows, repositories, connections, onCreated, on
         const connection = connections.find((c) => c.id === r.connection_id);
         return connection ? [`${connection.name}:${r.full_name}`] : [];
       });
-      const definition = structuredClone(base);
+      const absent = needs.filter((n) => !chosenNeeds[needKey(n)]);
+      setMissing(new Set(absent.map(needKey)));
+      if (absent.length > 0) return;
+      const definition = applyNeeds(applySettings(structuredClone(base), next.settings), needs, chosenNeeds);
       definition.name = next.name.trim();
-      definition.repositories = known;
+      definition.repositories = itemless ? [] : known;
       try {
-        const saved = await create.mutateAsync({ definition: applySettings(definition, next.settings) });
-        onCreated(saved);
+        const saved = await create.mutateAsync({ definition });
+        onCreated(saved, chosen === BLANK);
       } catch (error) {
         const placed = problemFields(problemsOf(error), fields);
         const nameError = errorFor(error, 'name');
@@ -108,6 +181,8 @@ function Fields({ templates, workflows, repositories, connections, onCreated, on
             value={chosen}
             onValueChange={(next) => {
               setSource(next);
+              setChosenNeeds({});
+              setMissing(new Set());
               // The next template's fields replace these, whatever was typed into them.
               form.reset(initialOf(templates, taken, next), { keepDirtyValues: false });
             }}
@@ -127,13 +202,14 @@ function Fields({ templates, workflows, repositories, connections, onCreated, on
               <RadioGroupItem value={BLANK} id="new-workflow-blank" className="oas:mt-0.5" />
               <label htmlFor="new-workflow-blank" className="oas:flex-1 oas:text-sm">
                 <span className="oas:block oas:font-medium">Blank</span>
-                {chosen === BLANK ? <span className="oas:block oas:text-muted-foreground">One agent step with a task of your own. You write the rest in the YAML.</span> : null}
+                {chosen === BLANK ? <span className="oas:block oas:text-muted-foreground">One agent step with a task of your own, which opens in the designer.</span> : null}
               </label>
             </div>
           </RadioGroup>
         </FieldSet>
         <TextField name="name" label="Name" description="Must differ from the names of the other workflows." autoComplete="off" layout="stack" />
-        <FieldSet className="oas:gap-2">
+        {needs.length > 0 ? <NeedFields labels={Object.fromEntries(settings.map((x) => [x.name, x.label]))} needs={needs} chosen={chosenNeeds} missing={missing} integrations={integrations} repositories={repositories} connections={connections} onChoose={(k, v) => setChosenNeeds((cur) => ({ ...cur, [k]: v }))} /> : null}
+        {itemless ? <p className="oas:text-sm oas:text-muted-foreground">This workflow is started from outside the forge, so it listens to no repository.</p> : <FieldSet className="oas:gap-2">
           <FieldLegend variant="label">Repositories</FieldLegend>
           <FieldDescription>Where it runs. You can change this later.</FieldDescription>
           {repositories.length === 0 ? <p className="oas:text-sm oas:text-muted-foreground">No repository is added yet.</p> : null}
@@ -154,8 +230,8 @@ function Fields({ templates, workflows, repositories, connections, onCreated, on
               <label htmlFor={`new-workflow-repo-${r.id}`}>{r.full_name}</label>
             </div>
           ))}
-        </FieldSet>
-        {settings.length > 0 ? <SettingFields settings={settings} /> : null}
+        </FieldSet>}
+        {asked.length > 0 ? <SettingFields settings={asked} /> : null}
       </DialogBody>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel} disabled={create.isPending}>
@@ -169,29 +245,30 @@ function Fields({ templates, workflows, repositories, connections, onCreated, on
   );
 }
 
-function Body({ onCreated, onCancel }: { onCreated: (workflow: Workflow) => void; onCancel: () => void }) {
+function Body({ onCreated, onCancel }: { onCreated: (workflow: Workflow, blank: boolean) => void; onCancel: () => void }) {
   const templates = useWorkflowTemplates();
   const workflows = useWorkflows();
   const repositories = useRepositories();
   const connections = useConnections();
-  if (templates.isError || workflows.isError || repositories.isError || connections.isError) {
+  const integrations = useIntegrations();
+  if (templates.isError || workflows.isError || repositories.isError || connections.isError || integrations.isError) {
     return (
       <DialogBody>
-        <BackendErrorAlert title="Could not load the form" error={templates.error ?? workflows.error ?? repositories.error ?? connections.error} />
+        <BackendErrorAlert title="Could not load the form" error={templates.error ?? workflows.error ?? repositories.error ?? connections.error ?? integrations.error} />
       </DialogBody>
     );
   }
-  if (!templates.data || !workflows.data || !repositories.data || !connections.data) {
+  if (!templates.data || !workflows.data || !repositories.data || !connections.data || !integrations.data) {
     return (
       <DialogBody>
         <Skeleton className="oas:h-40 oas:w-full" />
       </DialogBody>
     );
   }
-  return <Fields templates={templates.data} workflows={workflows.data} repositories={repositories.data} connections={connections.data} onCreated={onCreated} onCancel={onCancel} />;
+  return <Fields templates={templates.data} workflows={workflows.data} repositories={repositories.data} connections={connections.data} integrations={integrations.data} onCreated={onCreated} onCancel={onCancel} />;
 }
 
-export function NewWorkflowDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (workflow: Workflow) => void }) {
+export function NewWorkflowDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (workflow: Workflow, blank: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg">

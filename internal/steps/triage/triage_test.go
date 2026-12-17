@@ -59,7 +59,7 @@ type run struct {
 // keys of the options are the step's input names), as the engine does.
 func inputs(t *testing.T, opts string, apply bool) map[string]any {
 	t.Helper()
-	typ, ok := workflow.Builtin().Step(StepType)
+	typ, ok := testCatalog(t).Step(StepType)
 	if !ok {
 		t.Fatal("no triage step type")
 	}
@@ -1035,4 +1035,15 @@ func TestRefusedIssueTypeIsNotClaimed(t *testing.T) {
 			})
 		}
 	}
+}
+
+// testCatalog is the catalog of this package's own blocks: the package
+// cannot import internal/blocks, which imports it.
+func testCatalog(t *testing.T) *workflow.Catalog {
+	t.Helper()
+	c, err := workflow.NewCatalog([]workflow.StepType{Block("").Type})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

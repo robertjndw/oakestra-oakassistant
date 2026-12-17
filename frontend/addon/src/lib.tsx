@@ -10,6 +10,18 @@ export { fieldOf };
  */
 export const inlineLinkClassName = cn('oas:rounded-sm oas:font-medium oas:underline oas:underline-offset-2', focusRingClassName);
 
+/** What a run or job is about: the item's number and title, or the fallback (the workflow or kit) where nothing started it on an item. */
+export function SubjectTitle({ subject, fallback }: { subject: { number: number; title: string } | null | undefined; fallback: string }) {
+  if (!subject) return <>{fallback}</>;
+  return (
+    <>
+      <span className="oas:font-normal oas:text-muted-foreground oas:tabular-nums">#{subject.number}</span> {subject.title}
+    </>
+  );
+}
+
+export const subjectName = (subject: { number: number; title: string } | null | undefined, fallback: string): string => (subject ? `#${subject.number} ${subject.title}` : fallback);
+
 export function formatRelative(ms: number | null | undefined): string {
   return ms == null ? 'never' : formatRelativeTime(ms);
 }
@@ -263,7 +275,13 @@ export const PREVIEW_TITLES: Record<string, string> = {
   plan: 'Plan',
   pull: 'Pull request',
   feedback: 'Feedback',
+  issue: 'Issue',
+  message: 'Message',
+  request: 'Request',
 };
+
+/** Previews of what goes to an integration: the forge has no part in them. */
+export const isSent = (preview: Pick<Preview, 'kind'>) => preview.kind === 'message' || preview.kind === 'request';
 
 /** What a job wrote, in one line: "Review, 3 inline comments, posted". */
 export function previewSummary(preview: Preview, dryRun: boolean, forge = 'the forge'): string {
@@ -358,4 +376,22 @@ export function describeMatch(m: Match): string {
 /** Every case of an open wait on its own line: "approved: a thumbs-up or the approve command". */
 export function describeCases(cases: Cases): string[] {
   return Object.entries(cases).map(([name, matchers]) => `${name}: ${matchers.map(describeMatch).join(' or ')}`);
+}
+
+const STARTED_BY: Record<string, string> = {
+  event: 'An event',
+  command: 'A command',
+  webhook: 'A webhook',
+  schedule: 'A schedule',
+  manual: 'A person, by hand',
+  workflow: 'Another workflow',
+  backfill: 'A backfill',
+};
+
+/** What started a run in words, from the server's `started_by`. */
+export function startedByText(run: { started_by: { kind: string; name: string; trigger?: string } }): string {
+  const s = run.started_by;
+  const base = STARTED_BY[s.kind] ?? s.kind;
+  const detail = s.trigger || s.name;
+  return detail ? `${base} (${detail})` : base;
 }

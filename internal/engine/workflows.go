@@ -84,6 +84,7 @@ func (e *Engine) Save(ctx context.Context, req SaveRequest) (Saved, error) {
 	if err != nil {
 		return Saved{}, err
 	}
+	e.wakeTriggers()
 	w, err := e.Workflow(ctx, id)
 	if err != nil {
 		return Saved{}, err
@@ -114,6 +115,9 @@ type checked struct {
 	raw      []byte
 	listen   []string
 	assigned bool
+	// run is the expanded definition, whose triggers workflow_triggers
+	// follows.
+	run *workflow.Definition
 }
 
 // check runs Save's checks that read only definitions, repositories and
@@ -129,6 +133,16 @@ func (e *Engine) check(ctx context.Context, d *workflow.Definition) (checked, er
 	x, written, err := workflow.ExpandTraced(d, e.catalog)
 	if err == nil {
 		ps = append(ps, traced(e.checkStepTypes(x), written)...)
+		ps = append(ps, traced(e.checkTriggerInputs(x), written)...)
+		ips, err := e.checkIntegrations(ctx, x)
+		if err != nil {
+			return checked{}, err
+		}
+		sps, err := e.checkStartTargets(ctx, x)
+		if err != nil {
+			return checked{}, err
+		}
+		ps = append(ps, traced(append(ips, sps...), written)...)
 	}
 	if len(ps) > 0 {
 		return checked{}, ps
@@ -154,7 +168,7 @@ func (e *Engine) check(ctx context.Context, d *workflow.Definition) (checked, er
 	for _, ref := range x.Repositories {
 		listen = append(listen, repos[strings.ToLower(ref)].ID)
 	}
-	return checked{raw: raw, listen: listen, assigned: x.ListensTo(assignedEvent)}, nil
+	return checked{raw: raw, listen: listen, assigned: x.ListensTo(assignedEvent), run: x}, nil
 }
 
 func traced(ps workflow.Problems, written func(workflow.Problem) workflow.Problem) workflow.Problems {
@@ -183,6 +197,7 @@ func (e *Engine) saveTx(ctx context.Context, tx *sql.Tx, req SaveRequest, chk ch
 	id := req.ID
 	now := store.Millis(e.now())
 	enabled := true
+	wasEnabled := false
 	version := 1
 	if id == "" {
 		id = store.NewIDAt(store.PrefixWorkflow, e.now())
@@ -205,6 +220,7 @@ func (e *Engine) saveTx(ctx context.Context, tx *sql.Tx, req SaveRequest, chk ch
 		if req.BaseVersion > 0 && req.BaseVersion != cur {
 			return "", &ConflictError{Current: cur}
 		}
+		wasEnabled = enabled
 		if req.Enabled != nil {
 			enabled = *req.Enabled
 		}
@@ -231,6 +247,9 @@ func (e *Engine) saveTx(ctx context.Context, tx *sql.Tx, req SaveRequest, chk ch
 		if err := assignedConflict(ctx, tx, id); err != nil {
 			return "", err
 		}
+	}
+	if err := e.syncTriggersTx(ctx, tx, id, chk.run, enabled, wasEnabled); err != nil {
+		return "", err
 	}
 	return id, nil
 }
@@ -293,41 +312,17 @@ func (e *Engine) checkStepTypes(d *workflow.Definition) workflow.Problems {
 	return ps
 }
 
-// eachLiveStep is eachStep without the steps the settings switched off and
-// what they hold: such a step never runs, so it starts, keeps, refuses and
-// checks nothing.
+// eachLiveStep calls fn for every step of d, nested and finally included,
+// without the steps the settings switched off and what they hold: such a
+// step never runs, so it starts, keeps, refuses and checks nothing.
 func eachLiveStep(d *workflow.Definition, fn func(s *workflow.Step, path string)) {
-	var visit func(list []workflow.Step, base string)
-	visit = func(list []workflow.Step, base string) {
-		for i := range list {
-			if list[i].SwitchedOff() {
-				continue
-			}
-			p := fmt.Sprintf("%s[%d]", base, i)
-			fn(&list[i], p)
-			if list[i].Repeat != nil {
-				visit(list[i].Repeat.Steps, p+".repeat.steps")
-			}
+	d.Walk(func(s *workflow.Step, path string) workflow.Visit {
+		if s.SwitchedOff() {
+			return workflow.SkipChildren
 		}
-	}
-	visit(d.Steps, "steps")
-	visit(d.Finally, "finally")
-}
-
-// eachStep calls fn for every step of d, nested and finally included.
-func eachStep(d *workflow.Definition, fn func(s *workflow.Step, path string)) {
-	var visit func(list []workflow.Step, base string)
-	visit = func(list []workflow.Step, base string) {
-		for i := range list {
-			p := fmt.Sprintf("%s[%d]", base, i)
-			fn(&list[i], p)
-			if list[i].Repeat != nil {
-				visit(list[i].Repeat.Steps, p+".repeat.steps")
-			}
-		}
-	}
-	visit(d.Steps, "steps")
-	visit(d.Finally, "finally")
+		fn(s, path)
+		return workflow.Continue
+	})
 }
 
 // resolveRepositories maps every repository d names (what it listens to,
@@ -458,7 +453,7 @@ func (e *Engine) runVisibility(ctx context.Context, st *state) (string, error) {
 				return "", err
 			}
 		}
-		if r, ok := repos[strings.ToLower(f.Run)]; ok && r.ID == st.run.RepositoryID {
+		if r, ok := repos[strings.ToLower(f.Run)]; (ok && r.ID == st.run.RepositoryID) || (st.run.ItemLess && f.Run == "") {
 			flow = &f
 			break
 		}
@@ -482,32 +477,9 @@ func (e *Engine) runVisibility(ctx context.Context, st *state) (string, error) {
 // is a discovery that failed, whose repositories the problems count as of
 // unknown visibility.
 func (e *Engine) flowProblems(ctx context.Context, flows []workflow.Flow, repos map[string]forge.Repository) (ps workflow.Problems, err error) {
-	disc := map[string]*forge.Discovery{}
-	private := func(ref string) (priv, known bool) {
-		repo, ok := repos[strings.ToLower(ref)]
-		if !ok {
-			return false, false
-		}
-		dd, seen := disc[repo.ConnectionID]
-		if !seen {
-			got, derr := e.discover(ctx, repo.ConnectionID)
-			if derr == nil {
-				dd = &got
-			} else if err == nil {
-				err = derr
-			}
-			disc[repo.ConnectionID] = dd
-		}
-		if dd == nil {
-			return false, false
-		}
-		for _, dr := range dd.Repositories {
-			if strings.EqualFold(dr.Repo.FullName(), repo.Repo.FullName()) {
-				return dr.Private, true
-			}
-		}
-		return false, false
-	}
+	vis := e.visibility(ctx, repos)
+	private := vis.private
+	defer func() { err = vis.err }()
 	said := map[string]bool{}
 	for _, f := range flows {
 		for _, r := range f.Reads {
@@ -568,6 +540,11 @@ func (e *Engine) startTargetWarnings(ctx context.Context, d *workflow.Definition
 	for _, name := range workflow.UnusedSettings(d, e.catalog) {
 		out = append(out, fmt.Sprintf("settings.%s: nothing in the workflow uses this setting.", name))
 	}
+	iw, err := e.integrationWarnings(ctx, x)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, iw...)
 	eachLiveStep(x, func(s *workflow.Step, path string) {
 		if s.Uses != startWorkflowStep || err != nil {
 			return
@@ -734,20 +711,38 @@ func (e *Engine) WorkflowIDsForRepository(ctx context.Context, repoID string) ([
 // keeps waiting). On is refused when another enabled workflow listens to
 // issue.assigned_to_assistant on one of its repositories.
 func (e *Engine) SetEnabled(ctx context.Context, id string, enabled bool) error {
-	return e.tx(ctx, "enable-workflow", func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE workflows SET enabled = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
-			enabled, store.Millis(e.now()), id)
+	w, err := e.Workflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	err = e.tx(ctx, "enable-workflow", func(tx *sql.Tx) error {
+		var was bool
+		var version int
+		err := tx.QueryRowContext(ctx, `SELECT enabled, version FROM workflows WHERE id = ? AND deleted_at IS NULL`, id).Scan(&was, &version)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrNotFound
+		if version != w.Version {
+			return &StateError{Msg: "The workflow was saved in the meantime; try again."}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE workflows SET enabled = ?, updated_at = ? WHERE id = ?`,
+			enabled, store.Millis(e.now()), id); err != nil {
+			return err
 		}
 		if enabled {
-			return assignedConflict(ctx, tx, id)
+			if err := assignedConflict(ctx, tx, id); err != nil {
+				return err
+			}
 		}
-		return nil
+		return e.syncTriggersTx(ctx, tx, id, w.run, enabled, was)
 	})
+	if err == nil {
+		e.wakeTriggers()
+	}
+	return err
 }
 
 // Delete removes a workflow: it starts nothing any more and its live runs
@@ -762,6 +757,9 @@ func (e *Engine) Delete(ctx context.Context, id, by string) error {
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM workflow_triggers WHERE workflow_id = ?`, id); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM workflow_repositories WHERE workflow_id = ?`, id)
 		return err

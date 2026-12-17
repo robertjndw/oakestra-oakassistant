@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -141,4 +143,21 @@ func sanitize(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// CommentBlock is the catalog entry and implementation of the step type forge.comment.
+func CommentBlock() steps.Block {
+	return steps.Block{Impl: NewComment(), Type: workflow.StepType{ID: CommentStep, Kind: workflow.KindAction,
+		Title: "Comment", Category: workflow.CategoryForge, Icon: "message-square", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Posts a comment. Mentions in it never notify anyone.",
+		Inputs: []workflow.Input{
+			workflow.OnInput(),
+			{Name: "body", Type: workflow.TypeString, Required: true, MaxLength: workflow.MaxCommentLength, Description: "The text."},
+			{Name: "marker", Type: workflow.TypeString, Literal: true, MaxLength: 64, Exclusive: true,
+				Description: "Keeps one comment per marker on the item and edits it in place on later runs."},
+		},
+		Outputs: []workflow.Output{
+			{Name: "comment", Type: "comment", Description: "The comment."},
+			{Name: "url", Type: workflow.TypeString, Description: "Link to it."},
+		}}}
 }

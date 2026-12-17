@@ -15,7 +15,7 @@ import (
 // Limits checked by Validate. They are generous for anything a person
 // writes and keep a definition small enough to store, show and run.
 const (
-	maxNameLength        = 100
+	MaxNameLength        = 100
 	maxDescriptionLength = 2000
 	maxRepositories      = 100
 	maxTriggers          = 20
@@ -69,8 +69,34 @@ type stepInfo struct {
 	path      string
 	order     int
 	ancestors []*stepInfo // enclosing repeats, outermost first
-	finally   bool
-	typ       *StepType
+	// arms are the branch arms and parallel lanes around the step,
+	// outermost first; a step cannot read one in a sibling arm.
+	arms    []arm
+	finally bool
+	typ     *StepType
+	// lane is the innermost parallel around the step, nil outside any.
+	lane *stepInfo
+}
+
+// arm is one arm of a branch or lane of a parallel: the control step and
+// the path of the list.
+type arm struct {
+	owner *stepInfo
+	list  string
+}
+
+// siblingArm returns the control step whose other arm holds what is read
+// (by the arms of the reader, the arms of what it reads), nil when they
+// share every arm they both are in.
+func siblingArm(reader, read []arm) *stepInfo {
+	for _, r := range read {
+		for _, w := range reader {
+			if r.owner == w.owner && r.list != w.list {
+				return r.owner
+			}
+		}
+	}
+	return nil
 }
 
 func (si *stepInfo) inside(r *stepInfo) bool {
@@ -82,9 +108,13 @@ type scope struct {
 	steps     bool // steps.* may be read
 	order     int  // a step read must come before this position
 	ancestors []*stepInfo
+	arms      []arm
 	finally   bool
 	exclude   *stepInfo // the repeat whose until is checked
 	ask       bool
+	// waitEvent is set where event is the event a wait or cancel case
+	// matched, a forge event, not the trigger's.
+	waitEvent bool
 }
 
 func (sc scope) innermost() *stepInfo {
@@ -104,6 +134,9 @@ type validator struct {
 	ids   map[string]*stepInfo
 	infos map[*Step]*stepInfo
 	asks  int
+	// itemLess is true when every trigger is one without an item (webhook,
+	// schedule, manual): runs have no repository and no item.
+	itemLess bool
 }
 
 // Validate checks d against the catalog and returns every problem, each
@@ -123,7 +156,7 @@ func Validate(d *Definition, c *Catalog) Problems {
 	if x == nil {
 		return ps
 	}
-	v := &validator{c: c, d: x, ids: map[string]*stepInfo{}, infos: map[*Step]*stepInfo{}}
+	v := &validator{c: c, d: x, ids: map[string]*stepInfo{}, infos: map[*Step]*stepInfo{}, itemLess: itemLessIn(x, c)}
 	v.index()
 	v.definition()
 	reported := map[string]bool{}
@@ -143,13 +176,13 @@ func Validate(d *Definition, c *Catalog) Problems {
 // references can be checked against what comes before them.
 func (v *validator) index() {
 	order, total := 0, 0
-	var walk func(steps []Step, base string, anc []*stepInfo, finally bool)
-	walk = func(steps []Step, base string, anc []*stepInfo, finally bool) {
+	var walk func(steps []Step, base string, anc []*stepInfo, arms []arm, lane *stepInfo, finally bool)
+	walk = func(steps []Step, base string, anc []*stepInfo, arms []arm, lane *stepInfo, finally bool) {
 		for i := range steps {
 			s := &steps[i]
 			p := fmt.Sprintf("%s[%d]", base, i)
 			total++
-			si := &stepInfo{step: s, path: p, order: order, ancestors: anc, finally: finally}
+			si := &stepInfo{step: s, path: p, order: order, ancestors: anc, arms: arms, lane: lane, finally: finally}
 			order++
 			if s.Uses != "" {
 				if st, ok := v.c.Step(s.Uses); ok {
@@ -164,16 +197,28 @@ func (v *validator) index() {
 					v.ids[s.ID] = si
 				}
 			}
+			inner := anc
 			if s.Repeat != nil {
 				if len(anc) >= maxRepeatDepth {
 					v.ps.add(p+".repeat", "Repeats may nest at most %d deep.", maxRepeatDepth)
 				}
-				walk(s.Repeat.Steps, p+".repeat.steps", append(slices.Clone(anc), si), finally)
+				inner = append(slices.Clone(anc), si)
+			}
+			innerLane := lane
+			if s.Parallel != nil {
+				innerLane = si
+			}
+			for _, l := range s.Children(p) {
+				innerArms := arms
+				if s.Branch != nil || s.Parallel != nil {
+					innerArms = append(slices.Clone(arms), arm{owner: si, list: l.Path})
+				}
+				walk(l.Steps, l.Path, inner, innerArms, innerLane, finally)
 			}
 		}
 	}
-	walk(v.d.Steps, "steps", nil, false)
-	walk(v.d.Finally, "finally", nil, true)
+	walk(v.d.Steps, "steps", nil, nil, nil, false)
+	walk(v.d.Finally, "finally", nil, nil, nil, true)
 	if total > maxStepsTotal {
 		v.ps.add("steps", "A workflow may have at most %d steps, counting those in repeats and finally; this one has %d.", maxStepsTotal, total)
 	}
@@ -186,8 +231,8 @@ func (v *validator) definition() {
 		v.ps.add("name", "Give the workflow a name.")
 	case name != d.Name || !plainLine(d.Name):
 		v.ps.add("name", "The name must be one line without leading or trailing spaces.")
-	case utf8.RuneCountInString(d.Name) > maxNameLength:
-		v.ps.add("name", "The name may be at most %d characters.", maxNameLength)
+	case utf8.RuneCountInString(d.Name) > MaxNameLength:
+		v.ps.add("name", "The name may be at most %d characters.", MaxNameLength)
 	}
 	if utf8.RuneCountInString(d.Description) > maxDescriptionLength {
 		v.ps.add("description", "The description may be at most %d characters.", maxDescriptionLength)
@@ -208,19 +253,31 @@ func (v *validator) definition() {
 	if !slices.Contains([]string{OncePerItem, OncePerHead, OncePerEvent}, d.OncePer) {
 		v.ps.add("once_per", "once_per must be item, head or event, not %q.", clip(d.OncePer, 40))
 	}
-	if !slices.Contains([]string{IfRunningSkip, IfRunningReplace}, d.IfRunning) {
-		v.ps.add("if_running", "if_running must be skip or replace, not %q.", clip(d.IfRunning, 40))
+	if !slices.Contains([]string{IfRunningSkip, IfRunningReplace, IfRunningAllow}, d.IfRunning) {
+		v.ps.add("if_running", "if_running must be skip, replace or allow, not %q.", clip(d.IfRunning, 40))
 	}
+	v.itemLessRules()
 	switch {
 	case len(d.Triggers) == 0:
 		v.ps.add("triggers", "Add at least one trigger: an event or a command.")
 	case len(d.Triggers) > maxTriggers:
 		v.ps.add("triggers", "A workflow may have at most %d triggers.", maxTriggers)
 	}
+	ids := map[string]string{}
 	for i, t := range d.Triggers {
-		v.trigger(t, fmt.Sprintf("triggers[%d]", i))
+		p := fmt.Sprintf("triggers[%d]", i)
+		v.trigger(t, p)
+		switch prev, dup := ids[t.ID]; {
+		case t.ID == "":
+		case !idRe.MatchString(t.ID):
+			v.ps.add(p+".id", "%q is not an id: use lower-case letters, digits and _, starting with a letter, at most 64.", clip(t.ID, 70))
+		case dup:
+			v.ps.add(p+".id", "The id %q is used by %s already; trigger ids must be unique in a workflow.", t.ID, prev)
+		default:
+			ids[t.ID] = p
+		}
 	}
-	v.cases(d.CancelOn, "cancel_on", scope{steps: true, order: 1 << 30}, true)
+	v.cases(d.CancelOn, "cancel_on", scope{steps: true, order: 1 << 30, waitEvent: true}, true)
 	if d.If != nil {
 		v.condition(d.If, "if", scope{ask: true}, 0)
 	}
@@ -237,11 +294,20 @@ func plainLine(s string) bool {
 
 func (v *validator) trigger(t Match, path string) {
 	v.match(t, path, scope{}, "trigger")
+	if et, ok := v.c.Event(t.Event); ok && et.NeedsID && t.ID == "" {
+		v.ps.add(path+".id", "A %s trigger needs an id, such as id: alerts: what belongs to it outside the workflow (its address and secret) is kept under that id and survives edits.", et.Name)
+	}
 	once := t.OncePer
 	if once == "" {
 		once = v.d.OncePer
 	} else if !slices.Contains([]string{OncePerItem, OncePerHead, OncePerEvent}, once) {
 		v.ps.add(path+".once_per", "once_per must be item, head or event, not %q.", clip(once, 40))
+		return
+	}
+	if v.itemLess {
+		if t.OncePer != "" && t.OncePer != OncePerEvent {
+			v.ps.add(path+".once_per", "once_per %s needs an item, and runs of this workflow have none: each event starts its own run.", t.OncePer)
+		}
 		return
 	}
 	if once != OncePerHead {
@@ -284,6 +350,9 @@ func (v *validator) match(m Match, path string, sc scope, kind string) {
 		if len(m.From) > 0 && !et.Sender {
 			v.ps.add(path+".from", "The forge does not say who caused %s, so from cannot apply to it.", et.Name)
 		}
+		if kind == "trigger" && len(et.Inputs) > 0 {
+			v.inputs(et.Name, et.Inputs, m.With, path, scope{})
+		}
 	} else if !commandRe.MatchString(m.Command) {
 		v.ps.add(path+".command", "%q is not a command name: use lower-case letters, digits, - and _, starting with a letter.", clip(m.Command, 40))
 	}
@@ -299,6 +368,19 @@ func (v *validator) match(m Match, path string, sc scope, kind string) {
 	}
 	if m.Early && (kind != "wait" || m.Command == "") {
 		v.ps.add(path+".early", "early only applies to commands in a wait: it keeps a command that came while the run was busy for the wait to come.")
+	}
+	if m.ID != "" && kind != "trigger" {
+		v.ps.add(path+".id", "id only names triggers.")
+	}
+	if m.With != nil {
+		switch {
+		case kind != "trigger":
+			v.ps.add(path+".with", "with only goes with triggers.")
+		case m.Event == "":
+			v.ps.add(path+".with", "A command takes no inputs, so leave with out.")
+		case len(et.Inputs) == 0:
+			v.ps.add(path+".with", "%s takes no inputs, so leave with out.", et.Name)
+		}
 	}
 	if m.OncePer != "" && kind != "trigger" {
 		v.ps.add(path+".once_per", "once_per only applies to triggers.")
@@ -391,6 +473,12 @@ func (v *validator) reachable(si *stepInfo, sc scope) string {
 	case si.step.End != nil:
 		return fmt.Sprintf("The step %s ends the run; there is nothing to read from it.", id)
 	}
+	if owner := siblingArm(sc.arms, si.arms); owner != nil {
+		if owner.step.Parallel != nil {
+			return fmt.Sprintf("The step %s is in another lane of the same parallel; lanes run side by side and cannot read each other. Steps after the parallel can read every lane.", id)
+		}
+		return fmt.Sprintf("The step %s is in another arm of the same branch, which never runs together with this one. Steps after the branch can read every arm.", id)
+	}
 	return ""
 }
 
@@ -439,29 +527,40 @@ func (v *validator) stepList(steps []Step, base string, finally bool) {
 }
 
 func (v *validator) scopeOf(si *stepInfo) scope {
-	return scope{steps: true, order: si.order, ancestors: si.ancestors, finally: si.finally}
+	return scope{steps: true, order: si.order, ancestors: si.ancestors, arms: si.arms, finally: si.finally}
 }
 
 func (v *validator) step(s *Step, path string, finally bool) {
 	si := v.infos[s]
 	sc := v.scopeOf(si)
 	n := 0
-	for _, set := range []bool{s.Uses != "", s.Wait != nil, s.Repeat != nil, s.End != nil} {
+	for _, set := range []bool{s.Uses != "", s.Wait != nil, s.Repeat != nil, s.End != nil, s.Branch != nil, s.Parallel != nil} {
 		if set {
 			n++
 		}
 	}
 	if n != 1 {
-		v.ps.add(path, "A step needs exactly one of uses, wait, repeat and end.")
+		v.ps.add(path, "A step needs exactly one of uses, wait, repeat, end, branch and parallel.")
 	}
+	container := s.Branch != nil || s.Parallel != nil
 	if s.ID != "" && !idRe.MatchString(s.ID) {
 		v.ps.add(path+".id", "%q is not an id: use lower-case letters, digits and _, starting with a letter, at most 64.", clip(s.ID, 70))
 	}
-	if s.ID == "" && s.Uses == "" && n == 1 {
+	if s.ID == "" && s.Uses == "" && !container && n == 1 {
 		v.ps.add(path, "Give this step an id: wait, repeat and end steps are named in run.step and their outcome is read by id.")
 	}
-	if finally && s.Uses == "" && n == 1 {
-		v.ps.add(path, "finally may only use step types: there is nothing left to wait for, repeat or end.")
+	if finally && s.Uses == "" && !container && n == 1 {
+		v.ps.add(path, "finally may only use step types, branches and parallels: there is nothing left to wait for, repeat or end.")
+	}
+	if si.lane != nil && n == 1 {
+		switch {
+		case s.Wait != nil:
+			v.ps.add(path, "A lane of a parallel cannot wait: a run waits in one place only. Put the wait after the parallel.")
+		case s.End != nil:
+			v.ps.add(path, "A lane of a parallel cannot end the run while the other lanes still work. Put the end after the parallel, with a condition on what the lane found.")
+		case s.Parallel != nil:
+			v.ps.add(path, "A parallel cannot hold another parallel; give the outer one more lanes instead.")
+		}
 	}
 	if s.If != nil {
 		v.condition(s.If, path+".if", sc, 0)
@@ -477,6 +576,9 @@ func (v *validator) step(s *Step, path string, finally bool) {
 	}
 	switch {
 	case s.Uses != "":
+		if si.typ != nil && v.itemLess && !s.SwitchedOff() {
+			v.needs(si, path)
+		}
 		if si.typ == nil {
 			ids := make([]string, len(v.c.Steps))
 			for i, st := range v.c.Steps {
@@ -492,12 +594,119 @@ func (v *validator) step(s *Step, path string, finally bool) {
 		v.repeat(si, path+".repeat")
 	case s.End != nil:
 		v.end(s.End, path+".end", sc)
+	case s.Branch != nil:
+		v.branch(s.Branch, path+".branch", sc, finally)
+	case s.Parallel != nil:
+		v.parallel(si, path+".parallel", finally)
+	}
+}
+
+// Bounds of branches and parallels.
+const (
+	MaxBranchCases = 10
+	MinLanes       = 2
+	MaxLanes       = 5
+)
+
+func (v *validator) branch(b *Branch, path string, sc scope, finally bool) {
+	switch {
+	case len(b.Cases) == 0:
+		v.ps.add(path+".cases", "A branch needs at least one case.")
+	case len(b.Cases) > MaxBranchCases:
+		v.ps.add(path+".cases", "A branch may have at most %d cases.", MaxBranchCases)
+	}
+	seen := map[string]bool{}
+	for j := range b.Cases {
+		c := &b.Cases[j]
+		p := fmt.Sprintf("%s.cases[%d]", path, j)
+		switch {
+		case c.Name == OutcomeElse:
+			v.ps.add(p+".name", "else is the name of the branch's else arm; give this case another name.")
+		case !idRe.MatchString(c.Name):
+			v.ps.add(p+".name", "%q is not a case name: use lower-case letters, digits and _, starting with a letter.", clip(c.Name, 60))
+		case seen[c.Name]:
+			v.ps.add(p+".name", "Another case of this branch is called %s already; case names must be unique in a branch.", c.Name)
+		}
+		seen[c.Name] = true
+		if c.If == nil {
+			v.ps.add(p+".if", "Give the case a condition (if); the branch takes the first case whose condition holds, and else when none does.")
+		} else {
+			v.condition(c.If, p+".if", sc, 0)
+		}
+		v.stepList(c.Steps, p+".steps", finally)
+	}
+	v.stepList(b.Else, path+".else", finally)
+}
+
+func (v *validator) parallel(si *stepInfo, path string, finally bool) {
+	p := si.step.Parallel
+	if len(p.Lanes) < MinLanes || len(p.Lanes) > MaxLanes {
+		v.ps.add(path+".lanes", "A parallel needs %d to %d lanes.", MinLanes, MaxLanes)
+	}
+	seen := map[string]bool{}
+	for j := range p.Lanes {
+		l := &p.Lanes[j]
+		lp := fmt.Sprintf("%s.lanes[%d]", path, j)
+		switch {
+		case !idRe.MatchString(l.Name):
+			v.ps.add(lp+".name", "%q is not a lane name: use lower-case letters, digits and _, starting with a letter.", clip(l.Name, 60))
+		case seen[l.Name]:
+			v.ps.add(lp+".name", "Another lane of this parallel is called %s already; lane names must be unique in a parallel.", l.Name)
+		}
+		seen[l.Name] = true
+		if len(l.Steps) == 0 {
+			v.ps.add(lp+".steps", "A lane needs at least one step.")
+		}
+		v.stepList(l.Steps, lp+".steps", finally)
+	}
+	v.exclusiveAcrossLanes(si, path)
+}
+
+// exclusiveAcrossLanes refuses two steps of one type in different lanes of
+// the parallel at path that give the same literal value to an input the
+// catalog marks Exclusive (a comment's marker): each would overwrite what
+// the other wrote, in whatever order the lanes happen to run.
+func (v *validator) exclusiveAcrossLanes(si *stepInfo, path string) {
+	type key struct{ uses, input, value string }
+	first := map[key]string{}
+	firstLane := map[key]int{}
+	for j, l := range si.step.Parallel.Lanes {
+		WalkList(StepList{Path: fmt.Sprintf("%s.lanes[%d].steps", path, j), Steps: l.Steps}, func(s *Step, p string) Visit {
+			o := v.infos[s]
+			if o == nil || o.typ == nil {
+				return Continue
+			}
+			for _, in := range o.typ.Inputs {
+				val, ok := s.With[in.Name].(string)
+				if !in.Exclusive || !ok || val == "" {
+					continue
+				}
+				k := key{s.Uses, in.Name, val}
+				prev, seen := first[k]
+				switch {
+				case !seen:
+					first[k], firstLane[k] = p, j
+				case firstLane[k] != j:
+					v.ps.add(p+".with."+in.Name, "%s in another lane uses the %s %q too; lanes run side by side, so each would overwrite what the other wrote. Give each its own %s.", prev, in.Name, clip(val, 60), in.Name)
+				}
+			}
+			return Continue
+		})
 	}
 }
 
 func (v *validator) wait(w *Wait, path string, sc scope) {
 	if len(w.For) == 0 {
 		v.ps.add(path+".for", "List at least one case to wait for.")
+	}
+	if v.itemLess {
+		for _, name := range sortedCaseNames(w.For) {
+			for i, m := range w.For[name] {
+				if m.Of == "" {
+					v.ps.add(fmt.Sprintf("%s.for.%s[%d]", path, clip(name, 60), i), "A run of this workflow has no item, so a wait only sees events on what an earlier step opened or posted: add of, naming that step.")
+				}
+			}
+		}
 	}
 	v.cases(w.For, path+".for", sc, false)
 	switch t := time.Duration(w.Timeout); {
@@ -527,11 +736,14 @@ func (v *validator) repeat(si *stepInfo, path string) {
 			end = o.order + 1
 		}
 	}
-	inner := scope{steps: true, order: end, ancestors: si.ancestors, exclude: si}
+	inner := scope{steps: true, order: end, ancestors: si.ancestors, arms: si.arms, exclude: si}
 	if r.Until != nil {
 		v.condition(r.Until, path+".until", inner, 0)
 	}
-	v.cases(r.CancelOn, path+".cancel_on", scope{steps: true, order: 1 << 30}, true)
+	if v.itemLess && len(r.CancelOn) > 0 {
+		v.ps.add(path+".cancel_on", "cancel_on matches events on the run's item, and runs of this workflow have none; leave it out.")
+	}
+	v.cases(r.CancelOn, path+".cancel_on", scope{steps: true, order: 1 << 30, waitEvent: true}, true)
 	v.stepList(r.Steps, path+".steps", false)
 }
 
@@ -695,6 +907,8 @@ func typeWord(t string) string {
 		return "a login"
 	case TypeAny:
 		return "any value"
+	case TypeData:
+		return "data from outside"
 	}
 	if k, e := elemOf(t); k == "list" {
 		return "a list of " + strings.TrimPrefix(typeWord(e), "a ")
@@ -716,7 +930,14 @@ func (v *validator) path(p, at string, sc scope) (vtype, bool) {
 	switch segs[0] {
 	case "event":
 		t = vtype{name: "event"}
+		if v.itemLess && !sc.waitEvent {
+			t = v.itemLessEvent()
+		}
 	case "item":
+		if v.itemLess {
+			v.ps.add(at, "Runs of this workflow have no item: its triggers (a webhook, a schedule, a form) are about no issue or pull request. Read event instead.")
+			return vtype{}, false
+		}
 		t = vtype{name: v.itemType()}
 	case "settings":
 		// Expand put every setting in place and named every reference it
@@ -839,6 +1060,15 @@ func (v *validator) record(si *stepInfo) vtype {
 	case s.Repeat != nil:
 		f["outcome"] = vtype{name: TypeString, enum: []string{OutcomeUntil, OutcomeMax}}
 		f["iterations"] = vtype{name: TypeInteger}
+	case s.Branch != nil:
+		var outs []string
+		for _, c := range s.Branch.Cases {
+			outs = append(outs, c.Name)
+		}
+		if len(s.Branch.Else) > 0 {
+			outs = append(outs, OutcomeElse)
+		}
+		f["outcome"] = vtype{name: TypeString, enum: outs}
 	case si.typ != nil:
 		if len(si.typ.Outcomes) > 0 {
 			f["outcome"] = vtype{name: TypeString, enum: si.typ.Outcomes}
@@ -881,27 +1111,38 @@ func schemaType(v any) vtype {
 
 func (v *validator) with(si *stepInfo, path string, sc scope) {
 	st, s := si.typ, si.step
-	for _, name := range sortedKeys(s.With) {
-		if _, ok := st.Input(name); !ok {
-			names := make([]string, len(st.Inputs))
-			for i, in := range st.Inputs {
-				names[i] = in.Name
-			}
-			v.ps.add(path+".with."+clip(name, 60), "%q is not an input of %s.%s It takes %s.", clip(name, 60), st.ID, didYouMean(name, names), strings.Join(names, ", "))
-		}
-	}
 	// A step the settings switched off never runs, so what it would get
 	// does not matter: an empty setting may switch a step off whose input
 	// needs a value.
 	if s.SwitchedOff() {
+		v.unknownInputs(st.ID, st.Inputs, s.With, path)
 		return
 	}
-	for _, in := range st.Inputs {
-		val, ok := s.With[in.Name]
+	v.inputs(st.ID, st.Inputs, s.With, path, sc)
+	switch st.ID {
+	case "agent":
+		v.agent(si, path)
+	case "triage":
+		if nonEmptyList(s.With["label_allowlist"]) && nonEmptyList(s.With["label_denylist"]) {
+			v.ps.add(path+".with", "label_allowlist and label_denylist cannot both be set; use one of them.")
+		}
+	case "start_workflow":
+		if w, _ := s.With["workflow"].(string); w == v.d.Name {
+			v.ps.add(path+".with.workflow", "A workflow cannot start itself.")
+		}
+	}
+}
+
+// inputs checks with, the inputs given to owner (a step type's id or an
+// event's name), against ins, the inputs owner declares.
+func (v *validator) inputs(owner string, ins []Input, with map[string]any, path string, sc scope) {
+	v.unknownInputs(owner, ins, with, path)
+	for _, in := range ins {
+		val, ok := with[in.Name]
 		p := path + ".with." + in.Name
 		if !ok {
 			if in.Required && in.Default == nil {
-				v.ps.add(path+".with", "%s needs the input %s: add it under with (%s).", st.ID, in.Name, strings.TrimSuffix(in.Description, "."))
+				v.ps.add(path+".with", "%s needs the input %s: add it under with (%s).", owner, in.Name, strings.TrimSuffix(in.Description, "."))
 			}
 			continue
 		}
@@ -917,16 +1158,16 @@ func (v *validator) with(si *stepInfo, path string, sc scope) {
 		}
 		v.value(val, in.Type, in, p, sc)
 	}
-	switch st.ID {
-	case "agent":
-		v.agent(si, path)
-	case "triage":
-		if nonEmptyList(s.With["label_allowlist"]) && nonEmptyList(s.With["label_denylist"]) {
-			v.ps.add(path+".with", "label_allowlist and label_denylist cannot both be set; use one of them.")
-		}
-	case "start_workflow":
-		if w, _ := s.With["workflow"].(string); w == v.d.Name {
-			v.ps.add(path+".with.workflow", "A workflow cannot start itself.")
+}
+
+func (v *validator) unknownInputs(owner string, ins []Input, with map[string]any, path string) {
+	for _, name := range sortedKeys(with) {
+		if _, ok := inputNamed(ins, name); !ok {
+			names := make([]string, len(ins))
+			for i, in := range ins {
+				names[i] = in.Name
+			}
+			v.ps.add(path+".with."+clip(name, 60), "%q is not an input of %s.%s It takes %s.", clip(name, 60), owner, didYouMean(name, names), strings.Join(names, ", "))
 		}
 	}
 }
@@ -963,8 +1204,13 @@ func (v *validator) value(val any, t string, in Input, path string, sc scope) {
 			return
 		}
 		if p, ok := exactPath(parts); ok {
-			if got, ok := v.path(p, path, sc); ok && !assignable(got.name, t) {
+			got, ok := v.path(p, path, sc)
+			switch {
+			case !ok:
+			case !assignable(got.name, t):
 				v.ps.add(path, "This expects %s, but %s is %s.%s", typeWord(t), p, typeWord(got.name), typeHint(got.name, t))
+			case got.name == TypeData && (len(in.Enum) > 0 || in.Format != ""):
+				v.ps.add(path, "%s is data from outside, which never decides a value from a fixed list or a name such as a label; write the value out.", p)
 			}
 			return
 		}
@@ -979,6 +1225,16 @@ func (v *validator) value(val any, t string, in Input, path string, sc scope) {
 			}
 		}
 		if templated {
+			if len(in.Enum) > 0 || in.Format == FormatLabel {
+				for _, pt := range parts {
+					if pt.path == "" {
+						continue
+					}
+					if got, ok := v.path(pt.path, path, sc); ok && got.name == TypeData {
+						v.ps.add(path, "%s is data from outside, which never decides a value from a fixed list or a name such as a label; write the value out.", pt.path)
+					}
+				}
+			}
 			if !assignable(TypeString, t) {
 				v.ps.add(path, "This expects %s; text with templates in it is only text.%s", typeWord(t), typeHint(TypeString, t))
 			}
@@ -1026,8 +1282,8 @@ func (v *validator) literal(val any, t string, in Input, path string, sc scope) 
 				v.ps.add(path, "This may name at most %d entries.", in.MaxItems)
 			}
 			for _, key := range sortedKeys(x) {
-				if strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > maxLabelLen || !plainLine(key) {
-					v.ps.add(path, "%q is not a name of 1 to %d characters on one line.", clip(key, 40), maxLabelLen)
+				if strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > MaxLabelLength || !plainLine(key) {
+					v.ps.add(path, "%q is not a name of 1 to %d characters on one line.", clip(key, 40), MaxLabelLength)
 				}
 				v.value(x[key], e, Input{MaxLength: in.MaxLength, Format: in.Format, Verbatim: in.Verbatim}, path+"."+clip(key, 60), sc)
 			}
@@ -1105,7 +1361,23 @@ func (v *validator) literal(val any, t string, in Input, path string, sc scope) 
 				v.ps.add(path+"."+clip(k, 60), "A field's type is one of %s.", strings.Join(schemaTypes, ", "))
 			}
 		}
+	case TypeFields:
+		_, fps := ParseFields(val, path)
+		v.ps = append(v.ps, fps...)
 	case TypeAny:
+	case TypeData:
+		// Any JSON goes out as it is; text in it may place values, which
+		// keep their JSON type when a string is one template alone.
+		switch x := val.(type) {
+		case map[string]any:
+			for _, k := range sortedKeys(x) {
+				v.value(x[k], TypeData, Input{}, path+"."+clip(k, 60), sc)
+			}
+		case []any:
+			for i, e := range x {
+				v.value(e, TypeData, Input{}, fmt.Sprintf("%s[%d]", path, i), sc)
+			}
+		}
 	default:
 		// Objects and branches only come from steps and events.
 		v.ps.add(path, "This expects %s, which only a template such as {{ steps.<id>.<output> }} can give.", typeWord(t))
@@ -1127,10 +1399,22 @@ const (
 	FormatInstruction  = "instruction"
 	FormatPathPrefix   = "path_prefix"
 	FormatBranchPrefix = "branch_prefix"
+	// FormatIntegration names an HTTP integration and FormatChat a chat
+	// one (Slack, Mattermost, Discord). Only the server knows which exist;
+	// the engine checks the name and the kind when a workflow is saved.
+	FormatIntegration = "integration"
+	FormatChat        = "chat_integration"
 )
+
+// MaxIntegrationName bounds an integration's name in a workflow.
+const MaxIntegrationName = 100
 
 func (v *validator) format(s, f, path string) {
 	switch f {
+	case FormatIntegration, FormatChat:
+		if strings.TrimSpace(s) == "" || strings.TrimSpace(s) != s || !plainLine(s) || utf8.RuneCountInString(s) > MaxIntegrationName {
+			v.ps.add(path, "%q is not an integration's name: one line of 1 to %d characters, as it is called under Integrations.", clip(s, 40), MaxIntegrationName)
+		}
 	case FormatLabel:
 		if s != "" && (strings.TrimSpace(s) == "" || !plainLine(s)) {
 			v.ps.add(path, "%q is not a label name: one line, not only spaces.", clip(s, 40))
@@ -1171,6 +1455,7 @@ func validBranchPrefix(p string) bool {
 // that only exists on pull requests needs triggers on pull requests, and
 // each context entry is fetched once.
 func (v *validator) agent(si *stepInfo, path string) {
+	v.agentWorkspace(si, path)
 	list, _ := si.step.With["context"].([]any)
 	seen := map[string]bool{}
 	for i, x := range list {

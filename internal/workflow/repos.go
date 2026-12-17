@@ -8,7 +8,9 @@ import (
 // Flow is what one run of a definition reads and writes. Run is the
 // listened repository the run is on; Reads holds it (the run's item and
 // event come from there) and what the steps read, Writes what they write.
-// A step without a repository input acts on Run.
+// A step without a repository input acts on Run. A run without an item has
+// Run "" and reads and writes only what its steps name; a step there that
+// names no repository (an agent without a workspace) reads and writes none.
 type Flow struct {
 	Run    string
 	Reads  []string
@@ -30,13 +32,19 @@ func Repositories(d *Definition, c *Catalog) []Flow {
 		}
 	}
 	var out []Flow
-	for _, run := range d.Repositories {
-		f := Flow{Run: run}
-		add(&f.Reads, run)
-		visit := func(s *Step, _ string) {
+	runs := d.Repositories
+	if IsItemLess(d, c) {
+		runs = []string{""}
+	}
+	for _, run := range runs {
+		f := Flow{Run: run, Reads: []string{}, Writes: []string{}}
+		if run != "" {
+			add(&f.Reads, run)
+		}
+		d.Walk(func(s *Step, _ string) Visit {
 			st, ok := c.Step(s.Uses)
 			if !ok || (!st.Reads && !st.Writes) || s.SwitchedOff() {
-				return
+				return Continue
 			}
 			target := run
 			for _, in := range st.Inputs {
@@ -44,15 +52,17 @@ func Repositories(d *Definition, c *Catalog) []Flow {
 					target = r
 				}
 			}
+			if target == "" {
+				return Continue
+			}
 			if st.Reads {
 				add(&f.Reads, target)
 			}
 			if st.Writes {
 				add(&f.Writes, target)
 			}
-		}
-		walkSteps(d.Steps, "steps", visit)
-		walkSteps(d.Finally, "finally", visit)
+			return Continue
+		})
 		slices.Sort(f.Reads)
 		slices.Sort(f.Writes)
 		out = append(out, f)

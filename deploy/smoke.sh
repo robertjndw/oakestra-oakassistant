@@ -6,7 +6,7 @@
 #
 # First the parts that need no forge or model: health and readiness, the listener split (no
 # admin API on the public port, the job API refuses unknown tokens), the removed feature routes,
-# the four built-in workflow templates and the catalog, the setup checklist states, runtime
+# the seven built-in workflow templates and the catalog, the setup checklist states, runtime
 # settings (validation is all-or-nothing), a GitHub connection and LLM endpoints whose
 # self-checks fail and must say why in plain words without echoing a secret (they point at the
 # fake Oakestra, which answers like a server that is neither GitHub nor a model), workflows
@@ -29,9 +29,22 @@
 # comment and a review get a feedback commit, a thumbs-up and a reply, and "/oak stop" ends the
 # run; a second run by "/oak fix" and "/oak approve" ends when its pull request is merged. A
 # second enabled workflow on the assignment trigger is refused. The docs follow-up of the README
-# is checked by the server (validated and saved disabled): the fake forge serves one repository
-# and its scripted model has no answer for the generic agent step, so it cannot run here. A
-# workflow's YAML export is saved again under another name and decodes to the same definition,
+# is checked by the server (validated and saved disabled): the fake forge serves one repository,
+# so it cannot run here.
+#
+# Before any item workflow exists, the triggers without an item are exercised, with the fake
+# forge's recorder standing in for outside services (an HTTP integration and a Mattermost one, on
+# the private network): the three templates without an item are refused at their placeholder
+# settings; a webhook workflow (an agent with workspace none, whose result the scripted model
+# fills, a branch on it, forge.create_issue, a parallel of http.request and notify.send, the other
+# arm skipped) answers 404 without a secret, 401 for a wrong bearer token or signature, 202 for a
+# signed call (HMAC, X-Hub-Signature-256) and 202 again for the same delivery id without a second
+# run; the run ends done and started by the webhook, exactly one issue is opened and each
+# integration is called once; no webhook or integration secret is in any answer, the server log or
+# the job output; an integration in use cannot be deleted (409); the admin API is not on the public
+# port and /hooks not on the admin one. A form with a required field is a 422 without it and a run
+# with it; a schedule shows next_due_at, refuses a cron under 5 minutes apart and loses its time
+# while disabled. A workflow's YAML export is saved again under another name and decodes to the same definition,
 # and GET /import says the import is done. At the end no job service may be left on the fake
 # Oakestra, and neither the App's private key, the model key, a job token nor an installation
 # token may appear in the server's log, in the job processes' output (the fake Oakestra's log)
@@ -144,14 +157,21 @@ expect 200 "GET /me"
 [ "$(jq -r '.admin' <<<"$body")" = true ] || fail "/me is not an admin (is OAS_ADMIN_AUTH=none set?): $body"
 
 step "removing leftovers of earlier runs"
-# Workflows go first: deleting one cancels its live runs, and a repository may only be deleted
-# once nothing depends on it. Only workflows that name nothing but smoke connections are ours;
-# one without repositories may be somebody's draft.
+# Workflows go first: deleting one cancels its live runs, and a repository or an integration may
+# only be deleted once nothing depends on it. Ours are the workflows that name nothing but smoke
+# connections and those whose name starts with "smoke-"; other ones without repositories may be
+# somebody's draft.
 acall GET /workflows
 expect 200 "GET /workflows"
-for id in $(jq -r '.[] | select(.repositories | length > 0 and all(startswith("smoke-"))) | .id' <<<"$body"); do
+for id in $(jq -r '.[] | select((.repositories | length > 0 and all(startswith("smoke-"))) or (.name | startswith("smoke-"))) | .id' <<<"$body"); do
   acall DELETE "/workflows/$id"
   expect 204 "removing stale workflow $id"
+done
+acall GET /integrations
+expect 200 "GET /integrations"
+for id in $(jq -r '.[] | select(.name | startswith("smoke-")) | .id' <<<"$body"); do
+  acall DELETE "/integrations/$id"
+  expect 204 "removing stale integration $id"
 done
 acall GET /connections
 expect 200 "GET /connections"
@@ -184,7 +204,7 @@ expect 404 "POST /jobs (jobs are started through POST /workflows/{id}/runs)"
 acall GET /workflow-templates
 expect 200 "GET /workflow-templates"
 printf '%s' "$body" >"$tmp/templates.json"
-[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["enrichment","fix-issue","review","triage"]' ] ||
+[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","enrichment","fix-issue","question-to-chat","review","triage","weekly-docs"]' ] ||
   fail "unexpected workflow templates: $(jq -c '[.[].id]' "$tmp/templates.json")"
 jq -e 'all(.[]; (.name | length > 0) and (.description | length > 0) and (.yaml | length > 0) and (.definition.steps | length > 0))' "$tmp/templates.json" >/dev/null ||
   fail "a template lacks a name, description, YAML or steps: $body"
@@ -197,7 +217,7 @@ acall GET /import
 expect 200 "GET /import"
 jq -e '.done == true and (.report | type == "object") and (.report.problems | type == "array")' <<<"$body" >/dev/null ||
   fail "the import of the old features is not done: $body"
-step "templates: four, each with YAML and a definition; the catalog lists the step types; the import is done"
+step "templates: seven, each with YAML and a definition; the catalog lists the step types; the import is done"
 
 acall GET /settings
 expect 200 "GET /settings"
@@ -537,7 +557,7 @@ fref="smoke-forge:$full_name"
 
 # Every template is a definition the server accepts, as its definition and as its YAML, before
 # any workflow listens to the repository (two fix workflows on one repository are refused later).
-for id in $(jq -r '.[].id' "$tmp/templates.json"); do
+for id in enrichment fix-issue review triage; do
   acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef "$id" "$fref")" '{definition: $d}')"
   expect 200 "validating template $id"
   [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template $id has problems: $body"
@@ -556,7 +576,7 @@ for after in ask build; do
   expect 200 "validating template fix-issue with after_plan $after"
   [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template fix-issue with after_plan $after has problems: $body"
 done
-step "workflows: all four templates validate as definitions and as YAML, and with their switches on"
+step "workflows: the four templates for issues and pull requests validate as definitions and as YAML, and with their switches on"
 
 # The README's docs follow-up (two repositories in the README, one here: the fake forge serves
 # one) is a definition the server accepts. The fake model cannot answer the agent step, so the
@@ -575,6 +595,342 @@ jq -e '.enabled == false and (.definition.if.all | any(.ask != null)) and .defin
 acall DELETE "/workflows/$docs_wf"
 expect 204 "removing the docs follow-up"
 step "workflows: the README's docs follow-up (an ask condition, an agent step) is accepted"
+
+# wait_run ID: waits until the run ended and the last body is its detail.
+run_ended() {
+  acall GET "/runs/$1"
+  [ "$status" = 200 ] && jq -e '.state | IN("done", "skipped", "failed", "cancelled")' <<<"$body" >/dev/null
+}
+wait_run() { wait_for "run $1 to end" run_ended "$1"; }
+# job_terminal ID: the job ended; wait_job waits for it and leaves its detail in the last body.
+job_terminal() {
+  acall GET "/jobs/$1"
+  [ "$status" = 200 ] && jq -e '.state | IN("done", "failed", "cancelled")' <<<"$body" >/dev/null
+}
+wait_job() { wait_for "job $1 to finish" job_terminal "$1"; }
+
+# ---- Workflows without an item: webhook, form and schedule triggers, an agent without a
+# repository, branch, parallel, integrations and forge.create_issue ----
+#
+# Nothing listens to the repository yet, and two polls see the issue this section opens before the
+# item workflows below exist, so it is history to them.
+
+# polls_after T: the repository was polled after unix millis T; sets polled_at.
+polls_after() {
+  acall GET "/repositories/$frepo"
+  polled_at=$(jq -r '.last_polled_at // 0' <<<"$body")
+  [ "$status" = 200 ] && [ "$polled_at" -gt "$1" ]
+}
+# two_polls: waits for two polls that started after now, so anything the fake holds now was seen.
+two_polls() {
+  polls_after 0 || true
+  local t=$polled_at
+  wait_for "a poll of $full_name" polls_after "$t"
+  t=$polled_at
+  wait_for "another poll of $full_name" polls_after "$t"
+}
+
+# The three templates without an item name placeholders (a repository, a chat integration) that
+# exist nowhere, so a save is refused with a problem that points at the setting.
+for id in alert-to-issue weekly-docs question-to-chat; do
+  acall POST /workflows/validate "$(jq -c --arg id "$id" '.[] | select(.id == $id) | {definition}' "$tmp/templates.json")"
+  expect 200 "validating template $id as shipped"
+  jq -e '(.problems | length > 0) and (.problems | all(.path | startswith("settings")))' <<<"$body" >/dev/null ||
+    fail "template $id should be refused at its placeholder settings: $body"
+done
+
+hook_secret="smoke-hook-$(openssl rand -hex 16)"
+integ_secret="smoke-api-$(openssl rand -hex 16)"
+chat_token="smoke-chat-$(openssl rand -hex 16)"
+recorder="$forge_internal/__fake/recorder"
+hook_delivery="smoke-delivery-$RANDOM$RANDOM"
+
+fcall DELETE /calls
+expect 204 "clearing the fake's recorded calls"
+fcall GET /issues
+expect 200 "listing the fake's issues"
+issues_before=$(jq '.issues | length' <<<"$body")
+
+# The outside services are the fake forge's recorder, which the compose network reaches by a
+# private address, so both integrations allow the private network (the guard refuses it otherwise).
+acall POST /integrations "$(jq -nc --arg u "$recorder/api" --arg s "$integ_secret" \
+  '{name: "smoke-api", kind: "http", base_url: $u, auth: "bearer", secret: $s, allow_private_network: true}')"
+expect 201 "POST /integrations (http)"
+api_integ=$(jq -r .id <<<"$body")
+acall POST /integrations "$(jq -nc --arg u "$recorder/chat/hooks/$chat_token" \
+  '{name: "smoke-chat", kind: "mattermost", secret: $u, allow_private_network: true}')"
+expect 201 "POST /integrations (mattermost)"
+chat_integ=$(jq -r .id <<<"$body")
+acall GET /integrations
+expect 200 "GET /integrations"
+jq -e '[.[] | select(.name | startswith("smoke-"))] | length == 2 and all(.has_secret and .allow_private_network)' <<<"$body" >/dev/null ||
+  fail "the integrations should show a stored secret and the private network switch: $body"
+for secret in "$integ_secret" "$chat_token"; do
+  if grep -qF -- "$secret" <<<"$body"; then fail "GET /integrations returns an integration secret"; fi
+done
+step "integrations: an HTTP API and a Mattermost webhook, both on the private network, secrets stored and never returned"
+
+# With its placeholders filled in, each of those templates is accepted.
+for id in alert-to-issue weekly-docs question-to-chat; do
+  acall POST /workflows/validate "$(jq -c --arg id "$id" --arg r "$fref" '.[] | select(.id == $id) | .definition
+    | (if .settings.repository then .settings.repository.value = $r else . end)
+    | (if .settings.chat then .settings.chat.value = "smoke-chat" else . end) | {definition: .}' "$tmp/templates.json")"
+  expect 200 "validating template $id with its settings filled"
+  [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template $id with its settings filled has problems: $body"
+done
+step "templates: the three without an item are refused at their placeholders and accepted once filled"
+
+# Webhook: an alert becomes an issue, then the team's API and chat are told in two lanes.
+cat >"$tmp/alert.yaml" <<YAML
+name: smoke-alert-to-issue
+description: Smoke test of a webhook run without a repository.
+triggers:
+  - id: alert
+    event: webhook.received
+steps:
+  - id: assess
+    uses: agent
+    with:
+      workspace: none
+      prompt: |-
+        Decide whether a person has to act on this alert: {{ event.body.alert }}
+      output:
+        actionable: boolean
+        title: string
+        description: string
+  - id: route
+    branch:
+      cases:
+        - name: actionable
+          if: {field: steps.assess.output.actionable, is: true}
+          steps:
+            - id: issue
+              uses: forge.create_issue
+              with:
+                repository: $fref
+                title: "{{ steps.assess.output.title }}"
+                body: "{{ steps.assess.output.description }}"
+            - id: both
+              parallel:
+                lanes:
+                  - name: api
+                    steps:
+                      - id: report
+                        uses: http.request
+                        with:
+                          integration: smoke-api
+                          method: POST
+                          path: /alert
+                          body: {issue: "{{ steps.issue.number }}", alert: "{{ event.body.alert }}"}
+                  - name: chat
+                    steps:
+                      - id: tell
+                        uses: notify.send
+                        with:
+                          integration: smoke-chat
+                          text: "An alert needs someone: {{ steps.issue.url }}"
+      else:
+        - id: ignore
+          uses: http.request
+          with: {integration: smoke-api, method: POST, path: /ignored}
+YAML
+acall POST /workflows "$(jq -nc --rawfile y "$tmp/alert.yaml" '{yaml: $y}')"
+expect 201 "saving the alert workflow"
+alert_wf=$(jq -r .id <<<"$body")
+acall GET "/workflows/$alert_wf"
+jq -e '.definition.repositories == [] and (.triggers | length == 1)
+  and (.triggers[0] | .key == "alert" and .event == "webhook.received" and .needs_secret and (.has_secret | not) and (.url | test("/hooks/[A-Za-z0-9_-]{20,}$")))' <<<"$body" >/dev/null ||
+  fail "the alert workflow should show its webhook without a secret: $body"
+hook_url=$(jq -r '.triggers[0].url' <<<"$body")
+hook_path="/hooks/${hook_url##*/hooks/}"
+hook_url="$public$hook_path"
+
+# hook URL PAYLOAD [CURL ARGS]: a POST of JSON; sets status and body.
+hook() {
+  local url=$1 payload=$2
+  shift 2
+  status=$(curl -sS -o "$tmp/body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data "$payload" "$@" "$url") || status=000
+  body=$(cat "$tmp/body" 2>/dev/null || true)
+}
+# sign PAYLOAD SECRET: the X-Hub-Signature-256 value for a body.
+sign() { printf 'sha256=%s' "$(printf '%s' "$1" | openssl dgst -sha256 -hmac "$2" | sed 's/^.* //')"; }
+
+alert='{"alert":"disk almost full on node-7"}'
+hook "$hook_url" "$alert" -H "X-Hub-Signature-256: $(sign "$alert" "$hook_secret")" -H "X-GitHub-Delivery: $hook_delivery"
+expect 404 "a webhook call before any secret is set"
+acall PUT "/workflows/$alert_wf/triggers/alert/secret" '{"secret":"too-short"}'
+expect 422 "a webhook secret that is too short"
+acall PUT "/workflows/$alert_wf/triggers/alert/secret" "$(jq -nc --arg s "$hook_secret" '{secret: $s}')"
+expect 204 "setting the webhook secret"
+acall GET "/workflows/$alert_wf"
+jq -e '.triggers[0].has_secret' <<<"$body" >/dev/null || fail "the webhook should show a secret after PUT: $body"
+step "webhook: without a secret the address answers 404, a short secret is a 422, then the trigger shows has_secret"
+
+hook "$hook_url" "$alert" -H "Authorization: Bearer wrong-$hook_secret"
+expect 401 "a webhook call with a wrong bearer token"
+hook "$hook_url" "$alert" -H "X-Hub-Signature-256: $(sign "$alert" "wrong-$hook_secret")" -H "X-GitHub-Delivery: $hook_delivery"
+expect 401 "a webhook call with a wrong signature"
+hook "$hook_url" "$alert" -H "X-GitHub-Delivery: $hook_delivery"
+expect 401 "a webhook call with no credential"
+acall GET "/runs?workflow_id=$alert_wf"
+[ "$(jq length <<<"$body")" = 0 ] || fail "a refused webhook call started a run: $body"
+hook "$hook_url" "$alert" -H "X-Hub-Signature-256: $(sign "$alert" "$hook_secret")" -H "X-GitHub-Delivery: $hook_delivery"
+expect 202 "a signed webhook call"
+hook "$hook_url" "$alert" -H "X-Hub-Signature-256: $(sign "$alert" "$hook_secret")" -H "X-GitHub-Delivery: $hook_delivery"
+expect 202 "the same delivery again"
+step "webhook: a wrong or missing credential answers 401, a signed call 202, and the same delivery 202 again"
+
+acall GET "/runs?workflow_id=$alert_wf"
+[ "$(jq length <<<"$body")" = 1 ] || fail "two deliveries with one id should be one run: $(jq -c '[.[] | {id, state}]' <<<"$body")"
+alert_run=$(jq -r '.[0].id' <<<"$body")
+wait_run "$alert_run"
+[ "$(jq -r .state <<<"$body")" = done ] ||
+  fail "the alert run ended $(jq -c '{state, outcome, reason, problem, steps: [.steps[] | {path, state, error}]}' <<<"$body")"
+jq -e '.started_by.kind == "webhook" and .started_by.trigger == "alert" and .automatic and (.repository_id // "") == "" and .item == null' <<<"$body" >/dev/null ||
+  fail "the alert run should say a webhook started it, without an item: $(jq -c '{started_by, automatic, repository_id, item}' <<<"$body")"
+jq -e '([.steps[] | select(.kind == "branch")] | length == 1 and .[0].outcome == "actionable")
+  and ([.steps[] | select(.step_id | IN("assess", "issue", "report", "tell")) | .state] | length == 4 and all(. == "done"))
+  and ([.steps[] | select(.step_id == "ignore") | .state] == ["skipped"])
+  and ([.steps[] | select(.kind == "parallel")] | length == 1)' <<<"$body" >/dev/null ||
+  fail "the alert run's rows are wrong: $(jq -c '[.steps[] | {path, kind, step_id, state, outcome}]' <<<"$body")"
+alert_number=$(jq -r '.steps[] | select(.step_id == "issue") | .outputs.number' <<<"$body")
+alert_started_by=$(jq -r '.started_by | .kind + " " + .name' <<<"$body")
+step "webhook run: the actionable arm ran, the other arm is skipped, both lanes are done, started by \"$alert_started_by\""
+
+# Exactly one issue, one call to the API and one chat message; the repeated delivery changed none.
+sleep 3
+fcall GET /issues
+[ "$(jq '.issues | length' <<<"$body")" = $((issues_before + 1)) ] || fail "expected exactly one new issue: $(jq -c '.issues[-3:]' <<<"$body")"
+jq -e --argjson n "$alert_number" '.issues[-1] | .number == $n and .title == "Scripted answer for title" and .pull == false' <<<"$body" >/dev/null ||
+  fail "the new issue is not the run's: $(jq -c '.issues[-1]' <<<"$body")"
+fcall GET /calls
+jq -e --argjson n "$alert_number" '(.calls | length) == 2
+  and ([.calls[] | select(.path == "/recorder/api/alert")] | length == 1 and .[0].method == "POST" and .[0].bearer
+        and (.[0].body | fromjson | .issue == $n and .alert == "disk almost full on node-7"))
+  and ([.calls[] | select(.path | startswith("/recorder/chat/hooks/"))] | length == 1 and .[0].method == "POST"
+        and (.[0].body | fromjson | .text | contains("An alert needs someone")))' <<<"$body" >/dev/null ||
+  fail "the integrations should have been called once each: $body"
+step "webhook run: issue #$alert_number opened once, the API called once with its bearer token, the chat told once"
+
+# The listeners keep to their own routes.
+call GET "$public/admin/v1/workflows"
+expect 404 "the admin API on the public port"
+call POST "${admin%/admin/v1}$hook_path" "$alert"
+expect 404 "the webhook route on the admin port"
+step "listeners: /admin/v1 is not served on the public port and /hooks not on the admin port"
+
+# An integration a workflow uses cannot be deleted or renamed.
+for id in "$api_integ" "$chat_integ"; do
+  acall DELETE "/integrations/$id"
+  expect 409 "deleting an integration that a workflow uses"
+  jq -e '.error.message | contains("smoke-alert-to-issue")' <<<"$body" >/dev/null || fail "the 409 should name the workflow: $body"
+done
+acall PATCH "/integrations/$api_integ" '{"name":"smoke-api-renamed"}'
+expect 409 "renaming an integration that a workflow uses"
+step "integrations: one a workflow uses cannot be deleted or renamed (409 naming the workflow)"
+
+# No secret in anything people or logs can read.
+compose logs --no-color oas-server >"$tmp/hook-server.log" 2>&1 || fail "cannot read the server log"
+compose logs --no-color oas-fakeoak >"$tmp/hook-jobs.log" 2>&1 || fail "cannot read the fake Oakestra log"
+: >"$tmp/hook-reads.json"
+for path in "/workflows/$alert_wf" "/workflows/$alert_wf/export" "/workflows/$alert_wf/versions" "/runs/$alert_run" \
+  "/runs?workflow_id=$alert_wf" /integrations "/integrations/$api_integ" "/integrations/$chat_integ"; do
+  acall GET "$path"
+  expect 200 "GET $path"
+  printf '%s\n' "$body" >>"$tmp/hook-reads.json"
+done
+for secret in "$hook_secret" "$integ_secret" "$chat_token"; do
+  for f in hook-reads.json hook-server.log hook-jobs.log; do
+    if grep -qF -- "$secret" "$tmp/$f"; then fail "a webhook or integration secret appears in $f"; fi
+  done
+done
+step "no webhook or integration secret in any answer, the server log or the job output"
+
+# Manual trigger: a form with a required field.
+cat >"$tmp/ask.yaml" <<YAML
+name: smoke-ask
+triggers:
+  - id: ask
+    event: manual.started
+    with:
+      fields:
+        question:
+          type: text
+          label: Question
+          required: true
+          max_length: 200
+steps:
+  - id: stop
+    end:
+      state: done
+      outcome: answered
+      reason: "Asked: {{ event.inputs.question }}"
+YAML
+acall POST /workflows "$(jq -nc --rawfile y "$tmp/ask.yaml" '{yaml: $y}')"
+expect 201 "saving the form workflow"
+ask_wf=$(jq -r .id <<<"$body")
+acall POST "/workflows/$ask_wf/runs" '{"trigger":"ask","inputs":{}}'
+expect 422 "a form run without its required field"
+jq -e '.error.message | contains("inputs.question")' <<<"$body" >/dev/null || fail "the 422 should name inputs.question: $body"
+acall GET "/runs?workflow_id=$ask_wf"
+[ "$(jq length <<<"$body")" = 0 ] || fail "a refused form run started a run: $body"
+acall POST "/workflows/$ask_wf/runs" '{"trigger":"ask","inputs":{"question":"why?"}}'
+expect 201 "a form run with its field"
+ask_run=$(jq -r .id <<<"$body")
+wait_run "$ask_run"
+jq -e '.state == "done" and .outcome == "answered" and .started_by.kind == "manual" and .reason == "Asked: why?"' <<<"$body" >/dev/null ||
+  fail "the form run should end answered: $(jq -c '{state, outcome, reason, started_by}' <<<"$body")"
+step "form: a run without the required field is a 422 naming inputs.question, with it the run is done"
+
+# Schedule trigger: a next time on save, nothing under 5 minutes apart, nothing while disabled.
+cat >"$tmp/weekly.yaml" <<YAML
+name: smoke-weekly
+triggers:
+  - id: weekly
+    event: schedule.due
+    with: {cron: "0 6 * * 1", timezone: Europe/Berlin}
+steps:
+  - id: stop
+    end: {state: done, outcome: ticked, reason: The schedule fired.}
+YAML
+now_ms=$(( $(date +%s) * 1000 ))
+acall POST /workflows "$(jq -nc --rawfile y "$tmp/weekly.yaml" '{yaml: $y}')"
+expect 201 "saving the schedule workflow"
+weekly_wf=$(jq -r .id <<<"$body")
+acall GET "/workflows/$weekly_wf"
+jq -e --argjson now "$now_ms" '.triggers[0] | .event == "schedule.due" and .next_due_at > $now and (.url // "") == ""' <<<"$body" >/dev/null ||
+  fail "a saved schedule should show its next due time: $(jq -c .triggers <<<"$body")"
+sed -e 's/0 6 \* \* 1/*\/2 * * * */' -e 's/smoke-weekly/smoke-weekly-fast/' "$tmp/weekly.yaml" >"$tmp/fast.yaml"
+acall POST /workflows "$(jq -nc --rawfile y "$tmp/fast.yaml" '{yaml: $y}')"
+expect 422 "a schedule firing every two minutes"
+acall POST "/workflows/$weekly_wf/disable"
+expect 200 "disabling the schedule workflow"
+acall GET "/workflows/$weekly_wf"
+jq -e '.enabled == false and (.triggers[0].next_due_at // null) == null' <<<"$body" >/dev/null ||
+  fail "a disabled schedule should show no next due time: $(jq -c '{enabled, triggers}' <<<"$body")"
+acall POST "/workflows/$weekly_wf/enable"
+expect 200 "enabling the schedule workflow"
+acall GET "/workflows/$weekly_wf"
+jq -e --argjson now "$now_ms" '.triggers[0].next_due_at > $now' <<<"$body" >/dev/null ||
+  fail "an enabled schedule should show its next due time again: $(jq -c .triggers <<<"$body")"
+step "schedule: saving shows next_due_at, a cron under 5 minutes is refused, disabling clears it"
+
+# Everything above is removed again; two polls then make the issue the run opened history before
+# any item workflow listens to the repository.
+for id in "$alert_wf" "$ask_wf" "$weekly_wf"; do
+  acall DELETE "/workflows/$id"
+  expect 204 "DELETE /workflows/$id"
+done
+hook "$hook_url" "$alert" -H "X-Hub-Signature-256: $(sign "$alert" "$hook_secret")" -H "X-GitHub-Delivery: smoke-after-delete-$RANDOM"
+expect 404 "a webhook call after the workflow was deleted"
+for id in "$api_integ" "$chat_integ"; do
+  acall DELETE "/integrations/$id"
+  expect 204 "DELETE /integrations/$id"
+done
+fcall DELETE /calls
+expect 204 "clearing the fake's recorded calls"
+two_polls
+step "webhook, form and schedule workflows and both integrations removed"
 
 # Bug enrichment first: triage's start_workflow step names it, and the warning goes away.
 save_workflow "$(tdef enrichment "$fref")"
@@ -604,19 +960,6 @@ acall POST /setup/test_run/verify
 expect 200 "verifying setup step test_run"
 [ "$(jq -r .status <<<"$body")" = todo ] || fail "test_run should wait for a test run: $(jq -c '{status, message}' <<<"$body")"
 step "setup: every step up to the test run is done"
-
-# wait_run ID: waits until the run ended and the last body is its detail.
-run_ended() {
-  acall GET "/runs/$1"
-  [ "$status" = 200 ] && jq -e '.state | IN("done", "skipped", "failed", "cancelled")' <<<"$body" >/dev/null
-}
-wait_run() { wait_for "run $1 to end" run_ended "$1"; }
-# job_terminal ID: the job ended; wait_job waits for it and leaves its detail in the last body.
-job_terminal() {
-  acall GET "/jobs/$1"
-  [ "$status" = 200 ] && jq -e '.state | IN("done", "failed", "cancelled")' <<<"$body" >/dev/null
-}
-wait_job() { wait_for "job $1 to finish" job_terminal "$1"; }
 
 acall POST "/workflows/$review_wf/runs" "$(jq -nc --arg r "$frepo" --argjson n "$pr_dry" '{repository_id: $r, kind: "pull", number: $n, dry_run: true}')"
 expect 201 "starting the dry-run review"
@@ -660,20 +1003,6 @@ expect 201 "pushing to pull request #$pr"
 head2=$(jq -r .head_sha <<<"$body")
 wait_for "a second review of pull request #$pr" reviews_at "$pr" 2
 
-# polls_after T: the repository was polled after unix millis T; sets polled_at.
-polls_after() {
-  acall GET "/repositories/$frepo"
-  polled_at=$(jq -r '.last_polled_at // 0' <<<"$body")
-  [ "$status" = 200 ] && [ "$polled_at" -gt "$1" ]
-}
-# two_polls: waits for two polls that started after now, so anything the fake holds now was seen.
-two_polls() {
-  polls_after 0 || true
-  local t=$polled_at
-  wait_for "a poll of $full_name" polls_after "$t"
-  t=$polled_at
-  wait_for "another poll of $full_name" polls_after "$t"
-}
 # settled: every job of the repository is terminal and no run is between two steps (a run that
 # waits for a person is fine).
 settled() {
@@ -957,7 +1286,7 @@ compose logs --no-color oas-fakeoak >"$tmp/jobs.log" 2>&1 || fail "cannot read t
 grep -q "exec output" "$tmp/jobs.log" || fail "the fake Oakestra log holds no job output; is it in exec mode?"
 key_line=$(sed -n 2p <<<"$app_key")
 for f in server jobs; do
-  for secret in "$model_key" "$key_line"; do
+  for secret in "$model_key" "$key_line" "$hook_secret" "$integ_secret" "$chat_token"; do
     if grep -qF -- "$secret" "$tmp/$f.log"; then fail "a secret appears in the $f log"; fi
   done
   if grep -qE 'PRIVATE KEY|oasjob_[A-Za-z0-9_-]{20,}|ghs_fake[0-9]+' "$tmp/$f.log"; then

@@ -51,6 +51,12 @@
 //   - forge.unassign_assistant only takes the assistant's own account and
 //     its handle off an issue.
 //
-// The package imports steps, forge, safetext, issuekit and fixplan, and no
-// engine or adapter.
+// CommentBlock, AddLabelsBlock, AssignBlock, UnassignBlock,
+// SetIssueTypeBlock and OpenPullBlock return the six step types as
+// steps.Block values: each catalog entry (inputs, outputs, title, category,
+// icon, what a run needs) beside its implementation; internal/blocks lists
+// them.
+//
+// The package imports steps, workflow, forge, safetext, issuekit and fixplan,
+// and no engine or adapter.
 package forgeact

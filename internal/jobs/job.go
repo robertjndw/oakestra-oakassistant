@@ -143,7 +143,7 @@ func (j Job) Subject() forge.Subject {
 	return forge.Subject{Number: j.Number, Pull: j.SubjectKind == "pull"}
 }
 
-const jobCols = `id, repository_id, feature, dedupe_key, number, head_sha, subject_kind, subject_title, subject_url,
+const jobCols = `id, COALESCE(repository_id, '') AS repository_id, feature, dedupe_key, number, head_sha, subject_kind, subject_title, subject_url,
 	event, state, attempt, mode, dry_run, service_name, service_id, service_deleted, deployed_at, token_hash,
 	llm_endpoint_id, model, outcome, error_kind, result, preview, transcript, error,
 	llm_requests, llm_prompt_tokens, llm_completion_tokens, publish_attempts, next_attempt_at,

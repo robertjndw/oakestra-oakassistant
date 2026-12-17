@@ -36,7 +36,7 @@ import {
 import { errorFor, formLevelError } from '../lib';
 import { useWording } from '../platforms/wording';
 import { BackendErrorAlert } from './backend-error';
-import { planTemplates } from '../workflows/templates';
+import { planTemplates, startsWithoutItem } from '../workflows/templates';
 import { WorkflowChoice } from './workflow-choice';
 
 /**
@@ -89,7 +89,8 @@ export function AddRepositoryForm({
     );
   }
   const existing = workflows.data;
-  const allTemplates = templates.data;
+  // A template that starts from outside the forge has no repository to attach to; the new workflow dialog offers it.
+  const allTemplates = templates.data.filter((t) => !startsWithoutItem(t.definition));
   // Workflows that are switched off would only be attached to do nothing, so they start unchecked.
   const attached = attach ?? new Set(existing.filter((w) => w.enabled).map((w) => w.id));
   // All of them to start with: their settings only comment.
@@ -239,7 +240,7 @@ export function AddRepositoryForm({
             workflows={existing}
             attached={attached}
             onAttachedChange={setAttach}
-            templates={templates.data}
+            templates={allTemplates}
             fromTemplates={fromChosen}
             onFromTemplatesChange={setFromTemplates}
           />

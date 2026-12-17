@@ -15,7 +15,7 @@ func TestSettings(t *testing.T) {
 	want := map[string]string{
 		"max_concurrent_jobs": "2", "default_poll_interval": "1m0s", "runner_image": "", "job_timeout": "30m", "job_token_budget": "",
 		"job_max_steps": "{}", "max_concurrent_jobs_per_repo": "2", "job_launch_timeout": "10m", "job_memory_mb": "2048",
-		"runner_image_overrides": "{}", "max_auto_jobs_per_repo": "20", "max_auto_jobs_per_author_hour": "10",
+		"runner_image_overrides": "{}", "max_auto_jobs_per_repo": "20", "max_auto_jobs_per_author_hour": "10", "max_auto_runs_per_workflow": "10",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("defaults = %v", got)

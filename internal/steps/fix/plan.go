@@ -130,3 +130,28 @@ func (*Plan) Finalize(_ context.Context, env steps.Env, res steps.AgentResult) (
 	}
 	return steps.Result{Outputs: out, Outcome: "planned"}, nil
 }
+
+// PlanBlock is the catalog entry and implementation of the step type fix.plan.
+func PlanBlock() steps.Block {
+	return steps.Block{Impl: &Plan{}, Type: workflow.StepType{ID: PlanStep, Kind: workflow.KindAgent,
+		Title: "Plan fix", Category: workflow.CategoryFix, Icon: "clipboard-list", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true, Outcomes: []string{"planned", "cannot_plan"},
+		Description: "Writes a short plan for fixing the run's issue, or says why it cannot.",
+		Inputs: []workflow.Input{
+			workflow.InstructionsInput("the plan"),
+			{Name: "note", Type: workflow.TypeString, MaxLength: 8000, Fenced: true,
+				Description: "What the person who asked wrote after the command; templated values are untrusted data, fenced in the prompt."},
+			{Name: "change_request", Type: workflow.TypeString, MaxLength: 8000, Fenced: true,
+				Description: "A change asked of the previous plan; templated values are untrusted data, fenced in the prompt."},
+			{Name: "previous_plan", Type: "fix_plan", Description: "The plan to revise. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
+			{Name: "note_author", Type: workflow.TypeLogin, Description: "Who wrote the note."},
+			{Name: "change_request_author", Type: workflow.TypeLogin, Description: "Who asked for the change."},
+			workflow.AfterPlanInput("What follows the plan: with ask or build the prompt says the plan is the brief of the job that builds it, with stop that it is for people to read."),
+			workflow.ProtectedPathsInput(),
+			workflow.MaxChangedFilesInput(),
+		},
+		Outputs: []workflow.Output{
+			{Name: "plan", Type: "fix_plan", Description: "The plan."},
+			{Name: "summary", Type: workflow.TypeString, Description: "The plan's summary."},
+			{Name: "reason", Type: workflow.TypeString, Description: "Why there is no plan, for outcome cannot_plan."},
+		}}}
+}

@@ -65,6 +65,9 @@ export const workflowTemplates = (): WorkflowTemplate[] =>
     ['triage', 'triage'],
     ['enrichment', 'enrichment'],
     ['fix-issue', 'fix-issue'],
+    ['alert-to-issue', 'alert-to-issue'],
+    ['weekly-docs', 'weekly-docs'],
+    ['question-to-chat', 'question-to-chat'],
   ].map(([id, file]) => {
     const definition = JSON.parse(readFileSync(resolve(process.cwd(), '../../internal/workflow/testdata', `template-${file}.json`), 'utf8')) as WorkflowDefinition;
     return {
@@ -83,6 +86,7 @@ export const run = (over: Partial<Run> = {}): Run => ({
   version: 3,
   repository_id: 'r1',
   item: { kind: 'pull', number: 42, title: 'Fix the scheduler', url: 'https://github.com/oakestra/oakestra/pull/42' },
+  started_by: { kind: 'command', name: 'review' },
   state: 'done',
   decisions: {},
   automatic: false,

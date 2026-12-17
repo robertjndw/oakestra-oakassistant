@@ -54,3 +54,9 @@ export function planTemplates(templates: readonly WorkflowTemplate[], taken: rea
     return { template, name, definition };
   });
 }
+
+const ITEMLESS_EVENTS = new Set(['webhook.received', 'schedule.due', 'manual.started']);
+
+/** Whether every trigger of a definition is about no issue or pull request. */
+export const startsWithoutItem = (definition: WorkflowDefinition): boolean =>
+  definition.triggers.length > 0 && definition.triggers.every((t) => t.event !== undefined && ITEMLESS_EVENTS.has(t.event));

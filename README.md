@@ -90,6 +90,7 @@ public listener (`OAS_PUBLIC_URL`, host port 8098), which can stay inside your n
 | server (root) | system manager, each cluster's resource abstractor (port 11012) | create and delete job services, list worker nodes |
 | worker nodes | server, `OAS_PUBLIC_URL` | job spec, model requests, result |
 | worker nodes | GitHub, HTTPS | `git fetch` of the repository with a read-only token |
+| your services (optional) | server, `/hooks/<id>` on the public listener | only for workflows with a webhook trigger, which you choose to expose |
 
 Worker nodes never talk to the model server directly and never receive the model's API key.
 
@@ -355,6 +356,16 @@ template only comments (or posts a commenting review); one setting gives it the 
 Every template starts with `repositories: []`: you give it the repositories it works on. The
 review template starts only on a request unless `auto_review` is on.
 
+Three more templates show what workflows without an item can do. Like the others they are saved
+disabled; their placeholders are settings (`repository`, `chat`) whose example values name nothing
+that exists, so saving is refused until you fill them in, and the error names the setting.
+
+| Template | Starts on | What it does |
+| --- | --- | --- |
+| `alert-to-issue` (Alert to issue) | a call to the workflow's webhook | A model reads the alert without any repository; when a person has to act, a `branch` opens an issue in the `repository` setting and tells the `chat` integration about it. |
+| `weekly-docs` (Weekly docs pull request) | Mondays at 6:00 UTC | An editing agent fixes the documentation of the `repository` setting and `forge.open_pull` proposes it as a draft pull request on a branch of its own. |
+| `question-to-chat` (Question to chat) | an admin's form on the workflow page | A model answers the question without any repository and `notify.send` posts the answer to the `chat` integration. |
+
 ### Managing workflows
 
 - **Attach and detach** a repository (`POST` and
@@ -373,13 +384,21 @@ review template starts only on a request unless `auto_review` is on.
 - A repository that is deleted is first taken out of every workflow that names it.
 
 Everything above is also in the admin API: `GET/POST /admin/v1/workflows`,
-`POST /workflows/validate` (checks a definition and saves nothing),
+`POST /workflows/validate` (checks a definition and saves nothing; it also returns the input as
+canonical `definition` JSON and as `yaml`, settings references kept, whenever it decoded),
 `GET/PUT/DELETE /workflows/{id}`, `POST /workflows/{id}/enable` and `/disable`,
 `GET /workflows/{id}/versions`, `GET /workflows/{id}/export` (YAML), `POST` and
 `DELETE /workflows/{id}/repositories/{repository_id}`, `POST /workflows/{id}/runs`,
 `GET /workflows/{id}/backfill`, `GET /workflows/{id}/outcomes`, `GET /runs`, `GET /runs/{id}`,
 `POST /runs/{id}/retry` and `/cancel`, `GET /workflow-templates`, `GET /workflow-catalog` and
 `GET /import`.
+
+Outside services that workflows send to are integrations (an HTTP API, or a Slack, Mattermost or
+Discord incoming webhook), kept by name with their secret sealed and never returned:
+`GET/POST /admin/v1/integrations`, `GET/PATCH/DELETE /integrations/{id}` (a delete or rename is
+refused with the names of the workflows that use it) and `POST /integrations/{id}/test` (admin;
+a GET to `path` for HTTP, a fixed test message for chat; it returns a status and a short message, never the service's answer).
+Reading needs a signed-in user, changing and testing an administrator.
 
 ### Triggers and comment commands
 
@@ -798,6 +817,60 @@ A trigger is `event: <name>` or `command: <name>`, one of the two. Events:
 - `cancel_on` ends a live run as cancelled when one of its cases matches, wherever the run is:
   `cancel_on: {stopped: [{command: stop}]}`. The case's name becomes `run.outcome`.
 
+#### Triggers without an item: webhook, schedule, form
+
+Three more events start a workflow from outside the forge. Their runs have **no repository and
+no item**: a workflow's triggers are either all forge events and commands or all of these, and
+such a workflow lists no `repositories`, has no `cancel_on`, and every step that needs a
+repository names it in its `repository` input (an `agent` with `workspace: none` needs none).
+`item.*` does not exist there; `event.*` holds what the trigger brings. `once_per` is `event`
+and `if_running` defaults to `allow` (runs go side by side; `skip` and `replace` still work).
+
+| Event | Inputs (`with`) | `event.*` |
+| --- | --- | --- |
+| `webhook.received` | none; the trigger needs an `id` | `body` (the JSON body, data from outside), `received_at`, `delivery` |
+| `schedule.due` | `cron` (five fields), `timezone` (default `UTC`) | `scheduled_at` |
+| `manual.started` | `fields`: the form | `inputs.<field>` (typed as declared), `by` |
+
+```yaml
+name: Alert summary
+triggers:
+  - {id: alerts, event: webhook.received}
+steps:
+  - uses: agent
+    with:
+      workspace: none
+      prompt: "Summarize this alert for the on-call team: {{ event.body.alert }}"
+      output: {summary: string}
+```
+
+- **Webhook.** The workflow page shows the trigger's address, `POST <OAS_WEBHOOK_URL or
+  OAS_PUBLIC_URL>/hooks/<id>`, on the public listener. It accepts nothing until an admin sets its
+  secret (`PUT /admin/v1/workflows/{id}/triggers/{key}/secret`, at least 24 characters; stored
+  encrypted, never shown again). A caller sends the secret as `Authorization: Bearer <secret>` or
+  signs the raw body as GitHub does (`X-Hub-Signature-256: sha256=<HMAC>`). The body is JSON of at
+  most 256 KiB, nested at most 32 deep. A delivery id (`X-GitHub-Delivery`, `Idempotency-Key` or
+  `X-Delivery-ID`) makes a repeated delivery start nothing. Answers: 202 accepted (also for a
+  repeat or a run the condition skipped), 401 wrong credential, 404 for an unknown, disabled or
+  secret-less address alike, 413, 400, and 429 with `Retry-After` over a rate limit or the cap.
+  An edit that keeps the trigger's `id` keeps its address and secret.
+- **Schedule.** Standard cron fields (minute, hour, day of month, month, day of week) in a named
+  time zone, daylight saving followed; times must be at least 5 minutes apart over a whole year.
+  After the server was down, the times it missed give one run. A disabled workflow never fires,
+  and enabling it starts from the next time, not from the ones it missed.
+- **Form.** `fields` maps names to `{type, label?, description?, required?, default?, enum?, min?,
+  max?, max_length?}` with type `text`, `longtext`, `choice` (with `enum`), `boolean`, `number`
+  or `integer`. The workflow's run button sends `inputs`; a wrong value is refused per field.
+- `event.body` is **data from outside**: a step input that takes text, a number or a boolean may
+  use it (a number or boolean must be one at run time, else the step fails), but
+  never a login, label, branch, repository, issue, pull request, command or a value from a fixed
+  list. It is fenced for agents and defused in comments like any untrusted text.
+- Automatic runs from webhooks and schedules are capped by `max_auto_runs_per_workflow` (running
+  runs of the workflow); runs from the form, an admin's run and dry runs are not. A dry run of a
+  webhook or schedule workflow takes a sample `body`.
+- Retry, cancel, dry runs and finally work as for any run; a backfill and a run on an issue are
+  refused, and `start_workflow` cannot start or be used in such a workflow.
+
 ### Conditions
 
 ```yaml
@@ -859,8 +932,8 @@ input is required; an optional input falls back to its default or stays unset.
 
 ### Steps, wait, repeat, end and finally
 
-A step is exactly one of `uses` (a step type with its inputs under `with`), `wait`, `repeat` or
-`end`. The last three need an `id`. Ids are lower-case letters, digits and `_`, at most 64.
+A step is exactly one of `uses` (a step type with its inputs under `with`), `wait`, `repeat`,
+`end`, `branch` or `parallel`. `wait`, `repeat` and `end` need an `id`. Ids are lower-case letters, digits and `_`, at most 64.
 `on_failure: continue` on a step type step lets the run go on when it fails: its outputs are
 missing, so the steps that need them are skipped. Without it a failure fails the run.
 
@@ -945,11 +1018,62 @@ finally:
   `run.outcome`) and a `reason` (a sentence people read, at most 1000 characters; templates are
   allowed). This is how a step's verdict stops a workflow: a step type declares outcomes
   (`fix.plan`: `planned` or `cannot_plan`) and an `end` step with an `if` acts on it.
+- **branch** takes the first of its `cases` whose `if` holds, else its `else` steps, else nothing:
+
+  ```yaml
+  - id: route
+    branch:
+      cases:                            # 1 to 10, names like ids; "else" is reserved
+        - name: bug
+          if: {field: steps.triage.type, is: bug}
+          steps:
+            - uses: forge.add_labels
+              with: {labels: [bug]}
+        - name: question
+          if: {field: steps.triage.type, is: question}
+          steps: []                     # an arm may be empty
+      else:
+        - uses: forge.comment
+          with: {body: Thanks, we will look at it., marker: thanks}
+  ```
+
+  The arm is decided once and stored before any of its steps starts: `steps.route.outcome` is the
+  case's name, `else`, or empty when nothing matched, and a restart or a retry never takes
+  another arm (unless the branch itself failed because its cases could not be checked). Steps of
+  the arms not taken show as skipped. Arms may hold waits, repeats, ends and further branches; an
+  arm cannot read the steps of a sibling arm. Inside a repeat each iteration decides again.
+- **parallel** runs 2 to 5 `lanes` side by side, each in order, and goes on when every lane
+  finished:
+
+  ```yaml
+  - id: both
+    parallel:
+      lanes:
+        - name: review
+          steps:
+            - id: check
+              uses: agent
+              with: {prompt: Check the docs for this change., output: {verdict: string}}
+        - name: tell
+          steps:
+            - uses: notify.send
+              with: {integration: team-chat, text: "Checking {{ item.url }}"}
+  - uses: forge.comment
+    with: {body: "Docs: {{ steps.check.output.verdict }}", marker: docs}
+  ```
+
+  A lane waiting for a long job never holds up the other. A lane may hold repeats and branches but
+  no `wait`, `end` or `parallel` at any depth, cannot read another lane's steps, and two lanes
+  cannot write the same comment marker; the steps after the parallel read every lane. A step that
+  fails in a lane ends the run and stops the other lanes' jobs, unless it has
+  `on_failure: continue`; retrying the run runs the failed lane again and keeps what the others did.
 - **finally** runs after the run ended as done, failed or cancelled (not after a skipped run),
-  also after a person cancelled it. It holds only step types, and `run` holds the end state. A
+  also after a person cancelled it. It holds step types, branches and parallels, and `run` holds
+  the end state. A
   failing finally step is recorded and changes nothing.
 - **start_workflow** starts another workflow on the same item (the target needs the
-  `workflow.started` trigger). A run started this way cannot start another.
+  `workflow.started` trigger). A run started this way cannot start another. A target without an
+  item (a webhook, schedule or form workflow) is refused when saving.
 
 ### Step types
 
@@ -972,8 +1096,9 @@ assign or where to push.
 
 ##### `agent`
 
-Runs the model on a checkout of a repository's default branch head with a prompt of the workflow's
-own. Its output is model text, so steps that post it defuse it.
+Gives the model a task you write. It works in a checkout of a repository's default branch or, with
+`workspace: none`, without a repository. When a later step posts the output, mentions in it notify
+nobody.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1234,6 +1359,62 @@ Gives an issue one of the forge's issue types.
 
 Outputs: `refused` (boolean).
 
+##### `forge.create_issue`
+
+Opens an issue, also from a run without an item. Mentions in model or event text never notify
+anyone, labels the repository does not have are dropped and named, and a retry after a crash
+finds the issue it opened (by a hidden marker naming the run) instead of opening another. An issue
+the assistant opened in a run never starts that run's workflow again, not through other workflows
+in between either, and commands are only read from comments, never from an issue's text.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `repository` | `repository` |  | Where to open it, written out; the run's repository when left out (required in runs without an item). |
+| `title` | `string` |  | The title. Required. At most 256 characters, one line. |
+| `body` | `string` |  | The description. At most 65536 characters. |
+| `labels` | `list<string>` |  | Labels the repository has. At most 20 entries. |
+
+Outputs: `issue` (issue); `number` (integer); `url` (string).
+
+##### `http.request`
+
+Calls an HTTP integration (category Integrations). The workflow names the integration; its
+address and credential stay with it and never appear in a definition, preview or log.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `integration` | `string` |  | The HTTP integration's name. Required, written out. |
+| `method` | `string` | `GET` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Written out. |
+| `path` | `string` |  | Appended to the integration's base address; it can never leave it. |
+| `query` | `map<string>` |  | Query parameters. |
+| `body` | `data` |  | The JSON body, any JSON value; `"{{ x }}"` alone keeps the value's type. Not for GET and HEAD. |
+| `on_error_status` | `string` | `fail` | `continue` finishes the step with `ok: false` on a status that is not success. |
+
+Outputs: `status` (number); `ok` (boolean); `body` (data: the JSON answer up to 64 KiB, missing
+otherwise, with a note). A request that never left is tried again, and so is a `429` or `503`
+with `Retry-After`, after that time. GET and HEAD are repeated freely. Any other request whose
+result is unknown (a timeout, or a server restart between sending and storing the answer) fails
+the step and is never sent twice; retrying the step sends it again. Every request
+carries an `Idempotency-Key` that stays the same for one attempt of the step.
+
+##### `notify.send`
+
+Posts a message to a Slack, Mattermost or Discord integration. Mass mentions are defused and the
+text is cut to what the service takes. Like `http.request`, a message whose delivery is unknown is
+never sent twice: the step fails instead. Empty text skips the step.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `integration` | `string` |  | The chat integration's name. Required, written out. |
+| `text` | `string` |  | The message. Required. At most 40000 characters. |
+
+Outputs: `sent` (boolean).
+
+A save is refused when an integration input names no integration or one of the wrong kind (a chat
+service for `http.request`, an HTTP API for `notify.send`); a run checks again and fails the step
+when the integration was deleted or renamed since. A dry run calls nothing and
+shows the request (method, integration, path and the names of its query parameters) or the text.
+
 ##### `start_workflow`
 
 Starts another workflow on the same item, if it has the workflow.started trigger, under that
@@ -1246,7 +1427,9 @@ workflow's own dedupe key. A run started this way cannot start another.
 ### The agent step
 
 The `agent` step runs a task you write, as the model's only instruction, on a checkout of one
-repository.
+repository, or with `workspace: none` on its prompt alone: no checkout, no clone token, no tool
+but returning its result, the default model endpoint and runner image. A runner image older than
+the server fails such a job and says why.
 
 - The checkout is **always the default branch head** of the step's repository (its
   `repository` input, else the run's), never a pull request's head and never a fork, and the
@@ -1341,6 +1524,11 @@ Whatever the model is told to edit, the change goes only to the docs repository 
   write to a public one, unless the workflow says `allow_private_to_public: true`. Unknown
   visibility counts as private. A real run checks the repositories' visibility again when it
   starts, and fails before any model call when it would let private content out.
+- **Sending private content to an integration is a warning.** A save warns when a run that reads
+  a private repository, or one whose visibility is unknown, also reaches `http.request` or
+  `notify.send`: what the run read can end up at that service. Saving still works, since telling
+  your own team's chat about a private repository is often the point; `allow_private_to_public:
+  true` silences the warning.
 - **One enabled workflow per repository may listen to `issue.assigned_to_assistant`.** A save
   that would make a second one is refused.
 - **Writes only add.** `forge.add_labels` and `forge.assign` take only labels the repository has
@@ -1606,6 +1794,7 @@ source of truth). Invalid values stop the server at start with one message listi
 | `OAS_OAKESTRA_PASSWORD` | none, required | Its password. |
 | `OAS_SECRET_KEY` | none, required | Base64 of 32 random bytes; encrypts stored App keys and API keys. |
 | `OAS_PUBLIC_URL` | empty | Base URL worker nodes use to reach the public listener. Empty means no job can report back (the server warns). |
+| `OAS_WEBHOOK_URL` | empty | Base URL outside services call workflow webhooks at (`POST <url>/hooks/<id>` on the public listener), when it differs from `OAS_PUBLIC_URL`; empty means `OAS_PUBLIC_URL`. Only used to show each webhook's address. |
 | `OAS_OAKESTRA_ORGANIZATION` | empty | Organization name sent at login; empty means root. |
 | `OAS_OAKESTRA_API` | `http://system_manager:10000` | System manager base URL. |
 | `OAS_AUTH_URL` | `http://system_manager:10000/api` | API base used to check dashboard tokens (`GET <url>/user/<name>`). |
@@ -1644,6 +1833,7 @@ Runtime settings live in the database and are changed on the Settings page (admi
 | `runner_image_overrides` | `{}` | | per repository images, `{"owner/name": "image"}` |
 | `max_auto_jobs_per_repo` | `20` | 1 to 1000 | automatic runs of one repository that are running (waiting runs do not count); more are skipped with a warning on the repository |
 | `max_auto_jobs_per_author_hour` | `10` | 1 to 1000 | automatic runs one author's issues, pull requests and comments may start on one repository per hour |
+| `max_auto_runs_per_workflow` | `10` | 1 to 1000 | running automatic runs of one workflow without an item (webhooks, schedules); more are skipped (a webhook answers 429) and the trigger shows why |
 
 ## Security model
 
@@ -1656,6 +1846,7 @@ Runtime settings live in the database and are changed on the Settings page (admi
 | GitHub installation tokens | server memory, about one hour each | read-only clone tokens go to the job's runner; write tokens never leave the server |
 | Per-job start token | the job service's environment; its SHA-256 in the database | the runner of that job, for one `GET spec` |
 | Per-job session token | the runner's memory; its SHA-256 in the database | the runner of that job |
+| Webhook secrets | database, encrypted the same way, bound to the trigger's row | the server only; compared in constant time, never returned or logged |
 | `OAS_SECRET_KEY`, Oakestra password | the addon's environment | see the definition note below |
 
 The admin API never returns a private key or an API key (only `has_secret` and
@@ -1855,11 +2046,15 @@ workflows made from the templates:
   ends on `/oak stop` or a merge;
 - a second workflow on the assignment trigger is refused, and the server accepts the README's docs
   follow-up;
-- no job service is left behind, and no key or token shows up in the server log, the job output or
-  any run.
+- before any of that, a webhook workflow without a repository runs: a signed call (and no other)
+  starts it, a repeated delivery id does not start a second run, an agent with `workspace: none`,
+  a `branch`, `forge.create_issue` and a `parallel` of `http.request` and `notify.send` ran once each
+  against the fake forge's recorder, a form without its required field is refused, and a schedule
+  shows its next time and loses it while disabled;
+- no job service is left behind, and no key or token (nor a webhook or integration secret) shows up
+  in the server log, the job output or any run.
 
-The docs follow-up cannot run there: the fake forge serves one repository and its scripted model has
-no answer for the generic agent step. Every wait is bounded (`SMOKE_TIMEOUT`, 120 seconds by
+The docs follow-up cannot run there: the fake forge serves one repository. Every wait is bounded (`SMOKE_TIMEOUT`, 120 seconds by
 default) and a failure prints the end of the server log. The script needs `docker` for the logs and
 follows `COMPOSE_PROJECT_NAME`, so an isolated run next to other stacks looks like this:
 
@@ -1942,9 +2137,13 @@ platform needs no frontend code. `internal/forge/forgetest` has the in-memory fa
 packages test against; its `Driver` is a minimal token-style adapter. See "Adding a platform" in
 `internal/forge/doc.go`.
 
-**Another step type**: describe it in the catalog (`internal/workflow/builtin.go`: its inputs with
-types, defaults and bounds, its outputs and outcomes), then implement it under
-`internal/steps/<name>` and register it in `stepRegistry` of `cmd/oas-server`. An agent step type
+**Another step type**: write a package under `internal/steps/<name>` that exports its
+`steps.Block`: the catalog entry (`workflow.StepType`: id, kind, title, category, a lucide icon
+name, what a run needs, its inputs with types, defaults and bounds, its outputs and outcomes;
+shared inputs such as `workflow.InstructionsInput` are in `internal/workflow/inputs.go`) beside
+the implementation. Then add one line to `Steps` in `internal/blocks`, which builds the catalog
+and the registry the server runs and checks that every block has a unique id, an implementation
+of its kind and a description for every input and output. An agent step type
 implements `steps.AgentStep`: the runner half goes into `internal/featurekit` (a `Kit`: id, result
 JSON Schema, prompt over the checkout, registered in `featurekit.go`), and the server half
 (`Prepare`, `ResultSchema`, `Finalize`) turns the validated result into outputs. An action step
@@ -1958,6 +2157,57 @@ uploaded change set (`Env.Changes`); `internal/steps/fix` is the example. The ed
 templates and the validation read the catalog, so no UI code is needed for a new step type.
 New workflows go into `internal/workflow/templates/*.yaml`.
 `AGENTS.md` lists the import rules that keep the runner free of server code and secrets.
+
+A worked example, an action that adds a reaction to the run's item:
+
+```go
+// internal/steps/react/react.go
+package react
+
+type React struct{}
+
+func (React) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.Result, error) {
+	content, _ := env.Inputs["content"].(string)
+	if env.Run.DryRun {
+		return steps.Result{Preview: &steps.Preview{Kind: "reaction", Title: content}}, nil
+	}
+	var done struct{ Done bool }
+	if _, err := claim.Load(&done); err != nil || done.Done {
+		return steps.Result{}, err // a replay after a crash does not react twice
+	}
+	if err := claim.Save(ctx, struct{ Done bool }{true}); err != nil {
+		return steps.Result{}, err // ErrStopped: the run was cancelled, write nothing
+	}
+	return steps.Result{Note: "Reacted."}, env.Forge.AddReaction(ctx, env.Repository.Repo,
+		forge.ReactionTarget{Subject: env.Item.Subject}, forge.Reaction(content))
+}
+
+func Block() steps.Block {
+	return steps.Block{Impl: React{}, Type: workflow.StepType{ID: "forge.react", Kind: workflow.KindAction,
+		Title: "React", Category: workflow.CategoryForge, Icon: "smile", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Adds a reaction to the run's item.",
+		Inputs: []workflow.Input{{Name: "content", Type: workflow.TypeString, Literal: true, Required: true,
+			Enum: []string{"+1", "eyes", "rocket"}, Description: "The reaction."}}}}
+}
+```
+
+and `react.Block(),` in `Steps` in `internal/blocks/blocks.go`. A step that calls an outside
+service goes through `env.Integrations` and `steps.SendOnce` instead of a claim of its own
+(`internal/steps/httpreq`).
+
+**Another trigger without an item** is a package under `internal/triggers/<name>` that exports a
+`triggers.Block`: the event's catalog entry (`workflow.EventType` with `Category:
+workflow.CategoryTriggers`, a `Source`, its `with` inputs and its `event.*` fields) and a
+`triggers.Trigger` (`CheckInputs` judges its `with` beyond what the catalog says, `Manual` builds
+the fields of a run an admin starts by hand). It starts runs only through the engine's
+`triggers.Host` (`Start` with the workflow, the trigger's key, a dedupe scope and the fields), never
+through the database, so dedupe, caps and `if_running` stay in one place. A trigger that fires on a
+clock also implements `triggers.Scheduled` (`Next`); one called from outside implements
+`triggers.Addressed` (and `triggers.Secretive` for a credential). For example, a trigger that fires
+when a file appears in a bucket would poll in its own runner, like `schedule.Runner`, and call
+`Host.Start` with the object's name as the scope, so a file never starts two runs. Add one line to
+`Triggers` in `internal/blocks/blocks.go`; the catalog, the editor and validation pick the event up
+from there.
 
 ## Known limitations and what has not been verified
 

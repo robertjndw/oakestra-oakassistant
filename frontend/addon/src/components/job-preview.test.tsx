@@ -14,6 +14,21 @@ describe('JobPreview', () => {
     expect(screen.getByText(/The forge was not changed\./)).toBeTruthy();
   });
 
+  it('says a message went to its integration and not to the forge', () => {
+    const preview = { kind: 'message', title: 'team-chat', body: 'Hi', posted: true };
+    const { rerender } = render(<JobPreview forge="GitHub" dryRun={false} preview={preview} />);
+    expect(screen.getByText('The message below went to team-chat.')).toBeTruthy();
+    expect(screen.queryByText(/GitHub/)).toBeNull();
+    rerender(<JobPreview forge="GitHub" dryRun preview={{ ...preview, posted: false }} />);
+    expect(screen.getByText('Nothing was sent')).toBeTruthy();
+  });
+
+  it('does not call a read request unposted', () => {
+    render(<JobPreview dryRun={false} preview={{ kind: 'request', title: 'GET billing /x', body: 'The service answered 200.', posted: false }} />);
+    expect(screen.getByText('Sent')).toBeTruthy();
+    expect(screen.queryByText('Nothing was posted')).toBeNull();
+  });
+
   it('never turns a non-web address into a link', () => {
     render(<JobPreview forge="GitHub" dryRun={false} preview={{ kind: 'comment', body: 'Hi', posted: true, url: 'javascript:alert(1)' }} />);
     expect(screen.queryByRole('link')).toBeNull();

@@ -46,8 +46,12 @@ func (e *Engine) advanceLogged(ctx context.Context, id string) {
 		}
 	}
 	e.at("db:backoff")
+	next := e.now().Add(runBackoff)
+	if le, ok := errors.AsType[*laneError](err); ok && le.until.Before(next) {
+		next = le.until
+	}
 	if _, err := e.o.DB.ExecContext(ctx, `UPDATE runs SET next_at = ?, `+bumpRun+` WHERE id = ?`,
-		store.Millis(e.now().Add(runBackoff)), store.Millis(e.now()), id); err != nil {
+		store.Millis(next), store.Millis(e.now()), id); err != nil {
 		e.log.Warn("engine: cannot record run backoff", "run", id, "err", err)
 	}
 }
@@ -88,7 +92,7 @@ func (e *Engine) stuck(ctx context.Context, id, msg string) (bool, error) {
 		if row.State != StateRunning || row.Kind != kindUses || strings.HasPrefix(row.Path, "finally") != finally {
 			continue
 		}
-		if s := stepAt(st.def, row.Path); s != nil {
+		if s := st.def.StepAt(row.Path); s != nil {
 			return true, e.failRow(ctx, st, s, row, reason, finally)
 		}
 	}
@@ -101,6 +105,9 @@ func (e *Engine) stuck(ctx context.Context, id, msg string) (bool, error) {
 // advance takes a run as far as it can go now: each pass reads the run's
 // rows, finds the next move and makes it, until the run must wait or ends.
 func (e *Engine) advance(ctx context.Context, id string) error {
+	// Lanes that hit trouble sit out the rest of this advance, so the
+	// others going on does not make them hammer what failed.
+	troubled := map[string]error{}
 	for range maxMovesPerAdvance {
 		st, err := e.loadState(ctx, id)
 		if err != nil {
@@ -108,6 +115,15 @@ func (e *Engine) advance(ctx context.Context, id string) error {
 		}
 		mv := e.next(st)
 		switch {
+		case len(mv.lanes) > 0:
+			moved, until, err := e.lanes(ctx, mv.lanes, troubled)
+			switch {
+			case moved:
+				continue
+			case err != nil:
+				return &laneError{err: err, until: until}
+			}
+			return e.park(ctx, st, until)
 		case mv.fn != nil:
 			err := mv.fn(ctx)
 			if errors.Is(err, errBlocked) {
@@ -130,6 +146,67 @@ func (e *Engine) advance(ctx context.Context, id string) error {
 	e.Wake()
 	return nil
 }
+
+// lanes makes the move of every lane of a parallel that can go now, in
+// lane order, so a lane that is always ready cannot starve the others and
+// one that is blocked, backing off or failing transiently does not hold up
+// its siblings. Each move is its own guarded transaction, as for one lane;
+// one that finds the run ended (another lane failed it) changes nothing.
+// It reports whether any lane moved; otherwise until is the earliest time
+// a lane is due, and err the first transient error a lane hit.
+func (e *Engine) lanes(ctx context.Context, lanes []move, troubled map[string]error) (moved bool, until time.Time, err error) {
+	recheck := e.now().Add(blockedRecheck)
+	until = recheck
+	due := func(t time.Time) {
+		if t.IsZero() {
+			t = recheck
+		}
+		if t.Before(until) {
+			until = t
+		}
+	}
+	for _, mv := range lanes {
+		if ctx.Err() != nil {
+			return moved, until, ctx.Err()
+		}
+		switch {
+		case troubled[mv.lane] != nil:
+			due(e.now().Add(runBackoff))
+			if err == nil {
+				err = troubled[mv.lane]
+			}
+		case mv.fn != nil:
+			ferr := mv.fn(ctx)
+			switch {
+			case errors.Is(ferr, errBlocked):
+				due(time.Time{})
+			case errors.Is(ferr, errLost), ferr == nil:
+				moved = true
+			default:
+				troubled[mv.lane] = ferr
+				if err == nil {
+					err = ferr
+				} else {
+					e.log.Warn("engine: a lane of a parallel cannot go on; trying again later", "err", ferr)
+				}
+				due(e.now().Add(runBackoff))
+			}
+		case mv.block:
+			due(mv.until)
+		}
+	}
+	return moved, until, err
+}
+
+// laneError is a lane's transient trouble when no lane could move: the
+// run backs off, but no later than the earliest other lane is due.
+type laneError struct {
+	err   error
+	until time.Time
+}
+
+func (e *laneError) Error() string { return e.err.Error() }
+func (e *laneError) Unwrap() error { return e.err }
 
 // next is the run's next move.
 func (e *Engine) next(st *state) move {

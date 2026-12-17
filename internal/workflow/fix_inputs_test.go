@@ -1,8 +1,11 @@
-package workflow
+package workflow_test
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // TestFixStepInputs holds the bounds of fix_issue's old option check
@@ -51,15 +54,15 @@ func TestFromTakesLogins(t *testing.T) {
 		{"[alice smith]", false},
 		{"['']", false},
 	} {
-		d, err := DecodeYAML([]byte("name: T\nrepositories: []\ntriggers: [{command: fix, on: issue, from: " + tt.from + "}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n"))
+		d, err := workflow.DecodeYAML([]byte("name: T\nrepositories: []\ntriggers: [{command: fix, on: issue, from: " + tt.from + "}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n"))
 		if err != nil {
 			if tt.ok {
 				t.Fatalf("%s: %v", tt.from, err)
 			}
 			continue
 		}
-		if got := len(Validate(d, Builtin())) == 0; got != tt.ok {
-			t.Errorf("from %s: valid %v, want %v: %v", tt.from, got, tt.ok, Validate(d, Builtin()))
+		if got := len(workflow.Validate(d, blocks.MustCatalog())) == 0; got != tt.ok {
+			t.Errorf("from %s: valid %v, want %v: %v", tt.from, got, tt.ok, workflow.Validate(d, blocks.MustCatalog()))
 		}
 	}
 }

@@ -64,8 +64,13 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 		}
 	}
 	kind := "issue"
-	if e.Subject.Pull {
+	switch {
+	case e.Subject.Pull:
 		kind = "pull"
+	case e.RepositoryID == "" && e.Subject.Number == 0:
+		// A job of a run without an item, and without a repository when
+		// its agent checks nothing out.
+		kind = ""
 	}
 	now := m.now()
 	// The caps are read before the transaction; only the counts they are
@@ -90,7 +95,7 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 			_, err = tx.ExecContext(ctx, `INSERT INTO jobs (id, repository_id, feature, dedupe_key, number, head_sha,
 				subject_kind, subject_title, subject_url, event, state, mode, dry_run, parent_job_id, state_since,
 				created_at, updated_at, author, automatic, phase, owner)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				id, e.RepositoryID, e.Feature, e.Key, e.Subject.Number, e.HeadSHA, kind,
 				truncate(e.Title, 300), truncate(e.URL, 500), string(event), e.Mode, e.DryRun,
 				e.ParentJobID, store.Millis(now), store.Millis(now), store.Millis(now), truncate(e.Author, 100), e.Automatic,

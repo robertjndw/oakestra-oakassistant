@@ -106,36 +106,6 @@ func TestRender(t *testing.T) {
 	}
 }
 
-func TestResolveInputs(t *testing.T) {
-	st, _ := Builtin().Step("forge.open_pull")
-	data := testData()
-	got, err := ResolveInputs(st, map[string]any{
-		"changes":  "{{ steps.plan.plan }}",
-		"title":    "Fix #{{ item.number }}",
-		"reviewer": "{{ steps.skipped.author }}",
-		"draft":    false,
-	}, data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got["title"] != "Fix #7" || got["draft"] != false || got["max_changed_files"] != int64(20) {
-		t.Errorf("resolved = %v", got)
-	}
-	if _, ok := got["reviewer"]; ok {
-		t.Error("an optional input whose value is missing must stay unset")
-	}
-	_, err = ResolveInputs(st, map[string]any{"changes": "{{ steps.skipped.changes }}", "title": "t"}, data)
-	var m *MissingError
-	if !errors.As(err, &m) || !m.Skipped {
-		t.Errorf("a required input from a skipped step must report it: %v", err)
-	}
-	rp, _ := Builtin().Step("review.post")
-	got, err = ResolveInputs(rp, map[string]any{"review": "{{ steps.plan.plan }}", "summary_template": "{{findings}}"}, data)
-	if err != nil || got["summary_template"] != "{{findings}}" {
-		t.Errorf("verbatim input = %v, %v", got["summary_template"], err)
-	}
-}
-
 func cond(t *testing.T, y string) *Condition {
 	t.Helper()
 	d, err := DecodeYAML([]byte("if: " + y + "\n"))
@@ -260,29 +230,5 @@ func TestRenderPartsKeepsValuesApart(t *testing.T) {
 	}
 	if _, err := RenderParts("{{ steps.skipped.summary }}", testData()); !IsMissing(err) {
 		t.Errorf("missing = %v", err)
-	}
-}
-
-func TestResolveInputsFencesPrompts(t *testing.T) {
-	cat := Builtin()
-	agent, _ := cat.Step("agent")
-	got, err := ResolveInputs(agent, map[string]any{"prompt": "Summarise {{ item.title }}"}, testData())
-	if err != nil {
-		t.Fatal(err)
-	}
-	parts, ok := got["prompt"].([]Part)
-	if !ok || len(parts) != 2 || parts[1].Kind != PartValue || parts[1].Value != "Crash on start" {
-		t.Errorf("prompt = %#v", got["prompt"])
-	}
-	plan, _ := cat.Step("fix.plan")
-	got, err = ResolveInputs(plan, map[string]any{"note": "{{ event.author }}", "change_request": "{{ steps.skipped.x }}"}, testData())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := got["note"].([]Part); !ok {
-		t.Errorf("note = %#v", got["note"])
-	}
-	if _, ok := got["change_request"]; ok {
-		t.Error("a missing optional fenced input must stay unset")
 	}
 }

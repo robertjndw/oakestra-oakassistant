@@ -23,7 +23,10 @@
 // (DemoFixLine), writes DemoFixTestFile and calls git_diff before it
 // finishes, and the feedback phase edits once more (DemoFeedbackLine) and
 // answers each item of the prompt by its id: the first inline one fixed,
-// the others with DemoAnswer.
+// the others with DemoAnswer. Any other finish tool, the generic agent
+// step's whose fields the workflow author chose, is finished at once with
+// a fixed value per required property (true, 1, the first enum value, an
+// empty list, or "Scripted answer for <name>").
 //
 // With Server.Decide set it also serves a decision model on /v1/systemone
 // and /v1/decisions, recording each request (DecideRequests) in a shape

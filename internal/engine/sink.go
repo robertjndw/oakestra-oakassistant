@@ -409,7 +409,7 @@ func (e *Engine) offerOnce(ctx context.Context, fg forge.Forge, repo forge.Repos
 	cancels := []workflow.Cases{st.def.CancelOn}
 	for _, r := range st.list {
 		if r.Kind == kindRepeat && r.State == StateRunning {
-			if s := stepAt(st.def, r.Path); s != nil && s.Repeat != nil {
+			if s := st.def.StepAt(r.Path); s != nil && s.Repeat != nil {
 				cancels = append(cancels, s.Repeat.CancelOn)
 			}
 		}
@@ -450,7 +450,7 @@ func (e *Engine) offerOnce(ctx context.Context, fg forge.Forge, repo forge.Repos
 			if r.Kind != kindWait || r.State != StateWaiting {
 				continue
 			}
-			s := stepAt(st.def, r.Path)
+			s := st.def.StepAt(r.Path)
 			if s == nil || s.Wait == nil {
 				continue
 			}
@@ -537,16 +537,34 @@ func (e *Engine) offerOnce(ctx context.Context, fg forge.Forge, repo forge.Repos
 func ahead(st *state, path string) bool {
 	pos := ""
 	for _, r := range st.list {
-		if strings.HasPrefix(r.Path, "finally") || r.Kind == kindRepeat {
+		if strings.HasPrefix(r.Path, "finally") || container(r.Kind) {
 			continue
 		}
 		if pos == "" || pathLess(pos, r.Path) {
 			pos = r.Path
 		}
 	}
+	for _, r := range st.list {
+		// A wait in an arm its branch did not take never opens in this
+		// iteration.
+		if r.Kind != kindBranch || !strings.HasPrefix(path, r.Path+".branch.") {
+			continue
+		}
+		if s := st.def.StepAt(r.Path); s != nil {
+			if l := armList(s, r.Path, r.Outcome); l == nil || !strings.HasPrefix(path, l.Path+"[") {
+				return insideRunningRepeat(st, path)
+			}
+		}
+	}
 	if pos == "" || pathLess(pos, path) {
 		return true
 	}
+	return insideRunningRepeat(st, path)
+}
+
+// insideRunningRepeat reports whether path is inside a repeat the run is
+// in, which may loop back to it.
+func insideRunningRepeat(st *state, path string) bool {
 	for _, r := range st.list {
 		if r.Kind == kindRepeat && r.State == StateRunning && strings.HasPrefix(path, r.Path+".") {
 			return true
@@ -755,6 +773,15 @@ func (e *Engine) tryStart(ctx context.Context, fg forge.Forge, repo forge.Reposi
 		return err
 	}
 	item, _ := rec["item"].(map[string]any)
+	if in.cmd == nil {
+		if mine, err := e.createdByWorkflow(ctx, item, wf.ID); err != nil || mine {
+			if mine {
+				e.log.InfoContext(ctx, "engine: an issue a run of the workflow opened does not start it again", "workflow", wf.Name,
+					"repository", repo.Repo.FullName(), "number", in.subject.Number)
+			}
+			return err
+		}
+	}
 	if ok, decided := e.freeCheck(ctx, wf.Name, def.If, map[string]any{"item": item, "event": rec}); decided && !ok {
 		if in.cmd != nil {
 			res.refused = true
@@ -950,6 +977,48 @@ func capCheck(ctx context.Context, tx *sql.Tx, c floodCaps, nr newRun, now time.
 			"(setting max_auto_jobs_per_author_hour), so a trigger of %q on #%d was skipped.", nr.author, recent, name, nr.subject.Number)}
 	}
 	return nil
+}
+
+// maxCreatedChain bounds how far createdByWorkflow follows issues back.
+// A chain that long is workflows feeding each other, so it ends there.
+const maxCreatedChain = 10
+
+// createdByWorkflow reports whether item is an issue the assistant opened
+// with forge.create_issue in a run that goes back to the workflow wfID: in
+// a run of it, or in a run started by such an issue (or by start_workflow)
+// in turn. Its automatic triggers must not start that workflow again, or an
+// issue.opened trigger that opens an issue would loop, alone or through
+// other workflows. Only the assistant's own issues count, since anyone can
+// write the marker into an issue of theirs.
+func (e *Engine) createdByWorkflow(ctx context.Context, item map[string]any, wfID string) (bool, error) {
+	runID := createdBy(item)
+	for range maxCreatedChain {
+		if runID == "" {
+			return false, nil
+		}
+		var owner, parent, data string
+		err := e.o.DB.QueryRowContext(ctx, `SELECT workflow_id, parent_run_id, data FROM runs WHERE id = ?`, runID).Scan(&owner, &parent, &data)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil || owner == wfID {
+			return err == nil, err
+		}
+		if runID = parent; runID == "" {
+			from, _ := decodeMap(data)["item"].(map[string]any)
+			runID = createdBy(from)
+		}
+	}
+	return true, nil
+}
+
+// createdBy is the run whose step opened item, "" when none did.
+func createdBy(item map[string]any) string {
+	if mine, _ := item["by_assistant"].(bool); !mine {
+		return ""
+	}
+	body, _ := item["body"].(string)
+	return steps.CreatedByRun(body)
 }
 
 // startCheck asks the step types of def that can know it (steps.StartChecker)

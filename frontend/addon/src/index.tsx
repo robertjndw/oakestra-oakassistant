@@ -7,6 +7,7 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { ConnectionsPage } from './pages/ConnectionsPage';
 import { JobCrumb, JobPage } from './pages/JobPage';
 import { JobsPage } from './pages/JobsPage';
+import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LLMEndpointsPage } from './pages/LLMEndpointsPage';
 import { LandingPage } from './pages/LandingPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
@@ -59,6 +60,7 @@ export default defineAddon({
     },
     { path: 'connections', crumb: 'Connections', Component: ConnectionsPage },
     { path: 'llm-endpoints', crumb: 'Models', Component: LLMEndpointsPage },
+    { path: 'integrations', crumb: 'Integrations', Component: IntegrationsPage },
     // Only Settings is gated by role; the backend enforces admin rights on every call anyway.
     // One sub-page per topic, each with its own draft; the parent only carries the role and crumb.
     {
@@ -93,6 +95,7 @@ export default defineAddon({
           { id: 'jobs', label: 'Jobs', path: 'jobs' },
           { id: 'connections', label: 'Connections', path: 'connections' },
           { id: 'llm-endpoints', label: 'Models', path: 'llm-endpoints' },
+          { id: 'integrations', label: 'Integrations', path: 'integrations' },
           { id: 'settings', label: 'Settings', path: 'settings', roles: ['Admin'] },
         ],
       },

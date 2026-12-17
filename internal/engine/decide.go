@@ -193,6 +193,13 @@ const maxChangedPaths = 300
 // does not carry them; trouble reading them is retried, not decided
 // without them.
 func (e *Engine) decisionSubject(ctx context.Context, st *state) (string, error) {
+	if st.run.ItemLess {
+		// No item: the event is what the question is about, a webhook's
+		// body included. The decider fences it like an item; it is capped
+		// here like one.
+		ev, _ := st.run.Data["event"].(map[string]any)
+		return clipText("event: "+mustJSON(ev), maxSubjectBytes), nil
+	}
 	item, _ := st.run.Data["item"].(map[string]any)
 	if !st.run.Subject.Pull {
 		return subjectText(item), nil

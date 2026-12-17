@@ -16,7 +16,9 @@
 // the Fake's clock passes a time, and FailCheck makes a self-check of
 // VerifyConnection or VerifyRepository fail.
 //
-// PostReview, UpsertComment and the label calls follow the same rules as
+// CreateIssue finds the Fake's own issue by marker before it creates one
+// (DisableIssues makes it wrap forge.ErrForbidden, as a repository without
+// issues does). PostReview, UpsertComment and the label calls follow the same rules as
 // the real implementations (one review per head SHA, comments off the
 // diff or ranges across hunks folded into the body before the footer,
 // markers found and edited in place), using the shared helpers in package

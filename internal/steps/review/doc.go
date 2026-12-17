@@ -42,5 +42,10 @@
 // off lines of their own or carry a marker. A layout that gets past that (an
 // older stored workflow) falls back to the default at run time with a note.
 //
+// Block (review) and PostBlock (review.post) return the two step types as
+// steps.Block values: each catalog entry (inputs, outputs, title, category,
+// icon, what a run needs) beside its implementation; internal/blocks lists
+// them.
+//
 // pr_review has no outcome check, so review.post has none either.
 package review

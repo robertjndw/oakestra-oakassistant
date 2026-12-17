@@ -3,6 +3,8 @@ package fix
 import (
 	"context"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
@@ -60,4 +62,18 @@ func (*HandOver) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 		}
 	}
 	return steps.Result{Outputs: map[string]any{"handed": true}, Preview: &pv, Note: "Handed the pull request over to people."}, nil
+}
+
+// HandOverBlock is the catalog entry and implementation of the step type fix.hand_over.
+func HandOverBlock() steps.Block {
+	return steps.Block{Impl: &HandOver{}, Type: workflow.StepType{ID: HandOverStep, Kind: workflow.KindAction,
+		Title: "Hand over", Category: workflow.CategoryFix, Icon: "hand", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Once rounds reached max_rounds, says once on the pull request that people take over from here and notes it on the plan; below it writes nothing.",
+		Inputs: []workflow.Input{
+			{Name: "pull", Type: workflow.OnPull, Required: true, Description: "The pull request."},
+			{Name: "branch", Type: workflow.TypeBranch, Required: true, Description: "Its branch, named in the comment."},
+			{Name: "rounds", Type: workflow.TypeInteger, Min: workflow.Bound(0), Max: workflow.Bound(100), Default: int64(0), Description: "The rounds of feedback published: fix.push_and_reply's rounds."},
+			{Name: "max_rounds", Type: workflow.TypeInteger, Literal: true, Min: workflow.Bound(0), Max: workflow.Bound(20), Default: int64(5), Description: "The rounds the assistant answers before it hands over."},
+		},
+		Outputs: []workflow.Output{{Name: "handed", Type: workflow.TypeBoolean, Description: "Whether the pull request is handed over now."}}}}
 }

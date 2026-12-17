@@ -101,9 +101,10 @@ export function WorkflowsPage() {
       <NewWorkflowDialog
         open={creating}
         onOpenChange={setCreating}
-        onCreated={(workflow) => {
+        onCreated={(workflow, blank) => {
           setCreating(false);
-          void navigate(path('workflows', workflow.id));
+          // A blank workflow is a placeholder to build on, so it opens where it is built.
+          void navigate(blank ? `${path('workflows', workflow.id)}?tab=definition` : path('workflows', workflow.id));
         }}
       />
     </Page>

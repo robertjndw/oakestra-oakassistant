@@ -27,6 +27,12 @@ type move struct {
 	block bool
 	until time.Time
 	fn    func(ctx context.Context) error
+	// lanes are the moves of a parallel's unfinished lanes, one each, in
+	// lane order: the advance makes every one that can go now, so a lane
+	// that waits for a job or a backoff never holds up the others.
+	lanes []move
+	// lane is the list path of the lane a move in lanes belongs to.
+	lane string
 }
 
 // errBlocked from a move's fn says nothing changed (a job still running),
@@ -106,6 +112,10 @@ func (w *walker) list(list []workflow.Step, base, iter string, loop *loopCtx) mo
 			continue
 		case row != nil && row.Kind == kindRepeat:
 			return w.repeat(s, p, iter, row, loop)
+		case row != nil && row.Kind == kindBranch:
+			return w.branch(s, p, iter, row, loop)
+		case row != nil && row.Kind == kindParallel:
+			return w.parallel(s, p, iter, row, loop)
 		case w.replay:
 			w.stopped = true
 			return move{done: true}
@@ -122,8 +132,11 @@ func (w *walker) list(list []workflow.Step, base, iter string, loop *loopCtx) mo
 // that ends the run); the transitions that wrote those rows end the run in
 // the same transaction, so this only matters for a row a retry left.
 func (w *walker) finished(s *workflow.Step, p, iter string, row *stepRow) *move {
-	if row.Kind == kindRepeat {
+	switch row.Kind {
+	case kindRepeat:
 		w.replayRepeat(s, p, iter, row)
+	case kindBranch, kindParallel:
+		w.replayArms(s, p, iter, row)
 	}
 	if s.ID != "" && row.State != stepCancelled {
 		w.steps[s.ID] = record(row)
@@ -175,7 +188,7 @@ func (w *walker) replayRepeat(s *workflow.Step, p, iter string, row *stepRow) {
 		}
 		w.replay, w.stopped = true, false
 		w.list(s.Repeat.Steps, p+".repeat.steps", ci, &loopCtx{index: i, previous: prev})
-		prev = w.childRecords(s.Repeat.Steps)
+		prev = w.childRecords(workflow.StepList{Path: p + ".repeat.steps", Steps: s.Repeat.Steps})
 	}
 	w.replay, w.stopped = saveReplay, saveStopped
 }
@@ -193,22 +206,16 @@ func (w *walker) hasIteration(p, iter string) bool {
 
 // childRecords are the records of every step with an id inside list, at
 // any depth: what loop.previous reads in the next iteration.
-func (w *walker) childRecords(list []workflow.Step) map[string]any {
+func (w *walker) childRecords(l workflow.StepList) map[string]any {
 	out := map[string]any{}
-	var visit func([]workflow.Step)
-	visit = func(l []workflow.Step) {
-		for i := range l {
-			if id := l[i].ID; id != "" {
-				if rec, ok := w.steps[id]; ok {
-					out[id] = rec
-				}
-			}
-			if l[i].Repeat != nil {
-				visit(l[i].Repeat.Steps)
+	workflow.WalkList(l, func(s *workflow.Step, _ string) workflow.Visit {
+		if s.ID != "" {
+			if rec, ok := w.steps[s.ID]; ok {
+				out[s.ID] = rec
 			}
 		}
-	}
-	visit(list)
+		return workflow.Continue
+	})
 	return out
 }
 
@@ -266,6 +273,9 @@ func (w *walker) start(s *workflow.Step, p, iter string, loop *loopCtx) move {
 		if miss, ok := errors.AsType[*workflow.MissingError](err); ok {
 			return w.skipMove(s, p, iter, missingReason(miss))
 		}
+		if mis, ok := errors.AsType[*workflow.MismatchError](err); ok {
+			return w.failMove(s, p, iter, fmt.Sprintf("The step %s could not start. %s", label, mis.Error()))
+		}
 		if err != nil {
 			w.e.log.Warn("engine: a step's inputs could not be resolved", "run", st.run.ID, "step", label, "err", err)
 			return w.failMove(s, p, iter, fmt.Sprintf("The inputs of the step %s could not be resolved.", label))
@@ -286,6 +296,18 @@ func (w *walker) start(s *workflow.Step, p, iter string, loop *loopCtx) move {
 	case s.End != nil:
 		end := w.endOf(s, nil)
 		return move{fn: func(ctx context.Context) error { return w.e.endStep(ctx, st, s, p, iter, end) }}
+	case s.Branch != nil:
+		arm, err := chooseArm(s.Branch, data)
+		if err != nil {
+			w.e.log.Warn("engine: a branch's cases could not be checked", "run", st.run.ID, "step", label, "err", err)
+			return w.failMove(s, p, iter, fmt.Sprintf("The cases of the branch %s could not be checked.", label))
+		}
+		return move{fn: func(ctx context.Context) error { return w.e.startBranch(ctx, st, s, p, iter, arm, finally) }}
+	case s.Parallel != nil:
+		return move{fn: func(ctx context.Context) error {
+			_, err := w.e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: kindParallel, state: StateRunning})
+			return err
+		}}
 	}
 	return w.failMove(s, p, iter, fmt.Sprintf("The step %s has nothing to do.", label))
 }
@@ -371,8 +393,120 @@ func (w *walker) repeat(s *workflow.Step, p, iter string, row *stepRow, loop *lo
 			n := i + 1
 			return move{fn: func(ctx context.Context) error { return w.e.finishRepeat(ctx, st, row, outcome, n, finally) }}
 		}
-		prev = w.childRecords(r.Steps)
+		prev = w.childRecords(workflow.StepList{Path: p + ".repeat.steps", Steps: r.Steps})
 	}
+}
+
+// chooseArm is the outcome of a branch about to start: the name of its
+// first case whose condition holds, OutcomeElse when none does and it has
+// an else arm, "" when neither.
+func chooseArm(b *workflow.Branch, data map[string]any) (string, error) {
+	for _, c := range b.Cases {
+		ok, err := workflow.Evaluate(c.If, data, nil)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return c.Name, nil
+		}
+	}
+	if len(b.Else) > 0 {
+		return workflow.OutcomeElse, nil
+	}
+	return "", nil
+}
+
+// armList is the arm a branch row took, nil for none.
+func armList(s *workflow.Step, p, outcome string) *workflow.StepList {
+	for _, l := range s.Children(p) {
+		if outcome != "" && s.Arm(p, l.Path) == outcome {
+			return &l
+		}
+	}
+	return nil
+}
+
+// skipUntaken records every step with an id in the arms the branch did
+// not take as skipped, at any depth, so references to them read like
+// references to a step whose condition was false.
+func (w *walker) skipUntaken(s *workflow.Step, p, outcome string) {
+	for _, l := range s.Children(p) {
+		if outcome != "" && s.Arm(p, l.Path) == outcome {
+			continue
+		}
+		workflow.WalkList(l, func(c *workflow.Step, _ string) workflow.Visit {
+			if c.ID != "" {
+				w.steps[c.ID] = map[string]any{"state": StateSkipped}
+			}
+			return workflow.Continue
+		})
+	}
+}
+
+// branch walks the arm a running branch took; once the arm is done the
+// branch row finishes with the outcome it has had since it started.
+func (w *walker) branch(s *workflow.Step, p, iter string, row *stepRow, loop *loopCtx) move {
+	st, finally := w.st, w.finally
+	w.skipUntaken(s, p, row.Outcome)
+	if l := armList(s, p, row.Outcome); l != nil {
+		mv := w.list(l.Steps, l.Path, iter, loop)
+		if !mv.done || w.stopped {
+			return mv
+		}
+	}
+	if w.replay {
+		w.stopped = true
+		return move{done: true}
+	}
+	return move{fn: func(ctx context.Context) error { return w.e.finishContainer(ctx, st, row, finally) }}
+}
+
+// parallel walks every lane of a running parallel from its first step and
+// hands back one move per lane that is not done; the parallel finishes
+// once all are.
+func (w *walker) parallel(s *workflow.Step, p, iter string, row *stepRow, loop *loopCtx) move {
+	st, finally := w.st, w.finally
+	var lanes []move
+	for _, l := range s.Children(p) {
+		w.stopped = false
+		mv := w.list(l.Steps, l.Path, iter, loop)
+		if w.found != nil {
+			return move{done: true}
+		}
+		if !mv.done {
+			mv.lane = l.Path
+			lanes = append(lanes, mv)
+		}
+	}
+	w.stopped = false
+	if w.replay {
+		w.stopped = true
+		return move{done: true}
+	}
+	if len(lanes) > 0 {
+		return move{lanes: lanes}
+	}
+	return move{fn: func(ctx context.Context) error { return w.e.finishContainer(ctx, st, row, finally) }}
+}
+
+// replayArms collects the records of a finished (or cancelled) branch or
+// parallel: the arm it took, or every lane.
+func (w *walker) replayArms(s *workflow.Step, p, iter string, row *stepRow) {
+	saveReplay, saveStopped := w.replay, w.stopped
+	var lists []workflow.StepList
+	if row.Kind == kindBranch {
+		w.skipUntaken(s, p, row.Outcome)
+		if l := armList(s, p, row.Outcome); l != nil {
+			lists = append(lists, *l)
+		}
+	} else {
+		lists = s.Children(p)
+	}
+	for _, l := range lists {
+		w.replay, w.stopped = true, false
+		w.list(l.Steps, l.Path, iter, nil)
+	}
+	w.replay, w.stopped = saveReplay, saveStopped
 }
 
 func missingReason(m *workflow.MissingError) string {
@@ -400,6 +534,10 @@ func rowKind(s *workflow.Step) string {
 		return kindRepeat
 	case s.End != nil:
 		return kindEnd
+	case s.Branch != nil:
+		return kindBranch
+	case s.Parallel != nil:
+		return kindParallel
 	}
 	return kindUses
 }

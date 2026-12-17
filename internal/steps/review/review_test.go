@@ -47,7 +47,7 @@ func addPull(f *forgetest.Fake, p forge.PullRequest) forge.PullRequest {
 // the catalog's defaults.
 func inputs(t *testing.T, uses string, with, data map[string]any) map[string]any {
 	t.Helper()
-	typ, ok := workflow.Builtin().Step(uses)
+	typ, ok := testCatalog(t).Step(uses)
 	if !ok {
 		t.Fatalf("no step type %s", uses)
 	}
@@ -262,7 +262,7 @@ func TestFinalize(t *testing.T) {
 		t.Errorf("outputs = %+v, outcome %q", res.Outputs, res.Outcome)
 	}
 	// Every output is one the catalog declares, and every declared one is there.
-	typ, _ := workflow.Builtin().Step(ReviewStep)
+	typ, _ := testCatalog(t).Step(ReviewStep)
 	for _, o := range typ.Outputs {
 		if _, ok := res.Outputs[o.Name]; !ok {
 			t.Errorf("output %s is declared but missing", o.Name)
@@ -967,7 +967,7 @@ func TestDefaultInputs(t *testing.T) {
 		in["comment_template"] != "" || in["summary_template"] != "" {
 		t.Errorf("defaults = %v", in)
 	}
-	typ, _ := workflow.Builtin().Step(PostStep)
+	typ, _ := testCatalog(t).Step(PostStep)
 	if mi, _ := typ.Input("max_inline_comments"); mi.Max == nil || int(*mi.Max) != featurekit.MaxFindings {
 		t.Errorf("max_inline_comments bound = %+v, want %d", mi.Max, featurekit.MaxFindings)
 	}
@@ -975,16 +975,18 @@ func TestDefaultInputs(t *testing.T) {
 	if r["instructions"] != "" || r["request_changes"] != true {
 		t.Errorf("review defaults = %v", r)
 	}
-	rt, _ := workflow.Builtin().Step(ReviewStep)
+	rt, _ := testCatalog(t).Step(ReviewStep)
 	if ins, _ := rt.Input("instructions"); ins.MaxLength != reviewfmt.MaxInstructions {
 		t.Errorf("instructions bound = %d, want %d", ins.MaxLength, reviewfmt.MaxInstructions)
 	}
 }
 
-func TestRegister(t *testing.T) {
-	r := steps.NewRegistry(workflow.Builtin())
-	if err := Register(r); err != nil {
-		t.Fatal(err)
+func TestBlocks(t *testing.T) {
+	r := steps.NewRegistry(testCatalog(t))
+	for _, b := range []steps.Block{Block(), PostBlock()} {
+		if err := r.Register(b.Type.ID, b.Impl); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, ok := r.Agent(ReviewStep); !ok {
 		t.Error("review is not registered as an agent step")
@@ -992,4 +994,15 @@ func TestRegister(t *testing.T) {
 	if _, ok := r.Action(PostStep); !ok {
 		t.Error("review.post is not registered as an action step")
 	}
+}
+
+// testCatalog is the catalog of this package's own blocks: the package
+// cannot import internal/blocks, which imports it.
+func testCatalog(t *testing.T) *workflow.Catalog {
+	t.Helper()
+	c, err := workflow.NewCatalog([]workflow.StepType{Block().Type, PostBlock().Type})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

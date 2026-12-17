@@ -69,6 +69,7 @@
 //	AddReaction                         issues:write, or pull_requests:write on a pull request
 //	                                    (always for an inline review comment)
 //	SetIssueType                        issues:write
+//	CreateIssue                         issues:write (lookup and create)
 //	Discover                            metadata:read, not narrowed to a repository
 //
 // CommitFiles is the only call that writes code, and the only one that
@@ -154,7 +155,11 @@
 // the body and comment lists of the attempt that was accepted. Events
 // are COMMENT or REQUEST_CHANGES; APPROVE is never sent. UpsertComment
 // edits the bot's own comment carrying the marker (PATCH
-// /issues/comments/{id}) or posts a new one. RemoveLabel treats 404 as
+// /issues/comments/{id}) or posts a new one. CreateIssue lists the bot's
+// issues (GET /issues?creator=<bot>&state=all, newest first, at most three
+// pages, pull requests skipped) for one carrying the marker before it
+// POSTs, and maps 410 (issues disabled) and an installation that has not
+// accepted Issues: Read and write to forge.ErrForbidden. RemoveLabel treats 404 as
 // done. SetAssignees replaces the list with PATCH /issues/{n}.
 //
 // CommitFiles validates the commit (forge.NewCommit.Validate), reads the

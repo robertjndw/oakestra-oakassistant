@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
 	"github.com/robertjndw/oakestra-oakassistant/internal/decider"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
+	"github.com/robertjndw/oakestra-oakassistant/internal/integrations"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
@@ -26,12 +28,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
 	"github.com/robertjndw/oakestra-oakassistant/internal/runner"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
-	agentstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/agent"
-	enrichstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/enrich"
-	fixstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/fix"
-	"github.com/robertjndw/oakestra-oakassistant/internal/steps/forgeact"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps/review"
-	triagestep "github.com/robertjndw/oakestra-oakassistant/internal/steps/triage"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -66,12 +63,20 @@ type flow struct {
 	forges map[string]forge.Forge
 	// models resolves jobs and decisions to the fake LLM.
 	models fixedLLM
+	// box seals the triggers' secrets.
+	box *store.SecretBox
 }
 
 // engineOptions are the engine's options over the flow's parts, with the
 // server's decider in front of the fake LLM.
 func (f *flow) engineOptions(logger *slog.Logger) engine.Options {
+	trigs, err := blocks.DefaultTriggers()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	integ := integrations.NewStore(f.db, f.box)
 	return engine.Options{DB: f.db, Jobs: f.m, Repos: f.repos, Forges: f.factory, Steps: f.reg, Logger: logger,
+		Triggers: trigs, Box: f.box, Integrations: blocks.Integrations(integ, integrations.NewClient(integ)),
 		Decider: decider.New(decider.Options{Endpoints: f.models, Logger: logger}),
 		Now:     func() time.Time { return time.Now().Add(time.Duration(f.skew.Load())) }}
 }
@@ -106,6 +111,7 @@ func newFlow(t *testing.T, script func(base, head string) []agenttest.Turn, o fl
 		t.Fatal(err)
 	}
 	f.db = db
+	f.box = box
 	f.repos = forge.NewStore(db, box)
 	f.fake = forgetest.New("oak-bot[bot]")
 	f.fake.AddRepo(repoA)
@@ -174,7 +180,7 @@ func newFlow(t *testing.T, script func(base, head string) []agenttest.Turn, o fl
 		LLM: f.models, PublicURL: pub.URL, DefaultRunnerImage: "runner:test", Logger: logger})
 	handler = f.m.Handler()
 
-	f.reg = steps.NewRegistry(workflow.Builtin())
+	f.reg = steps.NewRegistry(blocks.MustCatalog())
 	if err := f.reg.Register(review.ReviewStep, review.NewReview()); err != nil {
 		t.Fatal(err)
 	}
@@ -196,44 +202,18 @@ func newFlow(t *testing.T, script func(base, head string) []agenttest.Turn, o fl
 	return f
 }
 
-// registerIssueSteps registers the triage and enrich step types and the
-// forge.* actions, each action optionally wrapped.
+// registerIssueSteps registers every shipped block but review's two, which
+// the caller registers, and start_workflow, which the engine implements;
+// each action optionally wrapped.
 func registerIssueSteps(reg *steps.Registry, wrap func(id string, real steps.ActionStep) steps.ActionStep) error {
-	if err := triagestep.Register(reg, ""); err != nil {
-		return err
-	}
-	if err := enrichstep.Register(reg); err != nil {
-		return err
-	}
-	if err := agentstep.Register(reg); err != nil {
-		return err
-	}
-	// The fix step types: the agents as they are, the actions wrappable.
-	fixReg := steps.NewRegistry(workflow.Builtin())
-	if err := fixstep.Register(fixReg, ""); err != nil {
-		return err
-	}
-	actions := map[string]steps.ActionStep{
-		forgeact.CommentStep:      forgeact.NewComment(),
-		forgeact.AddLabelsStep:    forgeact.NewAddLabels(),
-		forgeact.AssignStep:       forgeact.NewAssign(),
-		forgeact.SetIssueTypeStep: forgeact.NewSetIssueType(),
-		forgeact.OpenPullStep:     forgeact.NewOpenPull(),
-		forgeact.UnassignStep:     forgeact.NewUnassignAssistant(),
-	}
-	for _, id := range []string{fixstep.PlanStep, fixstep.ImplementStep, fixstep.FeedbackStep} {
-		a, _ := fixReg.Agent(id)
-		if err := reg.Register(id, a); err != nil {
-			return err
+	for _, b := range blocks.Steps() {
+		id := b.Type.ID
+		if b.Impl == nil || id == review.ReviewStep || id == review.PostStep {
+			continue
 		}
-	}
-	for _, id := range []string{fixstep.PostPlanStep, fixstep.PushStep, fixstep.HandOverStep, fixstep.PostStatusStep} {
-		actions[id], _ = fixReg.Action(id)
-	}
-	for id, real := range actions {
-		impl := real
-		if wrap != nil {
-			impl = wrap(id, real)
+		impl := b.Impl
+		if a, ok := impl.(steps.ActionStep); ok && wrap != nil && b.Type.Kind == workflow.KindAction {
+			impl = wrap(id, a)
 		}
 		if err := reg.Register(id, impl); err != nil {
 			return err
@@ -276,7 +256,9 @@ func (f *flow) poll() {
 
 func (f *flow) runs() []engine.Run {
 	f.t.Helper()
-	list, err := f.eng.ListRuns(f.t.Context(), engine.RunFilter{RepositoryID: f.repo.ID, Limit: 100})
+	// Every run, those without a repository included: each test has a
+	// database of its own.
+	list, err := f.eng.ListRuns(f.t.Context(), engine.RunFilter{Limit: 100})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -285,7 +267,7 @@ func (f *flow) runs() []engine.Run {
 
 func (f *flow) jobs() []jobs.Job {
 	f.t.Helper()
-	list, err := f.m.List(f.t.Context(), jobs.Filter{RepositoryID: f.repo.ID})
+	list, err := f.m.List(f.t.Context(), jobs.Filter{})
 	if err != nil {
 		f.t.Fatal(err)
 	}

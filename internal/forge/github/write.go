@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -155,6 +156,85 @@ func (c *Client) UpsertComment(ctx context.Context, repo forge.Repo, s forge.Sub
 		return forge.Comment{}, err
 	}
 	return out.comment(s), nil
+}
+
+// errNoIssuesWrite is CreateIssue on an installation that has not accepted
+// Issues: Read and write. It wraps only ErrForbidden.
+var errNoIssuesWrite = fmt.Errorf("github: the App's installation lacks the Issues: Read and write permission that creating issues needs: %w", forge.ErrForbidden)
+
+// issueLookupPages bounds how far back CreateIssue looks for the bot's own
+// issue: its newest 300. A retry comes right after the first attempt, so
+// the issue it is looking for is among the newest.
+const issueLookupPages = 3
+
+// CreateIssue implements forge.Forge. The bot's issues are listed (not
+// searched: the search index lags, which would let a retry open a second
+// one) newest first and the one carrying the marker is returned. GitHub
+// answers 410 for a repository with issues turned off, which is a refusal
+// like a missing permission.
+func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, n forge.NewIssue) (forge.Issue, error) {
+	if err := n.Validate(); err != nil {
+		return forge.Issue{}, err
+	}
+	// GitHub refuses the token request with 422 both for a permission the
+	// installation has not accepted and for an unreachable repository; a
+	// read token tells the two apart, so the caller gets a refusal and not
+	// an "invalid" that looks like its own mistake.
+	if _, _, err := c.repoToken(ctx, repo, permIssuesWrite); statusOf(err) == http.StatusUnprocessableEntity {
+		if _, _, rerr := c.repoToken(ctx, repo, permIssuesRead); rerr == nil {
+			return forge.Issue{}, errNoIssuesWrite
+		}
+	}
+	me, err := c.Self(ctx)
+	if err != nil {
+		return forge.Issue{}, err
+	}
+	if is, ok, err := c.findOwnIssue(ctx, repo, me.Login, n.Marker); err != nil || ok {
+		return is, issuesOff(err)
+	}
+	labels := n.Labels
+	if labels == nil {
+		labels = []string{}
+	}
+	var out ghIssue
+	body := map[string]any{"title": n.Title, "body": forge.WithMarker(n.Marker, n.Body), "labels": labels}
+	if err := c.repoDo(ctx, repo, permIssuesWrite, http.MethodPost, repoPath(repo)+"/issues", body, &out); err != nil {
+		return forge.Issue{}, issuesOff(err)
+	}
+	return out.issue(), nil
+}
+
+func (c *Client) findOwnIssue(ctx context.Context, repo forge.Repo, login, marker string) (forge.Issue, bool, error) {
+	v := url.Values{"creator": {login}, "state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {strconv.Itoa(perPage)}}
+	r, err := c.repoRequest(ctx, repo, permIssuesWrite, http.MethodGet, repoPath(repo)+"/issues?"+v.Encode(), nil)
+	if err != nil {
+		return forge.Issue{}, false, err
+	}
+	var found forge.Issue
+	var ok bool
+	_, err = c.paginate(ctx, r, issueLookupPages, func(body []byte) (bool, error) {
+		var items []ghIssue
+		if err := json.Unmarshal(body, &items); err != nil {
+			return false, err
+		}
+		for _, it := range items {
+			if !it.isPull() && strings.EqualFold(it.User.Login, login) && forge.HasMarker(it.Body, marker) {
+				found, ok = it.issue(), true
+				return false, nil
+			}
+		}
+		return true, nil
+	})
+	return found, ok, err
+}
+
+// issuesOff turns GitHub's 410 ("Issues are disabled for this repo") into
+// a refusal, so callers stop instead of retrying.
+func issuesOff(err error) error {
+	if statusOf(err) == http.StatusGone {
+		return fmt.Errorf("github: issues are disabled for this repository: %w", forge.ErrForbidden)
+	}
+	return err
 }
 
 // AddLabels implements forge.Forge. Pull requests share the issues label

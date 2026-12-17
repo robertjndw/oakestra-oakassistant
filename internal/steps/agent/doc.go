@@ -8,6 +8,12 @@
 // for a tool set; jobs.grantToolSet decides what the job gets for the
 // checked-out repository and commit.
 //
+// With the workspace input none, Prepare asks for a spec without a
+// workspace (jobs.Prepared.Workspace): no checkout, no clone token, no
+// tool but finish, no changes output. In a run without an item the
+// context input is ignored (there is no item) and a workspace needs the
+// repository input.
+//
 // The prompt input is the only instruction: the engine resolves it to
 // workflow parts, and every value a template placed into it travels apart
 // from the author's text to the runner, which fences each one
@@ -22,6 +28,10 @@
 // becomes the changes output; an empty one is no output and a note, so
 // the steps that need it skip. Only the repository the job checked out may
 // receive the changes (steps.Changes.Repository).
+//
+// Block returns the step type as a steps.Block: its catalog entry (inputs,
+// outputs, title, category, icon, what a run needs) beside its
+// implementation; internal/blocks lists it.
 //
 // The package imports steps, workflow, featurekit, jobs, jobapi and forge, and
 // no engine or adapter.

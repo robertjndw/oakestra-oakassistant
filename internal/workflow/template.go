@@ -321,9 +321,52 @@ func ResolveInputs(st StepType, with, data map[string]any) (map[string]any, erro
 		case err != nil:
 			return nil, err
 		}
+		if !in.Fenced {
+			if r, err = fit(in, r); err != nil {
+				return nil, err
+			}
+		}
 		out[in.Name] = r
 	}
 	return out, nil
+}
+
+// MismatchError says a value a template brought in does not have the shape
+// its input needs, which only data from outside (a webhook's body) can
+// cause: validation judges every other value by its type. Its message is a
+// sentence for people.
+type MismatchError struct {
+	Input string
+	Want  string
+}
+
+func (e *MismatchError) Error() string {
+	return fmt.Sprintf("The input %s needs %s, and the value it was given at run time is not.", e.Input, typeWord(e.Want))
+}
+
+// fit checks a resolved value against a scalar input's type: text takes a
+// number or a boolean as its text, but never a list or an object; a number
+// or a boolean must be one.
+func fit(in Input, v any) (any, error) {
+	switch in.Type {
+	case TypeString:
+		switch t := v.(type) {
+		case map[string]any, []any:
+			return nil, &MismatchError{Input: in.Name, Want: in.Type}
+		case bool, int, int64, float64:
+			s, _ := text(t)
+			return s, nil
+		}
+	case TypeNumber, TypeInteger:
+		if f, ok := toFloat(v); !ok || (in.Type == TypeInteger && f != float64(int64(f))) {
+			return nil, &MismatchError{Input: in.Name, Want: in.Type}
+		}
+	case TypeBoolean:
+		if _, ok := v.(bool); !ok {
+			return nil, &MismatchError{Input: in.Name, Want: in.Type}
+		}
+	}
+	return v, nil
 }
 
 // AskFunc answers a condition's question: whether the probability of yes

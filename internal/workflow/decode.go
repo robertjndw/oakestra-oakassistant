@@ -182,18 +182,28 @@ func (d *decoder) definition(t any) *Definition {
 	if def.Repositories == nil {
 		def.Repositories = []string{}
 	}
+	for i, v := range d.list(m, "triggers", "") {
+		def.Triggers = append(def.Triggers, d.match(v, fmt.Sprintf("triggers[%d]", i), true))
+	}
+	// A run without an item is once per event and runs beside the others:
+	// the item defaults would make every run of the workflow the same item.
+	itemLess := ItemLess(def.Triggers)
 	if def.OncePer == "" {
 		def.OncePer = OncePerItem
+		if itemLess {
+			def.OncePer = OncePerEvent
+		}
 	}
 	if def.IfRunning == "" {
 		def.IfRunning = IfRunningSkip
-	}
-	for i, v := range d.list(m, "triggers", "") {
-		mt := d.match(v, fmt.Sprintf("triggers[%d]", i), true)
-		if mt.OncePer == def.OncePer {
-			mt.OncePer = ""
+		if itemLess {
+			def.IfRunning = IfRunningAllow
 		}
-		def.Triggers = append(def.Triggers, mt)
+	}
+	for i := range def.Triggers {
+		if def.Triggers[i].OncePer == def.OncePer {
+			def.Triggers[i].OncePer = ""
+		}
 	}
 	if def.Triggers == nil {
 		def.Triggers = []Match{}
@@ -213,7 +223,7 @@ func (d *decoder) definition(t any) *Definition {
 func (d *decoder) match(v any, path string, trigger bool) Match {
 	keys := []string{"event", "command", "of", "from", "early", "if"}
 	if trigger {
-		keys = []string{"event", "command", "on", "from", "once_per", "if"}
+		keys = []string{"id", "event", "command", "on", "from", "once_per", "if", "with"}
 	}
 	m := d.object(v, path, "A matcher", keys...)
 	if m == nil {
@@ -223,7 +233,19 @@ func (d *decoder) match(v any, path string, trigger bool) Match {
 	if c, ok := m["if"]; ok {
 		cond = d.condition(c, join(path, "if"), 0)
 	}
+	var with map[string]any
+	if w, ok := m["with"]; ok {
+		if wm, ok := w.(map[string]any); ok {
+			if len(wm) > 0 {
+				with = wm
+			}
+		} else {
+			d.ps.add(join(path, "with"), "with must map input names to values, not %s.", describe(w))
+		}
+	}
 	return Match{
+		ID:      d.str(m, "id", path),
+		With:    with,
 		If:      cond,
 		Event:   d.str(m, "event", path),
 		Command: d.str(m, "command", path),
@@ -284,7 +306,7 @@ func (d *decoder) steps(m map[string]any, key, path string) []Step {
 }
 
 func (d *decoder) step(v any, path string) Step {
-	m := d.object(v, path, "A step", "id", "uses", "with", "if", "on_failure", "wait", "repeat", "end")
+	m := d.object(v, path, "A step", "id", "uses", "with", "if", "on_failure", "wait", "repeat", "end", "branch", "parallel")
 	if m == nil {
 		return Step{}
 	}
@@ -313,7 +335,60 @@ func (d *decoder) step(v any, path string) Step {
 	if e, ok := m["end"]; ok {
 		s.End = d.end(e, join(path, "end"))
 	}
+	if b, ok := m["branch"]; ok {
+		s.Branch = d.branch(b, join(path, "branch"))
+	}
+	if p, ok := m["parallel"]; ok {
+		s.Parallel = d.parallel(p, join(path, "parallel"))
+	}
 	return s
+}
+
+func (d *decoder) branch(v any, path string) *Branch {
+	m := d.object(v, path, "branch", "cases", "else")
+	if m == nil {
+		return &Branch{Cases: []BranchCase{}}
+	}
+	b := &Branch{Cases: []BranchCase{}, Else: d.steps(m, "else", path)}
+	for i, cv := range d.list(m, "cases", path) {
+		p := fmt.Sprintf("%s[%d]", join(path, "cases"), i)
+		cm := d.object(cv, p, "A case", "name", "if", "steps")
+		if cm == nil {
+			b.Cases = append(b.Cases, BranchCase{Steps: []Step{}})
+			continue
+		}
+		c := BranchCase{Name: d.str(cm, "name", p), Steps: d.steps(cm, "steps", p)}
+		if cond, ok := cm["if"]; ok {
+			c.If = d.condition(cond, join(p, "if"), 0)
+		}
+		if c.Steps == nil {
+			c.Steps = []Step{}
+		}
+		b.Cases = append(b.Cases, c)
+	}
+	return b
+}
+
+func (d *decoder) parallel(v any, path string) *Parallel {
+	m := d.object(v, path, "parallel", "lanes")
+	if m == nil {
+		return &Parallel{Lanes: []Lane{}}
+	}
+	p := &Parallel{Lanes: []Lane{}}
+	for i, lv := range d.list(m, "lanes", path) {
+		lp := fmt.Sprintf("%s[%d]", join(path, "lanes"), i)
+		lm := d.object(lv, lp, "A lane", "name", "steps")
+		if lm == nil {
+			p.Lanes = append(p.Lanes, Lane{Steps: []Step{}})
+			continue
+		}
+		l := Lane{Name: d.str(lm, "name", lp), Steps: d.steps(lm, "steps", lp)}
+		if l.Steps == nil {
+			l.Steps = []Step{}
+		}
+		p.Lanes = append(p.Lanes, l)
+	}
+	return p
 }
 
 func (d *decoder) wait(v any, path string) *Wait {

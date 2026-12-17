@@ -1,9 +1,12 @@
-package workflow
+package workflow_test
 
 import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // TestMistakeWording pins the sentences for the mistakes people make when
@@ -53,15 +56,15 @@ func TestMistakeWording(t *testing.T) {
 		{"unknown tools", doc(onIssue, "  - {id: write, uses: agent, with: {prompt: x, tools: write}}\n"), "steps[0].with.tools",
 			[]string{`This must be one of read, run, edit, edit_run, not "write".`}},
 	}
-	cat := Builtin()
+	cat := blocks.MustCatalog()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			d, err := DecodeYAML([]byte(c.doc))
-			var ps Problems
+			d, err := workflow.DecodeYAML([]byte(c.doc))
+			var ps workflow.Problems
 			if err != nil {
-				ps, _ = errors.AsType[Problems](err)
+				ps, _ = errors.AsType[workflow.Problems](err)
 			} else {
-				ps = Validate(d, cat)
+				ps = workflow.Validate(d, cat)
 			}
 			for _, p := range ps {
 				if p.Path != c.path {

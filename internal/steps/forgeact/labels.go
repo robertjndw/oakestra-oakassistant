@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -92,4 +94,16 @@ func strList(in []string) []any {
 		out = append(out, s)
 	}
 	return out
+}
+
+// AddLabelsBlock is the catalog entry and implementation of the step type forge.add_labels.
+func AddLabelsBlock() steps.Block {
+	return steps.Block{Impl: NewAddLabels(), Type: workflow.StepType{ID: AddLabelsStep, Kind: workflow.KindAction,
+		Title: "Add labels", Category: workflow.CategoryForge, Icon: "tag", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Adds labels the repository has; unknown ones are dropped and named in the preview. Never removes a label.",
+		Inputs: []workflow.Input{
+			workflow.OnInput(),
+			{Name: "labels", Type: "list<string>", Required: true, MaxItems: workflow.MaxPRLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel, Description: "The labels."},
+		},
+		Outputs: []workflow.Output{{Name: "added", Type: "list<string>", Description: "The labels it added."}}}}
 }

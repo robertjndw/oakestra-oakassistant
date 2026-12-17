@@ -12,18 +12,12 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
-	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
-	agentstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/agent"
-	enrichstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/enrich"
-	fixstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/fix"
-	"github.com/robertjndw/oakestra-oakassistant/internal/steps/forgeact"
-	"github.com/robertjndw/oakestra-oakassistant/internal/steps/review"
-	triagestep "github.com/robertjndw/oakestra-oakassistant/internal/steps/triage"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -91,12 +85,9 @@ func newFlowEnvAuth(t *testing.T, mode config.AdminAuthMode, in *auth.Introspect
 		return fe.clock
 	}
 	m := jobs.New(jobs.Options{DB: db, Repos: forges, Forges: factory, Now: clock})
-	reg := steps.NewRegistry(workflow.Builtin())
-	for _, err := range []error{review.Register(reg), triagestep.Register(reg, ""), enrichstep.Register(reg),
-		agentstep.Register(reg), fixstep.Register(reg, ""), forgeact.Register(reg)} {
-		if err != nil {
-			t.Fatal(err)
-		}
+	reg, err := blocks.Default()
+	if err != nil {
+		t.Fatal(err)
 	}
 	eng := engine.New(engine.Options{DB: db, Jobs: m, Repos: forges, Forges: factory, Steps: reg, Now: clock})
 	a := New(Options{DB: db, Forges: forges, Factory: factory, AuthMode: mode, Introspector: in, Jobs: m,

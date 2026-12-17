@@ -1,0 +1,409 @@
+import type { WorkflowDefinition, WorkflowStep } from '../api/types';
+import { definitionReads, rewriteDefinition, rewriteStep, stepReads } from './refs';
+
+// Every function here is pure: it returns a new definition that shares what it did not touch, and
+// `undefined` when the request does not make sense (a path that is not there, a move into itself, an
+// id that is taken). Keys the types do not name travel along, because only the spine to the changed
+// step is copied.
+//
+// Paths are the backend's, as they appear in a problem: `steps[1]`, `finally[0]`,
+// `steps[0].repeat.steps[2]`, `steps[1].branch.cases[0].steps[0]`, `steps[1].branch.else[0]`,
+// `steps[2].parallel.lanes[1].steps[0]`. A list path is a step path without its last index.
+
+export type Seg = string | number;
+
+export interface StepRef {
+  id: string;
+  path: string;
+}
+
+export type StepKind = 'step' | 'repeat' | 'branch' | 'parallel' | 'wait' | 'end';
+
+/** The ids steps may have, as the backend checks them. */
+export const ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+
+type Obj = Record<string, unknown>;
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+export function parsePath(path: string): Seg[] | undefined {
+  const segs: Seg[] = [];
+  for (const m of path.matchAll(/([A-Za-z_][A-Za-z0-9_]*)|\[(\d+)\]/g)) {
+    if (m[2] !== undefined) segs.push(Number(m[2]));
+    else segs.push(m[1]!);
+  }
+  return segs.length > 0 && formatPath(segs) === path ? segs : undefined;
+}
+
+export function formatPath(segs: readonly Seg[]): string {
+  return segs.map((s, i) => (typeof s === 'number' ? `[${s}]` : i === 0 ? s : `.${s}`)).join('');
+}
+
+const startsWith = (segs: readonly Seg[], prefix: readonly Seg[]) => prefix.length <= segs.length && prefix.every((p, i) => segs[i] === p);
+
+class PathError extends Error {}
+
+function replaceAt(node: unknown, segs: readonly Seg[], fn: (old: unknown) => unknown): unknown {
+  if (segs.length === 0) return fn(node);
+  const [head, ...rest] = segs as [Seg, ...Seg[]];
+  if (typeof head === 'number') {
+    if (!Array.isArray(node) || head < 0 || head >= node.length) throw new PathError();
+    const copy = [...(node as unknown[])];
+    copy[head] = replaceAt(copy[head], rest, fn);
+    return copy;
+  }
+  if (!isObj(node)) throw new PathError();
+  return { ...node, [head]: replaceAt(node[head], rest, fn) };
+}
+
+function valueAt(node: unknown, segs: readonly Seg[]): unknown {
+  let cur = node;
+  for (const s of segs) {
+    if (typeof s === 'number') cur = Array.isArray(cur) ? (cur as unknown[])[s] : undefined;
+    else cur = isObj(cur) ? cur[s] : undefined;
+  }
+  return cur;
+}
+
+function edit(def: WorkflowDefinition, segs: readonly Seg[], fn: (old: unknown) => unknown): WorkflowDefinition | undefined {
+  try {
+    return replaceAt(def, segs, fn) as WorkflowDefinition;
+  } catch (e) {
+    if (e instanceof PathError) return undefined;
+    throw e;
+  }
+}
+
+function stepSegs(path: string): Seg[] | undefined {
+  const segs = parsePath(path);
+  // `cases[0]` and `lanes[0]` end in an index too but are not steps.
+  const parent = segs?.[segs.length - 2];
+  return segs && typeof segs[segs.length - 1] === 'number' && (parent === 'steps' || parent === 'finally' || parent === 'else') ? segs : undefined;
+}
+
+function listSegs(path: string): Seg[] | undefined {
+  const segs = parsePath(path);
+  return segs && typeof segs[segs.length - 1] === 'string' ? segs : undefined;
+}
+
+export function stepAt(def: WorkflowDefinition, path: string): WorkflowStep | undefined {
+  const segs = stepSegs(path);
+  const v = segs && valueAt(def, segs);
+  return isObj(v) ? (v) : undefined;
+}
+
+/** The steps of a list, `[]` for a top-level `finally` that is not there, undefined for a path that names no list. */
+export function listAt(def: WorkflowDefinition, listPath: string): WorkflowStep[] | undefined {
+  const segs = listSegs(listPath);
+  if (!segs) return undefined;
+  const v = valueAt(def, segs);
+  if (Array.isArray(v)) return v as WorkflowStep[];
+  return v === undefined && isOptionalList(segs) ? [] : undefined;
+}
+
+export function stepKind(step: WorkflowStep): StepKind {
+  if (step.repeat) return 'repeat';
+  if (step.branch) return 'branch';
+  if (step.parallel) return 'parallel';
+  if (step.wait) return 'wait';
+  if (step.end) return 'end';
+  return 'step';
+}
+
+export interface ChildList {
+  /** Absolute list path, the first argument of insertStep. */
+  path: string;
+  /** What names the list in the flow: a case, a lane, `else`; empty for a repeat's body. */
+  name: string;
+  steps: WorkflowStep[];
+}
+
+/** The lists of steps inside a container, in the order they run or are drawn. */
+export function childLists(step: WorkflowStep, path: string): ChildList[] {
+  if (step.repeat) return [{ path: `${path}.repeat.steps`, name: '', steps: step.repeat.steps ?? [] }];
+  if (step.branch) {
+    const out = (step.branch.cases ?? []).map((c, j) => ({ path: `${path}.branch.cases[${j}].steps`, name: c.name ?? '', steps: c.steps ?? [] }));
+    // Always offered, because the backend may leave an empty else out and there must be a slot to add to.
+    out.push({ path: `${path}.branch.else`, name: 'else', steps: step.branch.else ?? [] });
+    return out;
+  }
+  if (step.parallel) return (step.parallel.lanes ?? []).map((l, j) => ({ path: `${path}.parallel.lanes[${j}].steps`, name: l.name ?? '', steps: l.steps ?? [] }));
+  return [];
+}
+
+export interface Visited {
+  step: WorkflowStep;
+  path: string;
+}
+
+/** Every step, containers before what is inside them, main steps then finally: the document order. */
+export function listSteps(def: WorkflowDefinition): Visited[] {
+  const out: Visited[] = [];
+  const walk = (steps: WorkflowStep[], list: string) =>
+    steps.forEach((step, i) => {
+      const path = `${list}[${i}]`;
+      out.push({ step, path });
+      for (const c of childLists(step, path)) walk(c.steps, c.path);
+    });
+  walk(def.steps ?? [], 'steps');
+  walk(def.finally ?? [], 'finally');
+  return out;
+}
+
+export function updateStep(def: WorkflowDefinition, path: string, fn: (step: WorkflowStep) => WorkflowStep): WorkflowDefinition | undefined {
+  const segs = stepSegs(path);
+  return segs && edit(def, segs, (old) => (isObj(old) ? fn(old) : fail()));
+}
+
+function fail(): never {
+  throw new PathError();
+}
+
+// An empty top-level finally and an empty else are written as no key, the way the backend writes them.
+const isOptionalList = (segs: readonly Seg[]) => segs.length === 1 ? segs[0] === 'finally' : segs.length >= 2 && segs[segs.length - 2] === 'branch' && segs[segs.length - 1] === 'else';
+
+function updateList(def: WorkflowDefinition, listPath: string, fn: (list: WorkflowStep[]) => WorkflowStep[]): WorkflowDefinition | undefined {
+  const segs = listSegs(listPath);
+  if (!segs) return undefined;
+  const optional = isOptionalList(segs);
+  const out = edit(def, segs, (old) => {
+    if (old === undefined && optional) return fn([]);
+    return Array.isArray(old) ? fn(old as WorkflowStep[]) : fail();
+  });
+  if (out && optional && (valueAt(out, segs) as unknown[]).length === 0) {
+    return edit(out, segs.slice(0, -1), (parent) => {
+      const { [segs[segs.length - 1] as string]: _empty, ...rest } = parent as Obj;
+      return rest;
+    });
+  }
+  return out;
+}
+
+/** Puts `step` into the list at `index` (0 is before the first step, the length is after the last). */
+export function insertStep(def: WorkflowDefinition, listPath: string, index: number, step: WorkflowStep): WorkflowDefinition | undefined {
+  return updateList(def, listPath, (list) => {
+    if (!Number.isInteger(index) || index < 0 || index > list.length) fail();
+    return [...list.slice(0, index), step, ...list.slice(index)];
+  });
+}
+
+export function removeStep(def: WorkflowDefinition, path: string): WorkflowDefinition | undefined {
+  const segs = stepSegs(path);
+  if (!segs) return undefined;
+  const at = segs[segs.length - 1] as number;
+  return updateList(def, formatPath(segs.slice(0, -1)), (list) => {
+    if (at >= list.length) fail();
+    return list.filter((_s, i) => i !== at);
+  });
+}
+
+const inLaneList = (list: string) => /\.parallel\.lanes\[\d+\]\.steps/.test(list);
+const inFinallyList = (list: string) => list === 'finally' || list.startsWith('finally[');
+
+/** What the server refuses inside a lane or in finally, whatever the depth, with `step` and everything in it. */
+function kindsIn(step: WorkflowStep): Set<StepKind> {
+  const out = new Set<StepKind>([stepKind(step)]);
+  for (const c of childLists(step, '')) for (const s of c.steps) for (const k of kindsIn(s)) out.add(k);
+  return out;
+}
+
+/**
+ * Why `step` may not go into the list `toList`, if it may not: a lane of a parallel holds no wait, end or
+ * parallel at any depth (so a repeat or branch only when none of them is inside it), and finally holds no
+ * wait, repeat or end. The server refuses these on save; saying so at the drop is kinder.
+ */
+export function placementRefusal(step: WorkflowStep, toList: string): string | undefined {
+  const kinds = kindsIn(step);
+  if (inLaneList(toList)) {
+    const bad = (['wait', 'end', 'parallel'] as const).find((k) => kinds.has(k));
+    if (bad) return `A parallel lane cannot hold a wait, an end or another parallel, at any depth, so ${stepKind(step) === bad ? 'this' : 'what is inside this'} ${bad} cannot go there.`;
+  }
+  if (inFinallyList(toList)) {
+    const bad = (['wait', 'repeat', 'end'] as const).find((k) => kinds.has(k));
+    if (bad) return `The finally steps hold only step types, branches and parallels, so ${stepKind(step) === bad ? 'this' : 'what is inside this'} ${bad} cannot go there.`;
+  }
+  return undefined;
+}
+
+/**
+ * Moves the step at `from` into the slot `index` of the list `toList`. A slot is a gap between
+ * steps counted before the move, the way the editor's plus buttons number them, so dropping a step
+ * on the slot right after itself changes nothing. A container cannot go into itself.
+ */
+export function moveStep(def: WorkflowDefinition, from: string, toList: string, index: number): WorkflowDefinition | undefined {
+  const f = stepSegs(from);
+  const l = listSegs(toList);
+  const step = stepAt(def, from);
+  const target = listAt(def, toList);
+  if (!f || !l || !step || !target || !Number.isInteger(index) || index < 0 || index > target.length) return undefined;
+  if (startsWith(l, f)) return undefined;
+  if (placementRefusal(step, toList)) return undefined;
+  const fromList = f.slice(0, -1);
+  const fromIndex = f[f.length - 1] as number;
+  const dest = [...l];
+  let at = index;
+  if (dest.length === fromList.length && startsWith(dest, fromList)) {
+    if (index === fromIndex || index === fromIndex + 1) return def;
+    if (index > fromIndex) at = index - 1;
+  } else if (startsWith(dest, fromList)) {
+    // The list lies inside a later sibling of the moved step, whose index drops by one.
+    const sibling = dest[fromList.length];
+    if (typeof sibling === 'number' && sibling > fromIndex) dest[fromList.length] = sibling - 1;
+  }
+  const removed = removeStep(def, from);
+  return removed && insertStep(removed, formatPath(dest), at, step);
+}
+
+/** Every id in use: steps at any depth and triggers, so a new one never collides with either. */
+export function usedIds(def: WorkflowDefinition): Set<string> {
+  const ids = new Set<string>();
+  for (const { step } of listSteps(def)) if (step.id) ids.add(step.id);
+  for (const t of def.triggers ?? []) if (t.id) ids.add(t.id);
+  return ids;
+}
+
+/** `base` if free, else `base_2`, `base_3` ...; `base` is made a valid id first. `extra` are ids to avoid besides the definition's. */
+export function uniqueId(def: WorkflowDefinition, base = 'step', extra: Iterable<string> = []): string {
+  const taken = usedIds(def);
+  for (const e of extra) taken.add(e);
+  let stem = base.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z]+/, '');
+  stem = (stem || 'step').slice(0, 56);
+  if (!taken.has(stem)) return stem;
+  for (let n = 2; ; n++) if (!taken.has(`${stem}_${n}`)) return `${stem}_${n}`;
+}
+
+/** Copies the step and everything inside it right after the original; ids are fresh and references inside the copy follow them. */
+export function duplicateStep(def: WorkflowDefinition, path: string): { definition: WorkflowDefinition; path: string } | undefined {
+  const segs = stepSegs(path);
+  const original = stepAt(def, path);
+  if (!segs || !original) return undefined;
+  const copy = structuredClone(original);
+  const renamed = new Map<string, string>();
+  const reserved = new Set<string>();
+  const visit = (step: WorkflowStep, at: string) => {
+    if (step.id) {
+      const fresh = uniqueId(def, `${step.id}_copy`, reserved);
+      reserved.add(fresh);
+      renamed.set(step.id, fresh);
+      step.id = fresh;
+    }
+    for (const c of childLists(step, at)) c.steps.forEach((s, i) => visit(s, `${c.path}[${i}]`));
+  };
+  visit(copy, path);
+  const fixed = rewriteStep(copy, (id) => renamed.get(id));
+  const list = formatPath(segs.slice(0, -1));
+  const index = (segs[segs.length - 1] as number) + 1;
+  const definition = insertStep(def, list, index, fixed);
+  return definition && { definition, path: formatPath([...segs.slice(0, -1), index]) };
+}
+
+/** Gives the step a new id and rewrites what read the old one; undefined when the id is invalid or taken. */
+export function renameStep(def: WorkflowDefinition, path: string, to: string): WorkflowDefinition | undefined {
+  const from = stepAt(def, path)?.id;
+  if (!ID_PATTERN.test(to)) return undefined;
+  if (from === to) return def;
+  if (usedIds(def).has(to)) return undefined;
+  const named = updateStep(def, path, (s) => ({ ...s, id: to }));
+  return named && (from === undefined ? named : rewriteDefinition(named, (id) => (id === from ? to : undefined)));
+}
+
+const isAncestor = (ancestor: readonly Seg[], of: readonly Seg[]) => ancestor.length < of.length && startsWith(of, ancestor);
+
+// The arm of a branch or lane of a parallel that a path runs through below the container at `at`.
+function armBelow(segs: readonly Seg[], at: number): string {
+  const kind = segs[at];
+  if (kind === 'branch') return formatPath(segs.slice(at, at + (segs[at + 1] === 'cases' ? 3 : 2)));
+  if (kind === 'parallel') return formatPath(segs.slice(at, at + 3));
+  return '';
+}
+
+/**
+ * The steps the step at `path` may read as `steps.<id>`: those before it in document order, except
+ * the containers it sits in (still running) and the other cases of a branch or lanes of a parallel
+ * it sits in, which never ran or cannot be waited for. Steps in finally may read every main step,
+ * taken or not, and the finally steps before them.
+ */
+export function stepsBefore(def: WorkflowDefinition, path: string): StepRef[] {
+  const target = stepSegs(path);
+  const all = listSteps(def);
+  const here = all.findIndex((e) => e.path === path);
+  if (!target || here < 0) return [];
+  const inFinally = target[0] === 'finally';
+  const out: StepRef[] = [];
+  all.forEach(({ step, path: p }, i) => {
+    const segs = parsePath(p)!;
+    if (!step.id || i === here) return;
+    if (inFinally && segs[0] === 'steps') return void out.push({ id: step.id, path: p });
+    if (inFinally !== (segs[0] === 'finally') || i > here || isAncestor(segs, target)) return;
+    for (let a = 1; a < target.length; a++) {
+      const container = target.slice(0, a);
+      if (typeof container[a - 1] !== 'number' || !isAncestor(container, segs)) continue;
+      if (armBelow(segs, a) !== armBelow(target, a)) return;
+    }
+    out.push({ id: step.id, path: p });
+  });
+  return out;
+}
+
+/** The steps loop.previous.<id> may name at `path`: all of the innermost repeat it sits in, which ran in the iteration before. */
+export function previousIterationSteps(def: WorkflowDefinition, path: string): StepRef[] {
+  const target = stepSegs(path);
+  if (!target) return [];
+  for (let a = target.length - 1; a >= 1; a--) {
+    const container = target.slice(0, a);
+    if (typeof container[a - 1] !== 'number') continue;
+    const step = stepAt(def, formatPath(container));
+    if (!step?.repeat) continue;
+    return listSteps(def)
+      .filter((e) => e.step.id && isAncestor(container, parsePath(e.path)!))
+      .map((e) => ({ id: e.step.id!, path: e.path }));
+  }
+  return [];
+}
+
+/** Where something reads the step `id`: step paths, plus `if` and `cancel_on` for the definition's own. */
+export function referencesTo(def: WorkflowDefinition, id: string): string[] {
+  const out = listSteps(def)
+    .filter((e) => e.step.id !== id && stepReads(e.step).has(id))
+    .map((e) => e.path);
+  return [...out, ...definitionReads(def).filter((r) => r.ids.has(id)).map((r) => r.site)];
+}
+
+export interface Impact {
+  id: string;
+  /** Paths of the steps outside the removed one that read it. */
+  readBy: string[];
+}
+
+/** What removing the step at `path` (and everything inside it) would leave dangling. */
+export function removalImpact(def: WorkflowDefinition, path: string): Impact[] {
+  const segs = stepSegs(path);
+  const root = stepAt(def, path);
+  if (!segs || !root) return [];
+  const inside = listSteps(def).filter((e) => e.path === path || isAncestor(segs, parsePath(e.path)!));
+  const gone = new Set(inside.map((e) => e.step.id).filter((id): id is string => !!id));
+  const outside = (p: string) => p !== path && !isAncestor(segs, parsePath(p) ?? []);
+  return [...gone]
+    .map((id) => ({ id, readBy: referencesTo(def, id).filter(outside) }))
+    .filter((i) => i.readBy.length > 0);
+}
+
+type Trigger = WorkflowDefinition['triggers'][number];
+
+/** Adds a trigger at `index` of the list. */
+export function insertTrigger(def: WorkflowDefinition, index: number, trigger: Trigger): WorkflowDefinition | undefined {
+  const list = def.triggers ?? [];
+  if (!Number.isInteger(index) || index < 0 || index > list.length) return undefined;
+  return { ...def, triggers: [...list.slice(0, index), trigger, ...list.slice(index)] };
+}
+
+export function updateTrigger(def: WorkflowDefinition, index: number, fn: (trigger: Trigger) => Trigger): WorkflowDefinition | undefined {
+  const list = def.triggers ?? [];
+  const old = list[index];
+  return old === undefined ? undefined : { ...def, triggers: list.map((t, i) => (i === index ? fn(t) : t)) };
+}
+
+export function removeTrigger(def: WorkflowDefinition, index: number): WorkflowDefinition | undefined {
+  const list = def.triggers ?? [];
+  return index >= 0 && index < list.length ? { ...def, triggers: list.filter((_t, i) => i !== index) } : undefined;
+}

@@ -33,6 +33,41 @@ const (
 	RouteChanges = "/changes"
 )
 
+// HeaderCapabilities is the request header a runner names what it can do
+// in, comma separated, on every call. A runner image older than a
+// capability sends nothing, so the server can refuse a job it would run
+// wrongly instead of letting it guess.
+const HeaderCapabilities = "X-OAS-Runner-Capabilities"
+
+// Capabilities a runner announces.
+const (
+	// CapabilityWorkspaceNone: the runner honours Spec.Workspace none and
+	// runs the agent without a checkout.
+	CapabilityWorkspaceNone = "workspace_none"
+)
+
+// Capabilities is what this package's runner announces.
+var Capabilities = []string{CapabilityWorkspaceNone}
+
+// HasCapability reports whether the header value lists c.
+func HasCapability(header, c string) bool {
+	for x := range strings.SplitSeq(header, ",") {
+		if strings.TrimSpace(x) == c {
+			return true
+		}
+	}
+	return false
+}
+
+// Workspaces of a spec.
+const (
+	// WorkspaceRepository, the default (""), checks out Repo.
+	WorkspaceRepository = ""
+	// WorkspaceNone checks nothing out: Repo is empty, there is no clone
+	// token, and the agent has no tool but finish.
+	WorkspaceNone = "none"
+)
+
 // Size caps the server enforces.
 const (
 	MaxResultBytes = 1 << 20
@@ -88,10 +123,12 @@ type Spec struct {
 	Phase string `json:"phase,omitempty"`
 	// Model is the resolved model; the proxy enforces it whatever the
 	// runner sends.
-	Model    string    `json:"model"`
-	Repo     Repo      `json:"repo"`
-	Subject  Subject   `json:"subject"`
-	Comments []Comment `json:"comments,omitempty"`
+	Model string `json:"model"`
+	// Workspace is WorkspaceRepository or WorkspaceNone.
+	Workspace string    `json:"workspace,omitempty"`
+	Repo      Repo      `json:"repo"`
+	Subject   Subject   `json:"subject"`
+	Comments  []Comment `json:"comments,omitempty"`
 	// Inputs are feature specific prompt inputs prepared by the server
 	// (featurekit decodes them).
 	Inputs       json.RawMessage `json:"inputs,omitempty"`

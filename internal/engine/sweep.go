@@ -248,7 +248,7 @@ func (e *Engine) checkOutcome(ctx context.Context, runID, rowID string) (json.Ra
 		return nil, ErrNotFound
 	}
 	checker, ok := e.impl(row.Uses).(steps.OutcomeChecker)
-	if !ok {
+	if !ok || st.run.ItemLess {
 		return json.RawMessage(`{}`), nil
 	}
 	f := e.locate(st, row)

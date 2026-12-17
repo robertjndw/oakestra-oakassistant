@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
@@ -107,4 +109,23 @@ func (s *Implement) Finalize(_ context.Context, env steps.Env, res steps.AgentRe
 		Outcome: "done",
 		Preview: &pv,
 	}, nil
+}
+
+// ImplementBlock is the catalog entry and implementation of the step type fix.implement. trigger starts comment commands in what it writes (forge.DefaultTrigger when empty).
+func ImplementBlock(trigger string) steps.Block {
+	return steps.Block{Impl: &Implement{Trigger: trigger}, Type: workflow.StepType{ID: ImplementStep, Kind: workflow.KindAgent,
+		Title: "Implement fix", Category: workflow.CategoryFix, Icon: "code", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true, Outcomes: []string{"done", "blocked"},
+		Description: "Changes the code on the default branch head as the plan says, with the edit tools.",
+		Inputs: []workflow.Input{
+			{Name: "plan", Type: "fix_plan", Required: true, Description: "The approved plan. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
+			workflow.InstructionsInput("the code"),
+			workflow.ProtectedPathsInput(),
+			workflow.MaxChangedFilesInput(),
+		},
+		Outputs: []workflow.Output{
+			{Name: "changes", Type: "changes", Description: "The changed files."},
+			{Name: "title", Type: workflow.TypeString, Rendered: true, Description: "A pull request title."},
+			{Name: "body", Type: workflow.TypeString, Rendered: true, Description: "A pull request description, with what was tested as the runner reported it."},
+			{Name: "reason", Type: workflow.TypeString, Description: "Why the plan could not be implemented, for outcome blocked."},
+		}}}
 }

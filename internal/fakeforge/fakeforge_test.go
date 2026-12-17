@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -575,5 +576,47 @@ func TestFixFlow(t *testing.T) {
 	e.control(http.MethodPost, "/pulls/"+p+"/close", nil, nil, http.StatusConflict)
 	if pr, err := e.gh.GetPull(ctx, repo, pr.Number); err != nil || !pr.Merged || pr.State != forge.StateClosed {
 		t.Errorf("pull after the merge = %+v, %v", pr, err)
+	}
+}
+
+// TestRecorderAndIssueList covers the two control routes a smoke run uses to
+// count what a workflow did: the calls an integration made and the issues.
+func TestRecorderAndIssueList(t *testing.T) {
+	e := newEnv(t)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, e.url+RecorderPath+"api/alert?x=1", strings.NewReader(`{"a":1}`))
+	req.Header.Set("Authorization", "Bearer secret-value")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("recorder answered %d", resp.StatusCode)
+	}
+	var calls struct {
+		Calls []recordedCall `json:"calls"`
+	}
+	e.control(http.MethodGet, "/calls", nil, &calls, http.StatusOK)
+	want := recordedCall{Method: "POST", Path: "/recorder/api/alert", Query: "x=1", Body: `{"a":1}`, Bearer: true}
+	if len(calls.Calls) != 1 || calls.Calls[0] != want {
+		t.Fatalf("calls = %+v, want [%+v]", calls.Calls, want)
+	}
+	if strings.Contains(fmt.Sprint(calls.Calls), "secret-value") {
+		t.Error("the credential was kept")
+	}
+	e.control(http.MethodDelete, "/calls", nil, nil, http.StatusNoContent)
+	e.control(http.MethodGet, "/calls", nil, &calls, http.StatusOK)
+	if len(calls.Calls) != 0 {
+		t.Errorf("calls after delete = %+v", calls.Calls)
+	}
+
+	var before, after struct {
+		Issues []issueListItem `json:"issues"`
+	}
+	e.control(http.MethodGet, "/issues", nil, &before, http.StatusOK)
+	e.control(http.MethodPost, "/issues", map[string]string{"title": "T", "user": "alice"}, nil, http.StatusCreated)
+	e.control(http.MethodGet, "/issues", nil, &after, http.StatusOK)
+	if len(after.Issues) != len(before.Issues)+1 || after.Issues[len(after.Issues)-1].Title != "T" {
+		t.Errorf("issues before %d, after %+v", len(before.Issues), after.Issues)
 	}
 }

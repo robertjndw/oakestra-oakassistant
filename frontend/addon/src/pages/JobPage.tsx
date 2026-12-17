@@ -35,6 +35,8 @@ import {
   previewSummary,
   safeHref,
   splitEvent,
+  SubjectTitle,
+  subjectName,
   usageLine,
 } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
@@ -56,12 +58,12 @@ function useNow(ticking: boolean): number {
 // the page's heading right below and would push the other crumbs out.
 export function JobCrumb({ params }: AddonCrumbProps) {
   const job = useJob(params.jobId).data;
-  return job ? `#${job.subject.number}` : 'Job';
+  return job ? (job.subject ? `#${job.subject.number}` : 'Job') : 'Job';
 }
 
 function JobBody({ job }: { job: JobDetail }) {
   const decisions = decisionsOf(job.result);
-  const { name: forge } = useRepositoryWording(job.repository_id);
+  const { name: forge } = useRepositoryWording(job.repository_id || undefined);
   const path = useAddonPath();
   const admin = useIsAdmin();
   const fast = decisions?.depth === 'fast';
@@ -173,7 +175,7 @@ function JobBody({ job }: { job: JobDetail }) {
       {job.preview ? (
         <SectionCard title={job.dry_run ? 'What would have been posted' : 'What was posted'}>
           {/* Only admins may read the labels, and their colours, from the forge. */}
-          <LabelsRepository value={admin ? job.repository_id : undefined}>
+          <LabelsRepository value={admin ? (job.repository_id ?? undefined) : undefined}>
             <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} forge={forge} />
           </LabelsRepository>
         </SectionCard>
@@ -197,8 +199,8 @@ export function JobPage() {
   const repositories = useRepositories();
   const cancel = useCancelJob();
   const job = query.data;
-  const { name: forge } = useRepositoryWording(job?.repository_id);
-  const href = safeHref(job?.subject.url);
+  const { name: forge } = useRepositoryWording(job?.repository_id || undefined);
+  const href = safeHref(job?.subject?.url);
   const feature = job ? kitLabel(job.feature) : undefined;
   const repository = repositories.data?.find((r) => r.id === job?.repository_id)?.full_name;
 
@@ -208,11 +210,11 @@ export function JobPage() {
         job ? (
           // One element: the page heading is a flex row, which would drop the space between two.
           <span>
-            <span className="oas:font-normal oas:text-muted-foreground oas:tabular-nums">#{job.subject.number}</span> {job.subject.title}
+            <SubjectTitle subject={job.subject} fallback={feature ?? 'Job'} />
           </span>
         ) : undefined
       }
-      fallbackTitle={job ? `#${job.subject.number} ${job.subject.title}` : 'Job'}
+      fallbackTitle={job ? subjectName(job.subject, feature ?? 'Job') : 'Job'}
       pending={query.isPending}
       description={job ? [feature, repository].filter(Boolean).join(' on ') : undefined}
       meta={

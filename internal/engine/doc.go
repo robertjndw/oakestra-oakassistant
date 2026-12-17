@@ -18,7 +18,18 @@
 // readable) and cancels live runs like a person's cancel, finally
 // included. start_workflow names its target; a target that is missing,
 // disabled or lacks the workflow.started trigger is a warning when saving
-// and a skipped step at run time, never a crash.
+// and a skipped step at run time, never a crash; a target that exists and
+// has no item (a webhook, schedule or form workflow) is refused, since
+// start_workflow hands on the run's item.
+//
+// Integrations: Save refuses an integration input (FormatIntegration,
+// FormatChat) naming no integration or one of the wrong kind
+// (Options.Integrations.Lookup), and warns, unless allow_private_to_public,
+// when a run reads a private repository or one of unknown visibility and
+// also sends to an integration. The steps check the name and kind again at
+// run time and fail with a sentence. IntegrationUsers names the workflows
+// whose current version (expanded, deleted ones left out) uses an
+// integration, for the API's rename and delete guard.
 //
 // A version is stored as written, settings and references included
 // (workflow_versions); the engine runs its expansion (workflow.Expand,
@@ -61,6 +72,12 @@
 //     steps opened pull requests in.
 //   - run_targets: pull requests a run's steps opened, in whatever
 //     repository, so events there reach the run.
+//   - workflow_triggers (migration 00019): one row per trigger without an
+//     item of a workflow's current version, kept in step by Save,
+//     SetEnabled and Delete in their transactions and matched by trigger
+//     key (workflow.TriggerKey), so a webhook's public id and sealed
+//     secret survive edits; a schedule's next due time and the spec it was
+//     computed from; the last error and when it last fired.
 //
 // A run also has a problem: a sentence while trouble that will not pass by
 // itself (revoked credentials, a repository removed after the workflow was
@@ -96,6 +113,25 @@
 // checks run beside the advances (Run), never inside a pass. Agent steps queue a job under the key engine|row|attempt and park;
 // JobEnded only wakes the run, which reads the job row itself. Actions run
 // inline; a retryable error parks the row with a backoff.
+//
+// A branch decides its arm once, in the transaction that inserts its row
+// (outcome: the case name, "else" or "" for none) together with skipped
+// rows (SkipArm) for the top-level steps of the arms not taken; a replay
+// reads the arm from the row and never evaluates the cases again, and
+// steps of an untaken arm read as skipped at any depth. Retry keeps a
+// stored arm unless the branch row itself failed (its cases could not be
+// checked), which decides again. Inside a repeat the arm is per iteration.
+//
+// A parallel's lanes are walked side by side within the run's one worker:
+// every advance gives each lane its next move in order, so a lane parked
+// on a job or a backoff never holds up another; a lane with trouble backs
+// off alone. The run parks until the earliest lane is due. A step failing
+// for good without on_failure: continue ends the run, which cancels the
+// other lanes' jobs through the ledger as any end does; a retry resets
+// only the failed lane's rows and keeps what the others finished. The
+// parallel's row is done when every lane is. Because lanes of one run never
+// run at once, two claims of one run (a branch name, a comment marker)
+// never race; validation still refuses one comment marker in two lanes.
 //
 // A step acts on its target repository: the one its repository input
 // names, else the run's. Its Env carries both repositories with their
@@ -163,6 +199,33 @@
 // the run and before any model call. A trigger over a cap comes back to
 // the poller as forge.SkippedEvent.
 //
+// # Runs without an item
+//
+// A workflow whose triggers are all without an item (webhook.received,
+// schedule.due, manual.started; workflow.IsItemLess) has no repository and
+// no item: its runs store repository_id NULL (Run.RepositoryID ""),
+// an empty item_kind and item_number 0 (Run.ItemLess), and their template data
+// has an empty item and the trigger's event. A step reaches only the
+// repository its repository input names (steps.Env.Target through
+// TargetForge), or for an action with an on input the repository of the
+// item an earlier step produced; Env.Repository, Forge and Item stay zero
+// (steps.Run.ItemLess). An agent job belongs to the repository its step
+// checks out, or to none for workspace: none, and then takes the default
+// LLM endpoint and model, the default runner image and no placement.
+// Triggers start such runs through TriggerHost (see package triggers);
+// their dedupe key is wf|<workflow>|-|trigger:<key>|<scope>. if_running
+// defaults to allow: runs go side by side unless the workflow says skip
+// or replace, which then look at the workflow's live runs without an item.
+// Automatic starts (a webhook, a schedule) are capped per workflow by
+// max_auto_runs_per_workflow (running runs; waiting ones do not count), in
+// the transaction that inserts the run; manual ones are not. Visibility
+// judges what the steps name (fail closed); an ask condition reads the
+// event, capped like an item and fenced by the decider. Retry works (with
+// if_running checked against the workflow's live runs); Start on an item
+// and Backfill refuse with a sentence; dry runs, cancel and finally work as
+// for any run; previous outputs come from the workflow's earlier runs
+// without an item. Outcome checks never run for them.
+//
 // # Conditions and decisions
 //
 // The workflow's if is decided once per run, after the run exists and
@@ -222,6 +285,17 @@
 // sentence of a job out of steps from the step type of the job's row) and
 // InputChecker (Save refuses the inputs it judges bad, with the path of the
 // input).
+//
+// An issue the assistant opened with forge.create_issue carries a marker
+// naming the run (steps.CreatedMarker); an automatic trigger on it never
+// starts the workflow of that run again, nor one further back in the chain
+// of issues and start_workflow steps that led to it, so issue.opened cannot
+// loop, not through a second workflow either. A marker in somebody else's
+// issue counts for nothing.
+//
+// StartedByOf derives what started a run (event, command, webhook,
+// schedule, manual, workflow, backfill) from the stored event and dedupe
+// key, so it also reads runs stored before it existed.
 //
 // StartChecker (CheckStart) is asked before an automatic trigger starts a
 // run, once per step type of the workflow; a refusal starts nothing and is

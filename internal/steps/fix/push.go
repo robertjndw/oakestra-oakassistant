@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -324,4 +326,24 @@ func anyList(in []string) []any {
 		out = append(out, s)
 	}
 	return out
+}
+
+// PushBlock is the catalog entry and implementation of the step type fix.push_and_reply.
+func PushBlock() steps.Block {
+	return steps.Block{Impl: &PushAndReply{}, Type: workflow.StepType{ID: PushStep, Kind: workflow.KindAction,
+		Title: "Push and reply", Category: workflow.CategoryFix, Icon: "git-commit-horizontal", Needs: workflow.NeedsItem, Writes: true, Outcomes: []string{"pushed", "nothing", "moved"},
+		Description: "Commits changes to the pull request's branch and answers each feedback item; a branch that moved meanwhile is left alone (outcome moved).",
+		Inputs: []workflow.Input{
+			{Name: "pull", Type: workflow.OnPull, Required: true, Description: "The pull request."},
+			{Name: "branch", Type: workflow.TypeBranch, Required: true, Description: "The branch forge.open_pull claimed."},
+			{Name: "changes", Type: "changes", Description: "The feedback step's changes."},
+			{Name: "replies", Type: "fix_replies", Required: true, Description: "The feedback step's replies."},
+			workflow.ProtectedPathsInput(),
+			workflow.MaxChangedFilesInput(),
+		},
+		Outputs: []workflow.Output{
+			{Name: "commit", Type: workflow.TypeString, Description: "The new commit, missing when nothing was committed."},
+			{Name: "answered", Type: "list<string>", Description: "Every feedback item this step answered in the run so far."},
+			{Name: "rounds", Type: workflow.TypeInteger, Description: "The rounds this step published in the run so far (outcome pushed or nothing)."},
+		}}}
 }

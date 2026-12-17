@@ -1,0 +1,41 @@
+# Question to chat: an admin fills in a question on the workflow's page;
+# the assistant answers it without any repository and posts question and
+# answer to the team's chat.
+#
+# The chat integration is a setting whose value is a placeholder: the
+# workflow cannot be saved until it names a Slack, Mattermost or Discord
+# integration set up under Integrations.
+name: Question to chat
+description: Answers a question from a form and posts the answer to the team's chat.
+settings:
+  chat:
+    value: team-chat
+    type: text
+    label: Chat integration
+    help: Where the answer goes, as the integration is called under Integrations.
+triggers:
+  - id: ask
+    event: manual.started
+    with:
+      fields:
+        question:
+          type: longtext
+          label: Question
+          required: true
+          max_length: 4000
+steps:
+  - id: answer
+    uses: agent
+    with:
+      workspace: none
+      prompt: |-
+        Answer this question for the team in a few short paragraphs, plainly and without guessing:
+
+        {{ event.inputs.question }}
+      output:
+        answer: string
+  - id: post
+    uses: notify.send
+    with:
+      integration: "{{ settings.chat }}"
+      text: "{{ steps.answer.output.answer }}"

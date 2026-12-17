@@ -143,6 +143,7 @@ func Contract(t *testing.T, newEnv func(t *testing.T) Env) {
 		{"PostReviewPlacesComments", contractReviewComments},
 		{"UpsertComment", contractUpsert},
 		{"UpsertCommentIgnoresOthers", contractUpsertOthers},
+		{"CreateIssue", contractCreateIssue},
 		{"Labels", contractLabels},
 		{"SetAssignees", contractAssignees},
 		{"TextClipped", contractClipped},
@@ -776,6 +777,54 @@ func contractUpsert(t *testing.T, e Env) {
 				t.Error("an invalid marker was accepted")
 			}
 		})
+	}
+}
+
+func contractCreateIssue(t *testing.T, e Env) {
+	ctx, f, repo := t.Context(), e.Forge(), e.Repo()
+	const marker = "oakassistant:contract_issue"
+	// Someone else quoting the marker is not the bot's issue.
+	foreign := e.AddIssue("mallory", "copied", forge.WithMarker(marker, "mallory's text"))
+	first, err := f.CreateIssue(ctx, repo, forge.NewIssue{Title: "weekly report", Body: "the text", Marker: marker})
+	if err != nil {
+		t.Fatalf("CreateIssue: %v", err)
+	}
+	if first.Number == 0 || first.Number == foreign || first.Title != "weekly report" ||
+		!strings.Contains(first.Body, "the text") || !forge.HasMarker(first.Body, marker) {
+		t.Fatalf("created issue = %+v, want the title, the text and the marker, not mallory's issue %d", first, foreign)
+	}
+	// A retry after a crash finds the first issue, even when text differs.
+	again, err := f.CreateIssue(ctx, repo, forge.NewIssue{Title: "weekly report", Body: "the text, again", Marker: marker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Number != first.Number {
+		t.Errorf("the same marker opened issue %d, want %d", again.Number, first.Number)
+	}
+	other, err := f.CreateIssue(ctx, repo, forge.NewIssue{Title: "weekly report", Marker: "oakassistant:other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Number == first.Number {
+		t.Error("a different marker returned the first issue")
+	}
+	open, _, err := f.ListOpenIssues(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 3 {
+		t.Errorf("%d open issues, want mallory's and the bot's two", len(open))
+	}
+	bad := []forge.NewIssue{
+		{Title: "x", Marker: "not a marker!"},
+		{Title: " ", Marker: marker},
+		{Title: "x", Body: forge.MarkerText(marker), Marker: marker},
+		{Title: "x <!-- y -->", Marker: marker},
+	}
+	for _, n := range bad {
+		if _, err := f.CreateIssue(ctx, repo, n); !errors.Is(err, forge.ErrInvalid) {
+			t.Errorf("CreateIssue(%+v) = %v, want forge.ErrInvalid", n, err)
+		}
 	}
 }
 

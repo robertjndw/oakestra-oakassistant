@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 )
@@ -66,4 +68,12 @@ func (*UnassignAssistant) Run(ctx context.Context, env steps.Env, claim *steps.C
 	}
 	pv.Posted = true
 	return steps.Result{Preview: &pv, Note: "Took the assistant off the assignees."}, nil
+}
+
+// UnassignBlock is the catalog entry and implementation of the step type forge.unassign_assistant.
+func UnassignBlock() steps.Block {
+	return steps.Block{Impl: NewUnassignAssistant(), Type: workflow.StepType{ID: UnassignStep, Kind: workflow.KindAction,
+		Title: "Unassign assistant", Category: workflow.CategoryForge, Icon: "user-minus", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Takes the assistant's own account and handle off the assignees, nobody else.",
+		Inputs:      []workflow.Input{workflow.OnInput()}, Outputs: []workflow.Output{}}}
 }

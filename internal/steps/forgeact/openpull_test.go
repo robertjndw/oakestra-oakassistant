@@ -44,7 +44,7 @@ func pullEnv(t *testing.T, cs *jobapi.ChangeSet) (*forgetest.Fake, steps.Env) {
 // pullInputs resolves the step's inputs as the engine does.
 func pullInputs(t *testing.T, with map[string]any) map[string]any {
 	t.Helper()
-	typ, ok := workflow.Builtin().Step(OpenPullStep)
+	typ, ok := testCatalog(t).Step(OpenPullStep)
 	if !ok {
 		t.Fatal("no forge.open_pull in the catalog")
 	}
@@ -419,4 +419,15 @@ func TestOpenPullOptions(t *testing.T) {
 	if len(pulls) != 1 || pulls[0].Draft || len(pulls[0].RequestedReviewers) != 0 || pulls[0].HeadRef != "bot-issue-1" {
 		t.Errorf("pulls = %+v", pulls)
 	}
+}
+
+// testCatalog is the catalog of this package's own blocks: the package
+// cannot import internal/blocks, which imports it.
+func testCatalog(t *testing.T) *workflow.Catalog {
+	t.Helper()
+	c, err := workflow.NewCatalog([]workflow.StepType{OpenPullBlock().Type})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

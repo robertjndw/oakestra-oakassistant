@@ -30,7 +30,9 @@ import {
   useWorkflow,
   type Workflow,
 } from '../api';
+import { TriggersCard } from '../components/triggers-card';
 import { RunRow } from '../components/run-row';
+import { RunItemLessDialog } from '../components/run-itemless-form';
 import { RunNowDialog } from '../components/run-now-dialog';
 import { SetupBanner } from '../components/setup-banner';
 import { TriageOutcomesSection } from '../components/triage-outcomes';
@@ -40,6 +42,9 @@ import { WorkflowVersions } from '../components/workflow-versions';
 import { plural } from '../lib';
 import { useBaseline, useUnsavedWarning } from '../workflows/baseline';
 import { modeOf } from '../workflows/mode';
+
+/** The server lists triggers only for a workflow whose triggers have no issue or pull request. */
+const isItemLess = (w: Workflow) => (w.triggers?.length ?? 0) > 0;
 
 const OVERVIEW = 'overview';
 const SETTINGS = 'settings';
@@ -189,7 +194,7 @@ export function WorkflowPage() {
       actions={
         workflow && admin ? (
           <>
-            <Button onClick={() => setDialog('run')} disabled={workflow.repository_ids.length === 0}>
+            <Button onClick={() => setDialog('run')} disabled={workflow.repository_ids.length === 0 && !isItemLess(workflow)}>
               <PlayIcon aria-hidden /> Run now
             </Button>
             <Button variant="outline" onClick={() => setDialog('delete')}>
@@ -226,7 +231,7 @@ export function WorkflowPage() {
                         />
                       ) : null}
                       <label htmlFor={admin ? 'workflow-enabled' : undefined} className="oas:text-sm">
-                        {found.enabled ? 'On: new items start runs' : 'Off: no new runs start'}
+                        {found.enabled ? (isItemLess(found) ? 'On: calls and due times start runs' : 'On: new items start runs') : 'Off: no new runs start'}
                       </label>
                       {admin ? null : <StatusBadge tone={found.enabled ? 'success' : 'neutral'}>{found.enabled ? 'On' : 'Off'}</StatusBadge>}
                     </div>
@@ -239,7 +244,7 @@ export function WorkflowPage() {
                       </p>
                     ) : null}
                   </SectionCard>
-                  <Repositories workflow={found} admin={admin} />
+                  {isItemLess(found) ? <TriggersCard workflow={found} admin={admin} /> : <Repositories workflow={found} admin={admin} />}
                 </>
               ) : null}
               {/* Hidden rather than unmounted, so an unsaved draft survives a look at another tab. */}
@@ -247,7 +252,7 @@ export function WorkflowPage() {
                 <SettingsTab workflow={found} admin={admin} first={first} onDirty={onSettingsDirty} />
               </div>
               <div hidden={tab !== DEFINITION}>
-                <DefinitionEditor workflow={found} admin={admin} onDirty={onDefinitionDirty} />
+                <DefinitionEditor workflow={found} admin={admin} visible={tab === DEFINITION} onDirty={onDefinitionDirty} />
               </div>
               {tab === VERSIONS ? <WorkflowVersions workflow={found} admin={admin} /> : null}
               {tab === RUNS ? <WorkflowRuns workflow={found} admin={admin} /> : null}
@@ -263,6 +268,17 @@ export function WorkflowPage() {
                 pending={remove.isPending}
                 onConfirm={() => remove.mutate(found, { onSuccess: () => void navigate(path('workflows')), onSettled: close })}
               />
+              {isItemLess(found) ? (
+                <RunItemLessDialog
+                  open={dialog === 'run'}
+                  onOpenChange={(open) => !open && close()}
+                  workflow={found}
+                  onStarted={(run) => {
+                    close();
+                    void navigate(path('runs', run.id));
+                  }}
+                />
+              ) : (
               <RunNowDialog
                 open={dialog === 'run'}
                 onOpenChange={(open) => !open && close()}
@@ -274,6 +290,7 @@ export function WorkflowPage() {
                 }}
                 onViewRuns={(workflow, repository) => void navigate(`${path('runs')}?workflow=${encodeURIComponent(workflow)}&repository=${encodeURIComponent(repository)}`)}
               />
+              )}
             </>
           );
         }}

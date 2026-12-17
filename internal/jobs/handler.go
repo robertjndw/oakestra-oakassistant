@@ -153,7 +153,12 @@ func (m *Manager) startTokenReused(ctx context.Context, j Job) {
 
 func (m *Manager) serveSpec(w http.ResponseWriter, r *http.Request, j Job, session string) {
 	ctx := r.Context()
-	spec, checkoutID, err := m.buildSpec(ctx, j)
+	spec, checkoutID, err := m.buildSpec(ctx, j, r.Header.Get(jobapi.HeaderCapabilities))
+	if errors.Is(err, errOldRunner) {
+		m.setState(ctx, j, StateFailed, `error = ?`, oldRunner)
+		httpx.WriteError(w, r, httpx.InvalidState("the job failed: %s", oldRunner))
+		return
+	}
 	if err != nil {
 		if skip, ok := errors.AsType[*SkipError](err); ok {
 			m.setState(ctx, j, StateCancelled, `error = ?`, skip.Reason)
@@ -207,12 +212,19 @@ const maxRunCommand = 10 * time.Minute
 // freshly minted read-only clone token for the repository it checks out,
 // the resolved model and the limits. checkoutID is the id of that
 // repository.
-func (m *Manager) buildSpec(ctx context.Context, j Job) (spec jobapi.Spec, checkoutID string, err error) {
-	spec, checkout, err := m.buildSpecFor(ctx, j)
+func (m *Manager) buildSpec(ctx context.Context, j Job, capabilities string) (spec jobapi.Spec, checkoutID string, err error) {
+	spec, checkout, err := m.buildSpecFor(ctx, j, capabilities)
 	return spec, checkout.ID, err
 }
 
-func (m *Manager) buildSpecFor(ctx context.Context, j Job) (jobapi.Spec, forge.Repository, error) {
+// errOldRunner: the job needs a capability its runner did not announce.
+var errOldRunner = errors.New("jobs: the runner lacks a capability the job needs")
+
+// oldRunner is the job error when the runner image predates a capability
+// the job needs; the job fails rather than run the agent wrongly.
+const oldRunner = "The runner image is older than this server and cannot run an agent without a workspace. Update the runner image (setting runner_image) and retry the job."
+
+func (m *Manager) buildSpecFor(ctx context.Context, j Job, capabilities string) (jobapi.Spec, forge.Repository, error) {
 	o, ok := m.owner(j.Owner)
 	if !ok {
 		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("no owner %q", j.Owner)
@@ -225,9 +237,20 @@ func (m *Manager) buildSpecFor(ctx context.Context, j Job) (jobapi.Spec, forge.R
 	if err != nil {
 		return jobapi.Spec{}, forge.Repository{}, err
 	}
-	repo, err := m.o.Repos.GetRepository(ctx, j.RepositoryID)
-	if err != nil {
-		return jobapi.Spec{}, forge.Repository{}, err
+	if prep.Workspace == jobapi.WorkspaceNone {
+		if !jobapi.HasCapability(capabilities, jobapi.CapabilityWorkspaceNone) {
+			return jobapi.Spec{}, forge.Repository{}, errOldRunner
+		}
+		return m.bareSpec(ctx, j, prep, schema)
+	}
+	if j.RepositoryID == "" && prep.Repository == "" {
+		return jobapi.Spec{}, forge.Repository{}, errors.New("the job has no repository to check out")
+	}
+	var repo forge.Repository
+	if j.RepositoryID != "" {
+		if repo, err = m.o.Repos.GetRepository(ctx, j.RepositoryID); err != nil {
+			return jobapi.Spec{}, forge.Repository{}, err
+		}
 	}
 	checkout := repo
 	if prep.Repository != "" && prep.Repository != repo.ID {
@@ -245,22 +268,8 @@ func (m *Manager) buildSpecFor(ctx context.Context, j Job) (jobapi.Spec, forge.R
 		return jobapi.Spec{}, forge.Repository{}, err
 	}
 	rt := m.runtime(ctx)
-	lim := m.limitsOf(ctx, j)
-	spec := jobapi.Spec{
-		JobID: j.ID, Feature: j.Feature, Mode: prep.Mode, DryRun: j.DryRun, Phase: j.Phase, Model: j.Model,
-		Subject: prep.Subject, Comments: prep.Comments, Inputs: prep.Inputs, ToolSet: prep.ToolSet,
-		ResultSchema: schema, AgentNotes: checkout.AgentNotes,
-		Limits: jobapi.Limits{
-			MaxSteps: lim.MaxSteps, ContextTokens: lim.ContextTokens, MaxCompletionTokens: lim.MaxCompletionTokens,
-			// Earlier attempts since the last manual retry share the ceiling;
-			// at least 1, since 0 would mean unlimited to the agent.
-			MaxTotalTokens: max(1, lim.TokenCeiling-j.LLMPromptTokens-j.LLMCompletionTokens),
-			// The agent stops a minute before the server's timeout, so the
-			// runner still has time to deliver an incomplete result.
-			WallClockSeconds: int(max(time.Minute, rt.jobTimeout-time.Minute) / time.Second),
-			MaxChangedFiles:  max(0, prep.MaxChangedFiles),
-		},
-	}
+	spec := m.baseSpec(ctx, j, prep, schema, rt)
+	spec.AgentNotes = checkout.AgentNotes
 	spec.Repo = prep.Refs
 	if spec.Repo.DefaultSHA == "" {
 		// Jobs on a pull request check out its head, so the commit that
@@ -290,10 +299,45 @@ func (m *Manager) buildSpecFor(ctx context.Context, j Job) (jobapi.Spec, forge.R
 	if _, ok := featurekit.Lookup(j.Feature); !ok {
 		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
 	}
+	return spec, checkout, nil
+}
+
+// baseSpec is what every spec carries whatever it checks out.
+func (m *Manager) baseSpec(ctx context.Context, j Job, prep Prepared, schema json.RawMessage, rt runtime) jobapi.Spec {
+	lim := m.limitsOf(ctx, j)
+	spec := jobapi.Spec{
+		JobID: j.ID, Feature: j.Feature, Mode: prep.Mode, DryRun: j.DryRun, Phase: j.Phase, Model: j.Model,
+		Subject: prep.Subject, Comments: prep.Comments, Inputs: prep.Inputs, ToolSet: prep.ToolSet,
+		ResultSchema: schema,
+		Limits: jobapi.Limits{
+			MaxSteps: lim.MaxSteps, ContextTokens: lim.ContextTokens, MaxCompletionTokens: lim.MaxCompletionTokens,
+			// Earlier attempts since the last manual retry share the ceiling;
+			// at least 1, since 0 would mean unlimited to the agent.
+			MaxTotalTokens: max(1, lim.TokenCeiling-j.LLMPromptTokens-j.LLMCompletionTokens),
+			// The agent stops a minute before the server's timeout, so the
+			// runner still has time to deliver an incomplete result.
+			WallClockSeconds: int(max(time.Minute, rt.jobTimeout-time.Minute) / time.Second),
+			MaxChangedFiles:  max(0, prep.MaxChangedFiles),
+		},
+	}
 	if j.DecisionModel != "" {
 		spec.Decisions = &jobapi.DecisionSpec{Model: j.DecisionModel}
 	}
-	return spec, checkout, nil
+	return spec
+}
+
+// bareSpec is the spec of a job without a workspace: no repository, no
+// clone token, no instruction files, and the read-only tool set, of which
+// the runner offers none without a checkout.
+func (m *Manager) bareSpec(ctx context.Context, j Job, prep Prepared, schema json.RawMessage) (jobapi.Spec, forge.Repository, error) {
+	if _, ok := featurekit.Lookup(j.Feature); !ok {
+		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
+	}
+	spec := m.baseSpec(ctx, j, prep, schema, m.runtime(ctx))
+	spec.Workspace = jobapi.WorkspaceNone
+	spec.ToolSet = jobapi.ToolSetReadOnly
+	spec.Limits.MaxChangedFiles = 0
+	return spec, forge.Repository{}, nil
 }
 
 // grantToolSet is the tool set a job gets for the one its owner asked

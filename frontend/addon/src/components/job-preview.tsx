@@ -15,7 +15,7 @@ import {
 import { CircleCheckIcon, ExternalLinkIcon, MessageSquareOffIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
 
 import type { Decisions, Preview } from '../api';
-import { PREVIEW_TITLES, formatPercent, inlineLinkClassName, safeHref } from '../lib';
+import { PREVIEW_TITLES, formatPercent, inlineLinkClassName, isSent, safeHref } from '../lib';
 import { upperFirst } from '../platforms/wording';
 import { LabelChip } from './label-chip';
 import { LabelNames } from './label-picker';
@@ -96,7 +96,20 @@ export function JobPreview({
   const href = safeHref(preview.url);
   return (
     <Stack>
-      {dryRun ? (
+      {/* An agent writes nothing itself; a later step may, and has a preview of its own. */}
+      {preview.kind === 'agent' ? null : isSent(preview) ? (
+        <Alert variant={dryRun ? 'info' : 'success'}>
+          {dryRun ? <ShieldCheckIcon aria-hidden /> : <CircleCheckIcon aria-hidden />}
+          <AlertTitle>{dryRun ? 'Nothing was sent' : 'Sent'}</AlertTitle>
+          <AlertDescription>
+            {dryRun
+              ? 'This is only a preview of what OakAssistant would send.'
+              : preview.kind === 'message'
+                ? `The message below went to ${preview.title ?? 'the chat'}.`
+                : 'The service answered the request below.'}
+          </AlertDescription>
+        </Alert>
+      ) : dryRun ? (
         <Alert variant="info">
           <ShieldCheckIcon aria-hidden />
           <AlertTitle>Nothing was posted</AlertTitle>
@@ -144,7 +157,7 @@ export function JobPreview({
         </Alert>
       )}
 
-      <Subsection
+      {preview.kind === 'agent' && !preview.body ? null : <Subsection
         headingLevel={headingLevel}
         title={
           <Inline gap="sm" align="baseline">
@@ -160,7 +173,7 @@ export function JobPreview({
           {preview.title ? <p className="oas:mb-2 oas:font-semibold oas:break-words">{preview.title}</p> : null}
           <div className="oas:whitespace-pre-wrap">{preview.body}</div>
         </div>
-      </Subsection>
+      </Subsection>}
 
       {preview.comments && preview.comments.length > 0 ? (
         <Subsection title="Inline comments" headingLevel={headingLevel}>

@@ -37,8 +37,11 @@ type DemoOptions struct {
 // next to it, implements that with edit_file and write_file and checks its
 // diff, and on feedback edits the file once more and answers each item of
 // the prompt (see demoFix).
-// Anything it does not recognise gets a plain text answer, which the
-// agent loop treats as a model that does not call tools.
+// The generic agent step, whose result fields are the workflow author's
+// own, finishes at once with a value per required field that fits the
+// schema (see demoGeneric). Anything else it does not recognise gets a
+// plain text answer, which the agent loop treats as a model that does not
+// call tools.
 func Demo(o DemoOptions) func(Request, int) Turn {
 	if o.Label == "" {
 		o.Label = "bug"
@@ -72,6 +75,9 @@ func Demo(o DemoOptions) func(Request, int) Turn {
 		case schema["phase"]:
 			return demoFix(req, calls, o)
 		}
+		if answer, ok := demoGeneric(req); ok {
+			return FinishTurn(mustJSON(answer))
+		}
 		return TextTurn("I do not know this task.")
 	}
 }
@@ -92,6 +98,87 @@ func finishSchema(req Request) map[string]bool {
 		}
 	}
 	return out
+}
+
+// demoGeneric answers a finish tool none of the features' schemas matched:
+// every required property gets a fixed value of its type (true, 1, a short
+// text naming the field, an empty list, the first enum value), so a workflow
+// that branches on the result takes the same arm on every run. The boolean
+// is true on purpose: the arm that acts is the one a smoke run wants to see.
+func demoGeneric(req Request) (map[string]any, bool) {
+	for _, t := range req.Tools {
+		if t.Function.Name != "finish" {
+			continue
+		}
+		var s struct {
+			Required   []string                   `json:"required"`
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if json.Unmarshal(t.Function.Parameters, &s) != nil || len(s.Properties) == 0 {
+			return nil, false
+		}
+		out := map[string]any{}
+		for name, raw := range s.Properties {
+			if !slices.Contains(s.Required, name) {
+				continue
+			}
+			out[name] = demoValue(name, raw)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// demoValue is the fixed value for one property of a finish schema.
+func demoValue(name string, raw json.RawMessage) any {
+	var p struct {
+		Type      json.RawMessage `json:"type"`
+		Enum      []any           `json:"enum"`
+		MinLength int             `json:"minLength"`
+		MaxLength int             `json:"maxLength"`
+		Minimum   *float64        `json:"minimum"`
+		Maximum   *float64        `json:"maximum"`
+	}
+	_ = json.Unmarshal(raw, &p)
+	if len(p.Enum) > 0 {
+		return p.Enum[0]
+	}
+	kind := ""
+	if json.Unmarshal(p.Type, &kind) != nil {
+		var kinds []string
+		_ = json.Unmarshal(p.Type, &kinds)
+		for _, k := range kinds {
+			if k != "null" {
+				kind = k
+				break
+			}
+		}
+	}
+	switch kind {
+	case "boolean":
+		return true
+	case "integer", "number":
+		v := 1.0
+		if p.Minimum != nil && v < *p.Minimum {
+			v = *p.Minimum
+		}
+		if p.Maximum != nil && v > *p.Maximum {
+			v = *p.Maximum
+		}
+		return v
+	case "array":
+		return []any{}
+	case "object":
+		return map[string]any{}
+	}
+	text := "Scripted answer for " + name
+	if p.MaxLength > 0 && len(text) > p.MaxLength {
+		text = text[:p.MaxLength]
+	}
+	for len(text) < p.MinLength {
+		text += "."
+	}
+	return text
 }
 
 // toolResults counts the tool answers so far, which is how far the

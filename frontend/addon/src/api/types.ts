@@ -286,14 +286,16 @@ export type JobPhase = 'plan' | 'implement' | 'feedback' | '';
 
 export interface Job {
   id: string;
-  repository_id: string;
+  /** Null for a job of a run that has no repository. */
+  repository_id: string | null;
   /** The runner kit: pr_review, issue_triage, bug_enrichment, fix_issue or agent. */
   feature: string;
   /** The run of a workflow this job belongs to; absent on old jobs of the removed features. */
   run_id?: string;
   /** fix_issue only: which step of the fix this job is. */
   phase?: JobPhase;
-  subject: JobSubject;
+  /** Null for a job of a run that has no item. */
+  subject: JobSubject | null;
   state: JobState;
   error?: string;
   error_kind?: JobErrorKind;
@@ -514,6 +516,8 @@ export interface ErrorBody {
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 export interface Match {
+  /** Names a trigger so its webhook address or schedule survives edits. */
+  id?: string;
   event?: string;
   command?: string;
   on?: string;
@@ -521,7 +525,10 @@ export interface Match {
   from?: string[];
   early?: boolean;
   once_per?: string;
-  [key: string]: Json | undefined;
+  /** What an event type with inputs needs (cron, secret, form fields). */
+  with?: Record<string, Json>;
+  if?: Condition;
+  [key: string]: Json | Condition | undefined;
 }
 
 export type Cases = Record<string, Match[]>;
@@ -538,6 +545,19 @@ export interface Condition {
   [key: string]: Json | Condition | Condition[] | undefined;
 }
 
+/** One arm of a branch: the first whose `if` holds runs. */
+export interface BranchCase {
+  name: string;
+  if?: Condition;
+  steps: WorkflowStep[];
+}
+
+/** One lane of a parallel block; all lanes must finish. */
+export interface ParallelLane {
+  name: string;
+  steps: WorkflowStep[];
+}
+
 export interface WorkflowStep {
   id?: string;
   uses?: string;
@@ -546,6 +566,8 @@ export interface WorkflowStep {
   wait?: { for: Cases; timeout: string; on_timeout?: string };
   repeat?: { max: number; until?: Condition; cancel_on?: Cases; steps: WorkflowStep[] };
   end?: { state: string; outcome?: string; reason?: string };
+  branch?: { cases: BranchCase[]; else?: WorkflowStep[] };
+  parallel?: { lanes: ParallelLane[] };
   on_failure?: string;
   [key: string]: unknown;
 }
@@ -571,8 +593,25 @@ export interface WorkflowRef {
   enabled: boolean;
 }
 
+/** A trigger without an item as the workflow page shows it. The secret itself is never returned. */
+export interface TriggerInfo {
+  /** The trigger's id, else its event and place (`webhook.received#0`). It may hold `#`. */
+  key: string;
+  event: string;
+  /** The address a webhook is called at; absent for other triggers or when the server knows no public address. */
+  url?: string;
+  has_secret: boolean;
+  needs_secret: boolean;
+  min_secret?: number;
+  next_due_at?: number;
+  last_error?: string;
+  last_fired_at?: number;
+}
+
 export interface Workflow {
   id: string;
+  /** Only the triggers without an item (webhook, schedule, manual); empty or absent otherwise. */
+  triggers?: TriggerInfo[];
   name: string;
   description: string;
   enabled: boolean;
@@ -614,6 +653,10 @@ export interface Problem {
 export interface Validation {
   problems: Problem[];
   warnings: string[];
+  /** The canonical definition, present whenever the text could be decoded, even with problems. */
+  definition?: WorkflowDefinition;
+  /** The same as YAML, under the same condition. */
+  yaml?: string;
 }
 
 export interface CatalogInput {
@@ -623,28 +666,73 @@ export interface CatalogInput {
   required?: boolean;
   default?: Json;
   literal?: boolean;
+  fenced?: boolean;
+  verbatim?: boolean;
   enum?: string[];
+  min?: number;
+  max?: number;
+  max_length?: number;
+  max_items?: number;
+  format?: string;
+  /** A key of what the step writes: two steps in different lanes of one parallel may not give it the same value. */
+  exclusive?: boolean;
+}
+
+/** One typed output of a step type or field of an object type, read as `steps.<id>.<name>`. */
+export interface CatalogOutput {
+  name: string;
+  type: string;
+  description: string;
+  enum?: string[];
+  rendered?: boolean;
 }
 
 export interface CatalogStep {
   id: string;
   kind: 'agent' | 'action' | (string & {});
+  title?: string;
+  /** Groups the palette. */
+  category?: string;
+  /** A lucide icon name. */
+  icon?: string;
   description: string;
+  /** What the step needs to run: an `item`, a `repository`, or nothing. */
+  needs?: 'item' | 'repository' | (string & {});
   kit?: string;
   reads?: boolean;
   writes?: boolean;
   inputs: CatalogInput[];
+  outputs?: CatalogOutput[];
+  outcomes?: string[];
+  dynamic_output?: string;
 }
 
 export interface CatalogEvent {
   name: string;
+  title?: string;
+  category?: string;
+  icon?: string;
   description: string;
+  forge_event?: string;
+  item?: string;
+  sender?: boolean;
+  watched?: boolean;
+  target?: string;
+  rerun?: boolean;
+  /** Where it comes from: repository, workflow, webhook, schedule or manual. Only the first two have an issue or pull request. */
+  source?: string;
+  inputs?: CatalogInput[];
+  /** What event.* holds in a run of an event without an item. */
+  fields?: CatalogOutput[];
+  /** A trigger on it must have an id, because something outside the definition belongs to it. */
+  needs_id?: boolean;
 }
 
 export interface Catalog {
   events: CatalogEvent[];
   steps: CatalogStep[];
-  types: { name: string; description: string }[];
+  types: { name: string; description: string; fields?: CatalogOutput[] }[];
+  settings?: { name: string; description: string; max_length?: number; max_items?: number }[];
 }
 
 export type RunState = 'running' | 'waiting' | 'done' | 'skipped' | 'failed' | 'cancelled';
@@ -666,13 +754,25 @@ export interface RunDecision {
   fallback?: boolean;
 }
 
+/** What started a run; the server always says. */
+export interface RunStartedBy {
+  kind: 'event' | 'command' | 'webhook' | 'schedule' | 'manual' | 'workflow' | 'backfill' | (string & {});
+  name: string;
+  /** The id of the webhook, schedule or manual trigger of the workflow, for those kinds. */
+  trigger?: string;
+}
+
 export interface Run {
   id: string;
   workflow_id: string;
   workflow_name: string;
   version: number;
-  repository_id: string;
-  item: RunItem;
+  /** Empty (or null) for a run of a workflow without an item. */
+  repository_id: string | null;
+  item: RunItem | null;
+  /** The event that started the run; for a run without an item, the one thing that says what it was about. */
+  trigger_event?: string;
+  started_by: RunStartedBy;
   state: RunState;
   finally_state?: string;
   outcome?: string;
@@ -741,6 +841,21 @@ export interface StartRunInput {
   kind: 'issue' | 'pull';
   number: number;
   dry_run: boolean;
+}
+
+/** A run of a workflow without an item: from a trigger's key, a form's inputs or a sample webhook body. */
+export interface StartItemLessRunInput {
+  workflowId: string;
+  trigger?: string;
+  inputs?: Record<string, Json>;
+  body?: Json;
+  dry_run: boolean;
+}
+
+/** One refused field of a manual run: `inputs.<name>`, `body` or `trigger`. */
+export interface FieldProblem {
+  field: string;
+  message: string;
 }
 
 /** Where an existing issue stands for a backfill: only `new` and `failed` can be started. */
@@ -820,4 +935,39 @@ export interface ImportReport {
 export interface ImportState {
   done: boolean;
   report: ImportReport | null;
+}
+
+export type IntegrationKind = 'http' | 'slack' | 'mattermost' | 'discord';
+export type IntegrationAuth = 'none' | 'bearer' | 'basic' | 'header';
+
+/** The secret itself is never returned; for a chat kind base_url is only the webhook's scheme and host. */
+export interface Integration {
+  id: string;
+  name: string;
+  kind: IntegrationKind;
+  base_url: string;
+  auth: IntegrationAuth;
+  username: string;
+  header_name: string;
+  has_secret: boolean;
+  allow_private_network: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface IntegrationInput {
+  name: string;
+  kind: IntegrationKind;
+  base_url?: string;
+  auth?: IntegrationAuth;
+  username?: string;
+  header_name?: string;
+  secret?: string;
+  allow_private_network?: boolean;
+}
+
+export interface IntegrationTestResult {
+  ok: boolean;
+  status?: number;
+  message: string;
 }

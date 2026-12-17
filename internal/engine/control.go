@@ -91,12 +91,12 @@ func takeEvent(ctx context.Context, tx *sql.Tx, runID, triggerID, use string, no
 // step row with an id, else the running repeat.
 func currentStep(st *state) (id, row string) {
 	for _, r := range st.list {
-		if (r.State == StateRunning || r.State == StateWaiting) && r.Kind != kindRepeat && !strings.HasPrefix(r.Path, "finally") {
+		if (r.State == StateRunning || r.State == StateWaiting) && !container(r.Kind) && !strings.HasPrefix(r.Path, "finally") {
 			return r.StepID, r.ID
 		}
 	}
 	for _, r := range st.list {
-		if r.State == StateRunning && r.Kind == kindRepeat {
+		if r.State == StateRunning && container(r.Kind) {
 			id, row = r.StepID, r.ID
 		}
 	}
@@ -144,7 +144,7 @@ func (e *Engine) Retry(ctx context.Context, runID string) (Run, error) {
 		case stepCancelled:
 			reset[row.ID] = true
 		case StateFailed:
-			s := stepAt(st.def, row.Path)
+			s := st.def.StepAt(row.Path)
 			if row.ID == r.EndRow || s == nil || s.OnFailure != workflow.OnFailureContinue {
 				reset[row.ID] = true
 			}
@@ -185,14 +185,30 @@ func (e *Engine) Retry(ctx context.Context, runID string) (Run, error) {
 			refused = &StateError{Msg: "The run's workflow was deleted, so the run cannot be retried."}
 			return nil
 		}
-		live, err := liveRunsOf(ctx, tx, r.WorkflowID, r.RepositoryID, r.Subject)
-		if err != nil {
-			return err
-		}
-		if len(live) > 0 {
-			refused = &StateError{Msg: fmt.Sprintf("Another run of this workflow (%s) is already live on #%d; "+
-				"cancel it first or let it finish, then retry.", live[0], r.Subject.Number)}
-			return nil
+		if r.ItemLess {
+			// Runs without an item are only exclusive where the workflow
+			// says so; with if_running: allow they run side by side.
+			if st.def.IfRunning != workflow.IfRunningAllow && !r.DryRun {
+				live, err := liveItemLessRuns(ctx, tx, r.WorkflowID)
+				if err != nil {
+					return err
+				}
+				if len(live) > 0 {
+					refused = &StateError{Msg: fmt.Sprintf("Another run of this workflow (%s) is live and the workflow "+
+						"runs one at a time; cancel it first or let it finish, then retry.", live[0])}
+					return nil
+				}
+			}
+		} else {
+			live, err := liveRunsOf(ctx, tx, r.WorkflowID, r.RepositoryID, r.Subject)
+			if err != nil {
+				return err
+			}
+			if len(live) > 0 {
+				refused = &StateError{Msg: fmt.Sprintf("Another run of this workflow (%s) is already live on #%d; "+
+					"cancel it first or let it finish, then retry.", live[0], r.Subject.Number)}
+				return nil
+			}
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE runs SET state = 'running', outcome = '', reason = '', end_step = '', end_row = '',
 			end_event = '{}', note = '', finally_state = '', ended_at = NULL, next_at = NULL, `+bumpRun+`
@@ -255,6 +271,16 @@ func (e *Engine) resetRow(ctx context.Context, tx *sql.Tx, row stepRow) error {
 	switch {
 	case row.Kind == kindWait || row.Kind == kindEnd:
 		_, err = tx.ExecContext(ctx, `DELETE FROM run_steps WHERE id = ?`, row.ID)
+	case row.Kind == kindBranch && row.State == StateFailed:
+		// Its cases could not be checked, so it took no arm: it decides
+		// again. The skipped rows of the other arms only exist for a branch
+		// that took one.
+		_, err = tx.ExecContext(ctx, `DELETE FROM run_steps WHERE id = ?`, row.ID)
+	case row.Kind == kindBranch || row.Kind == kindParallel:
+		// A cancelled branch goes on in the arm it took: the outcome is
+		// the decision, kept so a retry never takes another arm.
+		_, err = tx.ExecContext(ctx, `UPDATE run_steps SET state = 'running', error = '', note = '', next_at = NULL,
+			finished_at = NULL, updated_at = ? WHERE id = ?`, ms, row.ID)
 	case row.JobKey != "":
 		attempt := row.Attempt + 1
 		key := jobKey(row.ID, attempt)
@@ -268,21 +294,12 @@ func (e *Engine) resetRow(ctx context.Context, tx *sql.Tx, row stepRow) error {
 			tries = 0, error = '', note = '', outputs = '{}', outcome = '', next_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?`,
 			attempt, key, ms, row.ID)
 	default:
-		_, err = tx.ExecContext(ctx, `UPDATE run_steps SET state = 'running', tries = 0, error = '', note = '', outputs = '{}', outcome = '',
-			next_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?`, ms, row.ID)
+		// A new attempt tells a step that keeps a call to an outside
+		// service in its claim that a person asked for it again.
+		_, err = tx.ExecContext(ctx, `UPDATE run_steps SET state = 'running', attempt = attempt + 1, tries = 0, error = '', note = '',
+			outputs = '{}', outcome = '', next_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?`, ms, row.ID)
 	}
 	return err
-}
-
-// stepAt is the step at path in d, nil when there is none.
-func stepAt(d *workflow.Definition, path string) *workflow.Step {
-	var out *workflow.Step
-	eachStep(d, func(s *workflow.Step, p string) {
-		if p == path {
-			out = s
-		}
-	})
-	return out
 }
 
 // StartRequest is an admin's run of a workflow on one issue or pull
@@ -308,6 +325,9 @@ func (e *Engine) Start(ctx context.Context, req StartRequest) (Run, error) {
 	}
 	if !w.Enabled && !req.DryRun {
 		return Run{}, &StateError{Msg: "The workflow is disabled; only a dry run can run it."}
+	}
+	if workflow.IsItemLess(w.run, e.catalog) {
+		return Run{}, &StateError{Msg: "The workflow's triggers have no issue or pull request; start it with inputs (and the trigger to start from) instead of a repository and a number."}
 	}
 	var n int
 	if err := e.o.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_repositories WHERE workflow_id = ? AND repository_id = ?`,
@@ -385,10 +405,14 @@ func (e *Engine) insertRunTx(ctx context.Context, tx *sql.Tx, nr newRun) (string
 	if err != nil {
 		return "", err
 	}
+	kind, number := kindOf(nr.subject), nr.subject.Number
+	if nr.repo.ID == "" {
+		kind, number = itemNone, 0
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO runs (id, workflow_id, version, repository_id, item_kind, item_number, dedupe_key,
 		state, data, automatic, author, dry_run, parent_run_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)`,
-		id, nr.workflow.ID, nr.workflow.Version, nr.repo.ID, kindOf(nr.subject), nr.subject.Number, nr.key, raw,
+		VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)`,
+		id, nr.workflow.ID, nr.workflow.Version, nr.repo.ID, kind, number, nr.key, raw,
 		nr.automatic, clipText(nr.author, 100), nr.dryRun, nr.parent, store.Millis(now), store.Millis(now))
 	if err != nil {
 		return "", err

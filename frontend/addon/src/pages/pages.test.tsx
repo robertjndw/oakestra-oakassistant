@@ -31,6 +31,7 @@ import type { WorkflowDefinition } from '../api';
 import addon from '../index';
 import { modeOf } from '../workflows/mode';
 import { settingValue } from '../workflows/settings';
+import { startsWithoutItem } from '../workflows/templates';
 import { ConnectionsPage } from './ConnectionsPage';
 import { JobPage } from './JobPage';
 import { JobsPage } from './JobsPage';
@@ -88,7 +89,7 @@ const calls = (list: readonly FakeCall[], method: string, path: string) =>
 describe('addon definition', () => {
   it('exposes the pages, with Settings admin only', () => {
     const paths = routes.map((r) => r.path ?? '(index)');
-    expect(paths).toEqual(['(index)', 'setup', 'repositories', 'workflows', 'runs', 'jobs', 'connections', 'llm-endpoints', 'settings']);
+    expect(paths).toEqual(['(index)', 'setup', 'repositories', 'workflows', 'runs', 'jobs', 'connections', 'llm-endpoints', 'integrations', 'settings']);
     // A repository opens as its own page below the list.
     expect(routes.find((r) => r.path === 'repositories')?.children?.map((r) => r.path ?? '(index)')).toEqual(['(index)', ':repositoryId']);
     expect(routes.find((r) => r.path === 'workflows')?.children?.map((r) => r.path ?? '(index)')).toEqual(['(index)', ':workflowId']);
@@ -108,6 +109,7 @@ describe('addon definition', () => {
       'Jobs',
       'Connections',
       'Models',
+      'Integrations',
       'Settings',
     ]);
     expect(item?.children?.find((c) => c.id === 'settings')?.roles).toEqual(['Admin']);
@@ -642,7 +644,7 @@ describe('RepositoriesPage', () => {
     const { made, defs } = await createdFrom();
     expect(defs.map((d) => d.name)).toEqual(['Pull request review', 'Issue triage', 'Bug enrichment', 'Fix issue']);
     expect(defs.every((d) => d.repositories.length === 1 && d.repositories[0] === 'GitHub App:oakestra/docs')).toBe(true);
-    expect(defs.map((d) => d.settings)).toEqual(workflowTemplates().map((t) => t.definition.settings));
+    expect(defs.map((d) => d.settings)).toEqual(workflowTemplates().filter((t) => !startsWithoutItem(t.definition)).map((t) => t.definition.settings));
     expect(modeOf(defs[0] as WorkflowDefinition)?.changes).toBe(false);
     expect(calls(made, 'POST', '/v1/repositories')[0]?.body).toMatchObject({ workflows: [] });
   });

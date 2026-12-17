@@ -56,7 +56,7 @@ export function wordsOf(name: string): string {
 }
 
 /** The type of a setting written as its value alone, as the backend infers it. */
-function inferType(value: unknown): string {
+export function inferType(value: unknown): string {
   if (typeof value === 'boolean') return 'boolean';
   if (typeof value === 'number') return 'number';
   if (typeof value === 'string') return value.includes('\n') ? 'longtext' : 'text';

@@ -111,6 +111,13 @@ type Forge interface {
 	// a new one. marker is a short key such as "oakassistant:pr_review";
 	// see MarkerText.
 	UpsertComment(ctx context.Context, repo Repo, s Subject, marker, body string) (Comment, error)
+	// CreateIssue opens an issue carrying n.Marker as a hidden line in its
+	// body, unless the bot already opened one with that marker, which is
+	// returned instead (so a retry after a crash never opens a second).
+	// The lookup lists the bot's own issues newest first, a bounded
+	// number of them, and never relies on search. A repository without
+	// issues, or a token without the permission, wraps ErrForbidden.
+	CreateIssue(ctx context.Context, repo Repo, n NewIssue) (Issue, error)
 	AddLabels(ctx context.Context, repo Repo, s Subject, labels []string) error
 	// RemoveLabel succeeds when the label is not set.
 	RemoveLabel(ctx context.Context, repo Repo, s Subject, label string) error

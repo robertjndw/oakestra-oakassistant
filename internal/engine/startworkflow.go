@@ -10,9 +10,9 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
-// startWorkflowStep is the one step type the engine implements itself: it
-// starts runs, which only the engine may.
-const startWorkflowStep = "start_workflow"
+// startWorkflowStep is the one step type the engine implements itself
+// (steps.EngineImplemented): it starts runs, which only the engine may.
+const startWorkflowStep = steps.StartWorkflow
 
 // workflowStarted is the trigger a workflow needs to be started that way.
 const workflowStarted = "workflow.started"

@@ -571,6 +571,79 @@ func TestUpsertCommentCreatesThenEdits(t *testing.T) {
 	}
 }
 
+func TestCreateIssueRetryAfterCrash(t *testing.T) {
+	const marker = "oakassistant:wf_issue"
+	g := fakeWithRepo()
+	// The first attempt created the issue and crashed before saving it. A
+	// newer issue by a person and a pull request quoting the marker are
+	// not it.
+	crashed := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "report", User: "oak[bot]", Body: forge.WithMarker(marker, "text")})
+	g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "copy", User: "mallory", Body: forge.WithMarker(marker, "text")})
+	e := newEnv(t, g)
+	got, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "report", Body: "text", Marker: marker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Number != crashed {
+		t.Fatalf("issue %d, want the first attempt's %d", got.Number, crashed)
+	}
+	for _, r := range g.Requests() {
+		if strings.HasPrefix(r, "POST") && strings.HasSuffix(r, "/issues") {
+			t.Errorf("request %s created a second issue", r)
+		}
+		if strings.Contains(r, "/search/") {
+			t.Errorf("request %s used the lagging search API", r)
+		}
+	}
+	made, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "other", Body: "b", Labels: []string{"bug"}, Marker: "oakassistant:next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Number == crashed || made.Author.Login != "oak[bot]" || !forge.HasMarker(made.Body, "oakassistant:next") || !slices.Equal(made.Labels, []string{"bug"}) {
+		t.Errorf("created = %+v", made)
+	}
+	if _, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "x", Body: forge.MarkerText(marker), Marker: marker}); !errors.Is(err, forge.ErrInvalid) {
+		t.Errorf("body with a marker: %v, want forge.ErrInvalid", err)
+	}
+}
+
+func TestCreateIssueRefusals(t *testing.T) {
+	n := forge.NewIssue{Title: "t", Marker: "oakassistant:x"}
+	tests := []struct {
+		name  string
+		setup func(g *forgetest.GitHub, inst int64)
+	}{
+		{"app lacks issues write", func(g *forgetest.GitHub, _ int64) { g.Permissions["issues"] = "read" }},
+		{"installation lacks issues write", func(g *forgetest.GitHub, inst int64) {
+			g.SetInstallationPermissions(inst, map[string]string{"issues": "read", "pull_requests": "write", "contents": "write", "metadata": "read"})
+		}},
+		{"issues disabled", func(g *forgetest.GitHub, _ int64) { g.DisableIssues("acme/widgets") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := fakeWithRepo()
+			tt.setup(g, g.AddInstallation("acme"))
+			e := newEnv(t, g)
+			if _, err := e.c.CreateIssue(t.Context(), repo, n); !errors.Is(err, forge.ErrForbidden) {
+				t.Fatalf("CreateIssue = %v, want forge.ErrForbidden", err)
+			}
+		})
+	}
+}
+
+func TestCreateIssueRateLimit(t *testing.T) {
+	g := fakeWithRepo()
+	e := newEnv(t, g)
+	if _, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "t", Marker: "oakassistant:warm"}); err != nil {
+		t.Fatal(err)
+	}
+	g.RateLimitNext(false, 10*time.Minute)
+	_, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "t", Marker: "oakassistant:y"})
+	if rl, ok := forge.AsRateLimit(err); !ok || rl.RetryAt.Before(base.Add(10*time.Minute)) {
+		t.Fatalf("CreateIssue = %v, want a rate limit from %s on", err, base.Add(10*time.Minute))
+	}
+}
+
 // patch has two hunks: new lines 1-3 and 10-12.
 const patch = "@@ -1,2 +1,3 @@\n a\n+b\n c\n@@ -9,2 +10,3 @@\n x\n+y\n z"
 

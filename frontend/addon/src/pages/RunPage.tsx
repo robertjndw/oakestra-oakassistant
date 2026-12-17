@@ -13,21 +13,28 @@ import {
   QueryState,
   RelativeTime,
   SectionCard,
+  Skeleton,
+  Tabs,
+  TabsList,
+  TabsTrigger,
 } from '@oakestra/ui';
 import { CircleXIcon, ExternalLinkIcon, InfoIcon, RotateCcwIcon, SquareIcon, TriangleAlertIcon } from 'lucide-react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { isLiveRun, type RunDecision, type RunDetail, useCancelRun, useIsAdmin, useRepositories, useRetryRun, useRun } from '../api';
+import { isLiveRun, type RunDecision, type RunDetail, useCancelRun, useIsAdmin, useRepositories, useRetryRun, useRun, useWorkflowVersion } from '../api';
 import { canCancel, canRetry } from '../components/run-row';
-import { RunSteps } from '../components/run-steps';
-import { formatPercent, formatTime, plural, RunStateBadge, safeHref } from '../lib';
+import { caseNamesOf, RunSteps } from '../components/run-steps';
+import { formatPercent, formatTime, plural, RunStateBadge, safeHref, startedByText, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
 // Shares the page's query, so the crumb costs no extra request.
 export function RunCrumb({ params }: AddonCrumbProps) {
   const run = useRun(params.runId).data;
-  return run ? `#${run.item.number}` : 'Run';
+  return run ? (run.item ? `#${run.item.number}` : run.workflow_name) : 'Run';
 }
+
+const startedBy = (run: Pick<RunDetail, 'started_by'>) => startedByText(run).toLowerCase();
 
 const SOURCES: Record<string, string> = { decision: 'the decision model', language: 'the language model' };
 
@@ -61,6 +68,36 @@ function Decisions({ decisions }: { decisions: Record<string, RunDecision> }) {
         ))}
       </ul>
     </SectionCard>
+  );
+}
+
+// React Flow is most of the weight of the diagram, so the timeline never loads it.
+const RunDiagram = lazy(() => import('../components/run-diagram'));
+
+type StepsTab = 'timeline' | 'diagram';
+
+/** The timeline is the default and the accessible reading; the diagram shows the same rows on the version's canvas. */
+function StepsView({ run }: { run: RunDetail }) {
+  const [tab, setTab] = useState<StepsTab>('timeline');
+  // The same query the diagram makes; without it the timeline still reads, with numbered cases.
+  const pinned = useWorkflowVersion(run.workflow_id, run.version);
+  const caseNames = useMemo(() => (pinned.data ? caseNamesOf(pinned.data.definition) : {}), [pinned.data]);
+  return (
+    <div className="oas:space-y-4">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as StepsTab)}>
+        <TabsList aria-label="How to show the steps">
+          <TabsTrigger value="timeline">Timeline</TabsTrigger>
+          <TabsTrigger value="diagram">Diagram</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {tab === 'timeline' ? (
+        <RunSteps steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} caseNames={caseNames} />
+      ) : (
+        <Suspense fallback={<Skeleton className="oas:h-[34rem] oas:w-full" />}>
+          <RunDiagram workflowId={run.workflow_id} version={run.version} steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} />
+        </Suspense>
+      )}
+    </div>
   );
 }
 
@@ -118,7 +155,7 @@ function RunBody({ run }: { run: RunDetail }) {
               <span className="oas:text-muted-foreground">version {run.version}</span>
             </Fact>
             <Fact label="Repository">
-              {repository ? (
+              {!run.repository_id ? 'None' : repository ? (
                 <Link to={path('repositories', repository.id)} className="oas:underline oas:underline-offset-2">
                   {repository.full_name}
                 </Link>
@@ -130,7 +167,8 @@ function RunBody({ run }: { run: RunDetail }) {
             <Fact label={live ? 'Last change' : 'Ended'}>
               <RelativeTime value={live ? run.updated_at : (run.ended_at ?? run.updated_at)} />
             </Fact>
-            <Fact label="Started by">{run.automatic ? 'A trigger' : (run.author ?? 'A person')}</Fact>
+            <Fact label="Started by">{run.author ? `${startedByText(run)}, ${run.author}` : startedByText(run)}</Fact>
+            {run.item ? null : <Fact label="About">{run.trigger_event ? `${run.trigger_event}, no issue or pull request` : 'No issue or pull request'}</Fact>}
             {run.outcome && run.outcome !== run.state ? <Fact label="Outcome">{run.outcome.replaceAll('_', ' ')}</Fact> : null}
             {run.note ? <Fact label="Note">{run.note}</Fact> : null}
             <Fact label="Run ID">
@@ -148,7 +186,7 @@ function RunBody({ run }: { run: RunDetail }) {
         {run.steps.length === 0 ? (
           <p className="oas:text-sm oas:text-muted-foreground">{live ? 'The first step has not started yet.' : 'No step ran.'}</p>
         ) : (
-          <RunSteps steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} />
+          <StepsView run={run} />
         )}
       </SectionCard>
     </>
@@ -167,21 +205,21 @@ export function RunPage() {
   const retry = useRetryRun();
   const cancel = useCancelRun();
   const run = query.data;
-  const { name: forge } = useRepositoryWording(run?.repository_id);
-  const href = safeHref(run?.item.url);
+  const { name: forge } = useRepositoryWording(run?.repository_id || undefined);
+  const href = safeHref(run?.item?.url);
 
   return (
     <Page
       title={
         run ? (
           <span>
-            <span className="oas:font-normal oas:text-muted-foreground oas:tabular-nums">#{run.item.number}</span> {run.item.title}
+            <SubjectTitle subject={run.item} fallback={run.workflow_name} />
           </span>
         ) : undefined
       }
-      fallbackTitle={run ? `#${run.item.number} ${run.item.title}` : 'Run'}
+      fallbackTitle={run ? subjectName(run.item, run.workflow_name) : 'Run'}
       pending={query.isPending}
-      description={run ? `${run.workflow_name}, ${run.item.kind === 'pull' ? 'pull request' : 'issue'}` : undefined}
+      description={run ? (run.item ? `${run.workflow_name}, ${run.item.kind === 'pull' ? 'pull request' : 'issue'}` : `${run.workflow_name}, started by ${startedBy(run)}`) : undefined}
       meta={
         run ? (
           <>

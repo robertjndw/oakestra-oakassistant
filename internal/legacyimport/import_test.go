@@ -14,16 +14,10 @@ import (
 
 	"github.com/pressly/goose/v3"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
-	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
-	agentstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/agent"
-	enrichstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/enrich"
-	fixstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/fix"
-	"github.com/robertjndw/oakestra-oakassistant/internal/steps/forgeact"
-	reviewstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/review"
-	triagestep "github.com/robertjndw/oakestra-oakassistant/internal/steps/triage"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -76,18 +70,9 @@ func open(t *testing.T, dir string) *env {
 	logger := slog.New(slog.NewTextHandler(e.logs, nil))
 	factory := forge.NewFactory(e.repos, nil, logger)
 	m := jobs.New(jobs.Options{DB: db, Repos: e.repos, Forges: factory, Logger: logger})
-	reg := steps.NewRegistry(workflow.Builtin())
-	for _, register := range []func(*steps.Registry) error{
-		reviewstep.Register,
-		func(r *steps.Registry) error { return triagestep.Register(r, "") },
-		enrichstep.Register,
-		agentstep.Register,
-		func(r *steps.Registry) error { return fixstep.Register(r, "") },
-		forgeact.Register,
-	} {
-		if err := register(reg); err != nil {
-			t.Fatal(err)
-		}
+	reg, err := blocks.Default()
+	if err != nil {
+		t.Fatal(err)
 	}
 	e.eng = engine.New(engine.Options{DB: db, Jobs: m, Repos: e.repos, Forges: factory, Steps: reg, Logger: logger})
 	return e

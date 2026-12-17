@@ -1,4 +1,4 @@
-package workflow
+package workflow_test
 
 import (
 	"encoding/json"
@@ -7,6 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // doc builds a definition on issues (or pull requests with pull set)
@@ -161,16 +164,16 @@ func TestValidateProblems(t *testing.T) {
 		{"early in cancel_on", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "cancel_on: {stop: [{command: stop, early: true}]}\n", "cancel_on.stop[0].early", "only applies to commands in a wait"},
 		{"too many asks", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "if: {all: [{ask: a}, {ask: b}, {ask: c}, {ask: d}, {ask: e}, {ask: f}]}\n", "if.all[5].ask", "at most 5 questions"},
 	}
-	cat := Builtin()
+	cat := blocks.MustCatalog()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			c.path = strings.ReplaceAll(c.path, "[1-1]", "[0]")
-			d, err := DecodeYAML([]byte(c.doc))
-			var ps Problems
+			d, err := workflow.DecodeYAML([]byte(c.doc))
+			var ps workflow.Problems
 			if err != nil {
-				ps, _ = errors.AsType[Problems](err)
+				ps, _ = errors.AsType[workflow.Problems](err)
 			} else {
-				ps = Validate(d, cat)
+				ps = workflow.Validate(d, cat)
 			}
 			for _, p := range ps {
 				if p.Path == c.path && strings.Contains(p.Message, c.msg) {
@@ -209,20 +212,20 @@ func TestValidateAccepts(t *testing.T) {
 		{"timeout outcome with continue", doc(onIssue, "  - id: w\n    wait: {for: {go: [{command: go}]}, timeout: 1d, on_timeout: continue}\n  - {if: {field: steps.w.outcome, is: timeout}, uses: forge.comment, with: {body: x}}\n")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			d, err := DecodeYAML([]byte(c.doc))
+			d, err := workflow.DecodeYAML([]byte(c.doc))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ps := Validate(d, Builtin()); len(ps) > 0 {
+			if ps := workflow.Validate(d, blocks.MustCatalog()); len(ps) > 0 {
 				t.Fatalf("problems: %v", ps)
 			}
-			assertRoundTrip(t, d)
+			workflow.AssertRoundTrip(t, d)
 		})
 	}
 }
 
 func TestValidateReportsAll(t *testing.T) {
-	d, err := DecodeYAML([]byte(`
+	d, err := workflow.DecodeYAML([]byte(`
 name: ""
 repositories: [nope]
 triggers: [{event: nope}]
@@ -233,7 +236,7 @@ steps:
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps := Validate(d, Builtin())
+	ps := workflow.Validate(d, blocks.MustCatalog())
 	var paths []string
 	for _, p := range ps {
 		paths = append(paths, p.Path)
@@ -258,15 +261,15 @@ steps:
   - {uses: forge.comment, with: {body: x}}
   - {uses: start_workflow, with: {workflow: Other}}
 `)
-	d, err := DecodeYAML(b)
+	d, err := workflow.DecodeYAML(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Flow{
+	want := []workflow.Flow{
 		{Run: "github:o/app", Reads: []string{"github:o/app", "github:o/docs"}, Writes: []string{"github:o/app", "github:o/docs"}},
 		{Run: "github:o/lib", Reads: []string{"github:o/docs", "github:o/lib"}, Writes: []string{"github:o/docs", "github:o/lib"}},
 	}
-	if got := Repositories(d, Builtin()); !reflect.DeepEqual(got, want) {
+	if got := workflow.Repositories(d, blocks.MustCatalog()); !reflect.DeepEqual(got, want) {
 		t.Errorf("Repositories = %+v, want %+v", got, want)
 	}
 	if !d.ListensTo("pull.opened") || d.ListensTo("issue.assigned_to_assistant") {
@@ -284,13 +287,13 @@ func TestParseRepository(t *testing.T) {
 		{"github:oakestra/oakestra", "github", "oakestra", "oakestra"},
 		{"gl:a/b/c/d", "gl", "a/b/c", "d"},
 	} {
-		conn, owner, name, err := ParseRepository(c.ref)
+		conn, owner, name, err := workflow.ParseRepository(c.ref)
 		if err != nil || conn != c.conn || owner != c.owner || name != c.name {
 			t.Errorf("ParseRepository(%q) = %q %q %q %v", c.ref, conn, owner, name, err)
 		}
 	}
 	for _, bad := range []string{"", "github", "github:", "github:o", "github:/r", "github:o/", ":o/r", "github:o//r", "git hub:o/r", "github:o/r r", "github:o/.."} {
-		if _, _, _, err := ParseRepository(bad); err == nil {
+		if _, _, _, err := workflow.ParseRepository(bad); err == nil {
 			t.Errorf("ParseRepository(%q) accepted it", bad)
 		}
 	}
@@ -300,15 +303,15 @@ func TestParseRepository(t *testing.T) {
 // serialisable: every type it names exists, every default passes its own
 // input's rules, and the JSON form decodes back to the same catalog.
 func TestCatalog(t *testing.T) {
-	cat := Builtin()
-	known := map[string]bool{TypeString: true, TypeInteger: true, TypeNumber: true, TypeBoolean: true, TypeLogin: true,
-		TypeRepository: true, TypeBranch: true, TypeSchema: true, TypeAny: true}
+	cat := blocks.MustCatalog()
+	known := map[string]bool{workflow.TypeString: true, workflow.TypeInteger: true, workflow.TypeNumber: true, workflow.TypeBoolean: true, workflow.TypeLogin: true,
+		workflow.TypeRepository: true, workflow.TypeBranch: true, workflow.TypeSchema: true, workflow.TypeAny: true, workflow.TypeData: true}
 	for _, o := range cat.Types {
 		known[o.Name] = true
 	}
 	var checkType func(string) bool
 	checkType = func(s string) bool {
-		if k, e := elemOf(s); k != "" {
+		if k, e := workflow.ElemOf(s); k != "" {
 			return checkType(e)
 		}
 		return known[s]
@@ -319,7 +322,7 @@ func TestCatalog(t *testing.T) {
 			t.Errorf("step type %s is listed twice", st.ID)
 		}
 		seen[st.ID] = true
-		if st.Kind != KindAgent && st.Kind != KindAction {
+		if st.Kind != workflow.KindAgent && st.Kind != workflow.KindAction {
 			t.Errorf("%s: kind %q", st.ID, st.Kind)
 		}
 		for _, in := range st.Inputs {
@@ -329,14 +332,12 @@ func TestCatalog(t *testing.T) {
 			if in.Default == nil {
 				continue
 			}
-			v := &validator{c: cat, d: &Definition{}}
-			v.literal(in.Default, in.Type, in, "default", scope{})
-			if len(v.ps) > 0 {
-				t.Errorf("%s.%s: default %v breaks its own rules: %v", st.ID, in.Name, in.Default, v.ps)
+			if ps := workflow.CheckDefault(cat, in); len(ps) > 0 {
+				t.Errorf("%s.%s: default %v breaks its own rules: %v", st.ID, in.Name, in.Default, ps)
 			}
 		}
 		for _, in := range st.Inputs {
-			if in.Fenced && (in.Type != TypeString || in.Default != nil || in.Literal || in.Verbatim) {
+			if in.Fenced && (in.Type != workflow.TypeString || in.Default != nil || in.Literal || in.Verbatim) {
 				t.Errorf("%s.%s: a fenced input must be text without a default that templates may fill", st.ID, in.Name)
 			}
 		}
@@ -357,7 +358,7 @@ func TestCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var back Catalog
+	var back workflow.Catalog
 	if err := json.Unmarshal(j, &back); err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +375,7 @@ func TestCatalog(t *testing.T) {
 // defaults those options had, so the import of stored options
 // (internal/legacyimport) stays one to one.
 func TestOptionDefaults(t *testing.T) {
-	cat := Builtin()
+	cat := blocks.MustCatalog()
 	for step, opts := range map[string]string{
 		"triage": `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"issue_type":true,"min_confidence":0.7,` +
 			`"depth":"fast","label_instructions":{},"needs_info_label":"","comment":"always"}`,
@@ -391,7 +392,7 @@ func TestOptionDefaults(t *testing.T) {
 		if !ok {
 			t.Fatalf("no step type %s", step)
 		}
-		tree, err := treeFromJSON([]byte(opts))
+		tree, err := workflow.TreeFromJSON([]byte(opts))
 		if err != nil {
 			t.Fatal(err)
 		}

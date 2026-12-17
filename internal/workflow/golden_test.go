@@ -1,4 +1,4 @@
-package workflow
+package workflow_test
 
 import (
 	"bytes"
@@ -10,6 +10,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata")
@@ -19,7 +22,7 @@ var update = flag.Bool("update", false, "rewrite the golden files in testdata")
 func goldenSources(t *testing.T) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
-	for _, tpl := range Templates() {
+	for _, tpl := range workflow.Templates() {
 		out["template-"+tpl.ID] = tpl.YAML
 	}
 	files, err := filepath.Glob("testdata/*.yaml")
@@ -37,14 +40,14 @@ func goldenSources(t *testing.T) map[string][]byte {
 }
 
 func TestGolden(t *testing.T) {
-	cat := Builtin()
+	cat := blocks.MustCatalog()
 	for name, src := range goldenSources(t) {
 		t.Run(name, func(t *testing.T) {
-			d, err := DecodeYAML(src)
+			d, err := workflow.DecodeYAML(src)
 			if err != nil {
 				t.Fatalf("decode: %v", err)
 			}
-			if ps := Validate(d, cat); len(ps) > 0 {
+			if ps := workflow.Validate(d, cat); len(ps) > 0 {
 				t.Fatalf("validate: %v", ps)
 			}
 			got, err := d.Encode()
@@ -74,56 +77,24 @@ func TestGolden(t *testing.T) {
 			if !bytes.Equal(got, want.Bytes()) {
 				t.Errorf("canonical JSON differs from %s (run go test -run Golden -update and review the diff)\ngot:  %s", golden, got)
 			}
-			assertRoundTrip(t, d)
+			workflow.AssertRoundTrip(t, d)
 		})
 	}
 }
 
-// assertRoundTrip checks that d survives JSON and YAML both ways without
-// a change, as data and as canonical bytes.
-func assertRoundTrip(t *testing.T, d *Definition) {
-	t.Helper()
-	j, err := d.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fromJSON, err := DecodeJSON(j)
-	if err != nil {
-		t.Fatalf("decode canonical JSON: %v\n%s", err, j)
-	}
-	if !reflect.DeepEqual(d, fromJSON) {
-		t.Errorf("JSON round trip changed the definition\n%s", j)
-	}
-	y, err := d.EncodeYAML()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fromYAML, err := DecodeYAML(y)
-	if err != nil {
-		t.Fatalf("decode exported YAML: %v\n%s", err, y)
-	}
-	j2, err := fromYAML.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(j, j2) || !reflect.DeepEqual(d, fromYAML) {
-		t.Errorf("YAML round trip changed the definition\nYAML:\n%s\nbefore: %s\nafter:  %s", y, j, j2)
-	}
-}
-
 func TestTemplatesCoverEveryFeature(t *testing.T) {
-	want := []string{"enrichment", "fix-issue", "review", "triage"}
+	want := []string{"alert-to-issue", "enrichment", "fix-issue", "question-to-chat", "review", "triage", "weekly-docs"}
 	var got []string
-	for _, tpl := range Templates() {
+	for _, tpl := range workflow.Templates() {
 		got = append(got, tpl.ID)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("templates = %v, want %v", got, want)
 	}
-	if _, ok := LookupTemplate("triage"); !ok {
+	if _, ok := workflow.LookupTemplate("triage"); !ok {
 		t.Fatal("LookupTemplate(triage) found nothing")
 	}
-	if _, ok := LookupTemplate("nope"); ok {
+	if _, ok := workflow.LookupTemplate("nope"); ok {
 		t.Fatal("LookupTemplate(nope) found something")
 	}
 }
@@ -141,19 +112,19 @@ var variants = map[string]struct {
 	"enrichment":            {"enrichment", nil},
 	"enrichment-apply":      {"enrichment", map[string]any{"apply_changes": true}},
 	"fix-issue":             {"fix-issue", nil},
-	"fix-issue-apply":       {"fix-issue", map[string]any{"after_plan": AfterPlanAsk}},
-	"fix-issue-no-approval": {"fix-issue", map[string]any{"after_plan": AfterPlanBuild}},
+	"fix-issue-apply":       {"fix-issue", map[string]any{"after_plan": workflow.AfterPlanAsk}},
+	"fix-issue-no-approval": {"fix-issue", map[string]any{"after_plan": workflow.AfterPlanBuild}},
 }
 
 // variant is the named variant as it runs: its template with the settings
 // set, expanded.
-func variant(t *testing.T, name string) *Definition {
+func variant(t *testing.T, name string) *workflow.Definition {
 	t.Helper()
 	v, ok := variants[name]
 	if !ok {
 		t.Fatalf("no variant %s", name)
 	}
-	tpl, _ := LookupTemplate(v.template)
+	tpl, _ := workflow.LookupTemplate(v.template)
 	d, err := tpl.Definition()
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +134,7 @@ func variant(t *testing.T, name string) *Definition {
 			t.Fatal(err)
 		}
 	}
-	x, err := Expand(d, Builtin())
+	x, err := workflow.Expand(d, blocks.MustCatalog())
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -173,9 +144,9 @@ func variant(t *testing.T, name string) *Definition {
 // walkLive calls fn for every step of an expanded definition that can run:
 // not those the settings switched off, nor main steps after an end that
 // always ends the run.
-func walkLive(d *Definition, fn func(s *Step, path string)) {
-	var visit func(list []Step, base string)
-	visit = func(list []Step, base string) {
+func walkLive(d *workflow.Definition, fn func(s *workflow.Step, path string)) {
+	var visit func(list []workflow.Step, base string)
+	visit = func(list []workflow.Step, base string) {
 		for i := range list {
 			s := &list[i]
 			if s.SwitchedOff() {
@@ -201,7 +172,7 @@ func walkLive(d *Definition, fn func(s *Step, path string)) {
 func TestSuggestAndApplyDiffer(t *testing.T) {
 	uses := func(name string) map[string]bool {
 		out := map[string]bool{}
-		walkLive(variant(t, name), func(s *Step, _ string) { out[s.Uses] = true })
+		walkLive(variant(t, name), func(s *workflow.Step, _ string) { out[s.Uses] = true })
 		return out
 	}
 	for _, c := range []struct {
@@ -236,7 +207,7 @@ func TestFixIssueTemplates(t *testing.T) {
 	for _, id := range []string{"fix-issue", "fix-issue-apply", "fix-issue-no-approval"} {
 		d := variant(t, id)
 		early := 0
-		walkLive(d, func(s *Step, p string) {
+		walkLive(d, func(s *workflow.Step, p string) {
 			if s.Wait != nil {
 				for name, ms := range s.Wait.For {
 					for _, m := range ms {
@@ -254,7 +225,7 @@ func TestFixIssueTemplates(t *testing.T) {
 			}
 			switch s.ID {
 			case "opened", "push", "hand_over", "revise", "approved", "merged", "closed":
-				if s.OnFailure != OnFailureContinue {
+				if s.OnFailure != workflow.OnFailureContinue {
 					t.Errorf("%s: step %s must continue on failure", id, s.ID)
 				}
 			case "plan", "post", "code", "pr":
@@ -279,7 +250,7 @@ func TestFixIssueTemplates(t *testing.T) {
 		}{{"issue.assigned_to_assistant", true, false}, {"comment.created", true, true}, {"issue.assigned_to_assistant", false, true}} {
 			data := map[string]any{"event": map[string]any{"name": c.event},
 				"item": map[string]any{"state": "open", "by_assistant": c.byBot}}
-			got, err := Evaluate(d.If, data, nil)
+			got, err := workflow.Evaluate(d.If, data, nil)
 			if err != nil || got != c.want {
 				t.Errorf("%s: %s on an issue by_assistant=%v starts %v, want %v (%v)", id, c.event, c.byBot, got, c.want, err)
 			}

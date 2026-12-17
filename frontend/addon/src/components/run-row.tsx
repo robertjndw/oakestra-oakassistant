@@ -4,7 +4,7 @@ import { ArrowRightIcon, ExternalLinkIcon, RotateCcwIcon, SquareIcon } from 'luc
 import { Link } from 'react-router';
 
 import { isLiveRun, type Run, useCancelRun, useIsAdmin, useRetryRun } from '../api';
-import { RunStateBadge, safeHref } from '../lib';
+import { RunStateBadge, safeHref, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
 /** What the backend lets an admin do with a run in each state; the same rules as its 409s. */
@@ -26,16 +26,16 @@ export function RunRow({ run, repository, showWorkflow = true }: { run: Run; rep
   const retry = useRetryRun();
   const cancel = useCancelRun();
   const path = useAddonPath();
-  const { name: forge } = useRepositoryWording(run.repository_id);
-  const href = safeHref(run.item.url);
+  const { name: forge } = useRepositoryWording(run.repository_id || undefined);
+  const href = safeHref(run.item?.url);
   const reason = runReason(run);
-  const name = `#${run.item.number} ${run.item.title}`;
+  const name = subjectName(run.item, run.workflow_name);
   return (
     <Item size="sm" className="oas:relative oas:flex-nowrap oas:gap-4">
       <ItemContent>
         <ItemTitle className="oas:w-full">
           <Link to={path('runs', run.id)} className={cn('oas:min-w-0 oas:truncate oas:rounded-sm', stretchedLinkClassName)}>
-            <span className="oas:font-normal oas:text-muted-foreground oas:tabular-nums">#{run.item.number}</span> {run.item.title}
+            <SubjectTitle subject={run.item} fallback={run.workflow_name} />
           </Link>
         </ItemTitle>
         <MetaList size="xs">
@@ -43,6 +43,7 @@ export function RunRow({ run, repository, showWorkflow = true }: { run: Run; rep
           {repository ? <span>{repository}</span> : null}
           <RelativeTime value={run.created_at} />
           {run.dry_run ? <span>Dry run</span> : null}
+          {!run.item && run.trigger_event ? <span>{run.trigger_event}</span> : null}
           {run.automatic ? <span>Automatic</span> : null}
         </MetaList>
         {reason ? <p className={cn('oas:truncate oas:text-xs', run.state === 'failed' || run.problem ? 'oas:text-destructive' : 'oas:text-muted-foreground')}>{reason}</p> : null}

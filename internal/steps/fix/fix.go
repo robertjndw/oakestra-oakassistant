@@ -29,25 +29,6 @@ const (
 	PostStatusStep = "fix.post_status"
 )
 
-// Register adds the seven fix step types to r. trigger starts comment
-// commands in what they write (forge.DefaultTrigger when empty).
-func Register(r *steps.Registry, trigger string) error {
-	for id, impl := range map[string]any{
-		PlanStep:       &Plan{},
-		PostPlanStep:   &PostPlan{Trigger: trigger},
-		ImplementStep:  &Implement{Trigger: trigger},
-		FeedbackStep:   &Feedback{},
-		PushStep:       &PushAndReply{},
-		HandOverStep:   &HandOver{},
-		PostStatusStep: &PostStatus{Trigger: trigger},
-	} {
-		if err := r.Register(id, impl); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Sentences of steps that skip, as the run page shows them.
 const (
 	skipNotIssue  = "Fix issue works on issues, and this run is about a pull request."

@@ -16,6 +16,7 @@ const (
 	PrefixWorkflow    = "w"
 	PrefixRun         = "u"
 	PrefixRunStep     = "s"
+	PrefixIntegration = "i"
 )
 
 const idAlphabet = "0123456789abcdefghjkmnpqrstvwxyz"

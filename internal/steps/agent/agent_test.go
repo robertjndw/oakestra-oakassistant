@@ -49,7 +49,7 @@ func setup(t *testing.T) *fixture {
 // the parts a definition yields.
 func (f *fixture) envFor(t *testing.T, with string, data map[string]any) steps.Env {
 	t.Helper()
-	typ, ok := workflow.Builtin().Step(StepType)
+	typ, ok := testCatalog(t).Step(StepType)
 	if !ok {
 		t.Fatal("no agent step type")
 	}
@@ -198,4 +198,15 @@ func TestResultSchemaAndFinalize(t *testing.T) {
 	if err != nil || res.Outputs["changes"] != nil {
 		t.Errorf("read-only: %+v, %v", res, err)
 	}
+}
+
+// testCatalog is the catalog of this package's own blocks: the package
+// cannot import internal/blocks, which imports it.
+func testCatalog(t *testing.T) *workflow.Catalog {
+	t.Helper()
+	c, err := workflow.NewCatalog([]workflow.StepType{Block().Type})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

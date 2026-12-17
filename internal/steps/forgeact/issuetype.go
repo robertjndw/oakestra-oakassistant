@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -93,4 +95,19 @@ func (*SetIssueType) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 	}
 	pv.Posted = true
 	return steps.Result{Outputs: map[string]any{"refused": false}, Preview: &pv, Note: "Set the issue type."}, nil
+}
+
+// SetIssueTypeBlock is the catalog entry and implementation of the step type forge.set_issue_type.
+func SetIssueTypeBlock() steps.Block {
+	return steps.Block{Impl: NewSetIssueType(), Type: workflow.StepType{ID: SetIssueTypeStep, Kind: workflow.KindAction,
+		Title: "Set issue type", Category: workflow.CategoryForge, Icon: "shapes", Needs: workflow.NeedsItem, Writes: true,
+		Description: "Gives an issue one of the forge's issue types.",
+		Inputs: []workflow.Input{
+			workflow.OnInput(),
+			{Name: "issue_type", Type: workflow.TypeString, Required: true, MaxLength: workflow.MaxLabelLength, Description: "The type's name."},
+			{Name: "only_if_unset", Type: workflow.TypeBoolean, Default: true, Description: "Leaves an issue that has a type alone."},
+		},
+		Outputs: []workflow.Output{
+			{Name: "refused", Type: workflow.TypeBoolean, Description: "True when the forge did not accept the type (the App lacks the permission, or the repository has no such type for it); false when it was set, kept, or not tried. Missing when the step was skipped. A triage comment that says whether the type was set takes this to pick its variant."},
+		}}}
 }

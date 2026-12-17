@@ -60,7 +60,10 @@ type Env struct {
 	// output) refers to, with the repository its job checked out; nil when
 	// the set is gone.
 	Changes func(ctx context.Context, ref any) (*Changes, error)
-	Now     func() time.Time
+	// Integrations reaches the outside services admins set up; in a dry run
+	// it only looks them up.
+	Integrations Integrations
+	Now          func() time.Time
 }
 
 // Provenance tells an action where an input's text came from, judged by
@@ -97,6 +100,11 @@ type Run struct {
 	ParentRunID string
 	// AllowPrivateToPublic is the workflow's allow_private_to_public.
 	AllowPrivateToPublic bool
+	// ItemLess marks a run of a workflow whose triggers have no item (a
+	// webhook, a schedule, a form): Env.Repository, Env.Forge and Env.Item
+	// are zero, and a step acts only on the Target its repository input
+	// names, through TargetForge. A step must never read the zero ones.
+	ItemLess bool
 }
 
 // Info describes the step itself.

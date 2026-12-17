@@ -82,6 +82,7 @@ type Server struct {
 	git      *repoGit
 	http     *gitHTTP
 	modelKey string
+	calls    recorder
 	tempDir  string
 
 	// mu serializes changes to the repository, which go through one

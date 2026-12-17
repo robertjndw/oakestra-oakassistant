@@ -97,6 +97,10 @@ type Prepared struct {
 	Repository string
 	// Checkout is what Refs.HeadSHA is within that repository.
 	Checkout CheckoutRef
+	// Workspace is jobapi.WorkspaceNone for a job that checks nothing out:
+	// no clone token is minted, Repository and Refs are ignored and the
+	// agent gets no tool but finish.
+	Workspace string
 }
 
 // SkipError from Prepare ends the job as cancelled with a plain-language

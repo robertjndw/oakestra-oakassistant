@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/enrichplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
@@ -15,9 +17,6 @@ import (
 
 // StepType is the id of the step type in the catalog.
 const StepType = "enrich"
-
-// Register adds the enrich step type to r.
-func Register(r *steps.Registry) error { return r.Register(StepType, New()) }
 
 // Enrich is the agent step type enrich: it restates a bug report, lists
 // what is missing, suspects files and commits and, when the repository
@@ -103,4 +102,25 @@ func stringPtr(in map[string]any, name string) *string {
 		return nil
 	}
 	return &s
+}
+
+// Block is the catalog entry and implementation of the step type enrich.
+func Block() steps.Block {
+	return steps.Block{Impl: New(), Type: workflow.StepType{ID: StepType, Kind: workflow.KindAgent,
+		Title: "Enrich bug report", Category: workflow.CategoryIssues, Icon: "bug", Needs: workflow.NeedsItem, Kit: "bug_enrichment", Reads: true,
+		Description: "Restates a bug report, lists missing information, suspects files and commits and, with reproduction on, tries to reproduce it.",
+		Inputs: []workflow.Input{
+			{Name: "reproduced_label", Type: workflow.TypeString, Literal: true, Default: "reproduced", MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
+				Description: "The verdict_label after a reproduced verdict; empty for none."},
+			{Name: "cannot_reproduce_label", Type: workflow.TypeString, Literal: true, Default: "cannot-reproduce", MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
+				Description: "The verdict_label after a not reproduced verdict; empty for none."},
+		},
+		Outputs: []workflow.Output{
+			{Name: "result", Type: "enrichment", Description: "The vetted enrichment."},
+			{Name: "comment", Type: workflow.TypeString, Rendered: true, Description: "The rendered enrichment comment."},
+			{Name: "verdict", Type: workflow.TypeString, Enum: []string{"reproduced", "not_reproduced", "inconclusive", "none"},
+				Description: "The reproduction verdict, none when nothing ran."},
+			{Name: "verdict_label", Type: workflow.TypeString, Description: "The label the verdict earns, missing when none."},
+			{Name: "severity", Type: workflow.TypeString, Enum: []string{"low", "medium", "high", "critical", "unknown"}, Description: "The estimated severity."},
+		}}}
 }

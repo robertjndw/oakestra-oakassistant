@@ -82,6 +82,12 @@
 //   - handed_over: as pr_open, with a done hand_over row (output handed
 //     true) ending the repeat by until, and an open handed wait.
 //
+// PlanBlock, PostPlanBlock, ImplementBlock, FeedbackBlock, PushBlock,
+// HandOverBlock and PostStatusBlock return the seven step types as
+// steps.Block values: each catalog entry (inputs, outputs, title, category,
+// icon, what a run needs) beside its implementation; internal/blocks lists
+// them.
+//
 // Waiting runs are not automatic for the flood caps. The templates run
 // once per event, so a carried-over run takes the key of the trigger that
 // started the feature's run (the event scope), and while it waits

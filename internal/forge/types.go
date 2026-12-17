@@ -458,6 +458,33 @@ func ValidBranchName(b string) error {
 	return nil
 }
 
+// NewIssue is an issue for CreateIssue. Marker is the short key (see
+// ValidMarker) the issue is found by again; Labels must come from the
+// repository's own list, since a forge may create unknown ones.
+type NewIssue struct {
+	Title  string   `json:"title"`
+	Body   string   `json:"body"`
+	Labels []string `json:"labels,omitempty"`
+	Marker string   `json:"marker"`
+}
+
+// Validate checks what every adapter refuses alike: no title, a marker
+// that could break out of its HTML comment, and a body or title that
+// already carries a marker line of its own, so callers' text can never
+// make an issue look like the bot's.
+func (n NewIssue) Validate() error {
+	if strings.TrimSpace(n.Title) == "" {
+		return fmt.Errorf("forge: an issue needs a title: %w", ErrInvalid)
+	}
+	if err := ValidMarker(n.Marker); err != nil {
+		return fmt.Errorf("%w: %w", err, ErrInvalid)
+	}
+	if strings.Contains(n.Body, "<!--") || strings.Contains(n.Title, "<!--") {
+		return fmt.Errorf("forge: issue text may not carry an HTML comment: %w", ErrInvalid)
+	}
+	return nil
+}
+
 // NewPull is a pull request for OpenPull: Head is the branch with the
 // changes, Base the branch they go into, both in the same repository.
 type NewPull struct {

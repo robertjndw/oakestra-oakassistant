@@ -177,6 +177,19 @@
 //
 // # Checkouts and tool sets
 //
+// A job may belong to no repository (Enqueue.RepositoryID "", NULL in
+// jobs.repository_id): an agent step of a workflow run without an item that
+// checks nothing out. It takes the default LLM endpoint and model, the
+// default runner image (no per-repository override) and no placement, and
+// the per-repository concurrency cap counts all such jobs as one bucket.
+// Prepared.Workspace jobapi.WorkspaceNone asks for a spec without a
+// workspace: no clone token is minted, no repository is recorded, the tool
+// set is read_only (the runner offers none of it without a checkout) and
+// no change set is taken. Only a runner that announces
+// jobapi.CapabilityWorkspaceNone on GET spec gets one; an older runner
+// image fails the job with a sentence instead of cloning and offering
+// tools.
+//
 // Prepared.Repository names the repository the runner checks out when it
 // is not the job's own; clone credentials, the default branch, the
 // reproduction settings, the admins' agent notes and the run tool all
