@@ -1,8 +1,5 @@
 import { type AddonCrumbProps, useAddonPath, useTabParam } from '@oakestra/dashboard-sdk';
 import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
   Button,
   ConfirmDialog,
   EmptyState,
@@ -17,7 +14,7 @@ import {
   TabsTrigger,
 } from '@oakestra/ui';
 import { ArrowRightIcon, ListChecksIcon, PlayIcon, Trash2Icon } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import {
@@ -36,25 +33,22 @@ import { RunNowDialog } from '../components/run-now-dialog';
 import { SetupBanner } from '../components/setup-banner';
 import { TriageOutcomesSection } from '../components/triage-outcomes';
 import { DefinitionEditor } from '../components/workflow-editor';
-import { WorkflowSettings } from '../components/workflow-settings';
 import { WorkflowVersions } from '../components/workflow-versions';
 import { repositoryName } from '../designer/nodes';
 import { triggersWithoutRepository } from '../designer/model';
 import { plural } from '../lib';
-import { useBaseline, useUnsavedWarning } from '../workflows/baseline';
+import { useUnsavedWarning } from '../workflows/baseline';
 import { modeOf } from '../workflows/mode';
 
 /** The server lists triggers only for a workflow whose triggers have no issue or pull request. */
 const isItemLess = (w: Workflow) => (w.triggers?.length ?? 0) > 0;
 
 const OVERVIEW = 'overview';
-const SETTINGS = 'settings';
 const DEFINITION = 'definition';
 const VERSIONS = 'versions';
 const RUNS = 'runs';
 const TABS = [
   { id: OVERVIEW, label: 'Overview' },
-  { id: SETTINGS, label: 'Settings' },
   { id: DEFINITION, label: 'Definition' },
   { id: VERSIONS, label: 'Versions' },
   { id: RUNS, label: 'Runs' },
@@ -144,8 +138,8 @@ function WorkflowRuns({ workflow, admin }: { workflow: Workflow; admin: boolean 
 }
 
 /**
- * One workflow. Each editor (settings form, YAML) starts from the version the page had when it was
- * opened and says so when a newer one appears, rather than being reset under the edits.
+ * One workflow. The editor starts from the version the page had when it was opened and says so when a
+ * newer one appears, rather than being reset under the edits.
  */
 export function WorkflowPage() {
   const { workflowId } = useParams();
@@ -159,12 +153,9 @@ export function WorkflowPage() {
   const tabIds = useMemo(() => TABS.map((t) => t.id), []);
   const [tab, setTab] = useTabParam(tabIds);
   const [dialog, setDialog] = useState<'run' | 'delete'>();
-  const [dirty, setDirty] = useState({ settings: false, definition: false });
-  const onSettingsDirty = useCallback((settings: boolean) => setDirty((d) => (d.settings === settings ? d : { ...d, settings })), []);
-  const onDefinitionDirty = useCallback((definition: boolean) => setDirty((d) => (d.definition === definition ? d : { ...d, definition })), []);
-  useUnsavedWarning(dirty.settings || dirty.definition);
+  const [dirty, setDirty] = useState(false);
+  useUnsavedWarning(dirty);
   const close = () => setDialog(undefined);
-  const [first] = workflow?.repository_ids ?? [];
 
   return (
     <Page
@@ -178,7 +169,7 @@ export function WorkflowPage() {
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList variant="underline" aria-label="Workflow sections">
               {TABS.map((t) => {
-                const unsaved = (t.id === SETTINGS && dirty.settings) || (t.id === DEFINITION && dirty.definition);
+                const unsaved = t.id === DEFINITION && dirty;
                 return (
                   <TabsTrigger key={t.id} value={t.id}>
                     {t.label}
@@ -247,7 +238,7 @@ export function WorkflowPage() {
                     </p>
                     {mode ? (
                       <p className="oas:mt-1 oas:text-sm" data-testid="workflow-mode">
-                        {mode.text} <span className="oas:text-muted-foreground">Change it in the Settings tab.</span>
+                        {mode.text} <span className="oas:text-muted-foreground">Change it in the Definition tab.</span>
                       </p>
                     ) : null}
                   </SectionCard>
@@ -255,11 +246,8 @@ export function WorkflowPage() {
                 </>
               ) : null}
               {/* Hidden rather than unmounted, so an unsaved draft survives a look at another tab. */}
-              <div hidden={tab !== SETTINGS}>
-                <SettingsTab workflow={found} admin={admin} first={first} onDirty={onSettingsDirty} />
-              </div>
               <div hidden={tab !== DEFINITION}>
-                <DefinitionEditor workflow={found} admin={admin} visible={tab === DEFINITION} onDirty={onDefinitionDirty} />
+                <DefinitionEditor workflow={found} admin={admin} visible={tab === DEFINITION} onDirty={setDirty} />
               </div>
               {tab === VERSIONS ? <WorkflowVersions workflow={found} admin={admin} /> : null}
               {tab === RUNS ? <WorkflowRuns workflow={found} admin={admin} /> : null}
@@ -303,36 +291,5 @@ export function WorkflowPage() {
         }}
       </QueryState>
     </Page>
-  );
-}
-
-/** The settings form starts from the version it was opened on; a newer version is offered, never forced. */
-function SettingsTab({ workflow, admin, first, onDirty }: { workflow: Workflow; admin: boolean; first?: string; onDirty: (dirty: boolean) => void }) {
-  const [dirty, setDirty] = useState(false);
-  const { base, stale, adopt } = useBaseline(workflow, dirty);
-  const report = useCallback(
-    (next: boolean) => {
-      setDirty(next);
-      onDirty(next);
-    },
-    [onDirty],
-  );
-  return (
-    <div className="oas:space-y-4">
-      {stale ? (
-        <Alert variant="warning">
-          <AlertTitle>A newer version exists</AlertTitle>
-          <AlertDescription>
-            Version {workflow.version} was saved after the one you are editing (version {base.version}). Saving is refused until you load it.
-            <div className="oas:mt-2">
-              <Button variant="outline" size="sm" onClick={() => adopt()}>
-                Load version {workflow.version} and drop my changes
-              </Button>
-            </div>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      <WorkflowSettings key={base.version} workflow={base} repositoryId={first} admin={admin} onDirty={report} onSaved={adopt} />
-    </div>
   );
 }

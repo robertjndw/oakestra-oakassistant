@@ -132,66 +132,81 @@ describe('settings in inputs and the switched-off notice', () => {
       ],
     });
 
-  it('shows an input bound to a setting as the setting, with ways to it and away from it', async () => {
+  it('edits a setting in the input that uses it', async () => {
     const { last, user } = open(withSettings());
     await pick('Triage issue sort');
-    const bound = screen.getByRole('group', { name: /^Depth/ });
-    expect(bound).toHaveTextContent('Setting: How deep');
-    expect(bound).toHaveTextContent('Now "fast"');
-    await user.click(within(bound).getByRole('button', { name: 'Use a value of its own' }));
-    expect(last().steps[0]!.with!.depth).toBe('fast');
+    await choose(user, 'How deep', /thorough/i);
+    expect(last().steps[0]!.with!.depth).toBe('{{ settings.depth }}');
+    expect((last().settings as Record<string, { value: unknown }>).depth!.value).toBe('thorough');
+    expect(screen.queryByText(/^Shared with/)).toBeNull();
   });
 
-  it('names the settings that switch a step off and goes to them', async () => {
-    const { user } = open(withSettings());
+  it('says which other steps share a setting and can give the input a value of its own', async () => {
+    const def = withSettings();
+    def.steps.push({ id: 'again', uses: 'triage', with: { depth: '{{ settings.depth }}' } });
+    const { last, user } = open(def);
+    await pick('Triage issue sort');
+    expect(screen.getByText(/^Shared with Triage issue\./)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use a separate value here' }));
+    expect(last().steps[0]!.with!.depth).toBe('fast');
+    expect(last().steps[2]!.with!.depth).toBe('{{ settings.depth }}');
+  });
+
+  it('switches a step back on from the step itself', async () => {
+    const { last, user } = open(withSettings());
     await user.click(screen.getByRole('button', { name: 'Show 1 switched-off step' }));
     await pick('Comment tell');
-    expect(screen.getByText(/Switched off by the setting "Make the changes"/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Go to the setting' }));
-    const summary = await screen.findByText('apply_changes', { selector: 'summary' });
-    expect(summary.closest('details')).toHaveAttribute('open');
-  });
-});
-
-describe('input and output tabs', () => {
-  it('lists what a step can read and gives, and copies a template on choosing', async () => {
-    const { user } = open(issues());
-    await pick('Comment tell');
-    await user.click(screen.getByRole('tab', { name: 'Input' }));
-    const issue = screen.getByRole('region', { name: 'Issue' });
-    await user.click(within(issue).getByRole('button', { name: 'Copy item.title' }));
-    expect(screen.getByRole('status')).toHaveTextContent('Copied {{ item.title }}');
-    expect(screen.getByRole('region', { name: /\(sort\)/ })).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Output' }));
-    expect(screen.getByRole('button', { name: 'Copy steps.tell.state' })).toBeInTheDocument();
+    expect(screen.getByText(/This step is switched off by/)).toBeInTheDocument();
+    await user.click(screen.getByRole('switch', { name: 'Make the changes' }));
+    expect((last().settings as Record<string, { value: unknown }>).apply_changes!.value).toBe(true);
+    expect(screen.queryByText(/This step is switched off by/)).toBeNull();
   });
 
-  it('gives a trigger configure and output only', async () => {
-    const { user } = open(issues());
-    await pick('Repository trigger');
-    expect(screen.queryByRole('tab', { name: 'Input' })).toBeNull();
-    await user.click(screen.getByRole('tab', { name: 'Output' }));
-    expect(screen.getByRole('button', { name: 'Copy item.labels' })).toBeInTheDocument();
+  it('keeps shared settings on the workflow and leads to the step of the others', async () => {
+    const { user } = open(withSettings());
+    const settings = screen.getByRole('group', { name: 'Settings' });
+    expect(within(settings).getByRole('switch', { name: 'Make the changes' })).toBeInTheDocument();
+    expect(within(settings).queryByRole('combobox', { name: 'How deep' })).toBeNull();
+    await user.click(within(settings).getByText('Set in a step (1)'));
+    await user.click(within(settings).getByRole('button', { name: 'How deep in Triage issue' }));
+    expect(screen.getByRole('combobox', { name: 'How deep' })).toBeInTheDocument();
+  });
+
+  it('says when a value is out of bounds while it is typed', async () => {
+    const def = issues({ settings: { most: { value: 3, type: 'integer', label: 'Most', max: 10 } } });
+    def.if = { field: 'settings.most', gt: 1 };
+    const { user } = open(def);
+    await user.type(screen.getByRole('spinbutton', { name: 'Most' }), '0');
+    await user.type(screen.getByRole('spinbutton', { name: 'Most' }), '0');
+    expect(screen.getByText('At most 10.')).toBeInTheDocument();
   });
 });
 
 describe('condition fields and values', () => {
-  it('picks a field from the tree, offers the operators of its type and a fitting value control', async () => {
+  const row = () => within(screen.getByRole('group', { name: 'Run only if' })).getByRole('group', { name: 'Condition' });
+
+  it('reads as text, opens on a click, and offers the comparisons of the field', async () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.state', is: 'open' };
-    const { last, user } = open(def);
+    const { last, seen, user } = open(def);
     await pick('Comment tell');
-    expect(screen.getByRole('group', { name: 'Run only if' })).toHaveTextContent('Run only if: item.state is "open"');
+    expect(row()).toHaveTextContent('Issue state is open');
+    expect(screen.queryByRole('combobox', { name: 'Comparison' })).toBeNull();
+    await user.click(within(row()).getByRole('button', { expanded: false }));
+    expect(seen).toHaveLength(0);
     await user.click(screen.getByRole('button', { name: /^Field: item\.state/ }));
     await user.type(await screen.findByRole('textbox', { name: 'Search fields' }), 'labels');
     await user.click(await screen.findByRole('button', { name: 'Use item.labels' }));
     // A list has no is: the check moves to contains.
     expect(last().steps[1]!.if).toEqual({ field: 'item.labels', contains: '' });
-    await user.click(screen.getByRole('combobox', { name: 'Operator' }));
+    await user.click(screen.getByRole('combobox', { name: 'Comparison' }));
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['contains', 'does not contain', 'exists', 'does not exist']);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('combobox', { name: 'Comparison' })).toBeNull();
   });
 
-  it('keeps a field that is not in the tree, with a warning, and below open data a typed path works', async () => {
+  it('keeps a field that is not in the tree, with a warning', async () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.nope', is: 'x' };
     const { seen } = open(def);
@@ -200,12 +215,15 @@ describe('condition fields and values', () => {
     expect(seen).toHaveLength(0);
   });
 
-  it('chooses a boolean as yes or no and keeps it a boolean', async () => {
+  it('needs one choice for a boolean and keeps it a boolean', async () => {
     const def = issues({ settings: { apply: { value: true, type: 'boolean' } } });
     def.steps[1]!.if = { field: 'settings.apply', is: true };
     const { last, user } = open(def);
     await pick('Comment tell');
-    await choose(user, 'Value', 'no (false)');
+    expect(row()).toHaveTextContent('is true');
+    await user.click(within(row()).getByRole('button', { expanded: false }));
+    expect(screen.queryByRole('combobox', { name: 'Value' })).toBeNull();
+    await choose(user, 'Comparison', 'is false');
     expect(last().steps[1]!.if).toEqual({ field: 'settings.apply', is: false });
   });
 });
@@ -229,9 +247,10 @@ describe('a filter', () => {
     expect(screen.queryByRole('button', { name: 'Add run only if' })).toBeNull();
     const group = screen.getByRole('group', { name: 'Continue only when' });
     // The inner not reads as the check's own wording; the filter's not stays outside.
-    expect(group).toHaveTextContent('item.labels does not contain "bug"');
+    expect(group).toHaveTextContent('labels does not contain bug');
     expect(within(group).queryByRole('button', { name: 'Remove this condition' })).toBeNull();
-    await choose(user, 'Operator', 'contains');
+    await user.click(within(group).getByRole('button', { expanded: false }));
+    await choose(user, 'Comparison', 'contains');
     expect(last().steps[0]).toEqual({ id: 'only_bugs', if: { not: { field: 'item.labels', contains: 'bug' } }, end: { state: 'done', outcome: 'filtered', reason: 'Not a bug.' } });
     const reason = screen.getByRole('textbox', { name: /^Reason/ });
     await user.clear(reason);

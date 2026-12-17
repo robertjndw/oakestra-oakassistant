@@ -192,7 +192,10 @@ export function outputsOf(catalog: Catalog, step: WorkflowStep, prefix = `steps.
 /** Everything the step at `path` can read, nearest first; without a path, what the workflow's own condition can. */
 export function dataAt(def: WorkflowDefinition, catalog: Catalog, path: string | undefined): DataGroup[] {
   const start = triggerData(def, catalog);
-  if (!path) return start;
+  if (!path) {
+    const constants = settingsGroup(def);
+    return constants ? [...start, constants] : start;
+  }
   const groupOf = (kind: string, id: string, stepPath: string, title: (t: string) => string, prefix: string): DataGroup[] => {
     const step = stepAt(def, stepPath);
     if (!step || step.end) return [];

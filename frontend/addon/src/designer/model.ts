@@ -321,13 +321,17 @@ function armBelow(segs: readonly Seg[], at: number): string {
  * The steps the step at `path` may read as `steps.<id>`: those before it in document order, except
  * the containers it sits in (still running) and the other cases of a branch or lanes of a parallel
  * it sits in, which never ran or cannot be waited for. Steps in finally may read every main step,
- * taken or not, and the finally steps before them.
+ * taken or not, and the finally steps before them. `path` may also name the end of a list, where a
+ * step would be added.
  */
 export function stepsBefore(def: WorkflowDefinition, path: string): StepRef[] {
   const target = stepSegs(path);
   const all = listSteps(def);
-  const here = all.findIndex((e) => e.path === path);
-  if (!target || here < 0) return [];
+  if (!target) return [];
+  const exact = all.findIndex((e) => e.path === path);
+  // The end of a list holds no step yet: it comes after all of the list, or after the container of an empty one.
+  const inList = target.slice(0, -1);
+  const here = exact >= 0 ? exact : Math.max(-1, ...all.map((e, i) => (isAncestor(inList, parsePath(e.path)!) || isAncestor(parsePath(e.path)!, target) ? i : -1))) + 0.5;
   const inFinally = target[0] === 'finally';
   const out: StepRef[] = [];
   all.forEach(({ step, path: p }, i) => {

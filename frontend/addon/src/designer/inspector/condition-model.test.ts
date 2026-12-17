@@ -4,7 +4,7 @@ import { sample } from '../../../test/designer';
 import { templateDefinition } from '../../../test/fixtures';
 import type { Condition, WorkflowDefinition } from '../../api/types';
 import { listSteps } from '../model';
-import { choiceOf, choicesFor, type Family, familyOf, fits, readCheck, sentence, withField, writeCheck } from './condition-model';
+import { checkWords, choiceOf, choicesFor, comparisons, type Family, familyOf, fits, groupWords, readCheck, readGroup, sentence, withField, writeCheck, writeGroup } from './condition-model';
 
 const TEMPLATES = ['review', 'triage', 'enrichment', 'fix-issue', 'alert-to-issue', 'weekly-docs', 'question-to-chat'];
 
@@ -97,5 +97,37 @@ describe('the summary', () => {
     expect(sentence({ all: [{ field: 'item.labels', contains: 'bug' }, { not: { field: 'item.body', exists: true } }, { any: [{ field: 'event.name', in: ['a', 'b'] }, { ask: 'Is it a bug?' }] }] })).toBe(
       'item.labels contains "bug" and item.body does not exist and (event.name is one of "a", "b" or the model answers yes to "Is it a bug?")',
     );
+  });
+});
+
+describe('rows and groups', () => {
+  it('folds what a boolean is into the comparison and always lists the one in use', () => {
+    const node = { path: 'b', name: 'b', type: 'boolean', description: '' };
+    const { current, list } = comparisons({ field: 'b', op: 'is', value: true, negated: false }, node);
+    expect(list.map((c) => c.words)).toEqual(['is true', 'is false', 'is not true', 'exists', 'does not exist']);
+    expect(list.find((c) => c.key === current)?.words).toBe('is true');
+    const odd = comparisons({ field: 'b', op: 'contains', value: 'x', negated: false }, node);
+    expect(odd.list.map((c) => c.key)).toContain(odd.current);
+  });
+
+  it('sets the values apart from the words, names a template by what it reads, and says empty', () => {
+    expect(checkWords({ field: 'a', op: 'in', value: ['x', 'y'], negated: false })).toEqual({ words: 'is one of', values: ['x', 'y'] });
+    expect(checkWords({ field: 'a', op: 'contains', value: '{{ settings.bug_label }}', negated: false }).values).toEqual(['settings.bug_label']);
+    expect(checkWords({ field: 'a', op: 'is', value: '', negated: true })).toEqual({ words: 'is not empty', values: [] });
+  });
+
+  it('reads every group and writes it back the same', () => {
+    const c: Condition = { field: 'a', is: 1 };
+    for (const [value, words] of [
+      [{ all: [c] }, 'All of'],
+      [{ any: [c] }, 'At least one of'],
+      [{ not: { all: [c] } }, 'Not all of'],
+      [{ not: { any: [c] } }, 'None of'],
+    ] as [Condition, string][]) {
+      const group = readGroup(value)!;
+      expect(groupWords(group)).toBe(words);
+      expect(writeGroup(group)).toEqual(value);
+    }
+    expect(readGroup(c)).toBeUndefined();
   });
 });

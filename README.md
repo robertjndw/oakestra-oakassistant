@@ -362,17 +362,21 @@ used the fixed features before workflows existed gets its workflows made for it,
 The designer draws the workflow as a flow of boxes. Selecting one opens its settings in the panel on
 the right.
 
-Each box lists the data it passes on, such as `issue` or the fields of an agent's answer. Click the
-list for types and descriptions. A step's **Input** tab has everything the step can read, and its
-**Output** tab has what later steps can read from it. Once a run has finished, its values appear next
-to the fields.
+The line below a box shows the data it passes on, for example `triage { type, confidence, +8 }`.
+Click it for types, descriptions and everything else that can be read at that point. Once a run has
+finished, its values appear next to the fields.
 
-To use a field in a text input, type `{{` or click the braces button. In a condition, pick the field
-first; the comparisons and values on offer depend on its type.
+To use a field in a text input, type `{{` or click the braces button.
+
+A condition is a list of lines such as "Issue state is open". Click a line to edit it, and click the
+**and** or **or** between two lines to change how the whole group is joined. The comparisons and
+values on offer depend on the type of the field.
 
 The step picker has tabs for AI, flow control, code and repositories, and messages and HTTP. The
 **Agent** step takes your own prompt. Classify, Summarize, Review changes and the other presets are
 Agent steps with a prompt already filled in. **Filter** ends the run unless its condition holds.
+Steps that can't be added at that point are hidden. Switch off **Only steps that fit** to see them and
+why they don't fit.
 
 Review, triage, enrichment and the fix steps show their built-in prompt, which you can edit. Your
 text replaces only the task: the server still adds the data, its own rules and the result format.
@@ -380,7 +384,7 @@ Steps with an edited prompt don't use the [decision model](#optional-decision-mo
 runner image as new as the server.
 
 Templates contain the steps for all of their settings. Steps that the current settings switch off are
-hidden; **Show switched-off steps** displays them.
+hidden; **Show switched-off steps** displays them. Select one to find the setting that switches it on.
 
 ### The sidebar and Integrations
 
@@ -403,8 +407,8 @@ to the repository's page and `jobs` to Runs.
 
 ### The built-in workflows
 
-Four templates replace the fixed features. Each has a **settings** block that the Workflows
-page shows as a form (see [Settings](#settings-of-a-workflow)). With the default settings a
+Four templates replace the fixed features. Each has a **settings** block whose
+values you edit in the designer (see [Settings](#settings-of-a-workflow)). With the default settings a
 template only comments (or posts a commenting review); one setting gives it the rights to do more.
 
 | Template | Starts on | What it writes with the default settings | What the switch adds |
@@ -767,9 +771,9 @@ The pieces, in the order a run goes through them:
 
 A `settings` block at the top holds the workflow's fixed values: the options of the
 [built-in workflows](#the-built-in-workflows) are settings, and your own workflows can have
-them. The Workflows page builds its settings form from this block, for a workflow you wrote
-yourself as well, so someone who does not edit YAML can still change a threshold or switch a
-step on. Saving a changed value makes a new version, and a run keeps the settings of the version
+them. In the designer you edit a setting in the step that uses it. Settings that several steps
+use, or that switch steps on and off, are in the workflow panel, which shows when nothing is
+selected. Saving a changed value makes a new version, and a run keeps the settings of the version
 it started with.
 
 ```yaml
@@ -777,7 +781,7 @@ name: Ask for missing information
 settings:
   on_edit: false                         # short form: the value alone, its type follows from it
   label:
-    value: needs-info                    # long form: value, type and what the form shows
+    value: needs-info                    # long form: value, type and what the designer shows
     type: label
     label: Label to add                  # shown next to the field
     group: Labels

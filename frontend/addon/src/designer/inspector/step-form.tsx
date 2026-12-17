@@ -1,10 +1,10 @@
-import { Alert, AlertDescription, Button, Input, OptionSelect, Switch } from '@oakestra/ui';
+import { Alert, AlertDescription, Input, OptionSelect, Switch } from '@oakestra/ui';
 import { useState } from 'react';
 
 import type { WorkflowStep } from '../../api/types';
 import { isFilter, stepType, switchedOff, switchedOffBy, titleOf } from '../catalog';
 import { useDesigner } from '../context';
-import { dataAt, outputsOf } from '../data';
+import { dataAt } from '../data';
 import { ID_PATTERN, renameStep, stepAt, stepKind, updateStep } from '../model';
 import { fieldProblem } from '../problems';
 import { BranchForm, ParallelForm } from './container-forms';
@@ -13,8 +13,8 @@ import { ConditionEditor } from './condition-editor';
 import { FieldRow, ReadOnlyValue, UnknownKeys } from './controls';
 import { InputsForm } from './inputs-form';
 import { InputControl } from './input-control';
-import { DataPanel, InspectorTabs } from './data-tabs';
-import { requestSetting } from './setting-request';
+import { readSettings } from '../../workflows/settings';
+import { SettingField } from './setting-field';
 
 const KNOWN: Record<string, string[]> = {
   step: ['id', 'if', 'on_failure', 'uses', 'with'],
@@ -66,7 +66,7 @@ function IdField({ path, step }: { path: string; step: WorkflowStep }) {
 }
 
 export function StepInspector({ path }: { path: string }) {
-  const { def, catalog, readOnly, actions, problems, samples } = useDesigner();
+  const { def, catalog, readOnly, actions, problems } = useDesigner();
   const step = stepAt(def, path);
   if (!step) return null;
   const kind = stepKind(step);
@@ -81,13 +81,10 @@ export function StepInspector({ path }: { path: string }) {
   const t = titleOf(catalog, step);
   const filter = isFilter(step);
 
-  const configure = (
-    <div className="oas:flex oas:flex-col oas:gap-4">
+  return (
+    <div key={path} className="oas:flex oas:flex-col oas:gap-4">
       {type ? <p className="oas:text-sm oas:text-muted-foreground">{type.description}</p> : null}
-      {switchedOff(def, step) ? <SwitchedOff by={switchedOffBy(def, step)} onOpen={(name) => {
-        requestSetting(name);
-        actions.select(undefined);
-      }} /> : null}
+      {switchedOff(def, step) ? <SwitchedOff by={switchedOffBy(def, step).map((s) => s.name)} /> : null}
       {step.uses && !type ? (
         <Alert variant="warning">
           <AlertDescription>This server has no step type {step.uses}. It is kept as it is.</AlertDescription>
@@ -232,39 +229,20 @@ export function StepInspector({ path }: { path: string }) {
       <span className="oas:sr-only">{t.title}</span>
     </div>
   );
-  const id = step.id ?? '';
-  return (
-    <InspectorTabs
-      key={path}
-      configure={configure}
-      input={<DataPanel groups={data} samples={samples} intro="Data this step can read, nearest step first. Click a field to copy its template." empty="No data available to this step yet." />}
-      output={
-        <DataPanel
-          groups={step.end ? [] : [{ id: `step:${id}`, title: `${t.title} (${id})`, icon: t.icon, nodes: outputsOf(catalog, step) }]}
-          samples={samples}
-          intro={`Data later steps can read as steps.${id}. Click a field to copy its template.`}
-          empty="Ending the run, this step gives nothing to read."
-        />
-      }
-    />
-  );
 }
 
-/** Names the settings that switch the step off, with the way to them. */
-function SwitchedOff({ by, onOpen }: { by: { name: string; label: string }[]; onOpen: (name: string) => void }) {
-  const words = by.map((s) => `"${s.label}"`);
-  const list = words.length <= 1 ? (words[0] ?? 'The settings') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+/** The settings that switch a step off, so it can be switched on from here. */
+function SwitchedOff({ by }: { by: string[] }) {
+  const { def } = useDesigner();
   return (
     <Alert variant="info">
-      <AlertDescription className="oas:flex oas:flex-col oas:items-start oas:gap-2">
-        <span>
-          {by.length === 0 ? 'The settings switch this step off' : `Switched off by the setting${by.length === 1 ? '' : 's'} ${list}`}, so it never runs. It stays in the workflow and runs once the setting{by.length === 1 ? ' is' : 's are'} changed.
-        </span>
-        {by.length > 0 ? (
-          <Button type="button" variant="outline" size="sm" onClick={() => onOpen(by[0]!.name)}>
-            Go to the setting{by.length === 1 ? '' : 's'}
-          </Button>
-        ) : null}
+      <AlertDescription className="oas:flex oas:flex-col oas:gap-3">
+        <span>This step is switched off by {by.length === 1 ? 'this setting' : 'these settings'}:</span>
+        {readSettings(def)
+          .filter((s) => by.includes(s.name))
+          .map((s) => (
+            <SettingField key={s.name} setting={s} id={`off-${s.name}`} />
+          ))}
       </AlertDescription>
     </Alert>
   );

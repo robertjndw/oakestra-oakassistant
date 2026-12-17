@@ -219,27 +219,35 @@ describe('conditions', () => {
     await pick('Agent look');
     await user.click(screen.getByRole('button', { name: 'Add run only if' }));
     expect(last().steps[0]!.if).toEqual({ field: '', is: '' });
-    await user.click(screen.getByRole('button', { name: /^Field: Choose a field/ }));
+    // A new check opens the field list by itself.
     await user.type(await screen.findByRole('textbox', { name: 'Search fields' }), 'delivery');
     await user.click(await screen.findByRole('button', { name: 'Use event.delivery' }));
     expect(last().steps[0]!.if).toEqual({ field: 'event.delivery', is: '' });
     // The field is text, so what reads as a boolean stays text.
     await user.type(screen.getByRole('textbox', { name: 'Value' }), 'true');
     expect(last().steps[0]!.if).toEqual({ field: 'event.delivery', is: 'true' });
-    await choose(user, 'Operator', 'is not');
+    await choose(user, 'Comparison', 'is not');
     expect(last().steps[0]!.if).toEqual({ not: { field: 'event.delivery', is: 'true' } });
-    expect(screen.getByRole('group', { name: 'Run only if' })).toHaveTextContent('event.delivery is not "true"');
-    await choose(user, 'Operator', 'is one of');
+    expect(screen.getByRole('group', { name: 'Run only if' })).toHaveTextContent('delivery is not true');
+    await choose(user, 'Comparison', 'is one of');
     await user.type(screen.getByRole('textbox', { name: 'Value 1' }), '3');
     expect(last().steps[0]!.if).toEqual({ field: 'event.delivery', in: ['3'] });
-    await choose(user, 'Operator', 'does not exist');
+    await choose(user, 'Comparison', 'does not exist');
     expect(last().steps[0]!.if).toEqual({ not: { field: 'event.delivery', exists: true } });
-    await choose(user, 'Kind', 'All of');
-    expect(last().steps[0]!.if).toEqual({ all: [{ not: { field: 'event.delivery', exists: true } }] });
-    await user.click(screen.getByRole('button', { name: 'Add a check' }));
-    expect((last().steps[0]!.if as { all: unknown[] }).all).toHaveLength(2);
+    // A second condition puts a group around both; the word between them switches the whole group.
+    await user.click(screen.getByRole('button', { name: 'Condition' }));
+    expect(last().steps[0]!.if).toEqual({ all: [{ not: { field: 'event.delivery', exists: true } }, { field: '', is: '' }] });
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Joined by and. Change to or' }));
+    expect(last().steps[0]!.if).toEqual({ any: [{ not: { field: 'event.delivery', exists: true } }, { field: '', is: '' }] });
+    await user.click(screen.getAllByRole('button', { name: 'Group' })[0]!);
+    await user.keyboard('{Escape}');
+    const group = screen.getByRole('group', { name: 'All of' });
+    await user.click(within(group).getByRole('button', { name: 'Negate' }));
+    expect((last().steps[0]!.if as { any: unknown[] }).any[2]).toEqual({ not: { all: [{ field: '', is: '' }] } });
+    await user.click(screen.getByRole('button', { name: 'Remove this group' }));
     await user.click(screen.getAllByRole('button', { name: 'Remove this condition' })[1]!);
-    await user.click(screen.getAllByRole('button', { name: 'Remove this condition' })[0]!);
+    await user.click(screen.getByRole('button', { name: 'Remove this condition' }));
     expect(last().steps[0]).not.toHaveProperty('if');
   });
 
@@ -247,16 +255,18 @@ describe('conditions', () => {
     const { last, user } = open();
     await pick('Agent look');
     await user.click(screen.getByRole('button', { name: 'Add run only if' }));
-    await user.click(screen.getByRole('combobox', { name: 'Kind' }));
-    expect(screen.queryByRole('option', { name: 'Ask the model' })).toBeNull();
     await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Condition' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Question' })).toBeNull();
     // Nothing selected: the workflow itself.
     fireEvent.click(document.querySelector('.react-flow__pane')!);
     await user.click(await screen.findByRole('button', { name: 'Add only when' }));
-    await user.click(screen.getAllByRole('combobox', { name: 'Kind' })[0]!);
-    await user.click(await screen.findByRole('option', { name: 'Ask the model' }));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Question' }));
     await user.type(screen.getByRole('textbox', { name: 'Question' }), 'Is it a bug?');
-    expect(last().if).toEqual({ ask: 'Is it a bug?' });
+    expect(last().if).toEqual({ all: [{ field: '', is: '' }, { ask: 'Is it a bug?' }] });
+    await user.click(screen.getAllByRole('button', { name: 'Remove this condition' })[0]!);
+    expect(last().if).toEqual({ all: [{ ask: 'Is it a bug?' }] });
   });
 
   it('shows a condition with a shape it cannot edit as it is', async () => {

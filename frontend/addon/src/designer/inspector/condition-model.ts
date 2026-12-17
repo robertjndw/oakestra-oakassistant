@@ -172,6 +172,72 @@ export function withField(ch: Check, field: string, node: DataNode | undefined):
   return moved;
 }
 
+/** One entry of the comparison list: what it says and the check it makes of the current one. */
+export interface Comparison {
+  key: string;
+  words: string;
+  next: Check;
+}
+
+/**
+ * The comparisons offered for a check. For a yes or no field the value is part of the wording ("is
+ * true"), so there is no second control. What is written is always among them, even where it does not
+ * fit the field, so opening a condition never changes it.
+ */
+export function comparisons(ch: Check, node: DataNode | undefined): { current: string; list: Comparison[] } {
+  const family = familyOf(node);
+  const now = choiceOf(ch);
+  const templated = typeof ch.value === 'string' && ch.value.includes('{{');
+  const bool = (value: boolean, negated: boolean): Comparison => ({ key: `${negated ? 'not:' : ''}is:${value}`, words: `is ${negated ? 'not ' : ''}${value}`, next: { field: ch.field, op: 'is', negated, value } });
+  const plain = (c: Choice): Comparison => {
+    // Moving between is and is not keeps what was written; anything else starts from an empty value.
+    const keep = c.op === ch.op && c.op !== 'exists';
+    return { key: c.key, words: c.words, next: c.key === now.key ? ch : { field: ch.field, op: c.op, negated: c.negated, value: keep ? ch.value : emptyValue(c.op, family, node) } };
+  };
+  const asBool = family === 'boolean' && !templated;
+  const list = asBool ? [bool(true, false), bool(false, false), bool(true, true), ...choicesFor(family).filter((c) => c.op !== 'is').map(plain)] : choicesFor(family).map(plain);
+  const own = asBool && ch.op === 'is' && typeof ch.value === 'boolean' ? bool(ch.value, ch.negated) : plain(now);
+  return { current: own.key, list: list.some((c) => c.key === own.key) ? list : [own, ...list] };
+}
+
+/** How a check reads on its row: the comparison, then the values to set apart from it. */
+export function checkWords(ch: Check): { words: string; values: string[] } {
+  const { words } = choiceOf(ch);
+  if (ch.op === 'exists') return { words, values: [] };
+  if (ch.op === 'is' && typeof ch.value === 'boolean') return { words: `${words} ${ch.value}`, values: [] };
+  if (ch.op === 'is' && ch.value === '') return { words: `${words} empty`, values: [] };
+  return { words, values: (Array.isArray(ch.value) ? ch.value : [ch.value]).map((v) => (typeof v === 'string' ? v.replace(/^\{\{\s*([^{}]+?)\s*\}\}$/, '$1') : JSON.stringify(v))) };
+}
+
+/** A field's name without where it comes from: `steps.triage.output.needs_info` is "needs info". */
+export function fieldName(path: string): string {
+  const rest = path.replace(/^(loop\.previous\.[^.]+|steps\.[^.]+|item|event|settings|run|loop)\./, '').replace(/^output\./, '');
+  return rest.replaceAll('_', ' ').replaceAll('.', ' › ');
+}
+
+/** A group as the editor shows it: its conditions, how they are joined and whether a `not` is around it. */
+export interface Group {
+  items: Condition[];
+  join: 'all' | 'any';
+  negated: boolean;
+}
+
+export function readGroup(c: Condition): Group | undefined {
+  const kind = kindOf(c);
+  if (kind === 'all' || kind === 'any') return { items: c[kind]!, join: kind, negated: false };
+  const inner = kind === 'not' ? kindOf(c.not) : undefined;
+  if (inner === 'all' || inner === 'any') return { items: c.not![inner]!, join: inner, negated: true };
+  return undefined;
+}
+
+export function writeGroup(g: Group): Condition {
+  const inner: Condition = { [g.join]: g.items };
+  return g.negated ? { not: inner } : inner;
+}
+
+/** The heading of a group. */
+export const groupWords = (g: Pick<Group, 'join' | 'negated'>): string => (g.join === 'all' ? (g.negated ? 'Not all of' : 'All of') : g.negated ? 'None of' : 'At least one of');
+
 const shown = (v: Json): string => (typeof v === 'string' ? `"${v}"` : Array.isArray(v) ? v.map(shown).join(', ') : JSON.stringify(v));
 
 /** A condition as a sentence, for its summary: `item.labels contains "bug" and not ask ...`. */

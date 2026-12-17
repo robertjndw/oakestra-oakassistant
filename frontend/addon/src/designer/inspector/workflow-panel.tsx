@@ -28,7 +28,7 @@ export function ConditionPanel() {
           <AlertDescription>{p.message}</AlertDescription>
         </Alert>
       ))}
-      <ConditionEditor label="Only when" allowAsk value={def.if} readOnly={readOnly} data={dataAt(def, catalog, undefined)} onChange={(c) => actions.change(withKey(def, 'if', c), 'if')} />
+      <ConditionEditor label="Only when" headed={false} allowAsk value={def.if} readOnly={readOnly} data={dataAt(def, catalog, undefined)} onChange={(c) => actions.change(withKey(def, 'if', c), 'if')} />
     </div>
   );
 }
@@ -44,7 +44,7 @@ export function WorkflowPanel() {
   const itemless = lacksItem(def, catalog);
   return (
     <div className="oas:flex oas:flex-col oas:gap-4">
-      {placed.filter((p) => !['name', 'description', 'once_per', 'if_running'].includes(p.field.split(/[.[]/)[0] ?? '')).map((p, i) => (
+      {placed.filter((p) => !['name', 'description', 'once_per', 'if_running', 'settings'].includes(p.field.split(/[.[]/)[0] ?? '')).map((p, i) => (
         <Alert key={i} variant="destructive">
           <AlertDescription>
             {p.field ? `${p.field}: ` : ''}
@@ -58,6 +58,7 @@ export function WorkflowPanel() {
       <FieldRow label="Description" htmlFor="wf-description" error={error('description')}>
         <Textarea id="wf-description" rows={3} value={def.description ?? ''} readOnly={readOnly} onChange={(e) => set('description', e.target.value === '' ? undefined : e.target.value, 'description')} />
       </FieldRow>
+      <SettingsEditor def={def} readOnly={readOnly} onChange={(block) => set('settings', block)} />
       {itemless ? (
         <p className="oas:text-sm oas:text-muted-foreground">
           These triggers are about no issue or pull request, so every call, due time or form starts its own run. A step that needs a repository names it in its own repository input.
@@ -91,7 +92,6 @@ export function WorkflowPanel() {
           Allow private content to reach a public repository
         </label>
       </div>
-      <SettingsEditor def={def} readOnly={readOnly} onChange={(block) => set('settings', block)} />
       <UnknownKeys keys={unknown} />
     </div>
   );

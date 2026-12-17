@@ -4,12 +4,25 @@ import { useState } from 'react';
 
 import { type DataGroup, type DataNode, findData, typeWords } from '../data';
 import { useDesigner } from '../context';
+import { fieldName } from './condition-model';
 import { DataGroups, SamplesNote } from './data-groups';
 
 /** The group a path belongs to, for the reader: "Triage (sort)", "Issue". */
 export function sourceOf(groups: readonly DataGroup[], path: string): string | undefined {
   const inside = (n: DataNode): boolean => n.path === path || path.startsWith(`${n.path}.`) || (n.children ?? []).some(inside);
   return groups.find((g) => g.nodes.some(inside))?.title;
+}
+
+/** A field as people read it: where it comes from, then its name. One nobody declares shows as its path. */
+export function FieldName({ field, source, known }: { field: string; source: string | undefined; known: boolean }) {
+  if (!known) return <span className="oas:font-mono oas:text-xs">{field}</span>;
+  return (
+    <>
+      {/* The long form would fill half the line on every row. */}
+      {source ? <span className="oas:text-muted-foreground">{source.replace('pull request', 'PR')} </span> : null}
+      <span className="oas:font-medium">{fieldName(field)}</span>
+    </>
+  );
 }
 
 /**
@@ -19,7 +32,8 @@ export function sourceOf(groups: readonly DataGroup[], path: string): string | u
  */
 export function FieldPicker({ field, groups, readOnly, onPick }: { field: string; groups: readonly DataGroup[]; readOnly: boolean; onPick: (path: string, node: DataNode | undefined) => void }) {
   const { samples } = useDesigner();
-  const [open, setOpen] = useState(false);
+  // A new condition starts with its field, so the list is already there.
+  const [open, setOpen] = useState(field === '' && !readOnly);
   const [query, setQuery] = useState('');
   const node = field === '' ? undefined : findData(groups, field);
   const source = node ? sourceOf(groups, field) : undefined;
@@ -29,13 +43,8 @@ export function FieldPicker({ field, groups, readOnly, onPick }: { field: string
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button type="button" variant="outline" disabled={readOnly} aria-label={`Field: ${words}`} className="oas:w-full oas:justify-between oas:font-normal">
-            <span className="oas:flex oas:min-w-0 oas:flex-col oas:items-start oas:text-left">
-              <span className="oas:truncate oas:font-mono oas:text-xs">{field === '' ? 'Choose a field' : field}</span>
-              {node ? (
-                <span className="oas:truncate oas:text-xs oas:text-muted-foreground">
-                  {source ?? 'here'}, {typeWords(node.type)}
-                </span>
-              ) : null}
+            <span className="oas:min-w-0 oas:truncate" title={field}>
+              {field === '' ? <span className="oas:text-muted-foreground">Choose a field</span> : <FieldName field={field} source={source} known={node !== undefined} />}
             </span>
             <ChevronsUpDownIcon aria-hidden className="oas:shrink-0 oas:opacity-50" />
           </Button>

@@ -1,11 +1,15 @@
 import { Button, Input, OptionSelect, Switch, Textarea } from '@oakestra/ui';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
 import type { Json, WorkflowDefinition } from '../../api/types';
 import { EDITABLE_TYPES, inferType, readSettings, type Setting } from '../../workflows/settings';
+import { settingHome } from '../../workflows/setting-uses';
+import { titleOf } from '../catalog';
+import { useDesigner } from '../context';
+import { stepAt } from '../model';
 import { FieldRow, ListRows, MapRows, ReadOnlyValue } from './controls';
-import { takeRequestedSetting } from './setting-request';
+import { SettingField } from './setting-field';
 
 const NAME = /^[a-z][a-z0-9_]*$/;
 const NUMBER_TYPES = ['number', 'integer'];
@@ -40,14 +44,14 @@ export function put(entry: Block, key: string, value: unknown): Block {
   return key in entry ? Object.fromEntries(Object.entries(entry).map(([k, v]) => [k, k === key ? value : v])) : { ...entry, [key]: value };
 }
 
-export function ValueControl({ setting, id, readOnly, onChange }: { setting: Setting; id: string; readOnly: boolean; onChange: (v: Json) => void }) {
+export function ValueControl({ setting, id, readOnly, onChange, label = 'Default value' }: { setting: Setting; id: string; label?: string; readOnly: boolean; onChange: (v: Json) => void }) {
   const v = setting.value as Json;
   switch (setting.type) {
     case 'boolean':
-      return <Switch id={id} aria-label="Default value" checked={v === true} disabled={readOnly} onCheckedChange={onChange} />;
+      return <Switch id={id} aria-label={label} checked={v === true} disabled={readOnly} onCheckedChange={onChange} />;
     case 'number':
     case 'integer':
-      return <Input id={id} type="number" value={typeof v === 'number' ? v : 0} readOnly={readOnly} onChange={(e) => onChange(e.target.value === '' ? 0 : Number(e.target.value))} />;
+      return <Input id={id} type="number" min={setting.min} max={setting.max} value={typeof v === 'number' ? v : 0} readOnly={readOnly} onChange={(e) => onChange(e.target.value === '' ? 0 : Number(e.target.value))} />;
     case 'longtext':
       return <Textarea id={id} rows={3} value={typeof v === 'string' ? v : ''} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />;
     case 'choice':
@@ -59,9 +63,9 @@ export function ValueControl({ setting, id, readOnly, onChange }: { setting: Set
     case 'labels':
     case 'list':
     case 'logins':
-      return <ListRows label="Default value" value={Array.isArray(v) ? (v as string[]) : []} readOnly={readOnly} onChange={onChange} />;
+      return <ListRows label={label} value={Array.isArray(v) ? (v as string[]) : []} readOnly={readOnly} onChange={onChange} />;
     case 'map':
-      return <MapRows label="Default value" value={isRecord(v) ? (v) : {}} readOnly={readOnly} onChange={onChange} />;
+      return <MapRows label={label} value={isRecord(v) ? (v) : {}} readOnly={readOnly} onChange={onChange} />;
     default:
       return <Input id={id} value={typeof v === 'string' ? v : ''} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />;
   }
@@ -140,10 +144,7 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock }: { setting: Se
           }}
         />
       </FieldRow>
-      <FieldRow label="Default value" htmlFor={`${id}-value`}>
-        <ValueControl setting={setting} id={`${id}-value`} readOnly={readOnly} onChange={(v) => patch('value', v)} />
-      </FieldRow>
-      <FieldRow label="Setting label" htmlFor={`${id}-label`} description="What the Settings tab calls it.">
+      <FieldRow label="Setting label" htmlFor={`${id}-label`} description="The name people see.">
         <Input id={`${id}-label`} value={typeof meta.label === 'string' ? meta.label : ''} readOnly={readOnly} onChange={(e) => patch('label', e.target.value)} />
       </FieldRow>
       <FieldRow label="Setting description" htmlFor={`${id}-help`}>
@@ -191,31 +192,56 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock }: { setting: Se
   );
 }
 
-/** The declarations of the workflow's settings: name, type, default and what the Settings tab shows. */
+function Declaration({ setting, raw, readOnly, onBlock }: { setting: Setting; raw: Block; readOnly: boolean; onBlock: (next: Block) => void }) {
+  return (
+    <details className="oas:text-sm">
+      <summary className="oas:cursor-pointer oas:text-xs oas:text-muted-foreground">Name, type and limits</summary>
+      <div className="oas:mt-2 oas:border-l-2 oas:pl-3">
+        <SettingEditor setting={setting} raw={raw[setting.name]} block={raw} readOnly={readOnly} onBlock={onBlock} />
+      </div>
+    </details>
+  );
+}
+
+/**
+ * The workflow's settings. Shared ones and those that switch steps on and off are edited here. A
+ * setting used by a single step is edited in that step, so here it is only a link to it.
+ */
 export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefinition; readOnly: boolean; onChange: (block: Block | undefined) => void }) {
+  const { catalog, actions } = useDesigner();
   const settings = readSettings(def);
   const raw = isRecord(def.settings) ? (def.settings as Block) : {};
   const set = (next: Block) => onChange(Object.keys(next).length === 0 ? undefined : next);
-  const [wanted] = useState(takeRequestedSetting);
-  const wantedRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    wantedRef.current?.scrollIntoView?.({ block: 'nearest' });
-    wantedRef.current?.focus();
-  }, []);
+  const placed = settings.map((setting) => ({ setting, home: settingHome(def, setting.name) }));
+  const shared = placed.filter((p) => p.home === undefined);
+  const inSteps = placed.filter((p): p is { setting: Setting; home: string } => p.home !== undefined);
   return (
-    <div className="oas:flex oas:flex-col oas:gap-2" role="group" aria-label="Settings">
-      <span className="oas:text-sm oas:font-medium">Settings</span>
-      <p className="oas:text-xs oas:text-muted-foreground">Fixed values the steps read as {'{{ settings.<name> }}'}. People change their values in the Settings tab.</p>
-      {settings.map((s) => (
-        <details key={s.name} open={s.name === wanted ? true : undefined} className="oas:rounded-md oas:border oas:p-2">
-          <summary ref={s.name === wanted ? wantedRef : undefined} className="oas:cursor-pointer oas:text-sm">
-            {s.name}
-          </summary>
-          <div className="oas:mt-3">
-            <SettingEditor setting={s} raw={raw[s.name]} block={raw} readOnly={readOnly} onBlock={set} />
-          </div>
-        </details>
+    <div className="oas:flex oas:flex-col oas:gap-3" role="group" aria-label="Settings">
+      <div>
+        <p className="oas:text-sm oas:font-medium">Settings</p>
+        <p className="oas:text-xs oas:text-muted-foreground">Values that several steps use, or that switch steps on and off.</p>
+      </div>
+      {shared.map(({ setting }) => (
+        <div key={setting.name} className="oas:flex oas:flex-col oas:gap-2 oas:border-b oas:pb-3">
+          <SettingField setting={setting} id={`setting-${setting.name}-value`} />
+          <Declaration setting={setting} raw={raw} readOnly={readOnly} onBlock={set} />
+        </div>
       ))}
+      {inSteps.length > 0 ? (
+        <details className="oas:text-sm">
+          <summary className="oas:cursor-pointer">Set in a step ({inSteps.length})</summary>
+          <ul className="oas:mt-2 oas:flex oas:flex-col oas:gap-2">
+            {inSteps.map(({ setting, home }) => (
+              <li key={setting.name} className="oas:flex oas:flex-col oas:gap-1 oas:border-b oas:pb-2">
+                <button type="button" className="oas:text-left oas:underline-offset-2 oas:hover:underline" onClick={() => actions.select(home)}>
+                  {setting.label} <span className="oas:text-muted-foreground">in {titleOf(catalog, stepAt(def, home)!).title}</span>
+                </button>
+                <Declaration setting={setting} raw={raw} readOnly={readOnly} onBlock={set} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       {readOnly ? null : (
         <Button
           type="button"

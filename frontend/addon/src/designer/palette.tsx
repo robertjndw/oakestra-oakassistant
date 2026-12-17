@@ -1,5 +1,5 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { Badge, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input, Tabs, TabsContent, TabsList, TabsTrigger } from '@oakestra/ui';
+import { Badge, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input, Switch, Tabs, TabsContent, TabsList, TabsTrigger } from '@oakestra/ui';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -87,8 +87,8 @@ function Entries({ entries, onPick }: { entries: readonly PickerEntry[]; onPick:
 
 /**
  * The list of what can be added, grouped by category, with a search. Entries that name tabs are
- * shown under "All" and one tab per group; a search looks through all of them. An entry that cannot
- * be added here is listed with its reason rather than hidden.
+ * shown under "All" and one tab per group; a search looks through all of them. There, entries that
+ * cannot be added here are left out until the switch is turned off, which lists them with the reason.
  */
 export function Palette({
   open,
@@ -105,17 +105,26 @@ export function Palette({
 }) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState(ALL_TAB);
-  const tabs = tabsOf(entries);
-  const tabbed = tabs.length > 0;
+  const [fitting, setFitting] = useState(true);
+  const tabbed = tabsOf(entries).length > 0;
+  // Steps that only need setup on another page stay listed, with the link to it.
+  const misfits = tabbed ? entries.filter((e) => e.disabled && !e.fix) : [];
+  const listed = fitting ? entries.filter((e) => !misfits.includes(e)) : entries;
+  const tabs = tabsOf(listed);
   const searching = query.trim() !== '';
   const active = tabs.some((t) => t.id === tab) ? tab : ALL_TAB;
-  const found = entries.filter((e) => matches(e, query));
-  const inTab = active === ALL_TAB ? entries : entries.filter((e) => e.tabs?.some((t) => t.id === active));
+  const found = listed.filter((e) => matches(e, query));
+  const inTab = active === ALL_TAB ? listed : listed.filter((e) => e.tabs?.some((t) => t.id === active));
   const pick = (id: string) => {
     onPick(id);
     setQuery('');
   };
-  const nothing = <p className="oas:text-sm oas:text-muted-foreground">Nothing matches.</p>;
+  const left = fitting ? misfits.filter((e) => matches(e, query)).length : 0;
+  const nothing = (
+    <p className="oas:text-sm oas:text-muted-foreground">
+      {left > 0 ? `No match among the steps that fit. ${left === 1 ? '1 hidden step matches.' : `${left} hidden steps match.`}` : 'Nothing matches.'}
+    </p>
+  );
   return (
     <Dialog
       open={open}
@@ -135,6 +144,13 @@ export function Palette({
         {/* A fixed height keeps the dialog from jumping between tabs and while searching. */}
         <DialogBody className={tabbed ? 'oas:flex oas:h-[min(36rem,65vh)] oas:flex-col oas:gap-3 oas:overflow-hidden' : 'oas:flex oas:flex-col oas:gap-4'}>
           <Input aria-label="Search" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" />
+          {misfits.length > 0 ? (
+            <label className="oas:flex oas:items-center oas:gap-2 oas:text-sm">
+              <Switch checked={fitting} onCheckedChange={setFitting} aria-label="Only steps that fit" />
+              Only steps that fit
+              {fitting ? <span className="oas:text-xs oas:text-muted-foreground">({misfits.length} hidden)</span> : null}
+            </label>
+          ) : null}
           {!tabbed ? (
             found.length === 0 ? nothing : <Entries entries={found} onPick={pick} />
           ) : searching ? (

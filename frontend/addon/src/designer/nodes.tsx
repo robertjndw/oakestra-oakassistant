@@ -5,10 +5,9 @@ import type { DragEvent, ReactNode } from 'react';
 import type { Condition, Trigger, WorkflowStep } from '../api/types';
 import { conditionWords, eventOf, isFilter, matchWords, switchedOff, titleOf, triggerTitle } from './catalog';
 import { DRAG_TYPE, useDesigner } from './context';
-import { outputsOf, triggerData } from './data';
-import { DataFooter, FooterNote, stepChips, triggerChips } from './data-chips';
+import { EdgeData } from './edge-data';
 import { NamedIcon } from './icons';
-import type { FlowData, FlowEdge, FlowNode, Slot } from './layout';
+import { type FlowData, type FlowEdge, type FlowNode, SIZE, type Slot } from './layout';
 import { repositoryOf, stepAt } from './model';
 import { StateMark } from './run-overlay';
 
@@ -24,7 +23,7 @@ function Handles() {
   );
 }
 
-/** The card every trigger, condition and step is drawn as: one size, three rows, nothing that can grow it. */
+/** The card every trigger, condition and step is drawn as: one size, two rows. */
 function Card({
   selected,
   dimmed,
@@ -35,7 +34,6 @@ function Card({
   subtitleTitle,
   subtitleTone,
   aside,
-  footer,
   className = '',
   ...rest
 }: {
@@ -49,13 +47,12 @@ function Card({
   subtitleTitle?: string;
   subtitleTone?: 'muted' | 'destructive';
   aside?: ReactNode;
-  footer: ReactNode;
   className?: string;
 } & Record<string, unknown>) {
   return (
     <div
       {...rest}
-      className={`${className} oas:relative oas:grid oas:h-full oas:w-full oas:grid-rows-[2.25rem_1.25rem_minmax(0,1fr)] oas:rounded-lg oas:border oas:bg-card oas:text-card-foreground oas:shadow-xs ${
+      className={`${className} oas:relative oas:grid oas:h-full oas:w-full oas:grid-rows-[2rem_1.25rem] oas:content-center oas:rounded-lg oas:border oas:bg-card oas:text-card-foreground oas:shadow-xs ${
         selected ? 'oas:ring-2 oas:ring-ring' : ''
       } ${problems ? 'oas:border-destructive' : ''}`}
     >
@@ -74,7 +71,6 @@ function Card({
       >
         {subtitle}
       </span>
-      <div className="oas:mt-1 oas:min-w-0 oas:border-t oas:border-border/70">{footer}</div>
       {problems ? (
         <span className="oas:absolute oas:-top-2 oas:-right-2 oas:flex oas:size-5 oas:items-center oas:justify-center oas:rounded-full oas:bg-destructive oas:text-destructive-foreground" role="img" aria-label={`${problems} ${problems === 1 ? 'problem' : 'problems'}`}>
           <CircleAlertIcon className="oas:size-3.5" aria-hidden />
@@ -102,14 +98,6 @@ function detailOf(step: WorkflowStep, fallback?: string): string | undefined {
   return fallback;
 }
 
-/** What a node without outputs to read says in its footer instead. */
-function footerNote(step: WorkflowStep): string {
-  if (isFilter(step)) return 'Ends the other runs here';
-  if (step.end) return 'Ends the run here';
-  if (step.parallel) return 'Goes on when every lane ends';
-  return 'Only whether it ran';
-}
-
 export function StepNode({ data }: NodeProps<FlowNode>) {
   const { def, catalog, problems, selected, readOnly, run } = useDesigner();
   const path = data.path ?? '';
@@ -119,8 +107,6 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
   const placed = problems.byNode.get(path);
   const draggable = !readOnly;
   const off = switchedOff(def, step);
-  const nodes = outputsOf(catalog, step);
-  const chips = stepChips(nodes);
   const detail = isFilter(step) ? t.subtitle : detailOf(step, t.subtitle);
   const subtitle = [step.id, detail].filter(Boolean).join(' · ');
   return (
@@ -142,13 +128,6 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
             ) : null}
             {run ? <StateMark state={run.rowOf(path)?.state} extra={step.repeat && run.roundsOf(path) > 0 ? `${run.roundsOf(path)}x` : undefined} /> : null}
           </>
-        }
-        footer={
-          nodes.length > 0 ? (
-            <DataFooter title={`${t.title}${step.id ? ` ${step.id}` : ''}`} chips={chips} note={footerNote(step)} groups={[{ id: `step:${step.id ?? path}`, title: t.title, icon: t.icon, nodes }]} />
-          ) : (
-            <FooterNote>{footerNote(step)}</FooterNote>
-          )
         }
         draggable={draggable}
         onDragStart={(e: DragEvent) => {
@@ -182,10 +161,8 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
   const path = data.path ?? '';
   const trigger = def.triggers?.[Number(/\[(\d+)\]/.exec(path)?.[1])];
   if (!trigger) return null;
-  const groups = triggerData(def, catalog);
   const repository = repositoryOf(trigger);
   const title = triggerTitle(catalog, trigger);
-  const footer = <DataFooter title={`the ${title} trigger`} chips={triggerChips(groups)} groups={groups} />;
   if (repository) {
     const names = repository.repositories.map(repositoryName);
     const events = repository.events.map((m) => matchWords(catalog, m));
@@ -203,7 +180,6 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
           subtitleTitle={[names.join(', '), events.join(', ')].filter(Boolean).join('\n') || line}
           subtitleTone={missing ? 'destructive' : 'muted'}
           aside={names.length > 1 ? <span className="oas:text-xs oas:text-muted-foreground">{plural(names.length, 'repository', 'repositories')}</span> : undefined}
-          footer={footer}
         />
       </>
     );
@@ -219,7 +195,6 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
         title={title}
         subtitle={event ? triggerDetail(trigger, event.description) : 'Unknown trigger'}
         subtitleTone={event ? 'muted' : 'destructive'}
-        footer={footer}
       />
     </>
   );
@@ -241,7 +216,6 @@ export function ConditionNode() {
         icon="filter"
         title="Only when"
         subtitle={def.if ? summary(def.if) : ''}
-        footer={<FooterNote>Other runs are skipped here</FooterNote>}
       />
     </>
   );
@@ -342,18 +316,27 @@ export function TriggerSlotNode({ data }: NodeProps<FlowNode>) {
   );
 }
 
-export function SlotEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, label, data }: EdgeProps<FlowEdge>) {
+export function SlotEdge({ id, source, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, label, data }: EdgeProps<FlowEdge>) {
   const [path, midX, midY] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 12 });
   const slot = data?.slot;
   // An arm's name and its plus sit right above the arm's first step, so it is clear which arm they belong to.
   const x = label ? targetX : midX;
-  const y = label ? targetY - 16 : midY;
   const button = useSlotButton(slot);
+  const { def } = useDesigner();
+  // A repeat's flow leaves inside its frame, so the data waits until it is past the border.
+  const dataY = sourceY + (source.startsWith('join:') && data?.from && stepAt(def, data.from)?.repeat ? SIZE.pad + 18 : 22);
+  // The data goes right under the node it comes from, and the plus below it, clear of both cards.
+  const plusY = label ? targetY - 16 : data?.from ? targetY - 20 : midY;
   return (
     <>
       <BaseEdge id={id} path={path} />
       <EdgeLabelRenderer>
-        <div style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`, pointerEvents: 'all', zIndex: 2 }} className="nodrag nopan oas:absolute oas:flex oas:items-center oas:gap-1">
+        {data?.from ? (
+          <div style={{ transform: `translate(-50%, -50%) translate(${sourceX}px, ${dataY}px)`, pointerEvents: 'all', zIndex: 2 }} className="nodrag nopan oas:absolute">
+            <EdgeData from={data.from} slot={slot} />
+          </div>
+        ) : null}
+        <div style={{ transform: `translate(-50%, -50%) translate(${x}px, ${plusY}px)`, pointerEvents: 'all', zIndex: 2 }} className="nodrag nopan oas:absolute oas:flex oas:items-center oas:gap-1">
           {label ? <span className="oas:rounded-sm oas:bg-background oas:px-1 oas:text-xs oas:text-muted-foreground">{label}</span> : null}
           {button ? (
             <button

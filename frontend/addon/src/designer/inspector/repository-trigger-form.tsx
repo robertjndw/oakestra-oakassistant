@@ -5,8 +5,6 @@ import { type ReactNode, useId, useState } from 'react';
 import type { CatalogEvent, Condition, Match, RepositoryTrigger, Trigger } from '../../api/types';
 import { eventOf, matchWords, repositoryEventGroups } from '../catalog';
 import { useDesigner } from '../context';
-import { triggerData } from '../data';
-import { DataPanel, InspectorTabs } from './data-tabs';
 import { removeTrigger, repositoryOf, updateRepository, updateTrigger } from '../model';
 import { fieldProblem, type Placed } from '../problems';
 import { settingsData } from './cases-editor';
@@ -128,7 +126,7 @@ function MatchProblems({ placed, index }: { placed: readonly Placed[] | undefine
  * A Repository trigger: which repositories, then what in them starts a run. Choosing one repository
  * and ticking an event or two is all the common case needs; the options of each stay folded.
  */
-function RepositoryTriggerConfigure({ index }: { index: number }) {
+export function RepositoryTriggerInspector({ index }: { index: number }) {
   const { def, catalog, readOnly, actions, problems } = useDesigner();
   const uid = useId();
   const trigger = def.triggers?.[index];
@@ -321,24 +319,5 @@ function RepositoryTriggerConfigure({ index }: { index: number }) {
         </Button>
       )}
     </div>
-  );
-}
-
-/** The trigger's views: its configuration, and what starting the workflow hands to the steps. */
-export function RepositoryTriggerInspector({ index }: { index: number }) {
-  const { def, catalog, samples } = useDesigner();
-  return (
-    <InspectorTabs
-      key={index}
-      configure={<RepositoryTriggerConfigure index={index} />}
-      output={
-        <DataPanel
-          groups={triggerData(def, catalog)}
-          samples={samples}
-          intro="Data every step gets from this trigger. Click a field to copy its template."
-          empty="This trigger passes no data to the steps."
-        />
-      }
-    />
   );
 }

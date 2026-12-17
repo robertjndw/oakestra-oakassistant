@@ -4,6 +4,7 @@ import { type KeyboardEvent, useMemo, useState } from 'react';
 
 import { useConnections } from '../api';
 import type { Catalog, Problem, Trigger, WorkflowDefinition } from '../api/types';
+import { LabelsRepository } from '../components/label-picker';
 import Canvas from './canvas';
 import { paletteEntries, titleOf, triggerEntries, triggerTitle } from './catalog';
 import { DesignerProvider, type DesignerActions } from './context';
@@ -11,6 +12,7 @@ import type { Samples } from './data';
 import { StepInspector } from './inspector/step-form';
 import { RepositoryTriggerInspector } from './inspector/repository-trigger-form';
 import { TriggerInspector } from './inspector/trigger-form';
+import { useFirstRepository } from './inspector/setting-field';
 import { ConditionPanel, WorkflowPanel } from './inspector/workflow-panel';
 import { hiddenSteps, type Layout, layoutDefinition, type Slot, visibleNeighbour } from './layout';
 import { childLists, duplicateStep, formatPath, insertStep, insertTrigger, listSteps, moveStep, parsePath, placementRefusal, removalImpact, removeStep, removeTrigger, repositoryOf, stepAt } from './model';
@@ -61,6 +63,7 @@ function describeSlot(def: WorkflowDefinition, catalog: Catalog, slot: Slot): st
 
 export default function Designer({ definition: def, catalog, problems: list, readOnly, onChange, onUndo, onRedo, canUndo, canRedo, samples }: DesignerProps) {
   const [selected, select] = useState<string>();
+  const labelsFrom = useFirstRepository(def);
   const [picker, setPicker] = useState<Slot>();
   const [removing, setRemoving] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -200,15 +203,17 @@ export default function Designer({ definition: def, catalog, problems: list, rea
             <h3 className="oas:mb-3 oas:text-sm oas:font-semibold">
               {stepPath ? titleOf(catalog, stepAt(def, stepPath)!).title : selectedTrigger ? `${triggerTitle(catalog, selectedTrigger)} trigger` : conditionShown ? 'Only when' : 'Workflow'}
             </h3>
+            <LabelsRepository value={readOnly ? undefined : labelsFrom}>
             {stepPath ? (
-              <StepInspector path={stepPath} />
+              <StepInspector key={stepPath} path={stepPath} />
             ) : trigger !== undefined && selectedTrigger ? (
-              repositoryOf(selectedTrigger) ? <RepositoryTriggerInspector index={trigger} /> : <TriggerInspector index={trigger} />
+              repositoryOf(selectedTrigger) ? <RepositoryTriggerInspector key={trigger} index={trigger} /> : <TriggerInspector key={trigger} index={trigger} />
             ) : conditionShown ? (
               <ConditionPanel />
             ) : (
               <WorkflowPanel />
             )}
+            </LabelsRepository>
           </aside>
         </div>
         {list.length > 0 ? (

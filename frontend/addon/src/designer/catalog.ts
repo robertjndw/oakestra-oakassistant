@@ -172,7 +172,7 @@ function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): Palet
   const plain: PaletteEntry = {
     id: `step:${t.id}`,
     title: t.title ?? t.id,
-    description: t.id === 'agent' && (t.presets?.length ?? 0) > 0 ? 'Runs a prompt you write. The presets below come with one filled in.' : t.description,
+    description: t.id === 'agent' && (t.presets?.length ?? 0) > 0 ? 'Runs a prompt you write.' : t.description,
     category,
     icon: t.icon,
     badge,

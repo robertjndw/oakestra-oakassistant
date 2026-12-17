@@ -4,8 +4,6 @@ import { Trash2Icon } from 'lucide-react';
 import type { Json, Trigger } from '../../api/types';
 import { eventOf, ITEMLESS_SOURCES } from '../catalog';
 import { useDesigner } from '../context';
-import { triggerData } from '../data';
-import { DataPanel, InspectorTabs } from './data-tabs';
 import { removeTrigger, updateTrigger } from '../model';
 import { fieldProblem } from '../problems';
 import { settingsData } from './cases-editor';
@@ -25,7 +23,7 @@ export function withKey<T extends Record<string, unknown>>(m: T, key: string, va
 
 /** An event trigger: a webhook, a schedule or a form. Events with an item live inside a Repository trigger. */
 
-function TriggerConfigure({ index }: { index: number }) {
+export function TriggerInspector({ index }: { index: number }) {
   const { def, catalog, readOnly, actions, problems } = useDesigner();
   const trigger = def.triggers?.[index];
   if (!trigger) return null;
@@ -121,24 +119,5 @@ function TriggerConfigure({ index }: { index: number }) {
         </Button>
       )}
     </div>
-  );
-}
-
-/** The trigger's views: its configuration, and what starting the workflow hands to the steps. */
-export function TriggerInspector({ index }: { index: number }) {
-  const { def, catalog, samples } = useDesigner();
-  return (
-    <InspectorTabs
-      key={index}
-      configure={<TriggerConfigure index={index} />}
-      output={
-        <DataPanel
-          groups={triggerData(def, catalog)}
-          samples={samples}
-          intro="Data every step gets from this trigger. Click a field to copy its template."
-          empty="This trigger passes no data to the steps."
-        />
-      }
-    />
   );
 }

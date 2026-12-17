@@ -1,13 +1,12 @@
-// What a workflow's `settings` block says, as form values, and how changed values go back into the
-// definition. Generic: it knows the types of the backend's settings contract, never a template.
+// What a workflow's `settings` block says, the checks a value must pass and how a value is written
+// back. Generic: it knows the types of the backend's settings contract, never a template.
 //
-// A save sends the whole definition with only the values that changed. A setting written in short
-// form (its value alone) stays in short form; one in long form changes only its `value`. Nothing is
-// reordered, because the backend keeps the order of the block and shows it as the author wrote it.
+// A setting written in short form (its value alone) stays in short form; one in long form changes
+// only its `value`. Nothing is reordered, because the backend keeps the order of the block.
 
 import { z } from 'zod';
 
-import type { Problem, WorkflowDefinition } from '../api/types';
+import type { WorkflowDefinition } from '../api/types';
 
 export const EDITABLE_TYPES = ['boolean', 'number', 'integer', 'text', 'longtext', 'choice', 'label', 'labels', 'list', 'logins', 'map'] as const;
 export type SettingType = (typeof EDITABLE_TYPES)[number];
@@ -40,9 +39,6 @@ export interface MapRow {
   name: string;
   text: string;
 }
-
-/** The title of the section that holds the settings without a group. */
-export const FIRST_SECTION = 'Settings';
 
 export const isEditableType = (type: string): type is SettingType => (EDITABLE_TYPES as readonly string[]).includes(type);
 
@@ -122,27 +118,7 @@ export function readSettings(definition: WorkflowDefinition): Setting[] {
   });
 }
 
-export interface Section {
-  title: string;
-  settings: Setting[];
-}
-
-/** The settings by group, the ungrouped ones first, each group where its first setting stands. */
-export function sectionsOf(settings: readonly Setting[]): Section[] {
-  const loose: Setting[] = [];
-  const groups = new Map<string, Setting[]>();
-  for (const s of settings) {
-    if (!s.group || s.group === FIRST_SECTION) loose.push(s);
-    else groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
-  }
-  return [...(loose.length > 0 ? [{ title: FIRST_SECTION, settings: loose }] : []), ...[...groups].map(([title, list]) => ({ title, settings: list }))];
-}
-
-const text = (value: unknown) => (typeof value === 'string' ? value : '');
-
 const lines = (value: string) => value.split('\n').map((l) => l.trim()).filter(Boolean);
-
-const cleanLogin = (login: string) => login.replace(/^@/, '').trim();
 
 /** A setting's value as its form control holds it. */
 export function toForm(s: Setting): unknown {
@@ -154,24 +130,6 @@ export function toForm(s: Setting): unknown {
       return Object.entries(isRecord(s.value) ? s.value : {}).map(([name, text]): MapRow => ({ name, text: String(text) }));
     default:
       return s.value;
-  }
-}
-
-/** What a form value means as the setting's value. */
-export function fromForm(s: Setting, value: unknown): unknown {
-  switch (s.type) {
-    case 'list':
-      return lines(text(value));
-    case 'logins':
-      return [...new Set(lines(text(value)).map(cleanLogin).filter(Boolean))];
-    case 'labels':
-      return (Array.isArray(value) ? value : []).map((v) => String(v).trim()).filter(Boolean);
-    case 'map': {
-      const rows = (Array.isArray(value) ? value : []) as MapRow[];
-      return Object.fromEntries(rows.filter((r) => r.name.trim()).map((r) => [r.name.trim(), r.text]));
-    }
-    default:
-      return value;
   }
 }
 
@@ -238,35 +196,6 @@ export function fieldSchema(s: Setting): z.ZodType {
   }
 }
 
-/** The form's `settings` object: a value for each editable setting. */
-export function formValues(settings: readonly Setting[]): Record<string, unknown> {
-  return Object.fromEntries(settings.filter((s) => s.editable).map((s) => [s.name, toForm(s)]));
-}
-
-export function formSchema(settings: readonly Setting[]) {
-  return z.object({ settings: z.object(Object.fromEntries(settings.filter((s) => s.editable).map((s) => [s.name, fieldSchema(s)]))) });
-}
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/**
- * `definition` with the values of `next` written to the settings the form changed (compared with
- * what the form started from, so a value that was only tidied is not a change). The input is not
- * touched. Settings the form cannot edit are never written.
- */
-export function applySettings(definition: WorkflowDefinition, next: Record<string, unknown>): WorkflowDefinition {
-  const out = structuredClone(definition);
-  const block = out.settings;
-  if (!isRecord(block)) return out;
-  for (const s of readSettings(definition)) {
-    if (!s.editable || !(s.name in next) || same(next[s.name], toForm(s))) continue;
-    const value = fromForm(s, next[s.name]);
-    if (s.short) block[s.name] = value;
-    else (block[s.name] as Record<string, unknown>).value = value;
-  }
-  return out;
-}
-
 /** Writes one value into a setting, whatever the form it is written in; a no-op when the setting does not exist. */
 export function setSetting(definition: WorkflowDefinition, name: string, value: unknown): void {
   const block = definition.settings;
@@ -279,30 +208,4 @@ export function setSetting(definition: WorkflowDefinition, name: string, value: 
 /** The value of a setting by name, if it has one. */
 export function settingValue(definition: WorkflowDefinition, name: string): unknown {
   return readSettings(definition).find((s) => s.name === name)?.value;
-}
-
-const SETTING_PATH = /^settings\.([a-z][a-z0-9_]*)(?:[.[]|$)/;
-
-/** The setting a problem's path points into, if it does. */
-export const settingOf = (path: string): string | undefined => SETTING_PATH.exec(path)?.[1];
-
-/**
- * The server's problems that point into a setting, by the form field they belong to. Every other
- * problem comes back under its own path, which no field has, so the form shows the failure
- * above itself.
- */
-export function problemFields(problems: readonly Problem[], fields: ReadonlySet<string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const p of problems) {
-    const name = settingOf(p.path);
-    const key = name && fields.has(name) ? `settings.${name}` : p.path || 'definition';
-    out[key] = out[key] ? `${out[key]} ${p.message}` : p.message;
-  }
-  return out;
-}
-
-/** `error` carrying `fieldErrors`, without changing the error itself. */
-export function withFieldErrors(error: unknown, fieldErrors: Record<string, string>): unknown {
-  if (typeof error !== 'object' || error === null) return error;
-  return Object.create(error, { fieldErrors: { value: fieldErrors, enumerable: true } });
 }

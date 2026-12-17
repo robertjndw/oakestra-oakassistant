@@ -1,32 +1,26 @@
 import { CheckboxGroup, Input, OptionSelect } from '@oakestra/ui';
 import { useId } from 'react';
 
-import { useConnections, useRepositories, useRepositoryLabels } from '../../api';
+import { useRepositoryLabels } from '../../api';
 import type { Json } from '../../api/types';
 import { useDesigner } from '../context';
 import type { DataNode } from '../data';
-import { repositoryOf } from '../model';
 import type { Check, Family } from './condition-model';
 import { ListRows } from './controls';
+import { useFirstRepository } from './setting-field';
 
 /** The labels of the first repository the triggers name, as suggestions; empty while unknown. */
 function useTriggerLabels(enabled: boolean): string[] {
   const { def } = useDesigner();
-  const repositories = useRepositories();
-  const connections = useConnections();
-  const ref = (def.triggers ?? []).flatMap((t) => repositoryOf(t)?.repositories ?? [])[0];
-  const repo = enabled && ref ? (repositories.data ?? []).find((r) => connections.data?.some((c) => c.id === r.connection_id && `${c.name}:${r.full_name}` === ref)) : undefined;
-  const labels = useRepositoryLabels(repo?.id, enabled && repo !== undefined);
+  const repository = useFirstRepository(def);
+  const labels = useRepositoryLabels(repository, enabled && repository !== undefined);
   return (labels.data ?? []).map((l) => l.name);
 }
 
-const BOOLEAN = [
-  { value: 'true', label: 'yes (true)' },
-  { value: 'false', label: 'no (false)' },
-];
+const BOOLEAN = ['true', 'false'].map((v) => ({ value: v, label: v }));
 
 /**
- * The value a check compares with, as a control that fits the field's type: yes or no, a choice of
+ * The value a check compares with, as a control that fits the field's type: true or false, a choice of
  * the field's values, a number or text. What is written keeps the field's JSON type, so text that
  * reads "7" stays text. A template stays text whatever the type.
  */
@@ -34,7 +28,8 @@ export function ConditionValue({ check, family, node, readOnly, onChange }: { ch
   const listId = useId();
   const labels = useTriggerLabels(check.field === 'item.labels' && !readOnly);
   const { op, value } = check;
-  if (op === 'exists') return null;
+  // Where the field is yes or no the comparison already says which.
+  if (op === 'exists' || (family === 'boolean' && op === 'is' && typeof value === 'boolean')) return null;
   const templated = typeof value === 'string' && value.includes('{{');
   const enumValues = node?.enum ?? [];
   // A field of type any takes what it was given; anything else takes its own type.

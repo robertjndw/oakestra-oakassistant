@@ -250,6 +250,21 @@ describe('renameStep', () => {
 describe('stepsBefore', () => {
   const idsAt = (path: string) => stepsBefore(sample(), path).map((r) => r.id);
 
+  it('lists what a step added at the end of a list could read', () => {
+    const def: WorkflowDefinition = {
+      name: 'x',
+      triggers: [],
+      steps: [{ id: 'a', uses: 'agent' }, { id: 'r', repeat: { max: 2, steps: [] } }, { id: 'b', uses: 'agent' }],
+      finally: [],
+    };
+    const at = (path: string) => stepsBefore(def, path).map((r) => r.id);
+    expect(at('steps[3]')).toEqual(['a', 'r', 'b']);
+    expect(at('steps[1].repeat.steps[0]')).toEqual(['a']);
+    expect(at('finally[0]')).toEqual(['a', 'r', 'b']);
+    expect(stepsBefore({ ...def, steps: [] }, 'steps[0]')).toEqual([]);
+  });
+
+
   it('lists the earlier steps in document order', () => {
     expect(idsAt('steps[0]')).toEqual([]);
     expect(idsAt('steps[1]')).toEqual(['look']);

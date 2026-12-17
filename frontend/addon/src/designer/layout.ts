@@ -39,7 +39,11 @@ export interface FlowData {
 }
 
 export type FlowNode = Node<FlowData>;
-export type FlowEdge = Edge<{ slot?: Slot }>;
+export type FlowEdge = Edge<{
+  slot?: Slot;
+  /** What was just added to the data the steps below can read: a step by its path, `triggers`, or `run` after the run ended. */
+  from?: string;
+}>;
 
 export interface Layout {
   nodes: FlowNode[];
@@ -60,7 +64,7 @@ export interface LayoutOptions {
 
 // One card size for everything a person reads on the canvas (triggers, the condition, steps and
 // container heads), so no card grows with its text.
-const CARD = { width: 264, height: 92 } as const;
+const CARD = { width: 264, height: 64 } as const;
 
 export const SIZE = {
   card: CARD,
@@ -72,7 +76,8 @@ export const SIZE = {
   section: { width: CARD.width, height: 32 },
   join: { width: 16, height: 16 },
   end: { width: 72, height: 28 },
-  gapY: 56,
+  /** Room for the data an edge names and, below it, its plus. */
+  gapY: 72,
   gapX: 40,
   /** Space between a repeat's frame and what is in it. */
   pad: 24,
@@ -152,8 +157,8 @@ function node(id: string, kind: NodeKind, cx: number, y: number, size: Size, dat
   return { id, type: kind, position: topLeft(cx, y, size), width: size.width, height: size.height, data: { kind, ...data }, zIndex: kind === 'frame' ? -1 : 0 };
 }
 
-function edge(source: string, target: string, slot?: Slot, label?: string): FlowEdge {
-  return { id: `${source}->${target}`, source, target, type: 'smoothstep', ...(label ? { label } : {}), data: slot ? { slot } : {} };
+function edge(source: string, target: string, slot?: Slot, label?: string, from?: string): FlowEdge {
+  return { id: `${source}->${target}`, source, target, type: 'smoothstep', ...(label ? { label } : {}), data: { ...(slot ? { slot } : {}), ...(from ? { from } : {}) } };
 }
 
 // Lays out one list centred on cx from y downwards. The edge into the first step and out of the
@@ -174,7 +179,7 @@ function buildList(steps: WorkflowStep[], list: string, cx: number, y: number, h
     nodes.push(...b.nodes);
     edges.push(...b.edges);
     if (i === 0) entry = b.entry;
-    else edges.push(edge(exit, b.entry, { list, index: afterVisible(shown, i - 1) }));
+    else edges.push(edge(exit, b.entry, { list, index: afterVisible(shown, i - 1) }, undefined, shown[i - 1]!.path));
     exit = b.exit;
     top += b.height + SIZE.gapY;
   });
@@ -183,6 +188,9 @@ function buildList(steps: WorkflowStep[], list: string, cx: number, y: number, h
 
 /** Where a step added below the i-th visible step goes: right after it, before any hidden step that follows. */
 const afterVisible = (shown: readonly Placed[], i: number): number => (shown[i]?.index ?? -1) + 1;
+
+/** The last step drawn in a list, which the edge out of the list names. */
+const lastVisible = (steps: WorkflowStep[], list: string, hidden: Hidden): string | undefined => visible(steps, list, hidden).at(-1)?.path;
 
 /** The slot at the end of a list: after its last visible step. */
 const endSlot = (steps: WorkflowStep[], list: string, hidden: Hidden): number => {
@@ -209,7 +217,7 @@ function buildStep(step: WorkflowStep, path: string, cx: number, y: number, hidd
     const list = `${path}.repeat.steps`;
     const body = buildList(inner, list, cx, y + SIZE.pad + SIZE.step.height + SIZE.gapY, hidden);
     nodes.push(...body.nodes, node(join, 'join', cx, y + size.height - SIZE.pad - SIZE.join.height, SIZE.join, { path }));
-    edges.push(...body.edges, edge(head, body.entry, { list, index: 0 }), edge(body.exit, join, { list, index: endSlot(inner, list, hidden) }));
+    edges.push(...body.edges, edge(head, body.entry, { list, index: 0 }), edge(body.exit, join, { list, index: endSlot(inner, list, hidden) }, undefined, lastVisible(inner, list, hidden)));
     return { nodes, edges, entry: head, exit: join, height: size.height };
   }
 
@@ -224,7 +232,7 @@ function buildStep(step: WorkflowStep, path: string, cx: number, y: number, hidd
     const col = buildList(l.steps, l.path, colCx, columnsY, hidden);
     nodes.push(...col.nodes);
     // A case or lane shows its name on the edge into it; the else of a branch is just "else".
-    edges.push(...col.edges, edge(head, col.entry, { list: l.path, index: 0 }, l.name || undefined), edge(col.exit, join, { list: l.path, index: endSlot(l.steps, l.path, hidden) }));
+    edges.push(...col.edges, edge(head, col.entry, { list: l.path, index: 0 }, l.name || undefined), edge(col.exit, join, { list: l.path, index: endSlot(l.steps, l.path, hidden) }, undefined, lastVisible(l.steps, l.path, hidden)));
   });
   if (lists.length === 0) edges.push(edge(head, join));
   nodes.push(node(join, 'join', cx, y + size.height - SIZE.join.height, SIZE.join, { path }));
@@ -298,10 +306,14 @@ export function layoutDefinition(def: WorkflowDefinition, options: LayoutOptions
   }
   y += SIZE.trigger.height + SIZE.gapY;
 
+  // Every trigger starts the run with the same data, so it is named once: on the only trigger's edge, or where several have met.
+  const single = triggers.length === 1 ? 'triggers' : undefined;
   let tail = sources;
+  let entering = triggers.length === 0 ? undefined : 'triggers';
   if (def.if) {
     nodes.push(node('condition', 'condition', cx, y, SIZE.condition, { path: 'if' }));
-    edges.push(...sources.map((s) => edge(s, 'condition')));
+    edges.push(...sources.map((s) => edge(s, 'condition', undefined, undefined, single)));
+    if (single) entering = undefined;
     tail = ['condition'];
     y += SIZE.condition.height + SIZE.gapY;
   } else if (sources.length > 1) {
@@ -313,10 +325,10 @@ export function layoutDefinition(def: WorkflowDefinition, options: LayoutOptions
 
   const main = buildList(steps, 'steps', cx, y, hidden);
   nodes.push(...main.nodes);
-  edges.push(...main.edges, ...tail.map((s) => edge(s, main.entry, { list: 'steps', index: 0 })));
+  edges.push(...main.edges, ...tail.map((s) => edge(s, main.entry, { list: 'steps', index: 0 }, undefined, entering)));
   y += main.height + SIZE.gapY;
   nodes.push(node('end:steps', 'end', cx, y, SIZE.end));
-  edges.push(edge(main.exit, 'end:steps', { list: 'steps', index: endSlot(steps, 'steps', hidden) }));
+  edges.push(edge(main.exit, 'end:steps', { list: 'steps', index: endSlot(steps, 'steps', hidden) }, undefined, lastVisible(steps, 'steps', hidden)));
   y += SIZE.end.height;
 
   if (showFinally) {
@@ -325,10 +337,10 @@ export function layoutDefinition(def: WorkflowDefinition, options: LayoutOptions
     y += SIZE.section.height + SIZE.gapY;
     const fin = buildList(finallySteps, 'finally', cx, y, hidden);
     nodes.push(...fin.nodes);
-    edges.push(...fin.edges, edge('section:finally', fin.entry, { list: 'finally', index: 0 }));
+    edges.push(...fin.edges, edge('section:finally', fin.entry, { list: 'finally', index: 0 }, undefined, 'run'));
     y += fin.height + SIZE.gapY;
     nodes.push(node('end:finally', 'end', cx, y, SIZE.end));
-    edges.push(edge(fin.exit, 'end:finally', { list: 'finally', index: endSlot(finallySteps, 'finally', hidden) }));
+    edges.push(edge(fin.exit, 'end:finally', { list: 'finally', index: endSlot(finallySteps, 'finally', hidden) }, undefined, lastVisible(finallySteps, 'finally', hidden)));
     y += SIZE.end.height;
   }
 
