@@ -71,8 +71,10 @@
 //	                                        the runner classified a failure) and limits
 //	                                        (once launched)
 //	POST   /jobs/{id}/cancel                admin; ends a job that has not ended
-//	GET    /workflow-templates              bare array of {id, name, description, yaml,
-//	                                        definition}: the built-in templates
+//	GET    /workflow-templates              bare array of {id, name, description, category,
+//	                                        yaml, definition}: the built-in templates; the
+//	                                        category (Code, Issues, Messages and alerts) is
+//	                                        where a builder lists it
 //	GET    /workflow-catalog                the catalog definitions are checked against:
 //	                                        {triggers, events, steps, types, settings}; triggers
 //	                                        are the trigger nodes ({id, title, description,

@@ -90,6 +90,9 @@ func (*Review) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 		RequestChangesPosted: reviewfmt.AllowsRequestChanges(boolInput(env.Inputs, "request_changes", true), fg.Capabilities()),
 		Instructions:         safetext.ClipText(strings.TrimSpace(stringInput(env.Inputs, "instructions")), reviewfmt.MaxInstructions),
 	}
+	if in.Prompt, err = featurekit.CustomTask(env.Inputs["prompt"], featurekit.ReviewPrompt); err != nil {
+		return jobs.Prepared{}, steps.Fail("The step's prompt could not be read.", err)
+	}
 	for _, fp := range diff.Files {
 		in.ChangedFiles = append(in.ChangedFiles, featurekit.ChangedFile{Path: fp.Path, Status: string(fp.Status),
 			Additions: fp.Additions, Deletions: fp.Deletions})
@@ -115,6 +118,7 @@ func (*Review) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 		Inputs:   inputs,
 		ToolSet:  jobapi.ToolSetReadOnly,
 		Checkout: checkout,
+		Needs:    featurekit.TaskNeeds(in.Prompt),
 	}, nil
 }
 
@@ -235,7 +239,7 @@ func Block() steps.Block {
 	return steps.Block{Impl: NewReview(), Type: workflow.StepType{ID: ReviewStep, Kind: workflow.KindAgent,
 		Title: "Review pull request", Category: workflow.CategoryReview, Icon: "scan-search", Needs: workflow.NeedsItem, Kit: "pr_review", Reads: true,
 		Description: "Reviews the run's pull request at its head commit with read-only tools.",
-		Inputs: []workflow.Input{workflow.InstructionsInput("the review"),
+		Inputs: []workflow.Input{steps.PromptInput(featurekit.ReviewPrompt), workflow.InstructionsInput("the review"),
 			{Name: "request_changes", Type: workflow.TypeBoolean, Default: true,
 				Description: "Tells the model that a request_changes verdict blocks the merge; off, it is told the verdict is posted as a comment. Set it as review.post's request_changes is."}},
 		Outputs: []workflow.Output{

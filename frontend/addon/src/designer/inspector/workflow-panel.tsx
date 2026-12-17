@@ -1,7 +1,8 @@
 import { Alert, AlertDescription, Button, Input, OptionSelect, Switch, Textarea } from '@oakestra/ui';
 
 import type { Condition, WorkflowDefinition } from '../../api/types';
-import { lacksItem, referencesAt } from '../catalog';
+import { lacksItem } from '../catalog';
+import { dataAt } from '../data';
 import { useDesigner } from '../context';
 import { fieldProblem } from '../problems';
 import { casesEditable, CasesEditor } from './cases-editor';
@@ -14,6 +15,22 @@ const KNOWN = ['name', 'description', 'triggers', 'once_per', 'if_running', 'can
 function withKey(d: WorkflowDefinition, key: string, value: unknown): WorkflowDefinition {
   if (value === undefined) return Object.fromEntries(Object.entries(d).filter(([k]) => k !== key)) as WorkflowDefinition;
   return (key in d ? Object.fromEntries(Object.entries(d).map(([k, v]) => [k, k === key ? value : v])) : { ...d, [key]: value }) as WorkflowDefinition;
+}
+
+/** The "Only when" card alone: the same condition the workflow's panel holds, without the rest of that form around it. */
+export function ConditionPanel() {
+  const { def, catalog, readOnly, actions, problems } = useDesigner();
+  return (
+    <div className="oas:flex oas:flex-col oas:gap-4">
+      <p className="oas:text-sm oas:text-muted-foreground">Runs that don't match are skipped before the first step.</p>
+      {(problems.byNode.get('if') ?? []).map((p, i) => (
+        <Alert key={i} variant="destructive">
+          <AlertDescription>{p.message}</AlertDescription>
+        </Alert>
+      ))}
+      <ConditionEditor label="Only when" allowAsk value={def.if} readOnly={readOnly} data={dataAt(def, catalog, undefined)} onChange={(c) => actions.change(withKey(def, 'if', c), 'if')} />
+    </div>
+  );
 }
 
 /** What nothing selected shows: the workflow itself. */
@@ -54,7 +71,7 @@ export function WorkflowPanel() {
       <FieldRow label="When a run is already going" htmlFor="wf-if-running" description={itemless ? 'Skip drops a new call while a run is going, replace cancels the old run, allow runs both (the default here).' : 'Skip drops the new one, replace cancels the old one, allow runs both.'} error={error('if_running')}>
         <OptionSelect id="wf-if-running" disabled={readOnly} value={def.if_running ?? (itemless ? 'allow' : 'skip')} options={['skip', 'replace', 'allow'].map((v) => ({ value: v, label: v }))} onValueChange={(v) => set('if_running', v)} />
       </FieldRow>
-      <ConditionEditor label="Only when" allowAsk value={def.if} readOnly={readOnly} references={referencesAt(def, catalog, undefined)} onChange={(c: Condition | undefined) => set('if', c, 'if')} />
+      <ConditionEditor label="Only when" allowAsk value={def.if} readOnly={readOnly} data={dataAt(def, catalog, undefined)} onChange={(c: Condition | undefined) => set('if', c, 'if')} />
       {itemless && def.cancel_on === undefined ? null : def.cancel_on !== undefined && !casesEditable(def.cancel_on) ? (
         <ReadOnlyValue label="Cancel on" value={def.cancel_on} />
       ) : (

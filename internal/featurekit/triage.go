@@ -144,6 +144,10 @@ type TriageInputs struct {
 	// MinConfidence is the repository's threshold; decided labels,
 	// duplicates and missing items need at least this probability.
 	MinConfidence *float64 `json:"min_confidence,omitempty"`
+	// Prompt is the task the workflow's author wrote in place of
+	// TriagePrompt; empty for the built-in one. With it the decision model
+	// is not asked, since it would decide without the author's words.
+	Prompt []PromptPart `json:"prompt,omitempty"`
 }
 
 // LabelInfo is a repository label.
@@ -205,6 +209,15 @@ func issueMark(is IssueRef) string {
 	return fmt.Sprintf("#%d %s", is.Number, oneLine(is.Title))
 }
 
+// TriagePrompt is the triage step's task as built in. A workflow's author
+// may replace it (TriageInputs.Prompt); the lists the model may choose
+// from, the issue, how to work and the result section stay.
+const TriagePrompt = "You triage a newly reported issue for the maintainers of a software repository. You have read-only " +
+	"tools over a checkout of the repository's default branch. Decide what kind of issue it is, which of the " +
+	"repository's labels fit, whether an open issue already reports the same thing, which code it is about, who is " +
+	"best placed to look at it, and what the reporter left out. Base every statement on the issue and on code you " +
+	"read; when the evidence is thin, say so with a low confidence instead of guessing."
+
 type issueTriageKit struct{}
 
 func (issueTriageKit) ID() string { return IssueTriageID }
@@ -219,12 +232,9 @@ func (issueTriageKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace
 	if err := decodeInputs(spec.Inputs, &in); err != nil {
 		return Prompt{}, err
 	}
+	task, values := taskOf(in.Prompt, TriagePrompt)
 	var sys strings.Builder
-	sys.WriteString("You triage a newly reported issue for the maintainers of a software repository. You have read-only " +
-		"tools over a checkout of the repository's default branch. Decide what kind of issue it is, which of the " +
-		"repository's labels fit, whether an open issue already reports the same thing, which code it is about, who is " +
-		"best placed to look at it, and what the reporter left out. Base every statement on the issue and on code you " +
-		"read; when the evidence is thin, say so with a low confidence instead of guessing.\n\n")
+	sys.WriteString(task + "\n\n")
 	sys.WriteString(agent.UntrustedNotice)
 
 	var u strings.Builder
@@ -304,5 +314,6 @@ func (issueTriageKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace
 		u.WriteString(" With enough confidence the labels are set and the first candidate is assigned.")
 	}
 	u.WriteString("\n")
+	writeValues(&u, values)
 	return Prompt{System: sys.String(), User: u.String()}, nil
 }

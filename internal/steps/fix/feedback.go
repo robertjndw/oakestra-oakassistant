@@ -128,7 +128,10 @@ func (*Feedback) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, err
 	if len(items) == 0 {
 		return jobs.Prepared{}, steps.Skip(skipNoItems)
 	}
-	in := baseInputs(env)
+	in, err := baseInputs(env, featurekit.FixFeedbackPrompt)
+	if err != nil {
+		return jobs.Prepared{}, err
+	}
 	if p := planOf(env.Inputs["plan"]); fixplan.Planned(p) {
 		in.Plan = p
 	}
@@ -216,6 +219,7 @@ func FeedbackBlock() steps.Block {
 		Title: "Answer review feedback", Category: workflow.CategoryFix, Icon: "messages-square", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true,
 		Description: "Answers the unanswered review feedback on the assistant's pull request, changing code on its branch where asked.",
 		Inputs: []workflow.Input{
+			steps.PromptInput(featurekit.FixFeedbackPrompt),
 			{Name: "pull", Type: workflow.OnPull, Required: true, Description: "The pull request. Untrusted data in the prompt, like the feedback it fetches."},
 			{Name: "plan", Type: "fix_plan", Description: "The plan it was built from. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
 			{Name: "request", Type: "event", Description: "What started the round: a pull.feedback event (the items it counted) or a command that asked for a change, answered with the rest. Untrusted data: its text is fenced in the prompt."},

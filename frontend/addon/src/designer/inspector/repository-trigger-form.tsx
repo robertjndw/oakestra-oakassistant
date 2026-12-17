@@ -5,8 +5,11 @@ import { type ReactNode, useId, useState } from 'react';
 import type { CatalogEvent, Condition, Match, RepositoryTrigger, Trigger } from '../../api/types';
 import { eventOf, matchWords, repositoryEventGroups } from '../catalog';
 import { useDesigner } from '../context';
+import { triggerData } from '../data';
+import { DataPanel, InspectorTabs } from './data-tabs';
 import { removeTrigger, repositoryOf, updateRepository, updateTrigger } from '../model';
 import { fieldProblem, type Placed } from '../problems';
+import { settingsData } from './cases-editor';
 import { ConditionEditor } from './condition-editor';
 import { FieldRow, ListRows, UnknownKeys } from './controls';
 import { RepositoryPicker } from './repository-picker';
@@ -103,7 +106,7 @@ function MatchOptions({ match, index, event, idPrefix, placed, readOnly, onChang
             onValueChange={(v) => set('once_per', v === '' ? undefined : v)}
           />
         </FieldRow>
-        <ConditionEditor label="Only when (settings)" value={match.if} readOnly={readOnly} references={[]} onChange={(c: Condition | undefined) => set('if', c)} />
+        <ConditionEditor label="Only when (settings)" value={match.if} readOnly={readOnly} data={settingsData(def)} onChange={(c: Condition | undefined) => set('if', c)} />
         {error('if') ? <p className="oas:text-sm oas:text-destructive">{error('if')}</p> : null}
         <UnknownKeys keys={unknown} />
     </Fold>
@@ -125,7 +128,7 @@ function MatchProblems({ placed, index }: { placed: readonly Placed[] | undefine
  * A Repository trigger: which repositories, then what in them starts a run. Choosing one repository
  * and ticking an event or two is all the common case needs; the options of each stay folded.
  */
-export function RepositoryTriggerInspector({ index }: { index: number }) {
+function RepositoryTriggerConfigure({ index }: { index: number }) {
   const { def, catalog, readOnly, actions, problems } = useDesigner();
   const uid = useId();
   const trigger = def.triggers?.[index];
@@ -296,7 +299,7 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
           <FieldRow label="Id (optional)" htmlFor={`${idPrefix}-id`} description="Names this trigger, for example to tell runs apart." error={fieldProblem(placed, 'id')}>
             <Input id={`${idPrefix}-id`} value={trigger.id ?? ''} readOnly={readOnly} onChange={(ev) => setTrigger((t) => withKey(t, 'id', ev.target.value === '' ? undefined : ev.target.value), `${idPrefix}:id`)} />
           </FieldRow>
-          <ConditionEditor label="Only when (settings)" value={trigger.if} readOnly={readOnly} references={[]} onChange={(c) => setTrigger((t) => withKey(t, 'if', c))} />
+          <ConditionEditor label="Only when (settings)" value={trigger.if} readOnly={readOnly} data={settingsData(def)} onChange={(c) => setTrigger((t) => withKey(t, 'if', c))} />
         </CollapsibleContent>
       </Collapsible>
       <UnknownKeys keys={[...unknownTrigger, ...unknownRepository]} />
@@ -318,5 +321,24 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
         </Button>
       )}
     </div>
+  );
+}
+
+/** The trigger's views: its configuration, and what starting the workflow hands to the steps. */
+export function RepositoryTriggerInspector({ index }: { index: number }) {
+  const { def, catalog, samples } = useDesigner();
+  return (
+    <InspectorTabs
+      key={index}
+      configure={<RepositoryTriggerConfigure index={index} />}
+      output={
+        <DataPanel
+          groups={triggerData(def, catalog)}
+          samples={samples}
+          intro="Data every step gets from this trigger. Click a field to copy its template."
+          empty="This trigger passes no data to the steps."
+        />
+      }
+    />
   );
 }

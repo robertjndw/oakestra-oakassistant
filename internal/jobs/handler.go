@@ -154,9 +154,10 @@ func (m *Manager) startTokenReused(ctx context.Context, j Job) {
 func (m *Manager) serveSpec(w http.ResponseWriter, r *http.Request, j Job, session string) {
 	ctx := r.Context()
 	spec, checkoutID, err := m.buildSpec(ctx, j, r.Header.Get(jobapi.HeaderCapabilities))
-	if errors.Is(err, errOldRunner) {
-		m.setState(ctx, j, StateFailed, `error = ?`, oldRunner)
-		httpx.WriteError(w, r, httpx.InvalidState("the job failed: %s", oldRunner))
+	if old, ok := errors.AsType[*oldRunnerError](err); ok {
+		msg := old.sentence()
+		m.setState(ctx, j, StateFailed, `error = ?`, msg)
+		httpx.WriteError(w, r, httpx.InvalidState("the job failed: %s", msg))
 		return
 	}
 	if err != nil {
@@ -217,12 +218,45 @@ func (m *Manager) buildSpec(ctx context.Context, j Job, capabilities string) (sp
 	return spec, checkout.ID, err
 }
 
-// errOldRunner: the job needs a capability its runner did not announce.
-var errOldRunner = errors.New("jobs: the runner lacks a capability the job needs")
+// oldRunnerError: the job needs a capability its runner did not announce.
+// The job fails rather than run the agent wrongly.
+type oldRunnerError struct{ capability string }
 
-// oldRunner is the job error when the runner image predates a capability
-// the job needs; the job fails rather than run the agent wrongly.
-const oldRunner = "The runner image is older than this server and cannot run an agent without a workspace. Update the runner image (setting runner_image) and retry the job."
+func (e *oldRunnerError) Error() string {
+	return "jobs: the runner lacks the capability " + e.capability
+}
+
+// runnerNeeds names what a runner without each capability cannot run, for
+// the job's error.
+var runnerNeeds = map[string]string{
+	jobapi.CapabilityWorkspaceNone: "an agent without a workspace",
+	jobapi.CapabilityCustomPrompt:  "a step whose prompt was changed",
+}
+
+// sentence is the job error: the reason the runner image is refused and
+// what fixes it.
+func (e *oldRunnerError) sentence() string {
+	what, ok := runnerNeeds[e.capability]
+	if !ok {
+		what = "this job"
+	}
+	return "The runner image is older than this server and cannot run " + what +
+		". Update the runner image (setting runner_image) and retry the job."
+}
+
+// checkNeeds refuses a runner that lacks a capability the job needs.
+func checkNeeds(prep Prepared, capabilities string) error {
+	needs := prep.Needs
+	if prep.Workspace == jobapi.WorkspaceNone {
+		needs = append([]string{jobapi.CapabilityWorkspaceNone}, needs...)
+	}
+	for _, c := range needs {
+		if !jobapi.HasCapability(capabilities, c) {
+			return &oldRunnerError{capability: c}
+		}
+	}
+	return nil
+}
 
 func (m *Manager) buildSpecFor(ctx context.Context, j Job, capabilities string) (jobapi.Spec, forge.Repository, error) {
 	o, ok := m.owner(j.Owner)
@@ -237,10 +271,10 @@ func (m *Manager) buildSpecFor(ctx context.Context, j Job, capabilities string) 
 	if err != nil {
 		return jobapi.Spec{}, forge.Repository{}, err
 	}
+	if err := checkNeeds(prep, capabilities); err != nil {
+		return jobapi.Spec{}, forge.Repository{}, err
+	}
 	if prep.Workspace == jobapi.WorkspaceNone {
-		if !jobapi.HasCapability(capabilities, jobapi.CapabilityWorkspaceNone) {
-			return jobapi.Spec{}, forge.Repository{}, errOldRunner
-		}
 		return m.bareSpec(ctx, j, prep, schema)
 	}
 	if j.RepositoryID == "" && prep.Repository == "" {

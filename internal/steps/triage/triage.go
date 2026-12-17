@@ -127,6 +127,9 @@ func (*Triage) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
+	if in.Prompt, err = featurekit.CustomTask(env.Inputs["prompt"], featurekit.TriagePrompt); err != nil {
+		return jobs.Prepared{}, steps.Fail("The step's prompt could not be read.", err)
+	}
 	inputs, err := json.Marshal(in)
 	if err != nil {
 		return jobs.Prepared{}, err
@@ -136,7 +139,7 @@ func (*Triage) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 		mode = "apply"
 	}
 	return jobs.Prepared{Mode: mode, Subject: ic.Subject(), Comments: ic.Comments, Refs: ic.Refs(), Inputs: inputs,
-		ToolSet: jobapi.ToolSetReadOnly, Checkout: jobs.CheckoutDefaultHead}, nil
+		ToolSet: jobapi.ToolSetReadOnly, Checkout: jobs.CheckoutDefaultHead, Needs: featurekit.TaskNeeds(in.Prompt)}, nil
 }
 
 // Finalize implements steps.AgentStep. The outputs are what the model's
@@ -285,6 +288,7 @@ func Block(trigger string) steps.Block {
 		Title: "Triage issue", Category: workflow.CategoryIssues, Icon: "tags", Needs: workflow.NeedsItem, Kit: "issue_triage", Reads: true,
 		Description: "Works out an issue's type, labels from the repository's own, likely duplicates and an assignee, and renders the triage comment.",
 		Inputs: []workflow.Input{
+			steps.PromptInput(featurekit.TriagePrompt),
 			{Name: "label_allowlist", Type: "list<string>", Literal: true, Default: []any{}, MaxItems: workflow.MaxListedLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
 				Description: "Only these labels may be chosen; empty for every label. Not together with label_denylist."},
 			{Name: "label_denylist", Type: "list<string>", Literal: true, Default: []any{}, MaxItems: workflow.MaxListedLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
@@ -297,7 +301,7 @@ func Block(trigger string) steps.Block {
 			{Name: "issue_type", Type: workflow.TypeBoolean, Default: true,
 				Description: "Offers the forge's issue type that fits the triage type as the issue_type output."},
 			{Name: "depth", Type: workflow.TypeString, Literal: true, Default: "fast", Enum: []string{"fast", "thorough"},
-				Description: "fast lets the decision model triage alone when there is one; thorough always reads the code."},
+				Description: "fast lets the decision model triage alone when there is one and the prompt is the built-in one; thorough always reads the code."},
 			{Name: "label_instructions", Type: "map<string>", Literal: true, Verbatim: true, Default: map[string]any{}, MaxItems: workflow.MaxListedLabels, MaxLength: 500, Format: workflow.FormatInstruction,
 				Description: "The admins' rule for when a label applies, by label name."},
 			{Name: "needs_info_label", Type: workflow.TypeString, Literal: true, Default: "", MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,

@@ -35,7 +35,7 @@ describe('forms from the catalog', () => {
   it('edits text, and leaves the key out when an optional input is cleared', async () => {
     const { last, user } = open();
     await pick('Agent look');
-    const prompt = screen.getByRole('textbox', { name: /^prompt/ });
+    const prompt = screen.getByRole('textbox', { name: /^Prompt/ });
     expect(prompt).toHaveValue('Look');
     await user.type(prompt, ' well');
     expect(last().steps[0]!.with!.prompt).toBe('Look well');
@@ -49,16 +49,16 @@ describe('forms from the catalog', () => {
   it('picks from an enum and goes back to the default with the empty choice', async () => {
     const { last, user } = open();
     await pick('Agent look');
-    await choose(user, 'workspace', 'none');
+    await choose(user, 'Workspace', 'none');
     expect(last().steps[0]!.with!.workspace).toBe('none');
-    await choose(user, 'workspace', /^Default/);
-    expect(last().steps[0]!.with).not.toHaveProperty('workspace');
+    await choose(user, 'Workspace', /^Default/);
+    expect(last().steps[0]!.with).not.toHaveProperty('Workspace');
   });
 
   it('keeps numbers numeric, within the catalog bounds', async () => {
     const { last, user } = open();
     await pick('Triage issue sort');
-    const n = screen.getByRole('spinbutton', { name: /max_labels/ });
+    const n = screen.getByRole('spinbutton', { name: /Max labels/ });
     expect(n).toHaveAttribute('min', '0');
     expect(n).toHaveAttribute('max', '10');
     await user.type(n, '7');
@@ -70,39 +70,39 @@ describe('forms from the catalog', () => {
   it('writes a boolean as true and false', async () => {
     const { last, user } = open();
     await pick('Triage issue sort');
-    await user.click(screen.getByRole('switch', { name: /^assign/ }));
+    await user.click(screen.getByRole('switch', { name: /^Assign/ }));
     // The catalog's default is on, so the first click writes the opposite.
     expect(last().steps[2]!.with!.assign).toBe(false);
-    await user.click(screen.getByRole('switch', { name: /^assign/ }));
+    await user.click(screen.getByRole('switch', { name: /^Assign/ }));
     expect(last().steps[2]!.with!.assign).toBe(true);
   });
 
   it('edits a list of text', async () => {
     const { last, user } = open();
     await pick('Triage issue sort');
-    const group = screen.getByRole('group', { name: 'label_allowlist' });
+    const group = screen.getByRole('group', { name: 'Label allowlist' });
     await user.click(within(group).getByRole('button', { name: 'Add' }));
-    await user.type(within(group).getByRole('textbox', { name: 'label_allowlist 2' }), 'src');
+    await user.type(within(group).getByRole('textbox', { name: 'Label allowlist 2' }), 'src');
     expect(last().steps[2]!.with!.label_allowlist).toEqual(['a', 'src']);
-    await user.click(within(group).getByRole('button', { name: 'Remove label_allowlist 1' }));
+    await user.click(within(group).getByRole('button', { name: 'Remove Label allowlist 1' }));
     expect(last().steps[2]!.with!.label_allowlist).toEqual(['src']);
   });
 
   it('edits a map and the fields of the agent result, keeping their order', async () => {
     const { last, user } = open();
     await pick('Triage issue sort');
-    const env = screen.getByRole('group', { name: 'label_instructions' });
+    const env = screen.getByRole('group', { name: 'Label instructions' });
     await user.click(within(env).getByRole('button', { name: 'Add' }));
     expect(Object.keys(last().steps[2]!.with!.label_instructions as object)).toEqual(['A', 'field_2']);
-    await user.type(within(env).getByRole('textbox', { name: 'label_instructions value 1' }), '2');
+    await user.type(within(env).getByRole('textbox', { name: 'Label instructions value 1' }), '2');
     expect(last().steps[2]!.with!.label_instructions).toMatchObject({ A: '12' });
 
     await pick('Agent look');
-    const output = screen.getByRole('group', { name: 'output' });
+    const output = screen.getByRole('group', { name: 'Output' });
     await user.click(within(output).getByRole('button', { name: 'Add' }));
-    await choose(user, 'output type 2', 'integer');
+    await choose(user, 'Output type 2', 'integer');
     expect(last().steps[0]!.with!.output).toEqual({ urgent: 'boolean', field_2: 'integer' });
-    await user.click(within(output).getByRole('button', { name: 'Remove output 1' }));
+    await user.click(within(output).getByRole('button', { name: 'Remove Output 1' }));
     expect(last().steps[0]!.with!.output).toEqual({ field_2: 'integer' });
   });
 
@@ -112,15 +112,15 @@ describe('forms from the catalog', () => {
     def.steps[0]!.with = { prompt: 'x', workspace: '{{ event.body.ws }}' };
     const { last, user } = open(def);
     await pick('Triage issue sort');
-    expect(screen.queryByRole('spinbutton', { name: /max_labels/ })).toBeNull();
-    const n = screen.getByRole('textbox', { name: /max_labels/ });
+    expect(screen.queryByRole('spinbutton', { name: /Max labels/ })).toBeNull();
+    const n = screen.getByRole('textbox', { name: /Max labels/ });
     expect(n).toHaveValue('{{ steps.tell.n }}');
     await user.type(n, ' ');
     expect(last().steps[2]!.with!.max_labels).toBe('{{ steps.tell.n }} ');
-    expect(screen.getByRole('textbox', { name: /^assign/ })).toHaveValue('{{ event.body.w }}');
-    expect(screen.getByRole('textbox', { name: /^label_allowlist/ })).toHaveValue('{{ item.labels }}');
+    expect(screen.getByRole('textbox', { name: /^Assign/ })).toHaveValue('{{ event.body.w }}');
+    expect(screen.getByRole('textbox', { name: /^Label allowlist/ })).toHaveValue('{{ item.labels }}');
     await pick('Agent look');
-    expect(screen.getByRole('textbox', { name: /^workspace/ })).toHaveValue('{{ event.body.ws }}');
+    expect(screen.getByRole('textbox', { name: /^Workspace/ })).toHaveValue('{{ event.body.ws }}');
   });
 
   it('shows what a form cannot represent as it is, and never changes it', async () => {
@@ -128,7 +128,7 @@ describe('forms from the catalog', () => {
     def.steps[0]!.with = { prompt: 'x', tools: { odd: true }, extra_input: [1, 2] };
     const { seen } = open(def);
     await pick('Agent look');
-    expect(screen.getByRole('group', { name: 'tools' })).toHaveTextContent('"odd": true');
+    expect(screen.getByRole('group', { name: 'Tools' })).toHaveTextContent('"odd": true');
     expect(screen.getByRole('group', { name: 'extra_input' })).toHaveTextContent('The step type does not list this input');
     expect(seen).toHaveLength(0);
   });
@@ -138,25 +138,27 @@ describe('value picker', () => {
   it('inserts a reference to an earlier step, with its type, and is not offered for a literal input', async () => {
     const { last, user } = open();
     await pick('Send a message tell');
-    await user.click(screen.getByRole('button', { name: 'Insert a value into text' }));
-    const list = await screen.findByRole('group', { name: 'Step look' });
-    expect(within(list).getByRole('button', { name: /steps\.look\.output\.urgent/ })).toHaveTextContent('boolean');
-    expect(within(list).getByRole('button', { name: /steps\.look\.changes/ })).toHaveTextContent('changes');
-    expect(screen.queryByRole('group', { name: 'Step tell' })).toBeNull();
-    await user.click(within(list).getByRole('button', { name: /steps\.look\.output\.urgent/ }));
+    await user.click(screen.getByRole('button', { name: 'Insert a value into Text' }));
+    const list = await screen.findByRole('region', { name: 'Agent (look)' });
+    await user.click(within(list).getByRole('button', { name: 'Expand steps.look.output' }));
+    expect(within(list).getByRole('button', { name: 'Insert steps.look.output.urgent' }).parentElement).toHaveTextContent('yes or no');
+    // The agent does not edit files, so it gives no changes to read.
+    expect(within(list).queryByRole('button', { name: 'Insert steps.look.changes' })).toBeNull();
+    expect(screen.queryByRole('region', { name: /\(tell\)/ })).toBeNull();
+    await user.click(within(list).getByRole('button', { name: 'Insert steps.look.output.urgent' }));
     expect(last().steps[1]!.with!.text).toMatch(/\{\{ steps\.look\.output\.urgent \}\}/);
 
     await pick('Agent look');
-    expect(screen.queryByRole('button', { name: 'Insert a value into repository' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Insert a value into prompt' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Insert a value into Repository' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Insert a value into Prompt' })).toBeInTheDocument();
   });
 
-  it('puts a reference into a number input as a template', async () => {
+  it('puts a reference into text as a template', async () => {
     const { last, user } = open();
     await pick('Send a message tell');
-    await user.click(screen.getByRole('button', { name: 'Insert a value into text' }));
+    await user.click(screen.getByRole('button', { name: 'Insert a value into Text' }));
     await user.type(await screen.findByRole('textbox', { name: 'Search values' }), 'event.name');
-    await user.click(await screen.findByRole('button', { name: /event\.name/ }));
+    await user.click(await screen.findByRole('button', { name: 'Insert event.name' }));
     expect(last().steps[1]!.with!.text).toContain('{{ event.name }}');
   });
 });
@@ -212,19 +214,28 @@ describe('ids', () => {
 });
 
 describe('conditions', () => {
-  it('builds a check, a group and a negation, and takes them apart', async () => {
+  it('builds a check from the tree, a group and a negation, and takes them apart', async () => {
     const { last, user } = open();
     await pick('Agent look');
     await user.click(screen.getByRole('button', { name: 'Add run only if' }));
     expect(last().steps[0]!.if).toEqual({ field: '', is: '' });
-    await user.type(screen.getByRole('textbox', { name: 'Field' }), 'item.state');
-    await user.type(screen.getByRole('textbox', { name: 'Value' }), 'open');
-    expect(last().steps[0]!.if).toEqual({ field: 'item.state', is: 'open' });
+    await user.click(screen.getByRole('button', { name: /^Field: Choose a field/ }));
+    await user.type(await screen.findByRole('textbox', { name: 'Search fields' }), 'delivery');
+    await user.click(await screen.findByRole('button', { name: 'Use event.delivery' }));
+    expect(last().steps[0]!.if).toEqual({ field: 'event.delivery', is: '' });
+    // The field is text, so what reads as a boolean stays text.
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), 'true');
+    expect(last().steps[0]!.if).toEqual({ field: 'event.delivery', is: 'true' });
+    await choose(user, 'Operator', 'is not');
+    expect(last().steps[0]!.if).toEqual({ not: { field: 'event.delivery', is: 'true' } });
+    expect(screen.getByRole('group', { name: 'Run only if' })).toHaveTextContent('event.delivery is not "true"');
     await choose(user, 'Operator', 'is one of');
-    await user.type(screen.getByRole('textbox', { name: 'Values, separated by commas' }), 'a, 3, true');
-    expect(last().steps[0]!.if).toEqual({ field: 'item.state', in: ['a', 3, true] });
+    await user.type(screen.getByRole('textbox', { name: 'Value 1' }), '3');
+    expect(last().steps[0]!.if).toEqual({ field: 'event.delivery', in: ['3'] });
+    await choose(user, 'Operator', 'does not exist');
+    expect(last().steps[0]!.if).toEqual({ not: { field: 'event.delivery', exists: true } });
     await choose(user, 'Kind', 'All of');
-    expect(last().steps[0]!.if).toEqual({ all: [{ field: 'item.state', in: ['a', 3, true] }] });
+    expect(last().steps[0]!.if).toEqual({ all: [{ not: { field: 'event.delivery', exists: true } }] });
     await user.click(screen.getByRole('button', { name: 'Add a check' }));
     expect((last().steps[0]!.if as { all: unknown[] }).all).toHaveLength(2);
     await user.click(screen.getAllByRole('button', { name: 'Remove this condition' })[1]!);
@@ -296,7 +307,7 @@ describe('containers', () => {
   it('edits the maximum of a repeat', async () => {
     const { last } = open(sample());
     await pick('Repeat loop');
-    const max = screen.getByRole('spinbutton', { name: /max/ });
+    const max = screen.getByRole('spinbutton', { name: /^Max/ });
     fireEvent.change(max, { target: { value: '5' } });
     expect(last().steps[3]!.repeat!.max).toBe(5);
     expect(last().steps[3]!.repeat!.until).toEqual({ field: 'steps.check.done', is: true });
@@ -336,7 +347,7 @@ describe('repeat maximum', () => {
   it('stays empty with a message when cleared, and never writes a number nobody typed', async () => {
     const { last } = open(sample());
     await pick('Repeat loop');
-    const max = screen.getByRole('spinbutton', { name: /max/ });
+    const max = screen.getByRole('spinbutton', { name: /^Max/ });
     fireEvent.change(max, { target: { value: '' } });
     expect(max).toHaveValue(null);
     expect(screen.getByText('Enter how many rounds, from 1 to 100.')).toBeInTheDocument();

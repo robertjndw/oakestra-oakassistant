@@ -1,101 +1,53 @@
-import { Button, Input, OptionSelect, Switch, Textarea } from '@oakestra/ui';
-import { PlusIcon, Trash2Icon } from 'lucide-react';
+import { Button, Input, OptionSelect, Textarea } from '@oakestra/ui';
+import { PlusIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
 
-import type { Condition, Json } from '../../api/types';
-import type { Reference } from '../catalog';
+import type { Condition } from '../../api/types';
+import { type DataGroup, findData } from '../data';
+import { type Check as CheckValue, choiceOf, choicesFor, emptyValue, familyOf, fits, type Kind, kindOf, readCheck, sentence, withField, writeCheck } from './condition-model';
+import { ConditionValue } from './condition-value';
 import { ReadOnlyValue } from './controls';
-import { ValuePicker } from './value-picker';
+import { FieldPicker } from './field-picker';
 
-type Kind = 'check' | 'all' | 'any' | 'not' | 'ask' | 'unsupported';
 
-const OPERATORS = ['is', 'in', 'contains', 'exists', 'gt', 'gte', 'lt', 'lte'] as const;
-type Operator = (typeof OPERATORS)[number];
-const OPERATOR_WORDS: Record<Operator, string> = { is: 'is', in: 'is one of', contains: 'contains', exists: 'exists', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most' };
-
-const isRecord = (v: unknown): v is Condition => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** Which shape a condition has, or `unsupported` when it has keys or a mix the editor would lose. */
-export function kindOf(c: unknown): Kind {
-  if (!isRecord(c)) return 'unsupported';
-  const keys = Object.keys(c);
-  const only = (...allowed: string[]) => keys.every((k) => allowed.includes(k));
-  if (keys.length === 1 && (keys[0] === 'all' || keys[0] === 'any')) return Array.isArray(c[keys[0]]) ? (keys[0]) : 'unsupported';
-  if (keys.length === 1 && keys[0] === 'not') return isRecord(c.not) ? 'not' : 'unsupported';
-  if (keys.includes('ask')) return typeof c.ask === 'string' && only('ask', 'threshold') ? 'ask' : 'unsupported';
-  const ops = keys.filter((k) => (OPERATORS as readonly string[]).includes(k));
-  if (typeof c.field === 'string' && ops.length === 1 && keys.length === 2) return 'check';
-  return 'unsupported';
-}
-
-/** True when the editor can show every part of the condition. */
-export function representable(c: unknown): boolean {
-  switch (kindOf(c)) {
-    case 'check':
-    case 'ask':
-      return true;
-    case 'not':
-      return representable((c as Condition).not);
-    case 'all':
-    case 'any': {
-      const list = ((c as Condition).all ?? (c as Condition).any) as unknown[];
-      return list.every(representable);
-    }
-    default:
-      return false;
-  }
-}
-
-export function parseValue(text: string): Json {
-  const t = text.trim();
-  if (t === 'true') return true;
-  if (t === 'false') return false;
-  if (t !== '' && !Number.isNaN(Number(t)) && /^-?\d+(\.\d+)?$/.test(t)) return Number(t);
-  return text;
-}
-
-const showValue = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));
-
-function operatorOf(c: Condition): Operator {
-  return OPERATORS.find((o) => o in c) ?? 'is';
-}
-
-function Check({ value, onChange, readOnly, references }: { value: Condition; onChange: (c: Condition) => void; readOnly: boolean; references: readonly Reference[] }) {
-  const op = operatorOf(value);
-  const operand = value[op as keyof Condition];
-  const setOperand = (next: Json) => onChange({ field: value.field, [op]: next });
+/** A field check: the field from the tree, an operator that fits its type, then a value that fits too. */
+function Check({ check, onChange, readOnly, data }: { check: CheckValue; onChange: (c: Condition) => void; readOnly: boolean; data: readonly DataGroup[] }) {
+  const node = check.field === '' ? undefined : findData(data, check.field);
+  const family = familyOf(node);
+  const current = choiceOf(check);
+  const choices = choicesFor(family);
+  // What is written stays offered even where it does not fit, so opening a condition never changes it.
+  const options = choices.some((c) => c.key === current.key) ? choices : [current, ...choices];
+  const misfit = check.field !== '' && node !== undefined && !fits(check, family, node);
+  const write = (next: CheckValue) => onChange(writeCheck(next));
   return (
     <div className="oas:flex oas:flex-col oas:gap-1.5">
-      <div className="oas:flex oas:gap-1">
-        <Input aria-label="Field" value={value.field ?? ''} readOnly={readOnly} placeholder="item.state" onChange={(e) => onChange({ ...value, field: e.target.value })} />
-        {readOnly ? null : <ValuePicker label="the field" references={references} onPick={(path) => onChange({ ...value, field: path })} />}
-      </div>
+      <FieldPicker field={check.field} groups={data} readOnly={readOnly} onPick={(path, n) => write(withField(check, path, n))} />
       <OptionSelect
         aria-label="Operator"
         disabled={readOnly}
-        value={op}
-        options={OPERATORS.map((o) => ({ value: o, label: OPERATOR_WORDS[o] }))}
-        onValueChange={(next) => onChange({ field: value.field, [next]: next === 'in' ? [] : next === 'exists' ? true : next === 'is' || next === 'contains' ? '' : 0 })}
+        value={current.key}
+        options={options.map((c) => ({ value: c.key, label: c.words }))}
+        onValueChange={(key) => {
+          const c = options.find((o) => o.key === key);
+          if (!c || c.key === current.key) return;
+          // Moving between is and is not keeps what was written; anything else starts from an empty value.
+          const keep = c.op === check.op && c.op !== 'exists';
+          write({ field: check.field, op: c.op, negated: c.negated, value: keep ? check.value : emptyValue(c.op, family, node) });
+        }}
       />
-      {op === 'exists' ? (
-        <Switch aria-label="Exists" checked={operand === true} disabled={readOnly} onCheckedChange={setOperand} />
-      ) : op === 'in' ? (
-        <Input
-          aria-label="Values, separated by commas"
-          value={(Array.isArray(operand) ? operand : []).map(showValue).join(', ')}
-          readOnly={readOnly}
-          onChange={(e) => setOperand(e.target.value.trim() === '' ? [] : e.target.value.split(',').map((x) => parseValue(x.trim())))}
-        />
-      ) : op === 'is' || op === 'contains' ? (
-        <Input aria-label="Value" value={showValue(operand)} readOnly={readOnly} onChange={(e) => setOperand(parseValue(e.target.value))} />
-      ) : (
-        <Input aria-label="Value" type="number" value={typeof operand === 'number' ? String(operand) : ''} readOnly={readOnly} onChange={(e) => e.target.value !== '' && setOperand(Number(e.target.value))} />
-      )}
+      <ConditionValue check={check} family={family} node={node} readOnly={readOnly} onChange={(v) => write({ ...check, value: v })} />
+      {misfit ? (
+        <p className="oas:flex oas:items-center oas:gap-1 oas:text-xs oas:text-warning">
+          <TriangleAlertIcon aria-hidden className="oas:size-3.5 oas:shrink-0" />
+          This comparison does not fit a field of this type; the server will refuse it.
+        </p>
+      ) : null}
     </div>
   );
 }
 
 function convert(value: Condition, kind: Kind): Condition {
-  const keep = kindOf(value) === 'check' || kindOf(value) === 'ask' ? [value] : [];
+  const keep = readCheck(value) || kindOf(value) === 'ask' ? [value] : [];
   const list = value.all ?? value.any ?? keep;
   switch (kind) {
     case 'all':
@@ -117,7 +69,7 @@ function Node({
   onRemove,
   readOnly,
   allowAsk,
-  references,
+  data,
   depth,
 }: {
   value: Condition;
@@ -125,10 +77,12 @@ function Node({
   onRemove?: () => void;
   readOnly: boolean;
   allowAsk: boolean;
-  references: readonly Reference[];
+  data: readonly DataGroup[];
   depth: number;
 }) {
-  const kind = kindOf(value);
+  const check = readCheck(value);
+  // A not around one check is shown as the check's negated wording ("is not", "does not exist").
+  const kind: Kind | 'check' = check ? 'check' : kindOf(value);
   if (kind === 'unsupported') return <ReadOnlyValue label="Condition" value={value} />;
   const kinds: { value: string; label: string }[] = [
     { value: 'check', label: 'A check' },
@@ -139,7 +93,7 @@ function Node({
   ];
   const children = (value.all ?? value.any);
   const key = value.all ? 'all' : 'any';
-  const nested = { readOnly, allowAsk, references, depth: depth + 1 };
+  const nested = { readOnly, allowAsk, data, depth: depth + 1 };
   return (
     <div role="group" aria-label={`Condition level ${depth + 1}`} className="oas:flex oas:flex-col oas:gap-2 oas:rounded-lg oas:border oas:p-2">
       <div className="oas:flex oas:gap-1">
@@ -150,7 +104,7 @@ function Node({
           </Button>
         ) : null}
       </div>
-      {kind === 'check' ? <Check value={value} onChange={onChange} readOnly={readOnly} references={references} /> : null}
+      {check ? <Check check={check} onChange={onChange} readOnly={readOnly} data={data} /> : null}
       {kind === 'ask' ? (
         <div className="oas:flex oas:flex-col oas:gap-1.5">
           <Textarea aria-label="Question" rows={3} value={value.ask} readOnly={readOnly} onChange={(e) => onChange({ ...value, ask: e.target.value })} />
@@ -170,7 +124,7 @@ function Node({
           />
         </div>
       ) : null}
-      {kind === 'not' ? <Node {...nested} value={value.not as Condition} onChange={(c) => onChange({ not: c })} /> : null}
+      {kind === 'not' && !check ? <Node {...nested} value={value.not as Condition} onChange={(c) => onChange({ not: c })} /> : null}
       {children ? (
         <>
           {children.map((c, i) => (
@@ -199,22 +153,26 @@ function Node({
 }
 
 /**
- * Edits a condition: all, any, not, field checks and, where allowed, a question for the model. A
- * condition with a shape this does not cover is shown as it is and left alone.
+ * Edits a condition: all, any, not, field checks and, where allowed, a question for the model, under
+ * a summary that reads it as a sentence. A condition with a shape this does not cover is shown as it is
+ * and left alone; one that is shown is written back unchanged until someone edits it.
  */
 export function ConditionEditor({
   value,
   onChange,
   readOnly,
   allowAsk = false,
-  references,
+  removable = true,
+  data,
   label,
 }: {
   value: Condition | undefined;
   onChange: (next: Condition | undefined) => void;
   readOnly: boolean;
   allowAsk?: boolean;
-  references: readonly Reference[];
+  /** False where the condition is the point of the step (a filter): it can be changed, not taken away. */
+  removable?: boolean;
+  data: readonly DataGroup[];
   label: string;
 }) {
   if (value === undefined) {
@@ -228,7 +186,10 @@ export function ConditionEditor({
   }
   return (
     <div role="group" aria-label={label} className="oas:flex oas:flex-col oas:gap-2">
-      <Node value={value} onChange={onChange} onRemove={() => onChange(undefined)} readOnly={readOnly} allowAsk={allowAsk} references={references} depth={0} />
+      <p className="oas:text-sm">
+        <span className="oas:font-medium">{label}:</span> {sentence(value)}
+      </p>
+      <Node value={value} onChange={onChange} onRemove={removable ? () => onChange(undefined) : undefined} readOnly={readOnly} allowAsk={allowAsk} data={data} depth={0} />
     </div>
   );
 }

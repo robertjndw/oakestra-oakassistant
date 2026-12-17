@@ -7,14 +7,16 @@ import type { Catalog, Problem, Trigger, WorkflowDefinition } from '../api/types
 import Canvas from './canvas';
 import { paletteEntries, titleOf, triggerEntries, triggerTitle } from './catalog';
 import { DesignerProvider, type DesignerActions } from './context';
+import type { Samples } from './data';
 import { StepInspector } from './inspector/step-form';
 import { RepositoryTriggerInspector } from './inspector/repository-trigger-form';
 import { TriggerInspector } from './inspector/trigger-form';
-import { WorkflowPanel } from './inspector/workflow-panel';
-import { type Layout, layoutDefinition, type Slot } from './layout';
+import { ConditionPanel, WorkflowPanel } from './inspector/workflow-panel';
+import { hiddenSteps, type Layout, layoutDefinition, type Slot, visibleNeighbour } from './layout';
 import { childLists, duplicateStep, formatPath, insertStep, insertTrigger, listSteps, moveStep, parsePath, placementRefusal, removalImpact, removeStep, removeTrigger, repositoryOf, stepAt } from './model';
 import { Palette } from './palette';
 import { mapProblems, placeProblem } from './problems';
+import { SwitchedOffToggle } from './switched-off';
 
 export interface DesignerProps {
   definition: WorkflowDefinition;
@@ -26,6 +28,8 @@ export interface DesignerProps {
   onRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  /** Values of a recent run, shown next to the fields they fill. */
+  samples?: Samples;
 }
 
 const isStepKey = (key: string | undefined): key is string => key !== undefined && /^(steps|finally)\[/.test(key);
@@ -55,16 +59,21 @@ function describeSlot(def: WorkflowDefinition, catalog: Catalog, slot: Slot): st
   return `after ${titleOf(catalog, before).title}${before.id ? ` ${before.id}` : ''}`;
 }
 
-export default function Designer({ definition: def, catalog, problems: list, readOnly, onChange, onUndo, onRedo, canUndo, canRedo }: DesignerProps) {
+export default function Designer({ definition: def, catalog, problems: list, readOnly, onChange, onUndo, onRedo, canUndo, canRedo, samples }: DesignerProps) {
   const [selected, select] = useState<string>();
   const [picker, setPicker] = useState<Slot>();
   const [removing, setRemoving] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const layout: Layout = useMemo(() => layoutDefinition(def), [def]);
+  const [showOff, setShowOff] = useState(false);
   const problems = useMemo(() => mapProblems(def, list), [def, list]);
+  // A template shows what will run: steps its settings switch off stay out of the way until asked for.
+  const offCount = useMemo(() => hiddenSteps(def).size, [def]);
+  const hidden = useMemo(() => (showOff ? new Set<string>() : hiddenSteps(def, { problems: problems.byNode, selected })), [def, showOff, problems, selected]);
+  const layout: Layout = useMemo(() => layoutDefinition(def, { hidden }), [def, hidden]);
   const stepPath = isStepKey(selected) && stepAt(def, selected) ? selected : undefined;
   const trigger = triggerIndex(selected);
   const selectedTrigger = trigger !== undefined ? def.triggers?.[trigger] : undefined;
+  const conditionShown = selected === 'if' && def.if !== undefined;
   const place = stepPath ? placeOf(stepPath) : undefined;
 
   const apply = (next: WorkflowDefinition | undefined, then?: string) => {
@@ -81,10 +90,12 @@ export default function Designer({ definition: def, catalog, problems: list, rea
     } else if (trigger !== undefined) apply(removeTrigger(def, trigger));
   };
   const listLength = place ? (place.list === 'steps' ? def.steps.length : (childListLength(def, place.list))) : 0;
+  // Moving skips the steps that are not drawn, so every press changes what is seen.
+  const neighbour = (delta: -1 | 1) => (place ? visibleNeighbour(place.list, listLength, place.index, delta, hidden) : undefined);
   const move = (delta: -1 | 1) => {
-    if (!place || !stepPath) return;
-    const slot = delta < 0 ? place.index - 1 : place.index + 2;
-    apply(moveStep(def, stepPath, place.list, slot), `${place.list}[${place.index + delta}]`);
+    const to = neighbour(delta);
+    if (!place || !stepPath || to === undefined) return;
+    apply(moveStep(def, stepPath, place.list, delta < 0 ? to : to + 1), `${place.list}[${to}]`);
   };
   const duplicate = () => {
     const out = stepPath ? duplicateStep(def, stepPath) : undefined;
@@ -140,7 +151,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
   const impact = removing ? removalImpact(def, removing) : [];
 
   return (
-    <DesignerProvider value={{ def, catalog, problems, selected, readOnly, actions }}>
+    <DesignerProvider value={{ def, catalog, problems, selected, readOnly, actions, samples }}>
       {/* The shortcuts belong to the whole designer, so the one handler sits on its container and skips typing in fields. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div role="region" aria-label="Workflow designer" tabIndex={-1} onKeyDown={onKeyDown} className="oas:flex oas:flex-col oas:gap-3 oas:outline-none">
@@ -160,10 +171,10 @@ export default function Designer({ definition: def, catalog, problems: list, rea
               <Button type="button" variant="outline" size="sm" onClick={() => setPicker({ list: 'triggers', index: def.triggers?.length ?? 0 })}>
                 <ZapIcon aria-hidden /> Add a trigger
               </Button>
-              <Button type="button" variant="outline" size="sm" disabled={!place || place.index === 0} onClick={() => move(-1)} aria-keyshortcuts="Alt+ArrowUp">
+              <Button type="button" variant="outline" size="sm" disabled={neighbour(-1) === undefined} onClick={() => move(-1)} aria-keyshortcuts="Alt+ArrowUp">
                 <ArrowUpIcon aria-hidden /> Move up
               </Button>
-              <Button type="button" variant="outline" size="sm" disabled={!place || place.index >= listLength - 1} onClick={() => move(1)} aria-keyshortcuts="Alt+ArrowDown">
+              <Button type="button" variant="outline" size="sm" disabled={neighbour(1) === undefined} onClick={() => move(1)} aria-keyshortcuts="Alt+ArrowDown">
                 <ArrowDownIcon aria-hidden /> Move down
               </Button>
               <Button type="button" variant="outline" size="sm" disabled={!stepPath} onClick={duplicate} aria-keyshortcuts="Control+D Meta+D">
@@ -174,6 +185,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
               </Button>
             </>
           )}
+          <SwitchedOffToggle count={offCount} shown={showOff} onChange={setShowOff} />
         </div>
         {notice ? (
           <p role="status" className="oas:rounded-md oas:border oas:border-destructive/40 oas:px-3 oas:py-2 oas:text-sm oas:text-destructive">
@@ -186,12 +198,14 @@ export default function Designer({ definition: def, catalog, problems: list, rea
           </div>
           <aside aria-label="Details" className="oas:max-h-[max(32rem,calc(100dvh-21rem))] oas:overflow-auto oas:rounded-lg oas:border oas:p-3">
             <h3 className="oas:mb-3 oas:text-sm oas:font-semibold">
-              {stepPath ? titleOf(catalog, stepAt(def, stepPath)!).title : selectedTrigger ? `${triggerTitle(catalog, selectedTrigger)} trigger` : 'Workflow'}
+              {stepPath ? titleOf(catalog, stepAt(def, stepPath)!).title : selectedTrigger ? `${triggerTitle(catalog, selectedTrigger)} trigger` : conditionShown ? 'Only when' : 'Workflow'}
             </h3>
             {stepPath ? (
               <StepInspector path={stepPath} />
             ) : trigger !== undefined && selectedTrigger ? (
               repositoryOf(selectedTrigger) ? <RepositoryTriggerInspector index={trigger} /> : <TriggerInspector index={trigger} />
+            ) : conditionShown ? (
+              <ConditionPanel />
             ) : (
               <WorkflowPanel />
             )}

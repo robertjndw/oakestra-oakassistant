@@ -4,15 +4,29 @@ import { useRef, useState } from 'react';
 import { useConnections, useRepositories } from '../../api';
 
 import type { CatalogInput, Json } from '../../api/types';
-import type { Reference } from '../catalog';
+import { wordsOf } from '../../workflows/settings';
+import { useDesigner } from '../context';
+import type { DataGroup } from '../data';
 import { FieldRow, isScalar, ListRows, MapRows, ReadOnlyValue } from './controls';
 import { IntegrationSelect, isIntegrationInput } from './integration-input';
-import { templateOf, ValuePicker } from './value-picker';
+import { SettingBound, settingOf } from './setting-bound';
+import { TemplateText } from './template-text';
+import { offered, templateOf, ValuePicker } from './value-picker';
 
 const SCALAR_TYPES = ['string', 'integer', 'number', 'boolean', 'list<string>'];
 const LONG = 200;
-/** The input types untrusted data may fill: text, numbers and booleans, never a login, a repository, a branch or a list of them. */
-const DATA_TYPES = ['string', 'integer', 'number', 'boolean', 'data'];
+/** A default longer than this is not repeated in the description: the control shows it. */
+const SHORT_DEFAULT = 60;
+
+/** An input's name in words: label_allowlist is "Label allowlist". */
+export const inputLabel = (input: Pick<CatalogInput, 'name'>): string => wordsOf(input.name);
+
+/** What an input is for, with its default only when the default is short. */
+export function inputDescription(input: CatalogInput): string {
+  const shown = input.default === undefined ? undefined : JSON.stringify(input.default);
+  const short = shown !== undefined && shown.length <= SHORT_DEFAULT && !shown.includes('\\n');
+  return [input.description, input.literal ? 'Must be written out; a value from an event or step is not accepted.' : '', short ? `Default: ${shown}.` : ''].filter(Boolean).join(' ');
+}
 
 /** The repositories a `connection:owner/name` input may name, offered as suggestions while it stays free text. */
 function RepositoryOptions() {
@@ -119,7 +133,7 @@ export function InputControl({
   onChange,
   readOnly,
   error,
-  references,
+  data,
   idPrefix,
   uses,
 }: {
@@ -128,31 +142,40 @@ export function InputControl({
   onChange: (next: Json | undefined) => void;
   readOnly: boolean;
   error?: string;
-  references: readonly Reference[];
+  /** What a template here may read. */
+  data: readonly DataGroup[];
   idPrefix: string;
   /** The step type the input belongs to, which says which kind of integration fits. */
   uses?: string;
 }) {
+  const { samples } = useDesigner();
   const id = `${idPrefix}-${input.name}`;
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const mode = modeFor(input, value);
-  const label = input.required ? input.name : `${input.name} (optional)`;
-  const description = [input.description, input.literal ? 'Must be written out; a value from an event or step is not accepted.' : '', input.default !== undefined ? `Default: ${JSON.stringify(input.default)}.` : '']
-    .filter(Boolean)
-    .join(' ');
-  const picker =
-    input.literal || input.verbatim || readOnly ? undefined : (
-      <ValuePicker
-        references={references}
-        acceptsData={DATA_TYPES.includes(input.type)}
-        label={input.name}
-        onPick={(path) => {
-          const snippet = templateOf(path);
-          if (mode === 'text' && (typeof value === 'string' || value === undefined)) onChange(insertAt(ref.current, typeof value === 'string' ? value : '', snippet));
-          else onChange(snippet);
-        }}
-      />
-    );
+  const words = inputLabel(input);
+  const label = input.required ? words : `${words} (optional)`;
+  const description = inputDescription(input);
+  const setting = settingOf(value);
+  if (setting !== undefined) return <SettingBound id={id} label={label} name={setting} input={input} error={error} readOnly={readOnly} onChange={onChange} />;
+  const text = typeof value === 'string' ? value : '';
+  const inText = mode === 'text' && text.trim() !== '';
+  const placement = inText ? 'text' : 'whole';
+  // An input that must be written out can only take a setting; without one that fits, a picker would offer nothing.
+  const pickable = !readOnly && (!(input.literal || input.verbatim) || offered(data, input, placement).fitting);
+  const picker = !pickable ? undefined : (
+    <ValuePicker
+      data={data}
+      samples={samples}
+      target={input}
+      placement={placement}
+      label={words}
+      onPick={(path) => {
+        const snippet = templateOf(path);
+        if (inText) onChange(insertAt(ref.current, text, snippet));
+        else onChange(snippet);
+      }}
+    />
+  );
   const row = (control: React.ReactNode) => (
     <FieldRow label={label} htmlFor={id} description={description} error={error} action={picker}>
       {control}
@@ -161,15 +184,15 @@ export function InputControl({
 
   if (mode === 'json') return row(<JsonField id={id} value={value} readOnly={readOnly} onChange={onChange} editorRef={ref} />);
   if (mode === 'integration') return row(<IntegrationSelect id={id} input={input} uses={uses} value={typeof value === 'string' ? value : ''} readOnly={readOnly} onChange={onChange} />);
-  if (mode === 'readonly') return <ReadOnlyValue label={input.name} value={value} />;
+  if (mode === 'readonly') return <ReadOnlyValue label={words} value={value} />;
   if (mode === 'boolean') {
-    return row(<Switch id={id} aria-label={input.name} checked={value === undefined ? input.default === true : value === true} disabled={readOnly} onCheckedChange={(on) => onChange(on)} />);
+    return row(<Switch id={id} aria-label={words} checked={value === undefined ? input.default === true : value === true} disabled={readOnly} onCheckedChange={(on) => onChange(on)} />);
   }
   if (mode === 'enum') {
     return row(
       <OptionSelect
         id={id}
-        aria-label={input.name}
+        aria-label={words}
         disabled={readOnly}
         value={(value as string | undefined) ?? ''}
         options={(input.enum ?? []).map((v) => ({ value: v, label: v }))}
@@ -197,25 +220,32 @@ export function InputControl({
       />,
     );
   }
-  if (mode === 'list') return row(<ListRows label={input.name} value={(value as string[] | undefined) ?? []} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(next.length === 0 ? undefined : next)} />);
+  if (mode === 'list') return row(<ListRows label={words} value={(value as string[] | undefined) ?? []} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(next.length === 0 ? undefined : next)} />);
   if (mode === 'schema') {
-    return row(<MapRows label={input.name} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} types={SCALAR_TYPES} max={20} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
+    return row(<MapRows label={words} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} types={SCALAR_TYPES} max={20} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
   }
-  if (mode === 'map') return row(<MapRows label={input.name} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
+  if (mode === 'map') return row(<MapRows label={words} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
 
-  const text = typeof value === 'string' ? value : '';
   const change = (next: string) => onChange(next === '' ? undefined : next);
   const long = input.verbatim || input.fenced || (input.max_length ?? 0) > LONG || text.includes('\n');
   const datalist = input.type === 'repository' ? 'oas-repository-options' : undefined;
-  if (!isScalar(value) && value !== undefined) return <ReadOnlyValue label={input.name} value={value} />;
+  if (!isScalar(value) && value !== undefined) return <ReadOnlyValue label={words} value={value} />;
   return row(
-    long ? (
-      <Textarea id={id} ref={ref} rows={4} value={text} readOnly={readOnly} maxLength={input.max_length} onChange={(e) => change(e.target.value)} className="oas:text-sm" />
-    ) : (
-      <>
-        <Input id={id} ref={ref} value={text} readOnly={readOnly} list={datalist} maxLength={input.max_length} onChange={(e) => change(e.target.value)} />
-        {datalist ? <RepositoryOptions /> : null}
-      </>
-    ),
+    <>
+      <TemplateText
+        id={id}
+        editorRef={ref}
+        multiline={long}
+        value={text}
+        readOnly={readOnly}
+        maxLength={input.max_length}
+        list={datalist}
+        className={long ? 'oas:text-sm' : undefined}
+        data={data}
+        target={input}
+        onChange={change}
+      />
+      {datalist ? <RepositoryOptions /> : null}
+    </>,
   );
 }

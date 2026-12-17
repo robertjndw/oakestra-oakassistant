@@ -344,8 +344,9 @@ the common settings, or a YAML editor) and are imported and exported as YAML or 
 [Writing a workflow](#writing-a-workflow).
 
 **A new installation has no workflows**, so nothing happens until you create one. On the Workflows
-page, **New workflow** asks only for a template or a blank workflow, then opens the designer on
-an unsaved draft (`workflows/new?template=<id>`). A template
+page, **New workflow** asks only for a blank workflow or a template (in tabs: Code, Issues,
+Messages and alerts), then opens the designer on an unsaved draft
+(`workflows/new?template=<id>`). A template
 for repositories arrives with one Repository trigger that says "Choose a repository". Pick the
 repositories there (any the account can see, private ones marked; typing a name works too) and the
 events to react to. A repository nobody added yet that the account can see is added when you
@@ -355,6 +356,31 @@ it cannot be switched on before. `GET
 /admin/v1/workflow-templates` returns the templates as YAML and as definitions. An installation that
 used the fixed features before workflows existed gets its workflows made for it, once; see
 [Updating from the fixed features](#updating-from-the-fixed-features).
+
+### The designer
+
+The designer draws the workflow as a flow of boxes. Selecting one opens its settings in the panel on
+the right.
+
+Each box lists the data it passes on, such as `issue` or the fields of an agent's answer. Click the
+list for types and descriptions. A step's **Input** tab has everything the step can read, and its
+**Output** tab has what later steps can read from it. Once a run has finished, its values appear next
+to the fields.
+
+To use a field in a text input, type `{{` or click the braces button. In a condition, pick the field
+first; the comparisons and values on offer depend on its type.
+
+The step picker has tabs for AI, flow control, code and repositories, and messages and HTTP. The
+**Agent** step takes your own prompt. Classify, Summarize, Review changes and the other presets are
+Agent steps with a prompt already filled in. **Filter** ends the run unless its condition holds.
+
+Review, triage, enrichment and the fix steps show their built-in prompt, which you can edit. Your
+text replaces only the task: the server still adds the data, its own rules and the result format.
+Steps with an edited prompt don't use the [decision model](#optional-decision-model), and they need a
+runner image as new as the server.
+
+Templates contain the steps for all of their settings. Steps that the current settings switch off are
+hidden; **Show switched-off steps** displays them.
 
 ### The sidebar and Integrations
 
@@ -392,7 +418,10 @@ Every repository template starts with one Repository trigger that names no repos
 the repositories it works on. The review template starts only on a request unless `auto_review` is
 on.
 
-Three more templates show what workflows without an item can do. Like the others they are saved
+One more works on issues: `issue-assistant` (Issue assistant) answers a new issue, or `/oak ask`,
+with one comment. It uses the plain Agent step, so you can change what it does by editing the prompt.
+
+Four templates show what workflows without an item can do. Like the others they are saved
 disabled; their placeholders are settings (`repository`, `chat`) whose example values name nothing
 that exists, so saving is refused until you fill them in, and the error names the setting.
 
@@ -401,6 +430,7 @@ that exists, so saving is refused until you fill them in, and the error names th
 | `alert-to-issue` (Alert to issue) | a call to the workflow's webhook | A model reads the alert without any repository; when a person has to act, a `branch` opens an issue in the `repository` setting and tells the `chat` integration about it. |
 | `weekly-docs` (Weekly docs pull request) | Mondays at 6:00 UTC | An editing agent fixes the documentation of the `repository` setting and `forge.open_pull` proposes it as a draft pull request on a branch of its own. |
 | `question-to-chat` (Question to chat) | an admin's form on the workflow page | A model answers the question without any repository and `notify.send` posts the answer to the `chat` integration. |
+| `scheduled-report` (Scheduled report) | Mondays at 7:00 UTC | An agent reads the `repository` setting and writes the report its prompt asks for, and `notify.send` posts it to the `chat` integration. |
 
 ### Managing workflows
 
@@ -457,6 +487,7 @@ or in a wait. The built-in templates use these:
 | `/oak triage` | on an issue | triage |
 | `/oak triage thorough` | on an issue; that one triage reads the code even when the workflow's `depth` is `fast` | triage |
 | `/oak enrich` | on an issue | enrichment |
+| `/oak ask` | on an issue | issue assistant |
 | `/oak fix [note]` | on an issue: plan a fix (with a note, or while the plan waits, revise the plan); on the assistant's pull request: ask for changes | fix issue |
 | `/oak approve` | on an issue whose plan waits: approve it, same as a thumbs-up | fix issue (approval) |
 | `/oak stop` | on the issue or the assistant's pull request: end the run | fix issue |

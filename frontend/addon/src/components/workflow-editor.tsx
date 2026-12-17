@@ -1,6 +1,6 @@
 import { Alert, AlertDescription, AlertTitle, Button, Skeleton, Tabs, TabsList, TabsTrigger, Textarea } from '@oakestra/ui';
 import { CircleAlertIcon, CircleCheckIcon } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   errorText,
@@ -9,6 +9,8 @@ import {
   useValidateWorkflow,
   useWorkflow,
   useWorkflowCatalog,
+  useRun,
+  useRuns,
   useWorkflowExport,
   type Validation,
   type Workflow,
@@ -16,12 +18,26 @@ import {
 } from '../api';
 import type { WorkflowDefinition } from '../api/types';
 import { useDraft } from '../designer/draft';
+import { newestDoneRun, samplesOfRun } from '../designer/samples';
 import { useBaseline } from '../workflows/baseline';
 import { BackendErrorAlert } from './backend-error';
 import { ProblemList, problemsOf } from './problem-list';
 
 // React Flow is most of the weight of the designer, so the other tabs and pages never load it.
 const Designer = lazy(() => import('../designer/designer'));
+
+/**
+ * The designer with values from the workflow's newest finished run beside its fields. Mounted only
+ * while the designer shows, so nothing is fetched for the YAML view or another tab; a failed or slow
+ * answer only means no samples, never a blocked editor.
+ */
+function SampledDesigner({ workflowId, ...props }: { workflowId: string } & Omit<ComponentProps<typeof Designer>, 'samples'>) {
+  const runs = useRuns({ workflowId, state: 'done' });
+  const newest = newestDoneRun(runs.data);
+  const detail = useRun(newest?.id);
+  const samples = useMemo(() => (detail.data && detail.data.id === newest?.id ? samplesOfRun(detail.data) : undefined), [detail.data, newest?.id]);
+  return <Designer {...props} samples={samples} />;
+}
 
 const isConflict = (error: unknown) => (error as { status?: number } | null)?.status === 409;
 
@@ -249,7 +265,8 @@ function EditorBody({
           <BackendErrorAlert title="Could not load the list of blocks" error={catalog.error} />
         ) : catalog.data ? (
           <Suspense fallback={<Skeleton className="oas:h-[42rem] oas:w-full" />}>
-            <Designer
+            <SampledDesigner
+              workflowId={workflow.id}
               definition={draft.definition}
               catalog={catalog.data}
               problems={problems}

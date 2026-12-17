@@ -1,9 +1,10 @@
-import { Alert, AlertDescription, Input, OptionSelect, Switch } from '@oakestra/ui';
+import { Alert, AlertDescription, Button, Input, OptionSelect, Switch } from '@oakestra/ui';
 import { useState } from 'react';
 
 import type { WorkflowStep } from '../../api/types';
-import { referencesAt, stepType, switchedOff, titleOf } from '../catalog';
+import { isFilter, stepType, switchedOff, switchedOffBy, titleOf } from '../catalog';
 import { useDesigner } from '../context';
+import { dataAt, outputsOf } from '../data';
 import { ID_PATTERN, renameStep, stepAt, stepKind, updateStep } from '../model';
 import { fieldProblem } from '../problems';
 import { BranchForm, ParallelForm } from './container-forms';
@@ -12,6 +13,8 @@ import { ConditionEditor } from './condition-editor';
 import { FieldRow, ReadOnlyValue, UnknownKeys } from './controls';
 import { InputsForm } from './inputs-form';
 import { InputControl } from './input-control';
+import { DataPanel, InspectorTabs } from './data-tabs';
+import { requestSetting } from './setting-request';
 
 const KNOWN: Record<string, string[]> = {
   step: ['id', 'if', 'on_failure', 'uses', 'with'],
@@ -63,12 +66,12 @@ function IdField({ path, step }: { path: string; step: WorkflowStep }) {
 }
 
 export function StepInspector({ path }: { path: string }) {
-  const { def, catalog, readOnly, actions, problems } = useDesigner();
+  const { def, catalog, readOnly, actions, problems, samples } = useDesigner();
   const step = stepAt(def, path);
   if (!step) return null;
   const kind = stepKind(step);
   const placed = problems.byNode.get(path);
-  const references = referencesAt(def, catalog, path);
+  const data = dataAt(def, catalog, path);
   const set = (fn: (s: WorkflowStep) => WorkflowStep, key?: string) => {
     const next = updateStep(def, path, fn);
     if (next) actions.change(next, key);
@@ -76,15 +79,15 @@ export function StepInspector({ path }: { path: string }) {
   const type = stepType(catalog, step);
   const unknown = Object.keys(step).filter((k) => !KNOWN[kind]!.includes(k));
   const t = titleOf(catalog, step);
+  const filter = isFilter(step);
 
-  return (
-    <div className="oas:flex oas:flex-col oas:gap-4" key={path}>
+  const configure = (
+    <div className="oas:flex oas:flex-col oas:gap-4">
       {type ? <p className="oas:text-sm oas:text-muted-foreground">{type.description}</p> : null}
-      {switchedOff(def, step) ? (
-        <Alert variant="info">
-          <AlertDescription>The settings switch this step off, so it never runs.</AlertDescription>
-        </Alert>
-      ) : null}
+      {switchedOff(def, step) ? <SwitchedOff by={switchedOffBy(def, step)} onOpen={(name) => {
+        requestSetting(name);
+        actions.select(undefined);
+      }} /> : null}
       {step.uses && !type ? (
         <Alert variant="warning">
           <AlertDescription>This server has no step type {step.uses}. It is kept as it is.</AlertDescription>
@@ -99,7 +102,7 @@ export function StepInspector({ path }: { path: string }) {
         ))}
       <IdField path={path} step={step} />
       {kind === 'step' && type ? (
-        <InputsForm type={type} step={step} readOnly={readOnly} placed={placed} references={references} onWith={(w) => set((s) => withKey(s, 'with', w), `with:${path}`)} />
+        <InputsForm type={type} step={step} readOnly={readOnly} placed={placed} data={data} onWith={(w) => set((s) => withKey(s, 'with', w), `with:${path}`)} />
       ) : null}
       {kind === 'step' && !type && step.with ? <ReadOnlyValue label="with" value={step.with} /> : null}
       {kind === 'repeat' ? (
@@ -109,7 +112,7 @@ export function StepInspector({ path }: { path: string }) {
             input={{ name: 'max', type: 'integer', description: 'The most rounds. The run stops repeating at this number even if the condition never holds.', required: true, min: 1, max: 100 }}
             value={step.repeat?.max}
             readOnly={readOnly}
-            references={[]}
+            data={[]}
             error={step.repeat?.max === undefined ? 'Enter how many rounds, from 1 to 100.' : fieldProblem(placed, 'repeat.max')}
             onChange={(v) => set((s) => ({ ...s, repeat: withKey(s.repeat!, 'max', typeof v === 'number' ? v : undefined) }), `max:${path}`)}
           />
@@ -117,7 +120,7 @@ export function StepInspector({ path }: { path: string }) {
             label="Stop when"
             value={step.repeat?.until}
             readOnly={readOnly}
-            references={references}
+            data={data}
             onChange={(c) => set((s) => ({ ...s, repeat: withKey(s.repeat!, 'until', c) }), `until:${path}`)}
           />
           {step.repeat?.cancel_on !== undefined && !casesEditable(step.repeat.cancel_on) ? (
@@ -167,7 +170,29 @@ export function StepInspector({ path }: { path: string }) {
           )}
         </>
       ) : null}
-      {kind === 'end' ? (
+      {filter ? (
+        <>
+          <ConditionEditor
+            label="Continue only when"
+            removable={false}
+            value={step.if?.not}
+            readOnly={readOnly}
+            data={data}
+            // The filter's own condition sits inside its not, which is written exactly as it is, never folded.
+            onChange={(c) => c && set((s) => ({ ...s, if: { not: c } }), `if:${path}`)}
+          />
+          <InputControl
+            idPrefix="end"
+            input={{ name: 'reason', type: 'string', description: 'Shown on the run as the reason it stopped.' }}
+            value={step.end?.reason}
+            readOnly={readOnly}
+            data={data}
+            error={fieldProblem(placed, 'end.reason')}
+            onChange={(v) => set((s) => ({ ...s, end: withKey(s.end!, 'reason', v) }), `reason:${path}`)}
+          />
+        </>
+      ) : null}
+      {kind === 'end' && !filter ? (
         <>
           <FieldRow label="State" htmlFor="end-state">
             <OptionSelect
@@ -185,16 +210,16 @@ export function StepInspector({ path }: { path: string }) {
               input={{ name: k, type: 'string', description: k === 'outcome' ? 'A short word that says how the run ended.' : 'A sentence for the people who read the run.' }}
               value={step.end?.[k]}
               readOnly={readOnly}
-              references={references}
+              data={data}
               error={fieldProblem(placed, `end.${k}`)}
               onChange={(v) => set((s) => ({ ...s, end: withKey(s.end!, k, v) }), `${k}:${path}`)}
             />
           ))}
         </>
       ) : null}
-      {kind === 'branch' ? <BranchForm step={step} readOnly={readOnly} references={references} onStep={(next, key) => set(() => next, key)} /> : null}
-      {kind === 'parallel' ? <ParallelForm step={step} readOnly={readOnly} references={references} onStep={(next, key) => set(() => next, key)} /> : null}
-      <ConditionEditor label="Run only if" value={step.if} readOnly={readOnly} references={references} onChange={(c) => set((s) => withKey(s, 'if', c), `if:${path}`)} />
+      {kind === 'branch' ? <BranchForm step={step} readOnly={readOnly} data={data} onStep={(next, key) => set(() => next, key)} /> : null}
+      {kind === 'parallel' ? <ParallelForm step={step} readOnly={readOnly} data={data} onStep={(next, key) => set(() => next, key)} /> : null}
+      {filter ? null : <ConditionEditor label="Run only if" value={step.if} readOnly={readOnly} data={data} onChange={(c) => set((s) => withKey(s, 'if', c), `if:${path}`)} />}
       {kind === 'step' ? (
         <div className="oas:flex oas:items-center oas:gap-2">
           <Switch id="continue-on-failure" checked={step.on_failure === 'continue'} disabled={readOnly} onCheckedChange={(on) => set((s) => withKey(s, 'on_failure', on ? 'continue' : undefined))} />
@@ -206,6 +231,42 @@ export function StepInspector({ path }: { path: string }) {
       <UnknownKeys keys={unknown} />
       <span className="oas:sr-only">{t.title}</span>
     </div>
+  );
+  const id = step.id ?? '';
+  return (
+    <InspectorTabs
+      key={path}
+      configure={configure}
+      input={<DataPanel groups={data} samples={samples} intro="Data this step can read, nearest step first. Click a field to copy its template." empty="No data available to this step yet." />}
+      output={
+        <DataPanel
+          groups={step.end ? [] : [{ id: `step:${id}`, title: `${t.title} (${id})`, icon: t.icon, nodes: outputsOf(catalog, step) }]}
+          samples={samples}
+          intro={`Data later steps can read as steps.${id}. Click a field to copy its template.`}
+          empty="Ending the run, this step gives nothing to read."
+        />
+      }
+    />
+  );
+}
+
+/** Names the settings that switch the step off, with the way to them. */
+function SwitchedOff({ by, onOpen }: { by: { name: string; label: string }[]; onOpen: (name: string) => void }) {
+  const words = by.map((s) => `"${s.label}"`);
+  const list = words.length <= 1 ? (words[0] ?? 'The settings') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+  return (
+    <Alert variant="info">
+      <AlertDescription className="oas:flex oas:flex-col oas:items-start oas:gap-2">
+        <span>
+          {by.length === 0 ? 'The settings switch this step off' : `Switched off by the setting${by.length === 1 ? '' : 's'} ${list}`}, so it never runs. It stays in the workflow and runs once the setting{by.length === 1 ? ' is' : 's are'} changed.
+        </span>
+        {by.length > 0 ? (
+          <Button type="button" variant="outline" size="sm" onClick={() => onOpen(by[0]!.name)}>
+            Go to the setting{by.length === 1 ? '' : 's'}
+          </Button>
+        ) : null}
+      </AlertDescription>
+    </Alert>
   );
 }
 

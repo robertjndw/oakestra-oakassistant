@@ -1,0 +1,46 @@
+# Scheduled report: every Monday morning the assistant reads one
+# repository and writes a report you describe, which goes to the team's
+# chat. The prompt is the agent step's own text: open the step and rewrite
+# it to ask for what your team wants, such as open risks, a changelog or
+# dependencies that fell behind. The repository is only read.
+#
+# The repository and the chat integration are settings whose values are
+# placeholders: the workflow cannot be saved until the repository is one
+# the assistant reaches and the integration exists under Integrations.
+name: Scheduled report
+description: Once a week, reads a repository and posts a report to the team's chat.
+settings:
+  repository:
+    value: github:your-org/your-repo
+    type: text
+    label: Repository
+    help: The repository the report is about, as connection:owner/name.
+  chat:
+    value: team-chat
+    type: text
+    label: Chat integration
+    help: Where the report goes, as the integration is called under Integrations.
+triggers:
+  - id: weekly
+    event: schedule.due
+    with:
+      cron: 0 7 * * 1
+      timezone: UTC
+steps:
+  - id: report
+    uses: agent
+    with:
+      repository: "{{ settings.repository }}"
+      prompt: |-
+        Write a short weekly report on this repository for its maintainers. Read the code, the documentation and the recent structure of the project, and cover what looks risky, outdated or unfinished, and what deserves attention this week. Be specific: name files and say why. Keep it under a page and do not invent anything you cannot see in the code.
+      output:
+        title: string
+        report: string
+  - id: post
+    uses: notify.send
+    with:
+      integration: "{{ settings.chat }}"
+      text: |-
+        {{ steps.report.output.title }}
+
+        {{ steps.report.output.report }}

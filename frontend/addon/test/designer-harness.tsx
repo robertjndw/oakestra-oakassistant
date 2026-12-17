@@ -7,6 +7,7 @@ import { beforeAll, vi } from 'vitest';
 
 import Designer from '../src/designer/designer';
 import type { Problem, WorkflowDefinition } from '../src/api/types';
+import type { Samples } from '../src/designer/data';
 import { catalogFixture } from './designer';
 
 // jsdom has none of the browser APIs React Flow measures with.
@@ -22,7 +23,19 @@ export function stubFlowDom() {
   });
 }
 
-export function Harness({ initial, readOnly = false, problems = [], onChange }: { initial: WorkflowDefinition; readOnly?: boolean; problems?: Problem[]; onChange?: (d: WorkflowDefinition) => void }) {
+export function Harness({
+  initial,
+  readOnly = false,
+  problems = [],
+  onChange,
+  samples,
+}: {
+  initial: WorkflowDefinition;
+  readOnly?: boolean;
+  problems?: Problem[];
+  onChange?: (d: WorkflowDefinition) => void;
+  samples?: Samples;
+}) {
   const [def, setDef] = useState(initial);
   const [past, setPast] = useState<WorkflowDefinition[]>([]);
   const [future, setFuture] = useState<WorkflowDefinition[]>([]);
@@ -32,6 +45,7 @@ export function Harness({ initial, readOnly = false, problems = [], onChange }: 
         definition={def}
         catalog={catalogFixture()}
         problems={problems}
+        samples={samples}
         readOnly={readOnly}
         canUndo={past.length > 0}
         canRedo={future.length > 0}

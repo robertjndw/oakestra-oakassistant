@@ -8,6 +8,12 @@
 // the feature kept there is the run's rows (outputs, claims, waits) and the
 // plan comment on the forge.
 //
+// fix.plan, fix.implement and fix.feedback each have a prompt input whose
+// default is their phase's built-in task (featurekit.FixPlanPrompt,
+// FixImplementPrompt, FixFeedbackPrompt; steps.PromptInput). baseInputs
+// hands a changed one on as FixInputs.Prompt and prepared asks for a runner
+// that can use it; the editing rules, limits and result section stay.
+//
 // What reaches a repository is decided in internal/fixplan: the plan comment
 // and its status lines, the pull request's title, body and commit messages,
 // the tested line, the change set checks and the answers to review feedback.

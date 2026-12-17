@@ -28,6 +28,12 @@
 // issue that carries the assistant's triage comment before any run or model
 // call.
 //
+// The prompt input holds the model's task, featurekit.TriagePrompt by
+// default (steps.PromptInput). A changed task goes to the runner as
+// TriageInputs.Prompt and needs a runner that announces it can use it
+// (Prepared.Needs); with it the decision model is not asked, so depth fast
+// cannot let the decision model triage alone without the author's words.
+//
 // Block returns the step type as a steps.Block: its catalog entry (inputs,
 // outputs, title, category, icon, what a run needs) beside its
 // implementation; internal/blocks lists it.

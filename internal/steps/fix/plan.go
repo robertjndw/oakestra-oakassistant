@@ -54,7 +54,10 @@ func (*Plan) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error) 
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
-	in := baseInputs(env)
+	in, err := baseInputs(env, featurekit.FixPlanPrompt)
+	if err != nil {
+		return jobs.Prepared{}, err
+	}
 	if change := textOf(env.Inputs["change_request"]); change != "" {
 		in.Note, in.NoteAuthor = change, strIn(env.Inputs, "change_request_author")
 		if p := planOf(env.Inputs["previous_plan"]); fixplan.Planned(p) {
@@ -137,6 +140,7 @@ func PlanBlock() steps.Block {
 		Title: "Plan fix", Category: workflow.CategoryFix, Icon: "clipboard-list", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true, Outcomes: []string{"planned", "cannot_plan"},
 		Description: "Writes a short plan for fixing the run's issue, or says why it cannot.",
 		Inputs: []workflow.Input{
+			steps.PromptInput(featurekit.FixPlanPrompt),
 			workflow.InstructionsInput("the plan"),
 			{Name: "note", Type: workflow.TypeString, MaxLength: 8000, Fenced: true,
 				Description: "What the person who asked wrote after the command; templated values are untrusted data, fenced in the prompt."},

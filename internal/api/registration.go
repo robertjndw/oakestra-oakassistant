@@ -12,10 +12,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 const (
@@ -312,7 +312,7 @@ func (a *API) completeRegistration(w http.ResponseWriter, r *http.Request) {
 // is gone.
 func (a *API) storeRegistered(ctx context.Context, p forge.Platform, pend pendingRegistration, got forge.Registered) (c forge.Connection, created bool, err error) {
 	name := strings.TrimSpace(got.Name)
-	if name == "" || utf8.RuneCountInString(name) > maxNameLen {
+	if workflow.ConnectionNameProblem(name) != "" {
 		name = cmp.Or(p.Identity, p.Name)
 	}
 	cfg := normalizeConfig(got.Config)

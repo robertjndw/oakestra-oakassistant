@@ -19,6 +19,35 @@ type Template struct {
 	// ID is the file name without .yaml, such as "fix-issue".
 	ID   string
 	YAML []byte
+	// Category is the domain a builder lists the template under, one of
+	// TemplateCategories. It is not part of the definition.
+	Category string
+}
+
+// The domains templates are listed under.
+const (
+	TemplateCode     = "Code"
+	TemplateIssues   = "Issues"
+	TemplateMessages = "Messages and alerts"
+)
+
+// TemplateCategories lists the domains in the order a builder shows them.
+func TemplateCategories() []string {
+	return []string{TemplateCode, TemplateIssues, TemplateMessages}
+}
+
+// templateCategories keeps the category out of the YAML, which is the
+// definition itself; a test fails for a template with no entry.
+var templateCategories = map[string]string{
+	"review":           TemplateCode,
+	"fix-issue":        TemplateCode,
+	"weekly-docs":      TemplateCode,
+	"triage":           TemplateIssues,
+	"enrichment":       TemplateIssues,
+	"issue-assistant":  TemplateIssues,
+	"alert-to-issue":   TemplateMessages,
+	"question-to-chat": TemplateMessages,
+	"scheduled-report": TemplateMessages,
 }
 
 // Definition decodes the template.
@@ -43,7 +72,8 @@ func Templates() []Template {
 		if err != nil {
 			panic(err) // embedded files are always readable
 		}
-		out = append(out, Template{ID: strings.TrimSuffix(path.Base(e), ".yaml"), YAML: b})
+		id := strings.TrimSuffix(path.Base(e), ".yaml")
+		out = append(out, Template{ID: id, YAML: b, Category: templateCategories[id]})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

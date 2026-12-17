@@ -423,6 +423,7 @@ var templatePlaceholders = map[string][]string{
 	"alert-to-issue":   {"repository", "chat"},
 	"weekly-docs":      {"repository"},
 	"question-to-chat": {"chat"},
+	"scheduled-report": {"repository", "chat"},
 }
 
 func TestTemplatePlaceholdersAreRefusedEmpty(t *testing.T) {

@@ -196,7 +196,7 @@ describe('checking while editing', () => {
       'POST /v1/workflows/validate': () => ({ problems: [{ path: 'steps[1].with.text', message: 'must not be empty' }, { path: 'name', message: 'is taken' }], warnings: [] }),
     });
     await pick('Send a message tell');
-    await user.type(screen.getByRole('textbox', { name: /^text/ }), '!');
+    await user.type(screen.getByRole('textbox', { name: /^Text/ }), '!');
     expect(calls('POST', '/v1/workflows/validate')).toHaveLength(0);
     const badge = await screen.findByRole('img', { name: '1 problem' }, { timeout: 3000 });
     expect(badge).toBeInTheDocument();

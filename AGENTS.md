@@ -74,7 +74,8 @@ internal/forge/forgetest  in-process Fake forge with a token-style Driver (kind 
 internal/fakeforge    forgetest.GitHub + git http-backend over seeded bare repos + agenttest.Demo
                       model + the /__fake control API; only cmd/oas-fakeforge and its tests use it
 internal/featurekit   runner-safe half of each agent step type: prompt and result schema (Kit, Lookup; PhasedKit
-                      for fix_issue's plan, implement and feedback prompts),
+                      for fix_issue's plan, implement and feedback prompts), the built-in tasks an author may
+                      replace (ReviewPrompt, TriagePrompt, ...; CustomTask, TaskNeeds in task.go),
                       decision questions and how answers fill a result (Decider, decisions block)
 internal/jobapi       job API wire types (Spec, ResultEnvelope, ChangeSet, decide request and answers), env names, runner client
 internal/jobs         container executor: queue, state machine, Oakestra services, job API handlers (incl. changes),
@@ -87,12 +88,14 @@ internal/legacyimport the one-off import of the fixed features at startup: repo_
 internal/workflow     workflow definitions: decode (YAML, JSON; the older form is lifted into one repository
                       trigger, never written), triggers (a Repository trigger with its repositories and events,
                       or one event without an item; Listeners, ListenedRepositories), the catalog's shape
-                      (NewCatalog: trigger nodes, events, step categories from general to coding), its events and
+                      (NewCatalog: trigger nodes, events, step categories from general to coding, the groups the
+                      picker's tabs show, a step type's presets), its events and
                       object types and the inputs step types share (no step type itself), settings and their
                       expansion (Expand), Validate, templates and conditions, the one step-tree walker (Walk,
                       WalkList, Step.Children, StepAt; branch and parallel steps), the built-in templates (one per
                       feature, its options as settings, with a Repository trigger naming no repository, plus
-                      alert-to-issue, weekly-docs and question-to-chat)
+                      issue-assistant, alert-to-issue, weekly-docs, question-to-chat and scheduled-report; each has a
+                      category in templates.go)
 internal/steps        the contract step types implement for the engine (Block, AgentStep, ActionStep, Env, Claim,
                       Skip/Fail/Retry, optional OutcomeChecker, TriggerObserver, Phased, Wording, InputChecker),
                       their Registry and start_workflow's catalog entry (the engine implements it); Integrations
@@ -165,7 +168,10 @@ internal/api          admin API under /admin/v1 (admin listener only); platforms
                       cancel), import
 frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template. Sidebar:
                       Workflows, Runs, Integrations, Models, Setup, Settings. Workflows: a designer (`src/designer`)
-                      whose Repository node holds repositories and events; new ones open on an unsaved draft at
+                      whose Repository node holds repositories and events; `src/designer/data.ts` is the one model
+                      of what a step can read and gives out, typed like `workflow.Validate`, so change both
+                      together; `test/catalog.json` is `blocks.MustCatalog()` as JSON, regenerate it when the
+                      catalog changes; new ones open on an unsaved draft at
                       `workflows/new?template=<id>`. Runs is the only execution list (a job is the detail of a run's
                       step, `runs/:runId/jobs/:jobId`). Integrations has Accounts (`integrations/accounts/:id`) and
                       Services, and a repository's settings at `integrations/repositories/:id`; the old paths
@@ -346,6 +352,14 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Results are validated against the owner's schema when posted, and a step type decodes and checks
   them again before it acts on them; a job's stored `error` is plain language and never contains tokens, keys or raw upstream
   bodies.
+- The built-in agent step types (review, triage, enrich, fix.*) take a `prompt` whose default is the kit's own
+  task. An author's text replaces only that task: the fenced data, the rules the server relies on and the result
+  section are added whatever it says, and templated values are fenced in the user message, never in the system
+  prompt. The default leaves the spec as an older runner knows it; a changed one needs
+  `jobapi.CapabilityCustomPrompt`, without which the job fails with a sentence. With a changed prompt the decision
+  model is not asked.
+- A connection's name may hold spaces and colons (`workflow.ConnectionNameProblem` is the rule, used by the API
+  too): a repository reference splits at its last colon.
 - `jobs.dedupe_key` is unique: the same trigger never yields two jobs.
 - Secrets are never returned by the API and never logged (`config.SecretKey` redacts itself).
   A stored secret is only reused for the scheme, host and port it was entered for; moving

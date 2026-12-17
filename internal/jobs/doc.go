@@ -188,7 +188,11 @@
 // no change set is taken. Only a runner that announces
 // jobapi.CapabilityWorkspaceNone on GET spec gets one; an older runner
 // image fails the job with a sentence instead of cloning and offering
-// tools.
+// tools. Prepared.Needs names further capabilities the job cannot run
+// without (jobapi.CapabilityCustomPrompt for a step whose prompt was
+// changed); a runner that lacks one fails the job the same way, with a
+// sentence naming what it cannot run (runnerNeeds), never running the
+// built-in prompt in its place.
 //
 // Prepared.Repository names the repository the runner checks out when it
 // is not the job's own; clone credentials, the default branch, the

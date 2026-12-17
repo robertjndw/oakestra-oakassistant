@@ -42,7 +42,7 @@ func NewCatalogWithEvents(steps []StepType, events []EventType) (*Catalog, error
 		}
 		seen[st.ID] = true
 	}
-	return &Catalog{Triggers: triggerTypes(evs), Events: evs, Steps: slices.Clone(steps), Types: ObjectTypes(), Settings: SettingTypes()}, nil
+	return &Catalog{Triggers: triggerTypes(evs), Events: evs, Steps: slices.Clone(steps), Types: ObjectTypes(), Settings: SettingTypes(), Groups: StepGroups()}, nil
 }
 
 // Events are the trigger events the engine knows, in the order the catalog

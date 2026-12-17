@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
@@ -584,5 +585,46 @@ func TestOlderFormVersionStillRuns(t *testing.T) {
 	h.settle()
 	if n := len(h.runs()); n != 2 {
 		t.Errorf("%d runs after a second command, want 2", n)
+	}
+}
+
+// A connection's name is what its owner typed, spaces and colons included,
+// and a reference to one of its repositories saves and resolves like any.
+func TestSaveResolvesConnectionNamesWithSpacesAndColons(t *testing.T) {
+	for _, name := range []string{"GitHub App", "team: prod"} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			conn, err := h.repos.CreateConnection(t.Context(), forge.ConnectionInput{Name: name, Kind: forgetest.Kind,
+				BaseURL: "https://forge.example/api", Secret: []byte("key")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo, err := h.repos.CreateRepository(t.Context(), forge.Repository{ConnectionID: conn.ID, Repo: repoA, Enabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			def := mustYAML(`
+name: Spaces
+triggers:
+  - repository:
+      repositories: ["` + name + `:oak/app"]
+      events:
+        - command: look
+          on: issue
+steps:
+  - id: look
+    uses: agent
+    with:
+      prompt: Look.
+`)
+			s, err := h.e.Save(t.Context(), SaveRequest{Definition: def})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids, err := h.e.RepositoryIDs(t.Context(), s.Workflow.ID)
+			if err != nil || !slices.Equal(ids, []string{repo.ID}) {
+				t.Fatalf("repositories %v (%v), want [%s]", ids, err, repo.ID)
+			}
+		})
 	}
 }

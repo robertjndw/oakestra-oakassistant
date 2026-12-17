@@ -89,6 +89,7 @@ func TestConnectionValidation(t *testing.T) {
 	}{
 		{"missing name", `{"config":{"app_id":"1"},"secret":` + key + `}`, 422, "unprocessable", "name: "},
 		{"long name", `{"name":"` + strings.Repeat("n", 101) + `","config":{"app_id":"1"},"secret":` + key + `}`, 422, "unprocessable", "name: "},
+		{"template in name", `{"name":"a{{b","config":{"app_id":"1"},"secret":` + key + `}`, 422, "unprocessable", "name: "},
 		{"unknown kind", `{"name":"a","kind":"gitlab","config":{"app_id":"1"},"secret":` + key + `}`, 422, "unprocessable", "kind: "},
 		{"bad base url", `{"name":"a","base_url":"ftp://x","config":{"app_id":"1"},"secret":` + key + `}`, 422, "unprocessable", "base_url: "},
 		{"missing app id", `{"name":"a","secret":` + key + `}`, 422, "unprocessable", "app_id: "},

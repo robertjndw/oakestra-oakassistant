@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { catalogFixture } from '../../test/designer';
 import { Harness, pick, render, stubFlowDom } from '../../test/designer-harness';
 import type { Integration, RepositoryTrigger, WorkflowDefinition } from '../api/types';
-import { paletteEntries, referencesAt, triggerEntries } from './catalog';
+import { paletteEntries, triggerEntries } from './catalog';
+import { type DataGroup, dataAt, flatten } from './data';
 import { moveStep, placementRefusal } from './model';
 import { IntegrationSelect } from './inspector/integration-input';
 import { cronOf, partsOf, readingOf } from './inspector/schedule-form';
@@ -57,12 +58,12 @@ describe('trigger choices', () => {
 
 describe('what a template may read without an item', () => {
   const hook = def({ triggers: [{ id: 'a', event: 'webhook.received' }], steps: [{ id: 'x', uses: 'notify.send' }] });
-  const paths = (d: WorkflowDefinition) => referencesAt(d, catalog, 'steps[0]').map((r) => r.path);
+  const paths = (d: WorkflowDefinition) => flatten(dataAt(d, catalog, 'steps[0]')).map((r) => r.path);
 
   it('offers the body, the time and the delivery of a webhook and no item', () => {
     expect(paths(hook)).toEqual(expect.arrayContaining(['event.name', 'event.body', 'event.received_at', 'event.delivery']));
     expect(paths(hook).some((p) => p.startsWith('item'))).toBe(false);
-    expect(referencesAt(hook, catalog, 'steps[0]').find((r) => r.path === 'event.body')?.type).toBe('data');
+    expect(flatten(dataAt(hook, catalog, 'steps[0]')).find((r) => r.path === 'event.body')?.type).toBe('data');
   });
 
   it('offers the scheduled time of a schedule and the declared form fields of a manual trigger', () => {
@@ -71,36 +72,45 @@ describe('what a template may read without an item', () => {
       triggers: [{ event: 'manual.started', with: { fields: { reason: { type: 'text' }, count: { type: 'integer' } } } }],
       steps: [{ id: 'x', uses: 'notify.send' }],
     });
-    const refs = referencesAt(manual, catalog, 'steps[0]');
+    const refs = flatten(dataAt(manual, catalog, 'steps[0]'));
     expect(refs.find((r) => r.path === 'event.inputs.reason')?.type).toBe('string');
     expect(refs.find((r) => r.path === 'event.inputs.count')?.type).toBe('integer');
   });
 });
 
 describe('value picker and data', () => {
-  const refs = [
-    { path: 'event.body', type: 'data', description: 'Body.', group: 'The event' },
-    { path: 'event.delivery', type: 'string', description: 'Delivery.', group: 'The event' },
+  const groups: DataGroup[] = [
+    {
+      id: 'event',
+      title: 'Event',
+      nodes: [
+        { path: 'event.body', name: 'body', type: 'data', description: 'Body.', open: true },
+        { path: 'event.delivery', name: 'delivery', type: 'string', description: 'Delivery.' },
+      ],
+    },
   ];
 
   it('offers data and a free path into it where an input accepts data', async () => {
     const onPick = vi.fn();
     const user = userEvent.setup();
-    render(<ValuePicker references={refs} label="text" onPick={onPick} />);
+    render(<ValuePicker data={groups} target={{ type: 'string' }} placement="whole" label="text" onPick={onPick} />);
     await user.click(screen.getByRole('button', { name: 'Insert a value into text' }));
-    expect(screen.getByText('event.body')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Path inside the body'), 'alert.title');
+    expect(screen.getByRole('button', { name: 'Insert event.body' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Expand event.body' }));
+    await user.type(screen.getByLabelText('Path inside event.body'), 'alert.title');
     await user.click(screen.getByRole('button', { name: 'Insert' }));
     expect(onPick).toHaveBeenCalledWith('event.body.alert.title');
   });
 
   it('offers no data, and no body path, where the input cannot take it', async () => {
     const user = userEvent.setup();
-    render(<ValuePicker references={refs} label="login" onPick={() => undefined} acceptsData={false} />);
+    render(<ValuePicker data={groups} target={{ type: 'login' }} placement="whole" label="login" onPick={() => undefined} />);
     await user.click(screen.getByRole('button', { name: 'Insert a value into login' }));
-    expect(screen.queryByText('event.body')).toBeNull();
-    expect(screen.queryByLabelText('Path inside the body')).toBeNull();
-    expect(screen.getByText('event.delivery')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Insert event.body' })).toBeNull();
+    expect(screen.queryByLabelText('Path inside event.body')).toBeNull();
+    // Nothing fits a login here, so the fields are listed for reference and none can be chosen.
+    expect(screen.getByText(/Nothing here fits login/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Insert event.delivery' })).toBeNull();
   });
 });
 
@@ -161,8 +171,8 @@ describe('agent without a workspace', () => {
     render(<Harness initial={def({ triggers: [{ id: 'h', event: 'webhook.received' }], steps: [{ id: 'think', uses: 'agent', with: { workspace: 'none', prompt: 'x' } }] })} />);
     await pick('Agent think');
     expect(await screen.findByText(/checks out no repository and has no tools or context/)).toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: /^tools/ })).toBeNull();
-    expect(screen.queryByRole('textbox', { name: /^repository/ })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /^Tools/ })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /^Repository/ })).toBeNull();
   });
 });
 
@@ -251,9 +261,9 @@ describe('what a lane or finally may hold', () => {
 
   it('offers the palette the same: no wait, end or parallel in a lane or a repeat in it, no wait, repeat or end in finally', () => {
     const blocked = (list: string) => paletteEntries(lanes, catalog, list).filter((e) => e.disabled && e.id.startsWith('control:')).map((e) => e.id);
-    expect(blocked(lane)).toEqual(['control:wait', 'control:parallel', 'control:end']);
+    expect(blocked(lane)).toEqual(['control:filter', 'control:wait', 'control:parallel', 'control:end']);
     expect(blocked('steps[3].repeat.steps')).toEqual([]);
-    expect(blocked('finally')).toEqual(['control:wait', 'control:repeat', 'control:end']);
+    expect(blocked('finally')).toEqual(['control:filter', 'control:wait', 'control:repeat', 'control:end']);
   });
 });
 
@@ -280,7 +290,7 @@ describe('a free JSON body', () => {
     const seen: WorkflowDefinition[] = [];
     render(<Harness initial={def({ triggers: [{ id: 'h', event: 'webhook.received' }], steps: [{ id: 'call', uses: 'http.request', with: { integration: 'api', method: 'POST' } }] })} onChange={(d) => seen.push(d)} />);
     await pick('HTTP request call');
-    const body = await screen.findByRole('textbox', { name: /^body/ });
+    const body = await screen.findByRole('textbox', { name: /^Body/ });
     fireEvent.change(body, { target: { value: '{"n": 3, "t": "{{ event.body.x }}"}' } });
     expect(seen.at(-1)?.steps[0]?.with?.body).toEqual({ n: 3, t: '{{ event.body.x }}' });
     fireEvent.change(body, { target: { value: '{"n": ' } });

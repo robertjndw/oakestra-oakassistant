@@ -17,6 +17,13 @@ var severityLevels = []string{BugSeverityLow, BugSeverityMedium, BugSeverityHigh
 // recipe and a reproduction need the code, so enrichment always runs the
 // agent.
 func (bugEnrichmentKit) Questions(spec jobapi.Spec) (DecisionPlan, error) {
+	var in EnrichInputs
+	if err := decodeInputs(spec.Inputs, &in); err != nil {
+		return DecisionPlan{}, err
+	}
+	if len(in.Prompt) > 0 {
+		return DecisionPlan{Note: customTaskNote}, nil
+	}
 	return DecisionPlan{Threshold: DefaultDecisionThreshold, Request: jobapi.DecideRequest{Input: decisionInput(spec),
 		Questions: []jobapi.DecisionQuestion{{ID: qSeverity, Type: jobapi.QuestionScore, Levels: severityLevels,
 			Instructions: "How severe is this bug for the people using the software? low: cosmetic, or an easy workaround " +

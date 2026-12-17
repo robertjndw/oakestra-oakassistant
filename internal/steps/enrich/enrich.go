@@ -55,7 +55,11 @@ func (*Enrich) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
-	inputs, err := json.Marshal(featurekit.EnrichInputs{ReproductionRequested: env.Repository.Reproduce})
+	task, err := featurekit.CustomTask(env.Inputs["prompt"], featurekit.EnrichPrompt)
+	if err != nil {
+		return jobs.Prepared{}, steps.Fail("The step's prompt could not be read.", err)
+	}
+	inputs, err := json.Marshal(featurekit.EnrichInputs{ReproductionRequested: env.Repository.Reproduce, Prompt: task})
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
@@ -64,7 +68,7 @@ func (*Enrich) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 		toolSet = jobapi.ToolSetRun
 	}
 	return jobs.Prepared{Subject: ic.Subject(), Comments: ic.Comments, Refs: ic.Refs(), Inputs: inputs, ToolSet: toolSet,
-		Checkout: jobs.CheckoutDefaultHead}, nil
+		Checkout: jobs.CheckoutDefaultHead, Needs: featurekit.TaskNeeds(task)}, nil
 }
 
 // Finalize implements steps.AgentStep. Whether commands ran is the
@@ -110,6 +114,7 @@ func Block() steps.Block {
 		Title: "Enrich bug report", Category: workflow.CategoryIssues, Icon: "bug", Needs: workflow.NeedsItem, Kit: "bug_enrichment", Reads: true,
 		Description: "Restates a bug report, lists missing information, suspects files and commits and, with reproduction on, tries to reproduce it.",
 		Inputs: []workflow.Input{
+			steps.PromptInput(featurekit.EnrichPrompt),
 			{Name: "reproduced_label", Type: workflow.TypeString, Literal: true, Default: "reproduced", MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
 				Description: "The verdict_label after a reproduced verdict; empty for none."},
 			{Name: "cannot_reproduce_label", Type: workflow.TypeString, Literal: true, Default: "cannot-reproduce", MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,

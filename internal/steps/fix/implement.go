@@ -61,7 +61,10 @@ func (*Implement) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, er
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
-	in := baseInputs(env)
+	in, err := baseInputs(env, featurekit.FixImplementPrompt)
+	if err != nil {
+		return jobs.Prepared{}, err
+	}
 	in.Plan = p
 	// The job asks for the run tool; package jobs grants it only where the
 	// repository has reproduction on, and the runner only when it can
@@ -117,6 +120,7 @@ func ImplementBlock(trigger string) steps.Block {
 		Title: "Implement fix", Category: workflow.CategoryFix, Icon: "code", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true, Outcomes: []string{"done", "blocked"},
 		Description: "Changes the code on the default branch head as the plan says, with the edit tools.",
 		Inputs: []workflow.Input{
+			steps.PromptInput(featurekit.FixImplementPrompt),
 			{Name: "plan", Type: "fix_plan", Required: true, Description: "The approved plan. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
 			workflow.InstructionsInput("the code"),
 			workflow.ProtectedPathsInput(),

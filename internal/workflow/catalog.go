@@ -17,6 +17,27 @@ type Catalog struct {
 	Types    []ObjectType  `json:"types"`
 	// Settings are the types a definition's settings may have.
 	Settings []SettingType `json:"settings"`
+	// Groups are the tabs a builder lists the step categories under.
+	Groups []StepGroup `json:"groups"`
+}
+
+// StepGroup is one tab of the step picker: the step categories it lists,
+// in order.
+type StepGroup struct {
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	Categories []string `json:"categories"`
+}
+
+// StepGroups returns the picker's tabs in order. Every step category
+// belongs to exactly one, which a test of the blocks checks.
+func StepGroups() []StepGroup {
+	return []StepGroup{
+		{ID: "ai", Title: "AI", Categories: []string{CategoryAI}},
+		{ID: "flow", Title: "Flow control", Categories: []string{CategoryFlow}},
+		{ID: "code", Title: "Code and repositories", Categories: []string{CategoryRepository, CategoryReview, CategoryIssues, CategoryFix}},
+		{ID: "messages", Title: "Messages and HTTP", Categories: []string{CategoryMessages}},
+	}
 }
 
 // EventType is one neutral event name.
@@ -104,6 +125,22 @@ type StepType struct {
 	// field names to type names) declares the fields of the output named
 	// "output", for the generic agent step.
 	DynamicOutput string `json:"dynamic_output,omitempty"`
+	// Presets are ready-made settings of the step's inputs a builder
+	// offers when the step is added, each one a complete, editable start.
+	Presets []StepPreset `json:"presets,omitempty"`
+}
+
+// StepPreset is a starting point for a step type: the inputs (With) a
+// builder fills in, which the author then edits. It never names a step
+// or trigger of the workflow, so it validates in any workflow the step
+// type itself fits.
+type StepPreset struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// Icon is a lucide icon name in kebab-case.
+	Icon string         `json:"icon"`
+	With map[string]any `json:"with"`
 }
 
 // Step kinds.
@@ -140,7 +177,7 @@ const (
 const (
 	CategoryAI         = "AI"
 	CategoryMessages   = "Messages and HTTP"
-	CategoryWorkflow   = "Workflow"
+	CategoryFlow       = "Flow control"
 	CategoryRepository = "Repository"
 	CategoryReview     = "Code review"
 	CategoryIssues     = "Issues"
@@ -149,7 +186,7 @@ const (
 
 // StepCategories lists the step categories in catalog order.
 func StepCategories() []string {
-	return []string{CategoryAI, CategoryMessages, CategoryWorkflow, CategoryRepository, CategoryReview, CategoryIssues, CategoryFix}
+	return []string{CategoryAI, CategoryMessages, CategoryFlow, CategoryRepository, CategoryReview, CategoryIssues, CategoryFix}
 }
 
 // Categories a builder lists events under. A repository trigger offers its

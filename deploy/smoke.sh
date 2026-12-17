@@ -204,7 +204,7 @@ expect 404 "POST /jobs (jobs are started through POST /workflows/{id}/runs)"
 acall GET /workflow-templates
 expect 200 "GET /workflow-templates"
 printf '%s' "$body" >"$tmp/templates.json"
-[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","enrichment","fix-issue","question-to-chat","review","triage","weekly-docs"]' ] ||
+[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","enrichment","fix-issue","issue-assistant","question-to-chat","review","scheduled-report","triage","weekly-docs"]' ] ||
   fail "unexpected workflow templates: $(jq -c '[.[].id]' "$tmp/templates.json")"
 jq -e 'all(.[]; (.name | length > 0) and (.description | length > 0) and (.yaml | length > 0) and (.definition.steps | length > 0))' "$tmp/templates.json" >/dev/null ||
   fail "a template lacks a name, description, YAML or steps: $body"
@@ -653,9 +653,9 @@ two_polls() {
   wait_for "another poll of $full_name" polls_after "$t"
 }
 
-# The three templates without an item name placeholders (a repository, a chat integration) that
+# The templates without an item name placeholders (a repository, a chat integration) that
 # exist nowhere, so a save is refused with a problem that points at the setting.
-for id in alert-to-issue weekly-docs question-to-chat; do
+for id in alert-to-issue weekly-docs question-to-chat scheduled-report; do
   acall POST /workflows/validate "$(jq -c --arg id "$id" '.[] | select(.id == $id) | {definition}' "$tmp/templates.json")"
   expect 200 "validating template $id as shipped"
   jq -e '(.problems | length > 0) and (.problems | all(.path | startswith("settings")))' <<<"$body" >/dev/null ||
@@ -694,7 +694,7 @@ done
 step "integrations: an HTTP API and a Mattermost webhook, both on the private network, secrets stored and never returned"
 
 # With its placeholders filled in, each of those templates is accepted.
-for id in alert-to-issue weekly-docs question-to-chat; do
+for id in alert-to-issue weekly-docs question-to-chat scheduled-report; do
   acall POST /workflows/validate "$(jq -c --arg id "$id" --arg r "$fref" '.[] | select(.id == $id) | .definition
     | (if .settings.repository then .settings.repository.value = $r else . end)
     | (if .settings.chat then .settings.chat.value = "smoke-chat" else . end) | {definition: .}' "$tmp/templates.json")"

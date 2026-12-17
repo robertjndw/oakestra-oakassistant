@@ -2,9 +2,11 @@ import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, type EdgeProps,
 import { CircleAlertIcon, PlusIcon } from 'lucide-react';
 import type { DragEvent, ReactNode } from 'react';
 
-import type { Condition } from '../api/types';
-import { eventOf, matchWords, switchedOff, titleOf } from './catalog';
+import type { Condition, Trigger, WorkflowStep } from '../api/types';
+import { conditionWords, eventOf, isFilter, matchWords, switchedOff, titleOf, triggerTitle } from './catalog';
 import { DRAG_TYPE, useDesigner } from './context';
+import { outputsOf, triggerData } from './data';
+import { DataFooter, FooterNote, stepChips, triggerChips } from './data-chips';
 import { NamedIcon } from './icons';
 import type { FlowData, FlowEdge, FlowNode, Slot } from './layout';
 import { repositoryOf, stepAt } from './model';
@@ -22,15 +24,57 @@ function Handles() {
   );
 }
 
-function Card({ selected, dimmed, problems, children, className = '', ...rest }: { selected: boolean; dimmed?: boolean; problems?: number; children: ReactNode; className?: string } & Record<string, unknown>) {
+/** The card every trigger, condition and step is drawn as: one size, three rows, nothing that can grow it. */
+function Card({
+  selected,
+  dimmed,
+  problems,
+  icon,
+  title,
+  subtitle,
+  subtitleTitle,
+  subtitleTone,
+  aside,
+  footer,
+  className = '',
+  ...rest
+}: {
+  selected: boolean;
+  dimmed?: boolean;
+  problems?: number;
+  icon?: string;
+  title: string;
+  subtitle?: ReactNode;
+  /** The subtitle's text when it is markup, for the tooltip of a truncated line. */
+  subtitleTitle?: string;
+  subtitleTone?: 'muted' | 'destructive';
+  aside?: ReactNode;
+  footer: ReactNode;
+  className?: string;
+} & Record<string, unknown>) {
   return (
     <div
       {...rest}
-      className={`${className} oas:relative oas:flex oas:h-full oas:w-full oas:items-center oas:gap-2 oas:rounded-lg oas:border oas:bg-card oas:px-3 oas:text-card-foreground oas:shadow-xs ${
+      className={`${className} oas:relative oas:grid oas:h-full oas:w-full oas:grid-rows-[2.25rem_1.25rem_minmax(0,1fr)] oas:rounded-lg oas:border oas:bg-card oas:text-card-foreground oas:shadow-xs ${
         selected ? 'oas:ring-2 oas:ring-ring' : ''
-      } ${dimmed ? 'oas:opacity-55' : ''} ${problems ? 'oas:border-destructive' : ''}`}
+      } ${problems ? 'oas:border-destructive' : ''}`}
     >
-      {children}
+      <div className={`oas:flex oas:min-w-0 oas:items-end oas:gap-2 oas:px-3 ${dimmed ? 'oas:opacity-55' : ''}`}>
+        <span className="oas:flex oas:size-6 oas:shrink-0 oas:items-center oas:justify-center oas:rounded-md oas:bg-muted oas:text-muted-foreground">
+          <NamedIcon name={icon} className="oas:size-3.5" />
+        </span>
+        <span className="oas:min-w-0 oas:flex-1 oas:truncate oas:pb-0.5 oas:text-sm oas:font-medium" title={title}>
+          {title}
+        </span>
+        {aside ? <span className="oas:flex oas:shrink-0 oas:items-center oas:gap-1.5 oas:pb-1">{aside}</span> : null}
+      </div>
+      <span
+        className={`oas:block oas:min-w-0 oas:truncate oas:pr-3 oas:pl-11 oas:text-xs oas:leading-5 ${subtitleTone === 'destructive' ? 'oas:text-destructive' : 'oas:text-muted-foreground'} ${dimmed ? 'oas:opacity-55' : ''}`}
+        title={subtitleTitle ?? (typeof subtitle === 'string' ? subtitle : undefined)}
+      >
+        {subtitle}
+      </span>
+      <div className="oas:mt-1 oas:min-w-0 oas:border-t oas:border-border/70">{footer}</div>
       {problems ? (
         <span className="oas:absolute oas:-top-2 oas:-right-2 oas:flex oas:size-5 oas:items-center oas:justify-center oas:rounded-full oas:bg-destructive oas:text-destructive-foreground" role="img" aria-label={`${problems} ${problems === 1 ? 'problem' : 'problems'}`}>
           <CircleAlertIcon className="oas:size-3.5" aria-hidden />
@@ -40,13 +84,30 @@ function Card({ selected, dimmed, problems, children, className = '', ...rest }:
   );
 }
 
-function Label({ title, subtitle }: { title: string; subtitle?: string }) {
-  return (
-    <span className="oas:min-w-0 oas:flex-1">
-      <span className="oas:block oas:truncate oas:text-sm oas:font-medium">{title}</span>
-      {subtitle ? <span className="oas:block oas:truncate oas:text-xs oas:text-muted-foreground">{subtitle}</span> : null}
-    </span>
-  );
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** One line on what a control step does, for the card's subtitle. */
+function detailOf(step: WorkflowStep, fallback?: string): string | undefined {
+  if (step.repeat) return `Up to ${plural(step.repeat.max ?? 0, 'round')}${step.repeat.until ? ', or until its condition holds' : ''}`;
+  if (step.branch) {
+    const names = (step.branch.cases ?? []).map((c) => c.name);
+    return `${names.join(', ')}${step.branch.else?.length ? ', else' : ''}`;
+  }
+  if (step.parallel) return `${plural(step.parallel.lanes?.length ?? 0, 'lane')} side by side`;
+  if (step.wait) {
+    const cases = Object.keys(step.wait.for ?? {});
+    return `For ${cases.join(' or ') || 'an event'}${step.wait.timeout ? `, at most ${step.wait.timeout}` : ''}`;
+  }
+  if (step.end) return `As ${step.end.state}${step.end.outcome ? `, ${step.end.outcome}` : ''}`;
+  return fallback;
+}
+
+/** What a node without outputs to read says in its footer instead. */
+function footerNote(step: WorkflowStep): string {
+  if (isFilter(step)) return 'Ends the other runs here';
+  if (step.end) return 'Ends the run here';
+  if (step.parallel) return 'Goes on when every lane ends';
+  return 'Only whether it ran';
 }
 
 export function StepNode({ data }: NodeProps<FlowNode>) {
@@ -57,55 +118,93 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
   const t = titleOf(catalog, step);
   const placed = problems.byNode.get(path);
   const draggable = !readOnly;
+  const off = switchedOff(def, step);
+  const nodes = outputsOf(catalog, step);
+  const chips = stepChips(nodes);
+  const detail = isFilter(step) ? t.subtitle : detailOf(step, t.subtitle);
+  const subtitle = [step.id, detail].filter(Boolean).join(' · ');
   return (
     <>
       <Handles />
       <Card
         selected={selected === path}
-        dimmed={switchedOff(def, step)}
+        dimmed={off}
         problems={placed?.length}
+        icon={t.icon}
+        title={t.title}
+        subtitle={subtitle}
+        aside={
+          <>
+            {off ? (
+              <span className="oas:rounded-sm oas:border oas:px-1 oas:text-xs oas:leading-4 oas:text-muted-foreground" title="The workflow's settings switch this step off, so it never runs.">
+                Off
+              </span>
+            ) : null}
+            {run ? <StateMark state={run.rowOf(path)?.state} extra={step.repeat && run.roundsOf(path) > 0 ? `${run.roundsOf(path)}x` : undefined} /> : null}
+          </>
+        }
+        footer={
+          nodes.length > 0 ? (
+            <DataFooter title={`${t.title}${step.id ? ` ${step.id}` : ''}`} chips={chips} note={footerNote(step)} groups={[{ id: `step:${step.id ?? path}`, title: t.title, icon: t.icon, nodes }]} />
+          ) : (
+            <FooterNote>{footerNote(step)}</FooterNote>
+          )
+        }
         draggable={draggable}
         onDragStart={(e: DragEvent) => {
           e.dataTransfer.setData(DRAG_TYPE, path);
           e.dataTransfer.effectAllowed = 'move';
         }}
         className="nodrag nopan"
-      >
-        <NamedIcon name={t.icon} className="oas:size-4 oas:shrink-0 oas:text-muted-foreground" />
-        <Label title={t.title} subtitle={step.id ? `${step.id}${t.subtitle ? ` - ${t.subtitle}` : ''}` : t.subtitle} />
-        {run ? <StateMark state={run.rowOf(path)?.state} extra={step.repeat && run.roundsOf(path) > 0 ? `${run.roundsOf(path)}x` : undefined} /> : null}
-      </Card>
+      />
     </>
   );
 }
 
-/** `connection:owner/name` as people say it: the name on the forge. */
-export const repositoryName = (ref: string): string => ref.slice(ref.indexOf(':') + 1);
+/**
+ * `connection:owner/name` as people say it: the name on the forge. A connection's name may hold
+ * anything, colons and spaces included ("GitHub App"), while a repository's name holds no colon, so
+ * the cut is at the last one.
+ */
+export const repositoryName = (ref: string): string => ref.slice(ref.lastIndexOf(':') + 1);
+
+/** What a trigger without an item is about, in one line: its schedule, its id or what its event means. */
+function triggerDetail(trigger: Trigger, description: string | undefined): string | undefined {
+  const cron = trigger.with?.cron;
+  if (typeof cron === 'string' && cron !== '') return `${cron}${typeof trigger.with?.timezone === 'string' ? ` (${trigger.with.timezone})` : ''}`;
+  const fields = trigger.with?.fields;
+  if (fields && typeof fields === 'object' && !Array.isArray(fields)) return `A form with ${plural(Object.keys(fields).length, 'field')}`;
+  return trigger.id ?? description;
+}
 
 export function TriggerNode({ data }: NodeProps<FlowNode>) {
   const { def, catalog, problems, selected } = useDesigner();
   const path = data.path ?? '';
   const trigger = def.triggers?.[Number(/\[(\d+)\]/.exec(path)?.[1])];
   if (!trigger) return null;
+  const groups = triggerData(def, catalog);
   const repository = repositoryOf(trigger);
+  const title = triggerTitle(catalog, trigger);
+  const footer = <DataFooter title={`the ${title} trigger`} chips={triggerChips(groups)} groups={groups} />;
   if (repository) {
     const names = repository.repositories.map(repositoryName);
     const events = repository.events.map((m) => matchWords(catalog, m));
+    const missing = names.length === 0 ? 'Choose a repository' : events.length === 0 ? 'Choose what starts a run' : undefined;
+    const line = missing ?? `${names.join(', ')} · ${events.join(', ')}`;
     return (
       <>
         <Handles />
-        <Card selected={selected === path} problems={problems.byNode.get(path)?.length}>
-          <NamedIcon name="folder-git-2" className="oas:size-4 oas:shrink-0 oas:self-start oas:mt-3 oas:text-muted-foreground" />
-          <span className="oas:min-w-0 oas:flex-1">
-            <span className="oas:block oas:truncate oas:text-sm oas:font-medium">Repository</span>
-            <span className={`oas:block oas:truncate oas:text-xs ${names.length === 0 ? 'oas:text-destructive' : ''}`} title={names.join(', ')}>
-              {names.length === 0 ? 'Choose a repository' : names.join(', ')}
-            </span>
-            <span className="oas:block oas:truncate oas:text-xs oas:text-muted-foreground" title={events.join(', ')}>
-              {events.length === 0 ? 'Choose what starts a run' : events.join(', ')}
-            </span>
-          </span>
-        </Card>
+        <Card
+          selected={selected === path}
+          problems={problems.byNode.get(path)?.length}
+          icon="folder-git-2"
+          title="Repository"
+          subtitle={line}
+          subtitleTitle={[names.join(', '), events.join(', ')].filter(Boolean).join('\n') || line}
+          subtitleTone={missing ? 'destructive' : 'muted'}
+          aside={names.length > 1 ? <span className="oas:text-xs oas:text-muted-foreground">{plural(names.length, 'repository', 'repositories')}</span> : undefined}
+          footer={footer}
+        />
       </>
     );
   }
@@ -113,20 +212,22 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
   return (
     <>
       <Handles />
-      <Card selected={selected === path} problems={problems.byNode.get(path)?.length}>
-        <NamedIcon name={event?.icon ?? 'zap'} className="oas:size-4 oas:shrink-0 oas:text-muted-foreground" />
-        <Label title={event?.title ?? trigger.event ?? 'Trigger'} subtitle={trigger.id ?? (event ? undefined : 'Unknown trigger')} />
-      </Card>
+      <Card
+        selected={selected === path}
+        problems={problems.byNode.get(path)?.length}
+        icon={event?.icon ?? 'zap'}
+        title={title}
+        subtitle={event ? triggerDetail(trigger, event.description) : 'Unknown trigger'}
+        subtitleTone={event ? 'muted' : 'destructive'}
+        footer={footer}
+      />
     </>
   );
 }
 
 function summary(c: Condition): string {
-  if (c.ask) return `Asks: ${c.ask}`;
-  if (c.all) return `All of ${c.all.length} checks`;
-  if (c.any) return `Any of ${c.any.length} checks`;
-  if (c.not) return 'Not ...';
-  return c.field ?? 'Condition';
+  const words = conditionWords(c);
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export function ConditionNode() {
@@ -134,10 +235,14 @@ export function ConditionNode() {
   return (
     <>
       <Handles />
-      <Card selected={selected === 'if'} problems={problems.byNode.get('if')?.length}>
-        <NamedIcon name="filter" className="oas:size-4 oas:shrink-0 oas:text-muted-foreground" />
-        <Label title="Only when" subtitle={def.if ? summary(def.if) : ''} />
-      </Card>
+      <Card
+        selected={selected === 'if'}
+        problems={problems.byNode.get('if')?.length}
+        icon="filter"
+        title="Only when"
+        subtitle={def.if ? summary(def.if) : ''}
+        footer={<FooterNote>Other runs are skipped here</FooterNote>}
+      />
     </>
   );
 }

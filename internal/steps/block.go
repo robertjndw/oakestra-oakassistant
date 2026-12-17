@@ -26,7 +26,7 @@ func EngineImplemented(id string) bool { return id == StartWorkflow }
 // StartWorkflowBlock is the catalog entry of start_workflow.
 func StartWorkflowBlock() Block {
 	return Block{Type: workflow.StepType{ID: StartWorkflow, Kind: workflow.KindAction,
-		Title: "Start workflow", Category: workflow.CategoryWorkflow, Icon: "workflow", Needs: workflow.NeedsItem,
+		Title: "Start workflow", Category: workflow.CategoryFlow, Icon: "workflow", Needs: workflow.NeedsItem,
 		Description: "Starts another workflow on the same item, if it has the workflow.started trigger, under that workflow's own dedupe key. A run started this way cannot start another.",
 		Inputs: []workflow.Input{
 			{Name: "workflow", Type: workflow.TypeString, Literal: true, Required: true, MaxLength: workflow.MaxNameLength, Description: "The workflow's name."},

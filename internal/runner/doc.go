@@ -24,7 +24,10 @@
 // error, 501, the budget, the timeout, a result that does not validate)
 // is an event, "The decision model did not answer (...); the language
 // model decides instead.", and the job runs as without a decision model:
-// a Fast triage becomes Thorough.
+// a Fast triage becomes Thorough. A spec whose inputs carry the author's
+// own task asks nothing (the kit's plan is only a note): the decision model
+// would answer without the author's words, so the agent decides
+// everything.
 //
 // # Checkout
 //

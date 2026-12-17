@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestGolden(t *testing.T) {
 }
 
 func TestTemplatesCoverEveryFeature(t *testing.T) {
-	want := []string{"alert-to-issue", "enrichment", "fix-issue", "question-to-chat", "review", "triage", "weekly-docs"}
+	want := []string{"alert-to-issue", "enrichment", "fix-issue", "issue-assistant", "question-to-chat", "review", "scheduled-report", "triage", "weekly-docs"}
 	var got []string
 	for _, tpl := range workflow.Templates() {
 		got = append(got, tpl.ID)
@@ -96,6 +97,15 @@ func TestTemplatesCoverEveryFeature(t *testing.T) {
 	}
 	if _, ok := workflow.LookupTemplate("nope"); ok {
 		t.Fatal("LookupTemplate(nope) found something")
+	}
+}
+
+func TestEveryTemplateHasACategory(t *testing.T) {
+	cats := workflow.TemplateCategories()
+	for _, tpl := range workflow.Templates() {
+		if !slices.Contains(cats, tpl.Category) {
+			t.Errorf("template %s has category %q, want one of %v", tpl.ID, tpl.Category, cats)
+		}
 	}
 }
 
@@ -254,6 +264,22 @@ func TestFixIssueTemplates(t *testing.T) {
 			if err != nil || got != c.want {
 				t.Errorf("%s: %s on an issue by_assistant=%v starts %v, want %v (%v)", id, c.event, c.byBot, got, c.want, err)
 			}
+		}
+	}
+}
+
+func TestIssueAssistantSkipsItsOwnIssues(t *testing.T) {
+	tpl, _ := workflow.LookupTemplate("issue-assistant")
+	d, err := tpl.Definition()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, byBot := range []bool{true, false} {
+		data := map[string]any{"event": map[string]any{"name": "issue.opened"},
+			"item": map[string]any{"state": "open", "by_assistant": byBot}}
+		got, err := workflow.Evaluate(d.If, data, nil)
+		if err != nil || got == byBot {
+			t.Errorf("by_assistant=%v starts %v (%v)", byBot, got, err)
 		}
 	}
 }

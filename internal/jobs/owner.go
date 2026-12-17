@@ -101,6 +101,11 @@ type Prepared struct {
 	// no clone token is minted, Repository and Refs are ignored and the
 	// agent gets no tool but finish.
 	Workspace string
+	// Needs are runner capabilities (jobapi.Capability*) the job cannot run
+	// without, such as a prompt its author changed. A runner that does not
+	// announce one fails the job with a sentence instead of running it the
+	// old way.
+	Needs []string
 }
 
 // SkipError from Prepare ends the job as cancelled with a plain-language

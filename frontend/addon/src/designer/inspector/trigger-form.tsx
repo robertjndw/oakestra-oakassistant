@@ -4,8 +4,11 @@ import { Trash2Icon } from 'lucide-react';
 import type { Json, Trigger } from '../../api/types';
 import { eventOf, ITEMLESS_SOURCES } from '../catalog';
 import { useDesigner } from '../context';
+import { triggerData } from '../data';
+import { DataPanel, InspectorTabs } from './data-tabs';
 import { removeTrigger, updateTrigger } from '../model';
 import { fieldProblem } from '../problems';
+import { settingsData } from './cases-editor';
 import { ConditionEditor } from './condition-editor';
 import { FieldRow, UnknownKeys } from './controls';
 import { FieldsEditor } from './fields-editor';
@@ -22,7 +25,7 @@ export function withKey<T extends Record<string, unknown>>(m: T, key: string, va
 
 /** An event trigger: a webhook, a schedule or a form. Events with an item live inside a Repository trigger. */
 
-export function TriggerInspector({ index }: { index: number }) {
+function TriggerConfigure({ index }: { index: number }) {
   const { def, catalog, readOnly, actions, problems } = useDesigner();
   const trigger = def.triggers?.[index];
   if (!trigger) return null;
@@ -79,7 +82,7 @@ export function TriggerInspector({ index }: { index: number }) {
             input={input}
             value={withValues[input.name]}
             readOnly={readOnly}
-            references={[]}
+            data={settingsData(def)}
             error={fieldProblem(placed, `with.${input.name}`)}
             onChange={(v) => setWith(input.name, v, `with:${key}:${input.name}`)}
           />
@@ -98,7 +101,7 @@ export function TriggerInspector({ index }: { index: number }) {
       >
         <Input id="trigger-id" value={trigger.id ?? ''} readOnly={readOnly} onChange={(e) => set((m) => withKey(m, 'id', e.target.value === '' ? undefined : e.target.value), `id:${key}`)} />
       </FieldRow>
-      <ConditionEditor label="Only when (settings)" value={trigger.if} readOnly={readOnly} references={[]} onChange={(c) => set((m) => withKey(m, 'if', c))} />
+      <ConditionEditor label="Only when (settings)" value={trigger.if} readOnly={readOnly} data={settingsData(def)} onChange={(c) => set((m) => withKey(m, 'if', c))} />
       <UnknownKeys keys={unknown} />
       {readOnly ? null : (
         <Button
@@ -118,5 +121,24 @@ export function TriggerInspector({ index }: { index: number }) {
         </Button>
       )}
     </div>
+  );
+}
+
+/** The trigger's views: its configuration, and what starting the workflow hands to the steps. */
+export function TriggerInspector({ index }: { index: number }) {
+  const { def, catalog, samples } = useDesigner();
+  return (
+    <InspectorTabs
+      key={index}
+      configure={<TriggerConfigure index={index} />}
+      output={
+        <DataPanel
+          groups={triggerData(def, catalog)}
+          samples={samples}
+          intro="Data every step gets from this trigger. Click a field to copy its template."
+          empty="This trigger passes no data to the steps."
+        />
+      }
+    />
   );
 }

@@ -31,7 +31,10 @@
 //
 // Block returns the step type as a steps.Block: its catalog entry (inputs,
 // outputs, title, category, icon, what a run needs) beside its
-// implementation; internal/blocks lists it.
+// implementation; internal/blocks lists it. The entry carries presets
+// (presets.go): complete, editable prompts with context and output for the
+// common tasks (classify, summarize, extract, answer, draft a reply, review
+// changes, change files), which name no other step or trigger.
 //
 // The package imports steps, workflow, featurekit, jobs, jobapi and forge, and
 // no engine or adapter.

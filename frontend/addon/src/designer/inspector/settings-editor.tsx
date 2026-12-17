@@ -1,10 +1,11 @@
 import { Button, Input, OptionSelect, Switch, Textarea } from '@oakestra/ui';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { Json, WorkflowDefinition } from '../../api/types';
 import { EDITABLE_TYPES, inferType, readSettings, type Setting } from '../../workflows/settings';
 import { FieldRow, ListRows, MapRows, ReadOnlyValue } from './controls';
+import { takeRequestedSetting } from './setting-request';
 
 const NAME = /^[a-z][a-z0-9_]*$/;
 const NUMBER_TYPES = ['number', 'integer'];
@@ -195,13 +196,21 @@ export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefin
   const settings = readSettings(def);
   const raw = isRecord(def.settings) ? (def.settings as Block) : {};
   const set = (next: Block) => onChange(Object.keys(next).length === 0 ? undefined : next);
+  const [wanted] = useState(takeRequestedSetting);
+  const wantedRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    wantedRef.current?.scrollIntoView?.({ block: 'nearest' });
+    wantedRef.current?.focus();
+  }, []);
   return (
     <div className="oas:flex oas:flex-col oas:gap-2" role="group" aria-label="Settings">
       <span className="oas:text-sm oas:font-medium">Settings</span>
       <p className="oas:text-xs oas:text-muted-foreground">Fixed values the steps read as {'{{ settings.<name> }}'}. People change their values in the Settings tab.</p>
       {settings.map((s) => (
-        <details key={s.name} className="oas:rounded-md oas:border oas:p-2">
-          <summary className="oas:cursor-pointer oas:text-sm">{s.name}</summary>
+        <details key={s.name} open={s.name === wanted ? true : undefined} className="oas:rounded-md oas:border oas:p-2">
+          <summary ref={s.name === wanted ? wantedRef : undefined} className="oas:cursor-pointer oas:text-sm">
+            {s.name}
+          </summary>
           <div className="oas:mt-3">
             <SettingEditor setting={s} raw={raw[s.name]} block={raw} readOnly={readOnly} onBlock={set} />
           </div>

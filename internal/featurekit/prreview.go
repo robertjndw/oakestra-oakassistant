@@ -112,6 +112,9 @@ type ReviewInputs struct {
 	// review. It is trusted, like the agent notes, and goes into the prompt
 	// unfenced.
 	Instructions string `json:"instructions,omitempty"`
+	// Prompt is the task the workflow's author wrote in place of
+	// ReviewPrompt; empty for the built-in one.
+	Prompt []PromptPart `json:"prompt,omitempty"`
 }
 
 // ChangedFile is one file of the pull request.
@@ -138,10 +141,13 @@ func (prReviewKit) DefaultMaxSteps() int { return 80 }
 
 func (prReviewKit) Schema() json.RawMessage { return PRReviewSchema() }
 
-// reviewSystem is the fixed part of the review prompt. Each rule carries
-// its reason because models follow an explained rule more faithfully than
-// a bare one. The prompt is never compacted, so it stays short.
-const reviewSystem = `You are a careful senior engineer reviewing a pull request. You have read-only tools over a checkout of the pull request's head commit. Each finding becomes a review comment the author has to read and answer, so report only what is worth their time.
+// ReviewPrompt is the review step's task as built in: the reviewer's role,
+// what to report and how to judge and word a finding. A workflow's author
+// may replace it (ReviewInputs.Prompt); the placing rules, the summary's
+// layout, the data and the result section stay. Each rule carries its
+// reason because models follow an explained rule more faithfully than a
+// bare one. The prompt is never compacted, so it stays short.
+const ReviewPrompt = `You are a careful senior engineer reviewing a pull request. You have read-only tools over a checkout of the pull request's head commit. Each finding becomes a review comment the author has to read and answer, so report only what is worth their time.
 
 ## What to report
 
@@ -171,9 +177,12 @@ Rate each finding by its real consequence:
 
 The title names the problem and its effect in one line, so a reader who only sees the title knows what breaks ("Retry loop never stops when the token expires", not "Possible issue in retry logic"). The body says what goes wrong, with a concrete input or code path, why it matters, and how to fix it, in 2 to 4 short sentences; the author reads it next to the code, so do not explain the code back to them. Do not write line numbers or severity words into the title or body, and do not praise: the server shows the location and the severity itself, so repeating them is noise.
 
-Write findings and the summary like a colleague leaving a quick note: plain words and short sentences, no em dashes, and no stock phrases such as "Overall", "It's worth noting" or "This PR introduces".
+Write findings and the summary like a colleague leaving a quick note: plain words and short sentences, no em dashes, and no stock phrases such as "Overall", "It's worth noting" or "This PR introduces".`
 
-## Placing a finding
+// reviewRules follow the task whatever it says: a finding the diff cannot
+// hold lands where nobody reads it, and the summary's layout is part of
+// the result the server posts.
+const reviewRules = `## Placing a finding
 
 - Anchor it on the narrowest changed lines that show the problem: line is the last of them, and start_line the first when the problem spans several lines of one hunk.
 - Use line 0 for a point about a file as a whole, such as a test file that tests nothing or a file in the wrong place.
@@ -216,7 +225,8 @@ func (prReviewKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (
 		base = "origin/" + spec.Repo.BaseRef
 	}
 
-	sys := reviewSystem + agent.UntrustedNotice
+	task, values := taskOf(in.Prompt, ReviewPrompt)
+	sys := task + "\n\n" + reviewRules + agent.UntrustedNotice
 
 	var u strings.Builder
 	s := spec.Subject
@@ -311,6 +321,7 @@ func (prReviewKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (
 		u.WriteString("Use request_changes for problems that must be fixed before merging; it is posted as a comment here. ")
 	}
 	u.WriteString("An empty findings list is a valid result.\n")
+	writeValues(&u, values)
 	return Prompt{System: sys, User: u.String()}, nil
 }
 

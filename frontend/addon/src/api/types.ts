@@ -649,6 +649,8 @@ export interface WorkflowTemplate {
   id: string;
   name: string;
   description: string;
+  /** The domain it is listed under (Code, Issues, ...); absent from older servers. */
+  category?: string;
   yaml: string;
   definition: WorkflowDefinition;
 }
@@ -713,6 +715,23 @@ export interface CatalogStep {
   outputs?: CatalogOutput[];
   outcomes?: string[];
   dynamic_output?: string;
+  /** Ready-made ways to use the step type, each a set of inputs the author then edits. */
+  presets?: CatalogPreset[];
+}
+
+export interface CatalogPreset {
+  id: string;
+  title: string;
+  description: string;
+  icon?: string;
+  with: Record<string, Json>;
+}
+
+/** A tab of the step palette: the step categories it holds, in order. */
+export interface CatalogGroup {
+  id: string;
+  title: string;
+  categories: string[];
 }
 
 export interface CatalogEvent {
@@ -754,6 +773,8 @@ export interface Catalog {
   triggers?: CatalogTrigger[];
   events: CatalogEvent[];
   steps: CatalogStep[];
+  /** Absent from older servers, where the categories are listed without tabs. */
+  groups?: CatalogGroup[];
   types: { name: string; description: string; fields?: CatalogOutput[] }[];
   settings?: { name: string; description: string; max_length?: number; max_items?: number }[];
 }

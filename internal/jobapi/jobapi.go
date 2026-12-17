@@ -44,10 +44,14 @@ const (
 	// CapabilityWorkspaceNone: the runner honours Spec.Workspace none and
 	// runs the agent without a checkout.
 	CapabilityWorkspaceNone = "workspace_none"
+	// CapabilityCustomPrompt: the runner builds a built-in kit's prompt
+	// from the task its inputs carry (the kit's prompt field) instead of
+	// the kit's own text. An older runner refuses those inputs as unknown.
+	CapabilityCustomPrompt = "custom_prompt"
 )
 
 // Capabilities is what this package's runner announces.
-var Capabilities = []string{CapabilityWorkspaceNone}
+var Capabilities = []string{CapabilityWorkspaceNone, CapabilityCustomPrompt}
 
 // HasCapability reports whether the header value lists c.
 func HasCapability(header, c string) bool {

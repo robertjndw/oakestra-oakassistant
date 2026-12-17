@@ -10,11 +10,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 const (
@@ -250,8 +250,8 @@ func normalizeConfig(in map[string]string) map[string]string {
 // with withSecret the driver also checks the secret (and the other fields
 // against it). Messages start with the key of the field they are about.
 func (a *API) validateConnection(p forge.Platform, name, baseURL string, cfg map[string]string, secret []byte, withSecret bool) error {
-	if name == "" || utf8.RuneCountInString(name) > maxNameLen {
-		return fieldError("name", "must be 1 to %d characters", maxNameLen)
+	if problem := workflow.ConnectionNameProblem(name); problem != "" {
+		return fieldError("name", "%s", problem)
 	}
 	if !isHTTPURL(baseURL) {
 		if p.DefaultBaseURL != "" {

@@ -130,7 +130,20 @@ type EnrichInputs struct {
 	// ReproductionRequested is true when the repository has reproduction
 	// on; the runner decides whether it can honour it.
 	ReproductionRequested bool `json:"reproduction_requested,omitempty"`
+	// Prompt is the task the workflow's author wrote in place of
+	// EnrichPrompt; empty for the built-in one. With it the decision model
+	// is not asked, since it would decide without the author's words.
+	Prompt []PromptPart `json:"prompt,omitempty"`
 }
+
+// EnrichPrompt is the enrich step's task as built in. A workflow's author
+// may replace it (EnrichInputs.Prompt); the run tool's rules, the issue,
+// how to work and the result section stay.
+const EnrichPrompt = "You enrich a bug report for the maintainers of a software repository, so whoever picks it up can " +
+	"start right away. You have tools over a checkout of the repository's default branch. Restate the bug " +
+	"precisely, find the code that most likely holds it, look for the commits that may have introduced it, list " +
+	"what the reporter left out, and give the smallest recipe that should show the bug. Commits you name are " +
+	"suspicions, never accusations; say why you suspect each one."
 
 type bugEnrichmentKit struct{}
 
@@ -149,12 +162,9 @@ func (bugEnrichmentKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspa
 	}
 	reproduce := ws.RunTool && spec.ToolSet == jobapi.ToolSetRun
 
+	task, values := taskOf(in.Prompt, EnrichPrompt)
 	var sys strings.Builder
-	sys.WriteString("You enrich a bug report for the maintainers of a software repository, so whoever picks it up can " +
-		"start right away. You have tools over a checkout of the repository's default branch. Restate the bug " +
-		"precisely, find the code that most likely holds it, look for the commits that may have introduced it, list " +
-		"what the reporter left out, and give the smallest recipe that should show the bug. Commits you name are " +
-		"suspicions, never accusations; say why you suspect each one.\n\n")
+	sys.WriteString(task + "\n\n")
 	if reproduce {
 		sys.WriteString("You also have the run tool and may try to reproduce the bug. Commands run as an unprivileged " +
 			"user in a separate copy of the checkout with no credentials and no network access to other systems.\n\n")
@@ -196,6 +206,7 @@ func (bugEnrichmentKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspa
 		"lists what the reporter should add, as short requests. The reproduction recipe is for a human: numbered " +
 		"steps, the smallest that should show the bug. Severity is your estimate of the impact on users; use unknown " +
 		"when the report does not say enough. Lists may be empty.\n")
+	writeValues(&u, values)
 	return Prompt{System: sys.String(), User: u.String()}, nil
 }
 

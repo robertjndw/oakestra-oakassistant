@@ -149,9 +149,16 @@ func limits(env steps.Env) (maxFiles int, protected []string) {
 	return maxFiles, protected
 }
 
-func baseInputs(env steps.Env) featurekit.FixInputs {
+// baseInputs are what every fix job hears; def is the phase's built-in
+// task, which the step's prompt input replaces when the author changed it.
+func baseInputs(env steps.Env, def string) (featurekit.FixInputs, error) {
 	maxFiles, protected := limits(env)
-	return featurekit.FixInputs{MaxChangedFiles: maxFiles, ProtectedPaths: protected, Instructions: strings.TrimSpace(strIn(env.Inputs, "instructions"))}
+	task, err := featurekit.CustomTask(env.Inputs["prompt"], def)
+	if err != nil {
+		return featurekit.FixInputs{}, steps.Fail("The step's prompt could not be read.", err)
+	}
+	return featurekit.FixInputs{MaxChangedFiles: maxFiles, ProtectedPaths: protected,
+		Instructions: strings.TrimSpace(strIn(env.Inputs, "instructions")), Prompt: task}, nil
 }
 
 func prepared(in featurekit.FixInputs, subject jobapi.Subject, comments []jobapi.Comment, refs jobapi.Repo, toolSet string, checkout jobs.CheckoutRef) (jobs.Prepared, error) {
@@ -160,7 +167,7 @@ func prepared(in featurekit.FixInputs, subject jobapi.Subject, comments []jobapi
 		return jobs.Prepared{}, err
 	}
 	return jobs.Prepared{Subject: subject, Comments: comments, Refs: refs, Inputs: raw, ToolSet: toolSet,
-		MaxChangedFiles: in.MaxChangedFiles, Checkout: checkout}, nil
+		MaxChangedFiles: in.MaxChangedFiles, Checkout: checkout, Needs: featurekit.TaskNeeds(in.Prompt)}, nil
 }
 
 // pullOf reads a pull input: its number, the repository it names and the

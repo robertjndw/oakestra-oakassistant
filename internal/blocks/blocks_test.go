@@ -2,6 +2,9 @@ package blocks
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -212,4 +215,93 @@ func TestCatalogTriggers(t *testing.T) {
 	if c.Triggers[3].Title != "Form" {
 		t.Errorf("the manual trigger is titled %q", c.Triggers[3].Title)
 	}
+}
+
+// TestStepCategoriesAreGrouped: a step type whose category is in no group
+// would be missing from the picker.
+func TestStepCategoriesAreGrouped(t *testing.T) {
+	c := MustCatalog()
+	for _, st := range c.Steps {
+		n := 0
+		for _, g := range c.Groups {
+			if slices.Contains(g.Categories, st.Category) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: category %q is in %d groups, want 1", st.ID, st.Category, n)
+		}
+	}
+	for _, cat := range workflow.StepCategories() {
+		if !slices.ContainsFunc(c.Groups, func(g workflow.StepGroup) bool { return slices.Contains(g.Categories, cat) }) {
+			t.Errorf("category %q is in no group", cat)
+		}
+	}
+	want := []string{"ai", "flow", "code", "messages"}
+	var got []string
+	for _, g := range c.Groups {
+		got = append(got, g.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("groups %v, want %v", got, want)
+	}
+}
+
+// TestPresetsValidate: every preset is a valid step on its own, on an
+// issue or (when it reads a diff) a pull request, with an icon of the
+// designer's set.
+func TestPresetsValidate(t *testing.T) {
+	c := MustCatalog()
+	icons := knownIcons(t)
+	total := 0
+	for _, st := range c.Steps {
+		seen := map[string]bool{}
+		for _, p := range st.Presets {
+			total++
+			if p.ID == "" || p.Title == "" || p.Description == "" || len(p.With) == 0 || seen[p.ID] {
+				t.Errorf("%s preset %q: id, title, description and with must be set, ids unique", st.ID, p.ID)
+			}
+			seen[p.ID] = true
+			if !icons[p.Icon] {
+				t.Errorf("%s preset %s: the designer has no icon %q", st.ID, p.ID, p.Icon)
+			}
+			event, on := "issue.opened", "issue"
+			if ctx, _ := p.With["context"].([]any); slices.Contains(ctx, any(workflow.ContextDiff)) {
+				event, on = "pull.opened", "pull"
+			}
+			with, err := json.Marshal(p.With)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := fmt.Sprintf("name: Preset\ntriggers:\n  - repository:\n      repositories: []\n      events:\n        - event: %s\n        - command: go\n          on: %s\nsteps:\n  - id: step\n    uses: %s\n    with: %s\n", event, on, st.ID, with)
+			d, err := workflow.DecodeYAML([]byte(src))
+			if err != nil {
+				t.Errorf("%s preset %s: %v", st.ID, p.ID, err)
+				continue
+			}
+			if ps := workflow.Validate(d, c); len(ps) > 0 {
+				t.Errorf("%s preset %s: %v", st.ID, p.ID, ps)
+			}
+		}
+	}
+	if total < 7 {
+		t.Errorf("%d presets, want at least 7 for the agent step", total)
+	}
+}
+
+// knownIcons are the lucide names the designer's icon table has.
+func knownIcons(t *testing.T) map[string]bool {
+	t.Helper()
+	b, err := os.ReadFile("../../frontend/addon/src/designer/icons.tsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s+'?([a-z0-9-]+)'?: \w+Icon,`).FindAllStringSubmatch(string(b), -1) {
+		out[m[1]] = true
+	}
+	if len(out) < 10 {
+		t.Fatalf("found %d icons in icons.tsx", len(out))
+	}
+	return out
 }

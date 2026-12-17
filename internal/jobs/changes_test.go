@@ -420,3 +420,40 @@ func TestBareSpecOldRunner(t *testing.T) {
 		t.Fatalf("job = %s %q", got.State, got.Error)
 	}
 }
+
+// TestCustomPromptOldRunner fails a job whose step's prompt was changed when
+// its runner does not say it can build the prompt from it: an older image
+// would refuse the inputs or run the built-in task instead. The sentence
+// names that reason, not the workspace.
+func TestCustomPromptOldRunner(t *testing.T) {
+	h := editHarness(t, Prepared{Needs: []string{jobapi.CapabilityCustomPrompt}}, false)
+	j, tok := h.start(h.enqueuePhase(5, featurekit.PhaseImplement, "").ID)
+	req, err := http.NewRequest(http.MethodGet, h.pub.URL+jobapi.PathPrefix+j.ID+jobapi.RouteSpec, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set(jobapi.HeaderCapabilities, jobapi.CapabilityWorkspaceNone)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		t.Fatal("an old runner got the spec")
+	}
+	got, err := h.m.Get(t.Context(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateFailed || !strings.Contains(got.Error, "runner image is older") ||
+		!strings.Contains(got.Error, "a step whose prompt was changed") {
+		t.Fatalf("job = %s %q", got.State, got.Error)
+	}
+
+	h = editHarness(t, Prepared{Needs: []string{jobapi.CapabilityCustomPrompt}}, false)
+	j, tok = h.start(h.enqueuePhase(6, featurekit.PhaseImplement, "").ID)
+	if _, err := h.client(j.ID, tok).Spec(t.Context()); err != nil {
+		t.Fatalf("a current runner was refused: %v", err)
+	}
+}

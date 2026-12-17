@@ -129,6 +129,14 @@ type Decided struct {
 	Decisions Decisions
 }
 
+// customTaskNote is the job event of a kit whose task the workflow's author
+// rewrote. The decision model only sees the issue and the built-in
+// questions, so its answers would stand over the author's words: the
+// language model decides everything, under the author's task, as it does
+// in Thorough for whatever the decision model left open.
+const customTaskNote = "The step's prompt was changed, so the language model decides everything under it and the " +
+	"decision model is not asked."
+
 // Overlay writes fields and the decisions block over result (an object;
 // "" or null start from an empty one). A decisions key in result is
 // replaced, so the agent can never supply its own.

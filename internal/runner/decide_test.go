@@ -235,3 +235,29 @@ func TestRunWithoutDecisionSpecNeverDecides(t *testing.T) {
 		t.Errorf("decided without a decision model: %+v, %d requests", res.Decisions, s.decides)
 	}
 }
+
+// TestRunCustomTaskTriageRunsAgent: with the author's own task, a fast
+// triage neither asks the decision model nor lets it answer alone; the
+// agent runs under that task and decides everything.
+func TestRunCustomTaskTriageRunsAgent(t *testing.T) {
+	src, base, _ := gitRepo(t, 1, 0)
+	spec := triageJobSpec(t, featurekit.DepthFast, "file://"+src, base)
+	in, _ := json.Marshal(featurekit.TriageInputs{Labels: []featurekit.LabelInfo{{Name: "bug"}, {Name: "docs"}},
+		Assignable: []string{}, MaxLabels: 3, Depth: featurekit.DepthFast,
+		Prompt: []featurekit.PromptPart{{Kind: featurekit.PartText, Text: "Label only documentation reports."}}})
+	spec.Inputs = in
+	s := &jobServer{t: t, spec: spec, decide: judge(featurekit.TypeBug), llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
+	s.run()
+	res := decodeTriage(t, s.result)
+	if res.Decisions != nil || s.decides != 0 || !slices.Equal(res.Labels, []string{"docs"}) {
+		t.Errorf("result = %+v, %d decide requests", res, s.decides)
+	}
+	reqs := s.llm.Requests()
+	if len(reqs) == 0 || !strings.HasPrefix(reqs[0].Decoded()[0].Content, "Label only documentation reports.\n\n") ||
+		strings.Contains(reqs[0].Decoded()[0].Content, featurekit.TriagePrompt) {
+		t.Error("the agent did not get the author's task")
+	}
+	if !s.hasEvent("The step's prompt was changed") {
+		t.Errorf("events = %q", s.events)
+	}
+}

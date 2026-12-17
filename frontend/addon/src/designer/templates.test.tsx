@@ -5,6 +5,7 @@ import { Harness, render, stubFlowDom } from '../../test/designer-harness';
 import { templateDefinition } from '../../test/fixtures';
 import userEvent from '@testing-library/user-event';
 import { screen } from '@testing-library/react';
+import { hiddenSteps } from './layout';
 import { listSteps } from './model';
 import type { WorkflowDefinition } from '../api/types';
 
@@ -18,6 +19,11 @@ describe.each(['review', 'triage', 'enrichment', 'fix-issue', 'alert-to-issue', 
     render(<Harness initial={def} onChange={(d) => seen.push(d)} />);
     await screen.findByRole('region', { name: 'Workflow designer' });
     const steps = listSteps(def).map((e) => e.path);
+    // What the settings switch off is left out until asked for; everything else is drawn from the start.
+    const hidden = [...hiddenSteps(def)];
+    const under = (path: string) => hidden.some((h) => path === h || path.startsWith(`${h}.`));
+    for (const path of steps) expect(document.querySelector(`[data-id="step:${path}"]`), path).toSatisfy((n) => (n === null) === under(path));
+    if (hidden.length > 0) fireEvent.click(screen.getByRole('button', { name: `Show ${hidden.length} switched-off ${hidden.length === 1 ? 'step' : 'steps'}` }));
     for (const path of steps) expect(document.querySelector(`[data-id="step:${path}"]`), path).not.toBeNull();
     for (const node of document.querySelectorAll('.react-flow__node')) {
       const id = node.getAttribute('data-id') ?? '';

@@ -17,6 +17,11 @@
 //     In a dry run it writes nothing and returns a Preview of what it
 //     would do (the shape of the dashboard's job preview).
 //
+// PromptInput is the catalog entry of the prompt input every built-in
+// agent step type has: its default is the kit's built-in task, it is fenced
+// like the generic agent's prompt, and package featurekit keeps the data,
+// the server's rules and the result section outside it.
+//
 // Integrations (Env.Integrations) is how a step reaches an outside service
 // an admin set up: Lookup, Request (HTTP) and Send (chat), by name only.
 // SendOnce makes such a call at most once where repeating it is unsafe: it

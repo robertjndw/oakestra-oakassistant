@@ -579,6 +579,7 @@ type templateJSON struct {
 	ID          string          `json:"id"`
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
+	Category    string          `json:"category"`
 	YAML        string          `json:"yaml"`
 	Definition  json.RawMessage `json:"definition"`
 }
@@ -597,7 +598,7 @@ func (a *API) listTemplates(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		out = append(out, templateJSON{ID: t.ID, Name: d.Name, Description: d.Description, YAML: string(t.YAML), Definition: def})
+		out = append(out, templateJSON{ID: t.ID, Name: d.Name, Description: d.Description, Category: t.Category, YAML: string(t.YAML), Definition: def})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }

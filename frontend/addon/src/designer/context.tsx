@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 
 import type { Catalog, WorkflowDefinition } from '../api/types';
+import type { Samples } from './data';
 import type { Slot } from './layout';
 import type { ProblemMap } from './problems';
 import type { RunOverlay } from './run-overlay';
@@ -26,6 +27,8 @@ export interface DesignerState {
   actions: DesignerActions;
   /** Set where the canvas shows a run: each step then carries its state. */
   run?: RunOverlay;
+  /** Values of a recent run, shown next to the fields they belong to. */
+  samples?: Samples;
 }
 
 const Ctx = createContext<DesignerState | undefined>(undefined);

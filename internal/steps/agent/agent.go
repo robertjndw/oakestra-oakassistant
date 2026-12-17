@@ -359,7 +359,7 @@ func cut(s string, n int) string {
 // Block is the catalog entry and implementation of the step type agent.
 func Block() steps.Block {
 	return steps.Block{Impl: New(), Type: workflow.StepType{ID: StepType, Kind: workflow.KindAgent,
-		Title: "Agent", Category: workflow.CategoryAI, Icon: "bot", Needs: workflow.NeedsRepository, Kit: "agent", Reads: true, DynamicOutput: "output",
+		Title: "Agent", Category: workflow.CategoryAI, Icon: "bot", Needs: workflow.NeedsRepository, Kit: "agent", Reads: true, DynamicOutput: "output", Presets: presets(),
 		Description: "Gives the model a task you write. It works in a checkout of a repository's default branch or, with workspace none, without a repository. When a later step posts the output, mentions in it notify nobody.",
 		Inputs: []workflow.Input{
 			{Name: "workspace", Type: workflow.TypeString, Literal: true, Default: workflow.WorkspaceRepository, Enum: []string{workflow.WorkspaceRepository, workflow.WorkspaceNone},

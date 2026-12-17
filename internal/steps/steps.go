@@ -35,8 +35,9 @@ type Env struct {
 	// started, a start_workflow step started or the watcher found.
 	Event *forge.Event
 	// Inputs are the step's inputs resolved by workflow.ResolveInputs:
-	// defaults filled in, fenced inputs as []workflow.Part, verbatim ones
-	// as written.
+	// defaults filled in, fenced inputs as []workflow.Part (a fenced input
+	// left out to its default stays that plain string), verbatim ones as
+	// written.
 	Inputs map[string]any
 	// Provenance says where the text of an input came from, for the inputs
 	// whose origin is known: see Provenance. Inputs not listed are

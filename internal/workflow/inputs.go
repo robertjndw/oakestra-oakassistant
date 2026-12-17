@@ -46,7 +46,7 @@ const (
 // trusts.
 func InstructionsInput(what string) Input {
 	return Input{Name: "instructions", Type: TypeString, Literal: true, Verbatim: true, Default: "", MaxLength: MaxInstructions,
-		Description: "The admins' guidance for " + what + ", shown to the model as trusted text."}
+		Description: "The admins' guidance for " + what + ", shown to the model as trusted text after whichever task prompt holds."}
 }
 
 // OnInput is the optional item an action writes to.

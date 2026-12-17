@@ -1,6 +1,7 @@
-import type { Catalog, CatalogEvent, CatalogOutput, CatalogStep, CatalogTrigger, Condition, Json, Match, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
+import type { Catalog, CatalogEvent, CatalogGroup, CatalogPreset, CatalogStep, CatalogTrigger, Condition, Json, Match, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
+import { itemTypeOf } from './data';
 import { readSettings } from '../workflows/settings';
-import { parsePath, previousIterationSteps, repositoryEvents, repositoryOf, stepAt, stepKind, stepsBefore, uniqueId } from './model';
+import { repositoryOf, stepKind, uniqueId } from './model';
 
 /** Event sources that bring no issue or pull request with them. */
 export const ITEMLESS_SOURCES = new Set(['webhook', 'schedule', 'manual']);
@@ -35,12 +36,52 @@ const CONTROL_TITLES: Record<string, Title> = {
   end: { title: 'End the run', icon: 'square' },
 };
 
+/** A Filter as the picker adds it: an end that lets the run go on only while its condition holds. */
+export function isFilter(step: WorkflowStep): boolean {
+  const cond = step.if;
+  return (
+    step.end?.state === 'done' &&
+    step.end.outcome === 'filtered' &&
+    cond !== undefined &&
+    Object.keys(cond).length === 1 &&
+    cond.not !== undefined &&
+    !step.repeat &&
+    !step.branch &&
+    !step.parallel &&
+    !step.wait
+  );
+}
+
+const valueWords = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v));
+
+/** A condition in a few words, for a card's one line: "item.labels contains bug", "all of 3 checks". */
+export function conditionWords(c: Condition): string {
+  if (c.ask) return `the model says yes to: ${c.ask}`;
+  if (c.all) return c.all.length === 1 && c.all[0] ? conditionWords(c.all[0]) : `all of ${c.all.length} checks hold`;
+  if (c.any) return c.any.length === 1 && c.any[0] ? conditionWords(c.any[0]) : `any of ${c.any.length} checks holds`;
+  if (c.not) return `not (${conditionWords(c.not)})`;
+  if (!c.field) return 'its condition holds';
+  if ('is' in c) return `${c.field} is ${valueWords(c.is)}`;
+  if (Array.isArray(c.in)) return `${c.field} is one of ${c.in.map(valueWords).join(', ')}`;
+  if ('contains' in c) return `${c.field} contains ${valueWords(c.contains)}`;
+  const op = Object.keys(c).find((k) => k !== 'field');
+  return op ? `${c.field} ${op.replaceAll('_', ' ')} ${valueWords(c[op])}` : c.field;
+}
+
 export function titleOf(catalog: Catalog, step: WorkflowStep): Title {
+  if (isFilter(step)) return { title: 'Filter', icon: 'filter', subtitle: `Continues only when ${step.if?.not ? conditionWords(step.if.not) : 'its condition holds'}` };
   const kind = stepKind(step);
   const control = CONTROL_TITLES[kind];
   if (control) return control;
   const type = stepType(catalog, step);
   return { title: type?.title ?? step.uses ?? 'Step', icon: type?.icon, subtitle: type ? undefined : step.uses ? 'Unknown step type' : undefined };
+}
+
+export interface PaletteTab {
+  id: string;
+  title: string;
+  /** Position among the tabs, so the picker can order them from the entries alone. */
+  rank: number;
 }
 
 export interface PaletteEntry {
@@ -49,18 +90,28 @@ export interface PaletteEntry {
   description: string;
   category: string;
   icon?: string;
+  /** Shown as a small tag, for the step types that run an agent. */
+  badge?: string;
+  /** Words that find the entry in a search without being in its text. */
+  keywords?: string[];
+  /** The tabs it is listed under besides "All"; every one of an entry's tabs lists it. */
+  tabs?: PaletteTab[];
   /** A step is built when it is chosen, so its id is free at that moment. */
   make: (def: WorkflowDefinition) => WorkflowStep;
   /** Why it cannot be added here; set entries are shown but not selectable. */
   disabled?: string;
 }
 
+export const FLOW_CONTROL = 'Flow control';
+const AGENT_BADGE = 'Agent';
+
 const CONTROLS: Omit<PaletteEntry, 'make'>[] = [
-  { id: 'control:wait', title: 'Wait', description: 'Pause the run until an event or a timeout.', category: 'Control flow', icon: 'hourglass' },
-  { id: 'control:repeat', title: 'Repeat', description: 'Run steps again until a condition holds or a maximum is reached.', category: 'Control flow', icon: 'repeat' },
-  { id: 'control:branch', title: 'Branch', description: 'Run the steps of the first case whose condition holds, else the else steps.', category: 'Control flow', icon: 'git-branch' },
-  { id: 'control:parallel', title: 'Parallel', description: 'Run lanes of steps side by side and continue when all finish.', category: 'Control flow', icon: 'git-fork' },
-  { id: 'control:end', title: 'End the run', description: 'Stop here with a state, an outcome and a reason.', category: 'Control flow', icon: 'square' },
+  { id: 'control:branch', title: 'If / else', keywords: ['branch', 'condition', 'switch'], description: 'Run the steps of the first case whose condition holds, else the else steps.', category: FLOW_CONTROL, icon: 'git-branch' },
+  { id: 'control:filter', title: 'Filter', keywords: ['stop', 'only if', 'condition'], description: 'Continue only when a condition holds; otherwise end the run as filtered.', category: FLOW_CONTROL, icon: 'filter' },
+  { id: 'control:wait', title: 'Wait', description: 'Pause the run until an event or a timeout.', category: FLOW_CONTROL, icon: 'hourglass' },
+  { id: 'control:repeat', title: 'Repeat', keywords: ['loop'], description: 'Run steps again until a condition holds or a maximum is reached.', category: FLOW_CONTROL, icon: 'repeat' },
+  { id: 'control:parallel', title: 'Run in parallel', keywords: ['parallel', 'lanes', 'fork'], description: 'Run lanes of steps side by side and continue when all finish.', category: FLOW_CONTROL, icon: 'git-fork' },
+  { id: 'control:end', title: 'End the run', keywords: ['stop', 'finish'], description: 'Stop here with a state, an outcome and a reason.', category: FLOW_CONTROL, icon: 'square' },
 ];
 
 function makeControl(kind: string, def: WorkflowDefinition): WorkflowStep {
@@ -74,6 +125,9 @@ function makeControl(kind: string, def: WorkflowDefinition): WorkflowStep {
       return { id, branch: { cases: [{ name: 'case_1', if: { field: 'event.name', is: 'manual' }, steps: [] }] } };
     case 'parallel':
       return { id, parallel: { lanes: [{ name: 'lane_1', steps: [] }, { name: 'lane_2', steps: [] }] } };
+    case 'filter':
+      // A filter ends the run when its check fails, so the check starts as one that always holds: a new filter stops nothing until it is edited.
+      return { id, if: { not: { field: 'event.name', exists: true } }, end: { state: 'done', outcome: 'filtered' } };
     default:
       return { id, end: { state: 'done' } };
   }
@@ -84,38 +138,100 @@ function inLane(listPath: string): boolean {
   return /\.parallel\.lanes\[\d+\]\.steps/.test(listPath);
 }
 
+const AI_GROUP = 'ai';
+
+/** The tabs of the step picker. A server that sends none gets the same four, built from the categories it has. */
+export function paletteGroups(catalog: Catalog): CatalogGroup[] {
+  if (catalog.groups && catalog.groups.length > 0) return catalog.groups;
+  const fixed = new Set(['AI', FLOW_CONTROL, 'Messages and HTTP']);
+  const rest = [...new Set(catalog.steps.map((s) => s.category ?? (s.kind === 'agent' ? 'Agents' : 'Actions')).filter((c) => !fixed.has(c)))];
+  return [
+    { id: AI_GROUP, title: 'AI', categories: ['AI'] },
+    { id: 'flow', title: FLOW_CONTROL, categories: [FLOW_CONTROL] },
+    { id: 'code', title: 'Code and repositories', categories: rest },
+    { id: 'messages', title: 'Messages and HTTP', categories: ['Messages and HTTP'] },
+  ];
+}
+
+const NO_ITEM_PRESET = 'Reads an issue or pull request, which this workflow does not have. The plain Agent step works here.';
+const NO_DIFF_PRESET = 'Reads the diff of a pull request, and this workflow only gets issues.';
+
+/** Presets name the item they read in `context`; the server refuses that without an item, and a diff exists only on a pull request. */
+function presetReason(p: CatalogPreset, noItem: boolean, issueOnly: boolean): string | undefined {
+  const context = Array.isArray(p.with.context) ? p.with.context : [];
+  if (noItem && context.length > 0) return NO_ITEM_PRESET;
+  if (issueOnly && context.includes('item.diff')) return NO_DIFF_PRESET;
+  return undefined;
+}
+
+function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): PaletteEntry[] {
+  const category = t.category ?? (t.kind === 'agent' ? 'Agents' : 'Actions');
+  const disabled = t.needs === 'item' && noItem ? NO_ITEM_REASON : undefined;
+  const badge = t.kind === 'agent' ? AGENT_BADGE : undefined;
+  const withDefaults = () => Object.fromEntries(t.inputs.filter((i) => i.required && i.default !== undefined).map((i) => [i.name, structuredClone(i.default as Json)]));
+  const plain: PaletteEntry = {
+    id: `step:${t.id}`,
+    title: t.title ?? t.id,
+    description: t.id === 'agent' && (t.presets?.length ?? 0) > 0 ? 'Runs a prompt you write. The presets below come with one filled in.' : t.description,
+    category,
+    icon: t.icon,
+    badge,
+    disabled,
+    make: (d) => {
+      const step: WorkflowStep = { id: uniqueId(d, t.id.replaceAll('.', '_')), uses: t.id };
+      const defaults = withDefaults();
+      if (Object.keys(defaults).length > 0) step.with = defaults;
+      return step;
+    },
+  };
+  const presets = (t.presets ?? []).map(
+    (p): PaletteEntry => ({
+      id: `preset:${t.id}:${p.id}`,
+      title: p.title,
+      description: p.description,
+      category,
+      icon: p.icon ?? t.icon,
+      badge,
+      disabled: disabled ?? presetReason(p, noItem, issueOnly),
+      make: (d) => ({ id: uniqueId(d, p.id.replaceAll('.', '_')), uses: t.id, with: { ...withDefaults(), ...structuredClone<Record<string, Json>>(p.with) } }),
+    }),
+  );
+  return [plain, ...presets];
+}
+
 /** What can be added to the list at `listPath`, with the reason for each that cannot. */
 export function paletteEntries(def: WorkflowDefinition, catalog: Catalog, listPath: string): PaletteEntry[] {
   const noItem = lacksItem(def, catalog);
   const lane = inLane(listPath);
   const controls = CONTROLS.map((c): PaletteEntry => {
     const kind = c.id.slice('control:'.length);
-    const blocked = lane && (kind === 'wait' || kind === 'end' || kind === 'parallel');
+    // A filter is an end step, so it goes where an end does not.
+    const endLike = kind === 'end' || kind === 'filter';
+    const blocked = lane && (kind === 'wait' || endLike || kind === 'parallel');
     const inFinally = listPath === 'finally' || listPath.startsWith('finally[');
-    const noFinally = inFinally && (kind === 'wait' || kind === 'repeat' || kind === 'end');
+    const noFinally = inFinally && (kind === 'wait' || kind === 'repeat' || endLike);
     return {
       ...c,
       make: (d) => makeControl(kind, d),
       disabled: blocked ? 'A parallel lane cannot contain a wait, an end or another parallel, at any depth.' : noFinally ? 'The finally steps hold only step types, branches and parallels.' : undefined,
     };
   });
-  const steps = catalog.steps.map(
-    (t): PaletteEntry => ({
-      id: `step:${t.id}`,
-      title: t.title ?? t.id,
-      description: t.description,
-      category: t.category ?? (t.kind === 'agent' ? 'Agents' : 'Actions'),
-      icon: t.icon,
-      disabled: t.needs === 'item' && noItem ? NO_ITEM_REASON : undefined,
-      make: (d) => {
-        const step: WorkflowStep = { id: uniqueId(d, t.id.replaceAll('.', '_')), uses: t.id };
-        const withDefaults = Object.fromEntries(t.inputs.filter((i) => i.required && i.default !== undefined).map((i) => [i.name, i.default as Json]));
-        if (Object.keys(withDefaults).length > 0) step.with = withDefaults;
-        return step;
-      },
-    }),
-  );
-  return [...controls, ...steps];
+  const steps = catalog.steps.flatMap((t) => stepEntries(t, noItem, !noItem && itemTypeOf(def, catalog) === 'issue'));
+  const groups = paletteGroups(catalog);
+  const all = [...controls, ...steps];
+  const tabOf = (g: CatalogGroup, rank: number): PaletteTab => ({ id: g.id, title: g.title, rank });
+  const placed = all.map((e) => {
+    const tabs: PaletteTab[] = [];
+    groups.forEach((g, rank) => {
+      const isAgent = e.badge === AGENT_BADGE && (g.id === AI_GROUP || g.title === 'AI');
+      if (g.categories.includes(e.category) || isAgent) tabs.push(tabOf(g, rank));
+    });
+    return { ...e, tabs };
+  });
+  // What no group names would be reachable only through "All": it gets a tab of its own.
+  const stray = placed.filter((e) => e.tabs.length === 0);
+  for (const e of stray) e.tabs = [{ id: 'other', title: 'Other', rank: groups.length }];
+  return placed;
 }
 
 /** The entries by category. Categories with nothing to add here come last, so they do not bury the usable ones. */
@@ -126,9 +242,9 @@ export function groupByCategory<T extends { category: string; disabled?: string 
   return [...groups].sort(([, a], [, b]) => unusable(a) - unusable(b));
 }
 
-export function matches(entry: { title: string; description: string; category: string }, query: string): boolean {
+export function matches(entry: { title: string; description: string; category: string; keywords?: string[] }, query: string): boolean {
   const q = query.trim().toLowerCase();
-  return q === '' || [entry.title, entry.description, entry.category].some((t) => t.toLowerCase().includes(q));
+  return q === '' || [entry.title, entry.description, entry.category, ...(entry.keywords ?? [])].some((t) => t.toLowerCase().includes(q));
 }
 
 export type TriggerKind = 'item' | 'itemless';
@@ -280,93 +396,17 @@ export function switchedOff(def: WorkflowDefinition, step: WorkflowStep): boolea
   return decide(step.if, values) === false;
 }
 
-export interface Reference {
-  /** What goes between the braces. */
-  path: string;
-  type: string;
-  description: string;
-  group: string;
-}
-
-/** The catalog type a form field's value has in templates. */
-const FORM_TYPES: Record<string, string> = { text: 'string', longtext: 'string', choice: 'string', boolean: 'boolean', number: 'number', integer: 'integer' };
-
-const OBJECT_FALLBACK: Record<string, CatalogOutput[]> = {
-  event: [
-    { name: 'name', type: 'string', description: 'The name of the event that started the run.' },
-    { name: 'author', type: 'login', description: 'Who caused the event.' },
-  ],
-  item: [
-    { name: 'number', type: 'integer', description: 'The number of the issue or pull request.' },
-    { name: 'title', type: 'string', description: 'Its title.' },
-    { name: 'body', type: 'string', description: 'Its description.' },
-    { name: 'author', type: 'login', description: 'Who opened it.' },
-    { name: 'state', type: 'string', description: 'open or closed.' },
-  ],
-};
-
-function fieldsOf(catalog: Catalog, type: string, fallback: string): CatalogOutput[] {
-  return catalog.types.find((t) => t.name === type)?.fields ?? OBJECT_FALLBACK[fallback] ?? [];
-}
-
-function outputsOf(catalog: Catalog, step: WorkflowStep): CatalogOutput[] {
-  const type = stepType(catalog, step);
-  const out: CatalogOutput[] = [{ name: 'state', type: 'string', description: 'done, skipped or failed.' }];
-  if (step.wait || type?.outcomes?.length) out.push({ name: 'outcome', type: 'string', description: 'How the step ended.', enum: type?.outcomes });
-  out.push(...(type?.outputs ?? []));
-  const schema = type?.dynamic_output ? step.with?.[type.dynamic_output] : undefined;
-  if (schema && typeof schema === 'object' && !Array.isArray(schema)) {
-    for (const [name, t] of Object.entries(schema)) out.push({ name: `output.${name}`, type: typeof t === 'string' ? t : 'any', description: 'A field of the result you asked for.' });
-  }
+function settingsRead(c: Condition, out: Set<string>): Set<string> {
+  for (const x of [...(c.all ?? []), ...(c.any ?? []), ...(c.not ? [c.not] : [])]) settingsRead(x, out);
+  if (c.field?.startsWith('settings.')) out.add(c.field.slice('settings.'.length));
   return out;
 }
 
-/** What a template at `path` (a step's, or undefined for the workflow's own) may read. */
-export function referencesAt(def: WorkflowDefinition, catalog: Catalog, path: string | undefined): Reference[] {
-  const out: Reference[] = [];
-  if (lacksItem(def, catalog)) {
-    out.push({ path: 'event.name', type: 'string', description: 'The name of the event that started the run.', group: 'The event' });
-    const seen = new Set<string>(['event.name']);
-    const add = (r: Reference) => {
-      if (!seen.has(r.path)) out.push(r);
-      seen.add(r.path);
-    };
-    for (const t of def.triggers ?? []) {
-      const e = eventOf(catalog, t.event);
-      for (const f of e?.fields ?? []) {
-        if (f.type === 'form') {
-          const declared = t.with?.fields;
-          for (const [name, d] of Object.entries(declared && typeof declared === 'object' && !Array.isArray(declared) ? declared : {})) {
-            const kind = typeof d === 'object' && d !== null && !Array.isArray(d) && typeof d.type === 'string' ? d.type : 'text';
-            add({ path: `event.inputs.${name}`, type: FORM_TYPES[kind] ?? 'string', description: `The form's field ${name}.`, group: 'The form' });
-          }
-        } else add({ path: `event.${f.name}`, type: f.type, description: f.description, group: 'The event' });
-      }
-    }
-  } else {
-    for (const f of fieldsOf(catalog, 'event', 'event')) out.push({ path: `event.${f.name}`, type: f.type, description: f.description, group: 'The event' });
-  }
-  if (!lacksItem(def, catalog)) {
-    // Only when every event of every repository trigger is about the same kind does item have its fields.
-    const kinds = repositoryEvents(def).map(({ match }) => match.on ?? eventOf(catalog, match.event)?.item);
-    const itemType = kinds.length > 0 && kinds.every((k) => k === 'pull') ? 'pull' : kinds.length > 0 && kinds.every((k) => k === 'issue') ? 'issue' : 'item';
-    for (const f of fieldsOf(catalog, itemType, 'item')) out.push({ path: `item.${f.name}`, type: f.type, description: f.description, group: 'The issue or pull request' });
-  }
-  if (path) {
-    for (const ref of stepsBefore(def, path)) {
-      const step = stepAt(def, ref.path);
-      if (!step || step.end) continue;
-      for (const o of outputsOf(catalog, step)) out.push({ path: `steps.${ref.id}.${o.name}`, type: o.type, description: o.description, group: `Step ${ref.id}` });
-    }
-    for (const ref of previousIterationSteps(def, path)) {
-      const step = stepAt(def, ref.path);
-      if (!step || step.end) continue;
-      for (const o of outputsOf(catalog, step)) out.push({ path: `loop.previous.${ref.id}.${o.name}`, type: o.type, description: o.description, group: `Last round of ${ref.id}` });
-    }
-    if (previousIterationSteps(def, path).length > 0) out.push({ path: 'loop.index', type: 'integer', description: 'The round, from 0.', group: 'Repeat' });
-    if (parsePath(path)?.[0] === 'finally') {
-      for (const f of ['state', 'outcome', 'reason', 'step']) out.push({ path: `run.${f}`, type: 'string', description: 'How the run ended.', group: 'The run' });
-    }
-  }
-  return out;
+/** The settings whose values switch the step off, in the order the settings block lists them; empty when it runs. */
+export function switchedOffBy(def: WorkflowDefinition, step: WorkflowStep): { name: string; label: string }[] {
+  if (!step.if || !switchedOff(def, step)) return [];
+  const read = settingsRead(step.if, new Set());
+  return readSettings(def)
+    .filter((s) => read.has(s.name))
+    .map((s) => ({ name: s.name, label: s.label }));
 }

@@ -17,6 +17,10 @@
 // than 32 or more than 20000 values are errors. YAML anchors and aliases,
 // merge keys, tags beyond the core ones, keys that are not text and
 // several documents in one are refused, which rules out alias bombs.
+// A connection's name may hold spaces and colons (ConnectionNameProblem says
+// what it may not: leading or trailing space, control characters, "{{", more
+// than 100 characters); ParseRepository splits a reference at its last colon.
+//
 // Errors are Problems: every problem found, each with a path such as
 // steps[2].with.title and a sentence for the admin.
 //
@@ -286,7 +290,10 @@
 // first (its events are every event with an item a run can start from; it
 // requires a connection), then one per trigger without an item, named after
 // its source. Step categories go from general to coding (StepCategories) and
-// the step types come in that order. It is
+// the step types come in that order; the catalog's groups (StepGroups) are the
+// picker's tabs over those categories (AI, Flow control, Code and
+// repositories, Messages and HTTP), and a step type may carry presets
+// (StepPreset): complete, editable settings of its inputs. It is
 // plain JSON-serialisable data. This package defines the events
 // (Events), object types (ObjectTypes) and the inputs several step types
 // share (InstructionsInput, OnInput, ProtectedPathsInput, ...), but no step

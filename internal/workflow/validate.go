@@ -39,19 +39,44 @@ var (
 	idRe      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	commandRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	// loginRe is loose on purpose: forges differ in what a login may hold.
-	loginRe = regexp.MustCompile(`^@?[A-Za-z0-9][A-Za-z0-9_.\[\]-]*$`)
-	// connectionRe is a connection's name in a repository reference.
-	connectionRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
-	segmentRe    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+	loginRe   = regexp.MustCompile(`^@?[A-Za-z0-9][A-Za-z0-9_.\[\]-]*$`)
+	segmentRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 )
 
+// MaxConnectionName is the longest connection name, in characters.
+const MaxConnectionName = 100
+
+// ConnectionNameProblem says why a name cannot be a connection's, "" when
+// it can. A name is written into repository references, so it may hold
+// spaces and colons (the reference splits at its last colon, which an
+// owner/name path never holds), but not what would make a reference
+// ambiguous or read as a template.
+func ConnectionNameProblem(name string) string {
+	switch {
+	case name == "" || utf8.RuneCountInString(name) > MaxConnectionName:
+		return fmt.Sprintf("must be 1 to %d characters", MaxConnectionName)
+	case strings.TrimSpace(name) != name:
+		return "must not start or end with a space"
+	case strings.IndexFunc(name, unicode.IsControl) >= 0:
+		return "must not hold control characters"
+	case strings.Contains(name, "{{"):
+		return "must not contain {{, which workflows read as the start of a template"
+	}
+	return ""
+}
+
 // ParseRepository splits a repository reference "connection:owner/name".
-// The owner may hold slashes (groups on some forges); the name is what
+// The connection's name may hold colons, so the split is at the last one;
+// the owner may hold slashes (groups on some forges); the name is what
 // follows the last one.
 func ParseRepository(ref string) (connection, owner, name string, err error) {
-	conn, path, ok := strings.Cut(ref, ":")
+	c := strings.LastIndex(ref, ":")
+	if c < 0 {
+		return "", "", "", fmt.Errorf("%q is not a repository; write connection:owner/name, such as github:oakestra/oakestra", clip(ref, 80))
+	}
+	conn, path := ref[:c], ref[c+1:]
 	i := strings.LastIndex(path, "/")
-	if !ok || i <= 0 || !connectionRe.MatchString(conn) {
+	if i <= 0 || ConnectionNameProblem(conn) != "" {
 		return "", "", "", fmt.Errorf("%q is not a repository; write connection:owner/name, such as github:oakestra/oakestra", clip(ref, 80))
 	}
 	owner, name = path[:i], path[i+1:]

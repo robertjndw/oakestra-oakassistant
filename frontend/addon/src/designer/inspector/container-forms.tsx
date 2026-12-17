@@ -3,7 +3,7 @@ import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import type { BranchCase, Condition, ParallelLane, WorkflowStep } from '../../api/types';
-import type { Reference } from '../catalog';
+import type { DataGroup } from '../data';
 import { ConditionEditor } from './condition-editor';
 import { FieldRow } from './controls';
 
@@ -11,7 +11,7 @@ interface Props {
   step: WorkflowStep;
   onStep: (next: WorkflowStep, key?: string) => void;
   readOnly: boolean;
-  references: readonly Reference[];
+  data: readonly DataGroup[];
 }
 
 const swap = <T,>(list: readonly T[], i: number, j: number): T[] => {
@@ -43,7 +43,7 @@ function nameError(names: readonly string[], i: number): string | undefined {
 }
 
 /** Cases of a branch: a name, a condition and the steps that run, which are edited on the canvas. */
-export function BranchForm({ step, onStep, readOnly, references }: Props) {
+export function BranchForm({ step, onStep, readOnly, data }: Props) {
   const cases = step.branch?.cases ?? [];
   const [removing, setRemoving] = useState<number>();
   const write = (next: BranchCase[]) => onStep({ ...step, branch: { ...step.branch, cases: next } });
@@ -71,7 +71,7 @@ export function BranchForm({ step, onStep, readOnly, references }: Props) {
             label="Condition of this case"
             value={c.if}
             readOnly={readOnly}
-            references={references}
+            data={data}
             onChange={(next: Condition | undefined) =>
               write(
                 cases.map((x, j) => {

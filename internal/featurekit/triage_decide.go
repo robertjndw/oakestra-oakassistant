@@ -56,6 +56,9 @@ func (issueTriageKit) Questions(spec jobapi.Spec) (DecisionPlan, error) {
 	if err := decodeInputs(spec.Inputs, &in); err != nil {
 		return DecisionPlan{}, err
 	}
+	if len(in.Prompt) > 0 {
+		return DecisionPlan{Note: customTaskNote}, nil
+	}
 	plan := DecisionPlan{Threshold: in.threshold(), Request: jobapi.DecideRequest{Input: in.decisionInput(spec)}}
 	plan.Fast = in.Depth == DepthFast
 	qs := []jobapi.DecisionQuestion{{ID: qType, Type: jobapi.QuestionChoice, Instructions: "What kind of issue is this?",

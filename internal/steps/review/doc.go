@@ -19,6 +19,11 @@
 // model cannot set), plus the verdict and the findings count the catalog
 // declares.
 //
+// Its first input, prompt, holds the model's task with featurekit's
+// ReviewPrompt as default (steps.PromptInput). Prepare hands a changed one
+// on as ReviewInputs.Prompt (featurekit.CustomTask) and asks for a runner
+// that can use it (Prepared.Needs); left as it is, the spec is unchanged.
+//
 // review.post. One review per head commit, never an approval. Run lays the
 // review out (reviewfmt.Build), and in a dry run returns the preview and
 // writes nothing. Otherwise it saves a claim naming the head before it

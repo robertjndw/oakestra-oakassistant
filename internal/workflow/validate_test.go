@@ -290,15 +290,30 @@ func TestParseRepository(t *testing.T) {
 	}{
 		{"github:oakestra/oakestra", "github", "oakestra", "oakestra"},
 		{"gl:a/b/c/d", "gl", "a/b/c", "d"},
+		{"GitHub App:oakestra/dashboard-v2", "GitHub App", "oakestra", "dashboard-v2"},
+		{"team: prod:oakestra/oakestra", "team: prod", "oakestra", "oakestra"},
 	} {
 		conn, owner, name, err := workflow.ParseRepository(c.ref)
 		if err != nil || conn != c.conn || owner != c.owner || name != c.name {
 			t.Errorf("ParseRepository(%q) = %q %q %q %v", c.ref, conn, owner, name, err)
 		}
 	}
-	for _, bad := range []string{"", "github", "github:", "github:o", "github:/r", "github:o/", ":o/r", "github:o//r", "git hub:o/r", "github:o/r r", "github:o/.."} {
+	for _, bad := range []string{"", "github", "github:", "github:o", "github:/r", "github:o/", ":o/r", "github:o//r", " github:o/r", "github :o/r", "a{{b:o/r", "a\tb:o/r", "github:o/r r", "github:o/.."} {
 		if _, _, _, err := workflow.ParseRepository(bad); err == nil {
 			t.Errorf("ParseRepository(%q) accepted it", bad)
+		}
+	}
+}
+
+func TestConnectionNameProblem(t *testing.T) {
+	for _, ok := range []string{"github", "GitHub App", "a:b", "Büro 1", strings.Repeat("x", 100)} {
+		if p := workflow.ConnectionNameProblem(ok); p != "" {
+			t.Errorf("%q refused: %s", ok, p)
+		}
+	}
+	for _, bad := range []string{"", " a", "a ", "a{{b", "a\nb", strings.Repeat("x", 101)} {
+		if workflow.ConnectionNameProblem(bad) == "" {
+			t.Errorf("%q accepted", bad)
 		}
 	}
 }
@@ -341,8 +356,13 @@ func TestCatalog(t *testing.T) {
 			}
 		}
 		for _, in := range st.Inputs {
-			if in.Fenced && (in.Type != workflow.TypeString || in.Default != nil || in.Literal || in.Verbatim) {
-				t.Errorf("%s.%s: a fenced input must be text without a default that templates may fill", st.ID, in.Name)
+			if in.Fenced && (in.Type != workflow.TypeString || in.Literal || in.Verbatim) {
+				t.Errorf("%s.%s: a fenced input must be text that templates may fill", st.ID, in.Name)
+			}
+			// A default is handed on as plain text, not as parts, so a
+			// template in it would reach the model unresolved.
+			if d, _ := in.Default.(string); in.Fenced && strings.Contains(d, "{{") {
+				t.Errorf("%s.%s: the default of a fenced input holds a template", st.ID, in.Name)
 			}
 		}
 		for _, o := range st.Outputs {

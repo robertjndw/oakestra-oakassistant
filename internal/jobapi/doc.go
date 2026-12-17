@@ -22,7 +22,9 @@
 // out: Repo is empty and there is no clone token). The client sends
 // HeaderCapabilities with Capabilities on every call; the server serves a
 // spec without a workspace only to a runner that lists
-// CapabilityWorkspaceNone.
+// CapabilityWorkspaceNone, and a spec whose kit inputs carry an author's
+// own task (a step's changed prompt) only to one that lists
+// CapabilityCustomPrompt.
 //
 // A job given a decision model at launch gets Spec.Decisions; the runner
 // asks it through RouteDecide (Client.Decide), again only with the session

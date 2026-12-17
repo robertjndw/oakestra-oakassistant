@@ -104,6 +104,26 @@
 // Settings page shows them. A PhasedKit names
 // them per phase (PhaseMaxSteps, StepsFor).
 //
+// Every built-in kit's task is editable (task.go): ReviewPrompt,
+// TriagePrompt, EnrichPrompt, FixPlanPrompt, FixImplementPrompt and
+// FixFeedbackPrompt are the defaults of the step types' prompt inputs, and
+// the inputs' Prompt field carries an author's own task as PromptPart
+// values. The task opens the system prompt in place of the built-in one;
+// what the server relies on stays outside it whatever it says: the
+// untrusted-content notice, the review's placing, suggestion and summary
+// rules, the fix phases' editing rules, result section and voice, and the
+// whole user message (data in fences, the lists to choose from, how to
+// work, limits, the admins' instructions, the result section). Templated
+// values become [value N] marks as in the agent kit and are fenced in a
+// "Values in the task" section at the end of the user message, never in
+// the system prompt. CustomTask reads a step's input and returns nil for
+// the built-in text, an empty text or a left-out input, so that spec stays
+// byte for byte what an older runner knows; TaskNeeds asks for
+// jobapi.CapabilityCustomPrompt otherwise. With a task of its own neither
+// Decider asks the decision model (the plan carries only a note): it would
+// answer the built-in questions without the author's words, so the agent
+// decides everything.
+//
 // Adding a kit means a file here with its Kit (registered in kits) and a
 // step type under internal/steps whose jobs use it.
 package featurekit

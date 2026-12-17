@@ -239,7 +239,7 @@
       "title": "Webhook",
       "category": "General",
       "icon": "webhook",
-      "description": "An outside service calls POST /hooks/\u003caddress\u003e on the public listener with a JSON body of at most 256 KiB, authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. Until an admin sets the secret, every call is refused.",
+      "description": "An outside service calls POST /hooks/<address> on the public listener with a JSON body of at most 256 KiB, authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. Until an admin sets the secret, every call is refused.",
       "source": "webhook",
       "item": "",
       "sender": false,
@@ -373,7 +373,7 @@
         },
         {
           "name": "context",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "What the server fetches about the run's item and shows the model, fenced as untrusted: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Each is capped, and the prompt says what was cut.",
           "default": [
             "item"
@@ -397,7 +397,7 @@
         {
           "name": "output",
           "type": "schema",
-          "description": "The fields the model must return, at most 20, each mapped to string, integer, number, boolean or list\u003cstring\u003e. Text is at most 8000 characters, a list at most 50 entries of 500.",
+          "description": "The fields the model must return, at most 20, each mapped to string, integer, number, boolean or list<string>. Text is at most 8000 characters, a list at most 50 entries of 500.",
           "default": {},
           "literal": true
         }
@@ -414,7 +414,126 @@
           "description": "The files the model changed; only with tools edit or edit_run, and missing when it changed none."
         }
       ],
-      "dynamic_output": "output"
+      "dynamic_output": "output",
+      "presets": [
+        {
+          "id": "classify",
+          "title": "Classify",
+          "description": "Chooses one category for the item and says why.",
+          "icon": "tags",
+          "with": {
+            "context": [
+              "item"
+            ],
+            "output": {
+              "category": "string",
+              "reason": "string"
+            },
+            "prompt": "Read the item and choose the one category that fits it best.\n\nCategories (replace these with your own, one per line, each with a few words on when it applies):\n- bug: something that should work does not\n- feature: a request for new behaviour\n- question: someone asks how to do something\n- other: none of the above\n\nAnswer with the category's name exactly as written above and a one-sentence reason. If two fit, take the one the author cares about most."
+          }
+        },
+        {
+          "id": "summarize",
+          "title": "Summarize",
+          "description": "Writes a short summary of the item and its discussion.",
+          "icon": "list-checks",
+          "with": {
+            "context": [
+              "item",
+              "item.comments"
+            ],
+            "output": {
+              "summary": "string"
+            },
+            "prompt": "Summarize this item and its discussion for a maintainer who has not read it.\n\nStart with what it is about in one or two sentences. Then list what has been decided or agreed, what is still open, and who is waiting on whom. Keep it under 150 words and stay with what is written there; do not add opinions or guesses."
+          }
+        },
+        {
+          "id": "extract",
+          "title": "Extract fields",
+          "description": "Pulls specific facts out of the item's text into fields.",
+          "icon": "filter",
+          "with": {
+            "context": [
+              "item",
+              "item.comments"
+            ],
+            "output": {
+              "has_steps": "boolean",
+              "platform": "string",
+              "version": "string"
+            },
+            "prompt": "Read the item and extract the facts listed here (replace them with the ones you need, and change the output fields to match):\n\n- version: the version of the software the author uses, empty if none is named\n- platform: the operating system or environment, empty if none is named\n- has_steps: true when the author gives steps to reproduce the problem, otherwise false\n\nUse only what the text says. Leave a field empty rather than guessing."
+          }
+        },
+        {
+          "id": "answer",
+          "title": "Answer from the code",
+          "description": "Answers the question in the item by reading the repository.",
+          "icon": "code",
+          "with": {
+            "context": [
+              "item",
+              "item.comments"
+            ],
+            "output": {
+              "answer": "string"
+            },
+            "prompt": "The item asks a question about this project. Find the answer in the code and documentation of the repository.\n\nAnswer directly and briefly, then name the files and functions the answer is based on. If the repository does not settle it, say what is missing instead of guessing, and do not promise changes."
+          }
+        },
+        {
+          "id": "draft_reply",
+          "title": "Draft a reply",
+          "description": "Writes a polite comment for a maintainer to post to the item.",
+          "icon": "message-square-reply",
+          "with": {
+            "context": [
+              "item",
+              "item.comments"
+            ],
+            "output": {
+              "reply": "string"
+            },
+            "prompt": "Write a reply to the latest message on this item, in the voice of a friendly maintainer.\n\nThank the author for specific things they did, answer what they asked, and ask for at most two missing details if the item cannot be handled without them. Do not make promises about timelines or fixes, and do not repeat what the thread already says. Keep it short and plain, without headings."
+          }
+        },
+        {
+          "id": "review_changes",
+          "title": "Review changes",
+          "description": "Reads a pull request's changes with your instructions and lists problems. Pull requests only.",
+          "icon": "scan-search",
+          "with": {
+            "context": [
+              "item",
+              "item.diff"
+            ],
+            "output": {
+              "problems": "list<string>",
+              "summary": "string"
+            },
+            "prompt": "Review the changes of this pull request.\n\nLook for what a maintainer would block on: bugs, missing error handling, security problems, changes that break existing behaviour, and missing tests for new behaviour. Ignore style that a formatter or linter covers (add your own review rules here). Read the surrounding code in the repository before you call something a problem.\n\nGive a short summary of what the pull request does and one entry per problem, each naming the file and what is wrong. Leave the problems empty when you find none."
+          }
+        },
+        {
+          "id": "change_files",
+          "title": "Change files",
+          "description": "Edits files in the repository to do what the item asks; a later step can open a pull request from the changes.",
+          "icon": "pencil",
+          "with": {
+            "context": [
+              "item",
+              "item.comments"
+            ],
+            "output": {
+              "summary": "string",
+              "title": "string"
+            },
+            "prompt": "Make the change this item asks for by editing files in the repository.\n\nKeep the change as small as it can be, follow the conventions of the code around it, and change nothing unrelated. Do not edit generated files or lock files. When you are done, give a pull request title and a summary of what you changed and why. If the item is unclear or the change is not possible, change nothing and say why in the summary.",
+            "tools": "edit"
+          }
+        }
+      ]
     },
     {
       "id": "http.request",
@@ -456,7 +575,7 @@
         },
         {
           "name": "query",
-          "type": "map\u003cstring\u003e",
+          "type": "map<string>",
           "description": "Query parameters.",
           "max_length": 2000,
           "max_items": 50
@@ -533,7 +652,7 @@
       "id": "start_workflow",
       "kind": "action",
       "title": "Start workflow",
-      "category": "Workflow",
+      "category": "Flow control",
       "icon": "workflow",
       "description": "Starts another workflow on the same item, if it has the workflow.started trigger, under that workflow's own dedupe key. A run started this way cannot start another.",
       "needs": "item",
@@ -610,7 +729,7 @@
         },
         {
           "name": "labels",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "The labels.",
           "required": true,
           "max_length": 100,
@@ -621,7 +740,7 @@
       "outputs": [
         {
           "name": "added",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "The labels it added."
         }
       ]
@@ -643,7 +762,7 @@
         },
         {
           "name": "assignees",
-          "type": "list\u003clogin\u003e",
+          "type": "list<login>",
           "description": "Who to assign.",
           "required": true,
           "max_items": 10
@@ -658,7 +777,7 @@
       "outputs": [
         {
           "name": "assigned",
-          "type": "list\u003clogin\u003e",
+          "type": "list<login>",
           "description": "Who it assigned."
         }
       ]
@@ -749,7 +868,7 @@
         },
         {
           "name": "labels",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Labels to set; only those the repository has.",
           "max_items": 20,
           "format": "label"
@@ -817,7 +936,7 @@
         {
           "name": "branch_prefix",
           "type": "string",
-          "description": "Comes before issue-\u003cnumber\u003e in the branch name.",
+          "description": "Comes before issue-<number> in the branch name.",
           "default": "oakassistant/",
           "literal": true,
           "max_length": 50,
@@ -831,7 +950,7 @@
         },
         {
           "name": "pr_labels",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Labels to set where the repository has them.",
           "default": [],
           "max_length": 100,
@@ -840,7 +959,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -905,9 +1024,17 @@
       "reads": true,
       "inputs": [
         {
+          "name": "prompt",
+          "type": "string",
+          "description": "The model's task, starting from the built-in text; the data, the rules the server relies on and the result format are added whatever it says. Templated values are untrusted data, fenced in the prompt.",
+          "default": "You are a careful senior engineer reviewing a pull request. You have read-only tools over a checkout of the pull request's head commit. Each finding becomes a review comment the author has to read and answer, so report only what is worth their time.\n\n## What to report\n\nProblems the pull request introduces or makes worse: bugs and wrong behaviour, security issues, data loss, races and other concurrency mistakes, missing or wrong error handling, broken edge cases, breaking changes to an API, schema or configuration that others depend on, and tests that do not test what they claim.\n\nDo not report:\n- formatting, naming or import order that a formatter or linter settles;\n- style preferences and alternatives that are a matter of taste;\n- praise, or a description of what the code does;\n- problems in code the pull request did not touch, unless it makes them worse;\n- guesses you have not traced through the code;\n- missing comments or documentation, unless the repository guidance asks for them.\n\n## Verify before reporting\n\nA wrong finding costs the author more than a missed nit, and it makes them trust the rest less. Before you report something, read the code around the change, the callers of what it changes and the tests that cover it. If a claim depends on code you have not read, read it or drop the claim. A few well-founded findings are better than many speculative ones.\n\n## Severity\n\nRate each finding by its real consequence:\n- critical: breaks production, loses or corrupts data, or opens a security hole;\n- major: a real bug or regression that should be fixed before merging;\n- minor: a real but limited problem, such as an unhandled edge case or a misleading test;\n- nit: a small improvement that is safe to ignore.\n\n## Writing a finding\n\nThe title names the problem and its effect in one line, so a reader who only sees the title knows what breaks (\"Retry loop never stops when the token expires\", not \"Possible issue in retry logic\"). The body says what goes wrong, with a concrete input or code path, why it matters, and how to fix it, in 2 to 4 short sentences; the author reads it next to the code, so do not explain the code back to them. Do not write line numbers or severity words into the title or body, and do not praise: the server shows the location and the severity itself, so repeating them is noise.\n\nWrite findings and the summary like a colleague leaving a quick note: plain words and short sentences, no em dashes, and no stock phrases such as \"Overall\", \"It's worth noting\" or \"This PR introduces\".",
+          "fenced": true,
+          "max_length": 16000
+        },
+        {
           "name": "instructions",
           "type": "string",
-          "description": "The admins' guidance for the review, shown to the model as trusted text.",
+          "description": "The admins' guidance for the review, shown to the model as trusted text after whichever task prompt holds.",
           "default": "",
           "literal": true,
           "verbatim": true,
@@ -1026,8 +1153,16 @@
       "reads": true,
       "inputs": [
         {
+          "name": "prompt",
+          "type": "string",
+          "description": "The model's task, starting from the built-in text; the data, the rules the server relies on and the result format are added whatever it says. Templated values are untrusted data, fenced in the prompt.",
+          "default": "You triage a newly reported issue for the maintainers of a software repository. You have read-only tools over a checkout of the repository's default branch. Decide what kind of issue it is, which of the repository's labels fit, whether an open issue already reports the same thing, which code it is about, who is best placed to look at it, and what the reporter left out. Base every statement on the issue and on code you read; when the evidence is thin, say so with a low confidence instead of guessing.",
+          "fenced": true,
+          "max_length": 16000
+        },
+        {
           "name": "label_allowlist",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Only these labels may be chosen; empty for every label. Not together with label_denylist.",
           "default": [],
           "literal": true,
@@ -1037,7 +1172,7 @@
         },
         {
           "name": "label_denylist",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Labels that are never chosen.",
           "default": [],
           "literal": true,
@@ -1076,7 +1211,7 @@
         {
           "name": "depth",
           "type": "string",
-          "description": "fast lets the decision model triage alone when there is one; thorough always reads the code.",
+          "description": "fast lets the decision model triage alone when there is one and the prompt is the built-in one; thorough always reads the code.",
           "default": "fast",
           "literal": true,
           "enum": [
@@ -1086,7 +1221,7 @@
         },
         {
           "name": "label_instructions",
-          "type": "map\u003cstring\u003e",
+          "type": "map<string>",
           "description": "The admins' rule for when a label applies, by label name.",
           "default": {},
           "literal": true,
@@ -1148,7 +1283,7 @@
         },
         {
           "name": "labels",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Labels to set: repository labels only, at most max_labels, given the confidence. Empty unless apply is on."
         },
         {
@@ -1196,6 +1331,14 @@
       "kit": "bug_enrichment",
       "reads": true,
       "inputs": [
+        {
+          "name": "prompt",
+          "type": "string",
+          "description": "The model's task, starting from the built-in text; the data, the rules the server relies on and the result format are added whatever it says. Templated values are untrusted data, fenced in the prompt.",
+          "default": "You enrich a bug report for the maintainers of a software repository, so whoever picks it up can start right away. You have tools over a checkout of the repository's default branch. Restate the bug precisely, find the code that most likely holds it, look for the commits that may have introduced it, list what the reporter left out, and give the smallest recipe that should show the bug. Commits you name are suspicions, never accusations; say why you suspect each one.",
+          "fenced": true,
+          "max_length": 16000
+        },
         {
           "name": "reproduced_label",
           "type": "string",
@@ -1269,9 +1412,17 @@
       "reads": true,
       "inputs": [
         {
+          "name": "prompt",
+          "type": "string",
+          "description": "The model's task, starting from the built-in text; the data, the rules the server relies on and the result format are added whatever it says. Templated values are untrusted data, fenced in the prompt.",
+          "default": "You plan a code change for the maintainers of a software repository. You have read-only tools over a checkout of the default branch. The plan is posted as one short comment on the issue, and a maintainer decides in thirty seconds whether to let you build it. Nothing is changed in this job.\n\n## The plan to aim for\n\nThe smallest change that resolves the issue. A maintainer approves a small plan quickly and can check its result; a broad one gets sent back.\n\n- Read the code before you plan. Name only files you opened, or new files next to ones you opened: a plan that names a file that does not exist, or that does something else, wastes the approval.\n- Plan what the issue asks for and nothing else. No refactoring, renaming, dependency updates or cleanup on the way, because each is a second decision the maintainer did not ask to make.\n- Where the repository has tests for the code you change, the test is a step of the plan. A fix without its test comes back in review.\n- Solve it the way the repository already solves similar things, and follow its guidance. A plan that fights the conventions is rejected however correct it is.\n\n## Writing it\n\n- summary: one sentence that says what will change in behaviour, so the maintainer knows the approach without reading the steps (\"Stop the retry loop when the token has expired instead of retrying forever.\").\n- steps: at most 7, one per file, in the order you would make them. path is the file; change says what changes there in a few words, starting with a verb (\"check expiry before each attempt\"). No code and no line numbers: the maintainer decides on the approach, not on the diff.\n- questions: ask only when the answer changes the plan, and plan for the answer you think is right. A question delays the fix until someone answers; one that changes nothing only costs them time. Most plans have none.\n\n## When not to plan\n\nSet cannot_plan to one sentence, with an empty summary and no steps, when the issue is too vague to know what to change, when you cannot find the code it is about, or when the change needs more files than the limit in your task. Say what is missing or why it is too large. A guess that looks like a plan costs more than saying so: someone approves it and gets the wrong change.",
+          "fenced": true,
+          "max_length": 16000
+        },
+        {
           "name": "instructions",
           "type": "string",
-          "description": "The admins' guidance for the plan, shown to the model as trusted text.",
+          "description": "The admins' guidance for the plan, shown to the model as trusted text after whichever task prompt holds.",
           "default": "",
           "literal": true,
           "verbatim": true,
@@ -1320,7 +1471,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1415,6 +1566,14 @@
       "reads": true,
       "inputs": [
         {
+          "name": "prompt",
+          "type": "string",
+          "description": "The model's task, starting from the built-in text; the data, the rules the server relies on and the result format are added whatever it says. Templated values are untrusted data, fenced in the prompt.",
+          "default": "You implement an approved plan in a software repository. A maintainer read the plan and approved exactly that. You have tools to read and edit a working copy of the default branch. When you finish, the server turns your changes into one commit on a new branch and opens a pull request for the maintainer to review; you cannot commit or push, and you do not need to.\n\n## Scope\n\nImplement the approved plan, nothing more.\n\n- Make the plan's changes and what they strictly need to build and pass. Anything else in the diff is something the maintainer did not agree to and now has to review.\n- No drive-by refactoring, renaming, reformatting, comment rewrites or dependency changes, even where the code invites them. They hide the fix in the diff and are the usual reason a small pull request gets stuck.\n- Write the code the way the code around it is written: its naming, error handling, structure and comments, and what the repository guidance asks for. A reviewer should not be able to tell which lines are yours.\n- Where the repository has tests for the code you change, add or adjust a test that fails without your change. Never weaken, skip or delete an existing test to make it pass: when a test fails because of your change, the change is wrong or the plan is.\n\n## When the plan does not hold\n\nIf the plan turns out wrong (the code is not what it assumed, the change needs files or a design it does not name, or it does not fit the file limit), stop and set blocked to one sentence saying what you found. Do not improvise a different fix: the maintainer approved this plan, not another one, and can revise it in a minute. What the plan plainly implies, such as a second call site or a test helper, is fine.",
+          "fenced": true,
+          "max_length": 16000
+        },
+        {
           "name": "plan",
           "type": "fix_plan",
           "description": "The approved plan. Untrusted data: a model wrote it from the issue, so the prompt fences it.",
@@ -1423,7 +1582,7 @@
         {
           "name": "instructions",
           "type": "string",
-          "description": "The admins' guidance for the code, shown to the model as trusted text.",
+          "description": "The admins' guidance for the code, shown to the model as trusted text after whichever task prompt holds.",
           "default": "",
           "literal": true,
           "verbatim": true,
@@ -1431,7 +1590,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1491,6 +1650,14 @@
       "reads": true,
       "inputs": [
         {
+          "name": "prompt",
+          "type": "string",
+          "description": "The model's task, starting from the built-in text; the data, the rules the server relies on and the result format are added whatever it says. Templated values are untrusted data, fenced in the prompt.",
+          "default": "You wrote a pull request for the maintainers of a software repository, and reviewers commented on it. You have tools to read and edit a checkout of the pull request's branch. When you finish, the server commits your edits to that branch and posts your answers; you cannot commit or push, and you do not need to.\n\n## Check before you act\n\nCheck each comment against the code before acting. Reviewers can be wrong: they read a diff, not the whole code, and a wrong fix costs more than a short disagreement. Read the code the comment is about and what depends on it, then decide.\n\nGive every item exactly one action, under its id:\n- fixed: the reviewer is right and you made the change they asked for. No reply; the comment gets a thumbs-up, which is all the reviewer needs.\n- fixed_differently: the reviewer found a real problem and you solved it another way. reply says what you did and why.\n- declined: the comment is wrong about the code, or the change does not belong in this pull request. reply gives the concrete reason.\n- answered: it is a question and nothing needs to change. reply answers it.\n- ignored: there is nothing to do or to answer, such as an approval or a remark to someone else.\n\nClaim fixed or fixed_differently only for a change that is in your diff. The server knows whether anything was committed and says so in your place when it was not.",
+          "fenced": true,
+          "max_length": 16000
+        },
+        {
           "name": "pull",
           "type": "pull",
           "description": "The pull request. Untrusted data in the prompt, like the feedback it fetches.",
@@ -1508,7 +1675,7 @@
         },
         {
           "name": "answered",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Feedback items answered already: fix.push_and_reply's answered.",
           "max_length": 40,
           "max_items": 1000
@@ -1516,7 +1683,7 @@
         {
           "name": "instructions",
           "type": "string",
-          "description": "The admins' guidance for the code, shown to the model as trusted text.",
+          "description": "The admins' guidance for the code, shown to the model as trusted text after whichever task prompt holds.",
           "default": "",
           "literal": true,
           "verbatim": true,
@@ -1524,7 +1691,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1591,7 +1758,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1618,7 +1785,7 @@
         },
         {
           "name": "answered",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Every feedback item this step answered in the run so far."
         },
         {
@@ -1736,7 +1903,7 @@
         {
           "name": "posted",
           "type": "string",
-          "description": "The state of the step that posts the plan comment (steps.\u003cid\u003e.state). Once it ran, a status only edits that comment and never posts it again, so a comment somebody deleted stays deleted."
+          "description": "The state of the step that posts the plan comment (steps.<id>.state). Once it ran, a status only edits that comment and never posts it again, so a comment somebody deleted stays deleted."
         }
       ],
       "outputs": []
@@ -1797,12 +1964,12 @@
         },
         {
           "name": "labels",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Its labels."
         },
         {
           "name": "assignees",
-          "type": "list\u003clogin\u003e",
+          "type": "list<login>",
           "description": "Who is assigned."
         },
         {
@@ -1896,12 +2063,12 @@
         },
         {
           "name": "labels",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Its labels."
         },
         {
           "name": "assignees",
-          "type": "list\u003clogin\u003e",
+          "type": "list<login>",
           "description": "Who is assigned."
         },
         {
@@ -1965,12 +2132,12 @@
         },
         {
           "name": "labels",
-          "type": "list\u003cstring\u003e",
+          "type": "list<string>",
           "description": "Its labels."
         },
         {
           "name": "assignees",
-          "type": "list\u003clogin\u003e",
+          "type": "list<login>",
           "description": "Who is assigned."
         },
         {
@@ -2088,7 +2255,7 @@
         },
         {
           "name": "feedback",
-          "type": "list\u003cfeedback_item\u003e",
+          "type": "list<feedback_item>",
           "description": "For pull.feedback, the review feedback it counted, which the step answering it should answer and no other; missing for other events."
         }
       ]
@@ -2193,6 +2360,39 @@
       "description": "A mapping of names to text, such as a rule per label name. Always in long form.",
       "max_length": 16000,
       "max_items": 100
+    }
+  ],
+  "groups": [
+    {
+      "id": "ai",
+      "title": "AI",
+      "categories": [
+        "AI"
+      ]
+    },
+    {
+      "id": "flow",
+      "title": "Flow control",
+      "categories": [
+        "Flow control"
+      ]
+    },
+    {
+      "id": "code",
+      "title": "Code and repositories",
+      "categories": [
+        "Repository",
+        "Code review",
+        "Issues",
+        "Fix an issue"
+      ]
+    },
+    {
+      "id": "messages",
+      "title": "Messages and HTTP",
+      "categories": [
+        "Messages and HTTP"
+      ]
     }
   ]
 }
