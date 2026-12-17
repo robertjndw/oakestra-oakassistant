@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,9 +19,9 @@ type Definition struct {
 	// Settings are the definition's fixed values, which the rest of it
 	// reads as {{ settings.<name> }}; Expand puts them in place.
 	Settings Settings `json:"settings,omitempty"`
-	// Repositories the workflow listens to, each "connection:owner/name".
-	Repositories []string `json:"repositories"`
-	Triggers     []Match  `json:"triggers"`
+	// Triggers start runs: repository triggers (where and on which events)
+	// and event triggers without an item (a webhook, a schedule, a form).
+	Triggers []Trigger `json:"triggers"`
 	// OncePer is the default dedupe scope of the triggers.
 	OncePer string `json:"once_per"`
 	// IfRunning says what a trigger does while a run of this workflow on
@@ -55,14 +56,131 @@ const (
 	IfRunningAllow   = "allow"
 )
 
+// Trigger is one entry of Definition.Triggers. A repository trigger
+// (Repository set) starts runs on events of the repositories it names; any
+// other trigger is an event trigger on an event without an item, held in
+// the embedded Match (id, event, if, with). A repository trigger uses only
+// the Match's ID and If.
+type Trigger struct {
+	Match
+	Repository *RepositoryTrigger
+	// Off is set by Expand when the settings switched a repository trigger
+	// off (its if, or the if of every one of its events, is false): it
+	// listens nowhere, but keeps its place, so the indexes of the triggers
+	// stay those of the definition as written. Never encoded.
+	Off bool
+}
+
+// RepositoryTrigger is where a repository trigger listens and to what.
+type RepositoryTrigger struct {
+	// Repositories are "connection:owner/name" references; a draft or a
+	// template may have none, an enabled workflow may not.
+	Repositories []string `json:"repositories"`
+	// Events are the matchers that start a run: events with an item and
+	// comment commands, each with on, from, once_per and if.
+	Events []Match `json:"events"`
+}
+
+// MarshalJSON implements json.Marshaler: a repository trigger writes its
+// id, repository and if; an event trigger writes its matcher.
+func (t Trigger) MarshalJSON() ([]byte, error) {
+	if t.Repository == nil {
+		return marshalCanonical(t.Match)
+	}
+	return marshalCanonical(struct {
+		ID         string             `json:"id,omitempty"`
+		Repository *RepositoryTrigger `json:"repository"`
+		If         *Condition         `json:"if,omitempty"`
+	}{t.ID, t.Repository, t.If})
+}
+
+// Listener is one matcher of a repository trigger with where it listens:
+// the flat view the engine matches repository events against.
+type Listener struct {
+	Match        Match
+	Repositories []string
+	// Trigger is the index of the repository trigger in
+	// Definition.Triggers, Path the matcher's path in the definition.
+	Trigger int
+	Path    string
+}
+
+// Listeners lists the matchers of every repository trigger that is not
+// switched off, in order.
+func (d *Definition) Listeners() []Listener {
+	var out []Listener
+	for i, t := range d.Triggers {
+		if t.Repository == nil || t.Off {
+			continue
+		}
+		for j, m := range t.Repository.Events {
+			out = append(out, Listener{Match: m, Repositories: t.Repository.Repositories, Trigger: i,
+				Path: fmt.Sprintf("triggers[%d].repository.events[%d]", i, j)})
+		}
+	}
+	return out
+}
+
+// ListenedRepositories is the union of the repositories of the repository
+// triggers that are not switched off, in the order written, each once
+// (references compare without case).
+func (d *Definition) ListenedRepositories() []string {
+	out := []string{}
+	for _, t := range d.Triggers {
+		if t.Repository == nil || t.Off {
+			continue
+		}
+		for _, r := range t.Repository.Repositories {
+			if !slices.ContainsFunc(out, func(x string) bool { return strings.EqualFold(x, r) }) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// SetRepositories makes refs the repositories of d's first repository
+// trigger, the one a template has, and reports whether d has one.
+func (d *Definition) SetRepositories(refs ...string) bool {
+	for _, t := range d.Triggers {
+		if t.Repository != nil {
+			t.Repository.Repositories = append([]string{}, refs...)
+			return true
+		}
+	}
+	return false
+}
+
+// RemoveRepository takes every reference to ref (compared without case)
+// out of the repository triggers and reports whether one was there.
+func (d *Definition) RemoveRepository(ref string) bool {
+	changed := false
+	for _, t := range d.Triggers {
+		if t.Repository == nil {
+			continue
+		}
+		kept := []string{}
+		for _, r := range t.Repository.Repositories {
+			if strings.EqualFold(r, ref) {
+				changed = true
+				continue
+			}
+			kept = append(kept, r)
+		}
+		t.Repository.Repositories = kept
+	}
+	return changed
+}
+
 // Match describes events: a forge event by neutral name, or a comment
-// command. In Definition.Triggers it starts runs; in cancel_on and wait
-// cases it matches events on the run's item, or with Of on what an earlier
-// step opened or posted.
+// command. In a repository trigger's events it starts runs, as an event
+// trigger it names an event without an item; in cancel_on and wait cases
+// it matches events on the run's item, or with Of on what an earlier step
+// opened or posted.
 type Match struct {
-	// ID names a trigger, so what belongs to it outside the definition
-	// (later a webhook's address and secret) survives edits. Only in
-	// triggers, unique among them.
+	// ID names an event trigger or a repository trigger, so what belongs
+	// to it outside the definition (a webhook's address and secret)
+	// survives edits. Only on triggers, unique among them.
 	ID      string `json:"id,omitempty"`
 	Event   string `json:"event,omitempty"`
 	Command string `json:"command,omitempty"`

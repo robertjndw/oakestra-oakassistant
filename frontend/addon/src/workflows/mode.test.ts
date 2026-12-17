@@ -37,6 +37,6 @@ describe('modeOf', () => {
     const extra = templateDefinition('review');
     extra.steps.push({ id: 'label', uses: 'forge.add_labels' });
     expect(modeOf(extra)).toBeUndefined();
-    expect(modeOf({ name: 'x', repositories: [], triggers: [], steps: [{ id: 'a', uses: 'agent' }], settings: { request_changes: false } })).toBeUndefined();
+    expect(modeOf({ name: 'x', triggers: [], steps: [{ id: 'a', uses: 'agent' }], settings: { request_changes: false } })).toBeUndefined();
   });
 });

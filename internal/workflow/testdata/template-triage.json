@@ -117,18 +117,24 @@
       "max_length": 100
     }
   },
-  "repositories": [],
   "triggers": [
     {
-      "event": "issue.opened"
-    },
-    {
-      "event": "issue.reopened"
-    },
-    {
-      "command": "triage",
-      "on": "issue",
-      "once_per": "event"
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "issue.opened"
+          },
+          {
+            "event": "issue.reopened"
+          },
+          {
+            "command": "triage",
+            "on": "issue",
+            "once_per": "event"
+          }
+        ]
+      }
     }
   ],
   "once_per": "item",

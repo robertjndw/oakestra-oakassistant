@@ -181,7 +181,7 @@ function ManyIssues({ workflowId, repositoryId, onCancel, onViewRuns }: { workfl
         <>
           <DialogBody>
             <p className="oas:text-sm oas:text-muted-foreground">
-              {usableWorkflows.length === 0 ? 'No workflow is switched on for a repository yet.' : 'Choose a workflow and a repository to list its open issues.'}
+              {usableWorkflows.length === 0 ? 'No workflow with a Repository trigger is switched on yet.' : 'Choose a workflow and a repository to list its open issues.'}
             </p>
           </DialogBody>
           <DialogFooter>

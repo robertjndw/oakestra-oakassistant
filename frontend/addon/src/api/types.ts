@@ -151,14 +151,6 @@ export interface Repository {
   updated_at: number;
 }
 
-export interface RepositoryCreate {
-  connection_id: string;
-  full_name: string;
-  /** Workflows to attach it to, as new versions of each. All or nothing. */
-  workflows?: string[];
-  enabled?: boolean;
-}
-
 /** PATCH body; `null` for the two nullable fields clears them back to the default. */
 export interface RepositoryPatch {
   enabled?: boolean;
@@ -398,11 +390,6 @@ export interface JobDetail extends Job {
   events: JobEvent[];
 }
 
-export interface JobFilter {
-  repositoryId?: string;
-  state?: JobState;
-}
-
 /** A label of a repository as the forge has it now. */
 export interface RepositoryLabel {
   name: string;
@@ -418,7 +405,7 @@ export type SetupStepId =
   | 'forge_access'
   | 'llm_endpoint'
   | 'decision_model'
-  | 'repository'
+  | 'workflow'
   | 'test_run'
   | (string & {});
 
@@ -533,6 +520,28 @@ export interface Match {
 
 export type Cases = Record<string, Match[]>;
 
+/** Where a repository trigger listens and what it listens for. */
+export interface RepositoryTrigger {
+  /** `connection:owner/name`; empty in a draft or a template. */
+  repositories: string[];
+  /** The events and commands that start a run, as matchers without id and with. */
+  events: Match[];
+}
+
+/**
+ * One trigger node: either `repository` (repositories and the events inside them) or `event` (an
+ * event without an item: webhook, schedule, manual). `id` and `if` may stand next to either.
+ */
+export interface Trigger {
+  id?: string;
+  if?: Condition;
+  repository?: RepositoryTrigger;
+  event?: string;
+  /** What an event type with inputs needs (cron, secret, form fields). */
+  with?: Record<string, Json>;
+  [key: string]: unknown;
+}
+
 export interface Condition {
   all?: Condition[];
   any?: Condition[];
@@ -575,8 +584,7 @@ export interface WorkflowStep {
 export interface WorkflowDefinition {
   name: string;
   description?: string;
-  repositories: string[];
-  triggers: Match[];
+  triggers: Trigger[];
   once_per?: string;
   if_running?: string;
   cancel_on?: Cases;
@@ -728,7 +736,22 @@ export interface CatalogEvent {
   needs_id?: boolean;
 }
 
+/** What a builder offers as a trigger node: Repository first, then one per trigger without an item. */
+export interface CatalogTrigger {
+  id: string;
+  title: string;
+  description: string;
+  icon?: string;
+  category?: string;
+  /** The event types this node starts runs on. */
+  events: string[];
+  /** What has to exist before it can be used. */
+  requires?: 'connection' | (string & {});
+}
+
 export interface Catalog {
+  /** Absent from servers older than the grouped triggers. */
+  triggers?: CatalogTrigger[];
   events: CatalogEvent[];
   steps: CatalogStep[];
   types: { name: string; description: string; fields?: CatalogOutput[] }[];

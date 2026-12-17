@@ -46,7 +46,7 @@ func templateDef(t *testing.T, id, repo string, edit ...func(*workflow.Definitio
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Repositories = []string{repo}
+	d.SetRepositories(repo)
 	for k, val := range v.settings {
 		withSetting(k, val)(d)
 	}

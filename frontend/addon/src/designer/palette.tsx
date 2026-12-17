@@ -1,5 +1,7 @@
+import { useAddonPath } from '@oakestra/dashboard-sdk';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input } from '@oakestra/ui';
 import { useState } from 'react';
+import { Link } from 'react-router';
 
 import { groupByCategory, matches } from './catalog';
 import { NamedIcon } from './icons';
@@ -11,6 +13,8 @@ export interface PickerEntry {
   category: string;
   icon?: string;
   disabled?: string;
+  /** The page that removes the reason it is disabled. */
+  fix?: 'integrations';
 }
 
 /**
@@ -31,6 +35,7 @@ export function Palette({
   onPick: (id: string) => void;
 }) {
   const [query, setQuery] = useState('');
+  const path = useAddonPath();
   const shown = groupByCategory(entries.filter((e) => matches(e, query)));
   return (
     <Dialog
@@ -75,6 +80,12 @@ export function Palette({
                         ) : null}
                       </span>
                     </button>
+                    {/* Outside the button: a disabled button takes no clicks, and a link inside a button is not allowed. */}
+                    {e.disabled && e.fix === 'integrations' ? (
+                      <Link to={path('integrations')} className="oas:mt-1 oas:inline-block oas:px-3 oas:text-xs oas:underline oas:underline-offset-2">
+                        Set up an account under Integrations
+                      </Link>
+                    ) : null}
                   </li>
                 ))}
               </ul>

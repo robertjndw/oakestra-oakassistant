@@ -1,11 +1,12 @@
 import { createFakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { screen, waitFor } from '@testing-library/react';
+import { useLocation } from 'react-router';
+import { screen, waitFor, within } from '@testing-library/react';
 import { TooltipProvider } from '@oakestra/ui';
 import userEvent from '@testing-library/user-event';
 import { ADDON_ID } from 'virtual:oakestra-addon';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { adminMe, githubPlatform, memberMe, setupFixture } from '../../test/fixtures';
+import { adminMe, connection, githubPlatform, memberMe, repository, setupFixture } from '../../test/fixtures';
 import type { Integration } from '../api';
 import { IntegrationsPage } from './IntegrationsPage';
 
@@ -24,6 +25,8 @@ const common = (admin = true) => ({
   'GET /v1/me': () => (admin ? adminMe() : memberMe()),
   'GET /v1/platforms': () => [githubPlatform()],
   'GET /v1/setup': () => setupFixture({}),
+  'GET /v1/connections': () => [],
+  'GET /v1/repositories': () => [],
 });
 
 const integration = (over: Partial<Integration> = {}): Integration => ({
@@ -61,9 +64,55 @@ describe('IntegrationsPage', () => {
     expect(screen.getByText('No secret')).toBeTruthy();
   });
 
-  it('explains what integrations are for when there are none', async () => {
+  it('has the sections Accounts and Services, and says what each one makes possible', async () => {
     render({ ...common(), 'GET /v1/integrations': () => [] });
-    expect(await screen.findByText('No integrations yet')).toBeTruthy();
+    const accounts = await screen.findByRole('region', { name: 'Accounts' });
+    expect(within(accounts).getByText(/Repository trigger/)).toBeTruthy();
+    const services = screen.getByRole('region', { name: 'Services' });
+    expect(within(services).getByText(/steps of a workflow send to/)).toBeTruthy();
+  });
+
+  it('lists an account with its state and the repositories in use, linked to its page', async () => {
+    render({
+      ...common(),
+      'GET /v1/connections': () => [connection(), connection({ id: 'c2', name: 'Other', last_error: 'GitHub rejected the key.' })],
+      'GET /v1/repositories': () => [repository(), repository({ id: 'r2', full_name: 'oakestra/other' })],
+      'GET /v1/integrations': () => [],
+    });
+    const accounts = within(await screen.findByRole('region', { name: 'Accounts' }));
+    expect(await accounts.findByRole('link', { name: 'GitHub App' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/accounts/c1`);
+    expect(accounts.getByText('2 repositories in use')).toBeTruthy();
+    expect(accounts.getByText('0 repositories in use')).toBeTruthy();
+    expect(accounts.getByText('No problem reported')).toBeTruthy();
+    expect(accounts.getByText('GitHub rejected the key.')).toBeTruthy();
+  });
+
+  it('says that an account enables the Repository trigger when there is none', async () => {
+    render({ ...common(), 'GET /v1/integrations': () => [] });
+    const accounts = within(await screen.findByRole('region', { name: 'Accounts' }));
+    expect(await accounts.findByText('No accounts yet')).toBeTruthy();
+    expect(accounts.getByText(/Repository trigger is not available/)).toBeTruthy();
+    expect(accounts.getByRole('button', { name: 'Add account' })).toBeTruthy();
+  });
+
+  it('checks an account and lists what it can see as in use or not', async () => {
+    render({
+      ...common(),
+      'GET /v1/connections': () => [connection()],
+      'GET /v1/integrations': () => [],
+      'POST /v1/connections/c1/sync': () => ({ accounts: ['oakestra'], repositories: [{ full_name: 'oakestra/a', private: false, added: true }, { full_name: 'oakestra/b', private: true, added: false }], truncated: false }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Actions for GitHub App' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Find repositories' }));
+    expect(await screen.findByText('In use')).toBeTruthy();
+    expect(screen.getByText('Not used yet')).toBeTruthy();
+    expect(screen.getByText('(private)')).toBeTruthy();
+  });
+
+  it('explains what services are for when there are none', async () => {
+    render({ ...common(), 'GET /v1/integrations': () => [] });
+    expect(await screen.findByText('No services yet')).toBeTruthy();
     expect(screen.getByText(/post to Slack, Mattermost or Discord/)).toBeTruthy();
   });
 
@@ -79,7 +128,7 @@ describe('IntegrationsPage', () => {
       'POST /v1/integrations': () => integration(),
     });
     const user = userEvent.setup();
-    await user.click((await screen.findAllByRole('button', { name: 'Add integration' }))[0]!);
+    await user.click((await screen.findAllByRole('button', { name: 'Add service' }))[0]!);
     await user.type(await screen.findByLabelText('Name'), 'tickets');
     await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com/v1');
     await user.click(screen.getByRole('combobox', { name: 'Authentication' }));
@@ -106,7 +155,7 @@ describe('IntegrationsPage', () => {
       'POST /v1/integrations': () => chat(),
     });
     const user = userEvent.setup();
-    await user.click((await screen.findAllByRole('button', { name: 'Add integration' }))[0]!);
+    await user.click((await screen.findAllByRole('button', { name: 'Add service' }))[0]!);
     await user.click(await screen.findByRole('combobox', { name: 'Type' }));
     await user.click(await screen.findByRole('option', { name: 'Slack' }));
     expect(screen.queryByLabelText('Base URL')).toBeNull();
@@ -129,7 +178,7 @@ describe('IntegrationsPage', () => {
       'POST /v1/integrations': () => chat(),
     });
     const user = userEvent.setup();
-    await user.click((await screen.findAllByRole('button', { name: 'Add integration' }))[0]!);
+    await user.click((await screen.findAllByRole('button', { name: 'Add service' }))[0]!);
     await user.click(await screen.findByRole('combobox', { name: 'Type' }));
     await user.click(await screen.findByRole('option', { name: 'Mattermost' }));
     await user.type(screen.getByLabelText('Name'), 'team-chat');
@@ -148,7 +197,7 @@ describe('IntegrationsPage', () => {
   it('warns clearly when private network addresses are allowed', async () => {
     render({ ...common(), 'GET /v1/integrations': () => [] });
     const user = userEvent.setup();
-    await user.click((await screen.findAllByRole('button', { name: 'Add integration' }))[0]!);
+    await user.click((await screen.findAllByRole('button', { name: 'Add service' }))[0]!);
     await user.click(await screen.findByLabelText('Allow private network addresses'));
     expect(await screen.findByText('Reaches into your network')).toBeTruthy();
   });
@@ -193,7 +242,7 @@ describe('IntegrationsPage', () => {
       'POST /v1/integrations': () => errorResponse(422, 'invalid', 'base_url: must be an http(s) URL such as https://api.example.com/v1', 'base_url'),
     });
     const user = userEvent.setup();
-    await user.click((await screen.findAllByRole('button', { name: 'Add integration' }))[0]!);
+    await user.click((await screen.findAllByRole('button', { name: 'Add service' }))[0]!);
     await user.type(await screen.findByLabelText('Name'), 'tickets');
     await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com/v1');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -214,7 +263,7 @@ describe('IntegrationsPage', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Actions for tickets' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
-    await user.click(await screen.findByRole('button', { name: 'Delete integration' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete service' }));
     expect(await screen.findByText(/workflows still use the integration "tickets": triage, review/)).toBeTruthy();
     expect(sent(calls, 'DELETE', '/v1/integrations/i1')).toHaveLength(1);
   });
@@ -254,6 +303,82 @@ describe('IntegrationsPage', () => {
     render({ ...common(false), 'GET /v1/integrations': () => [integration()] });
     expect(await screen.findByText('tickets')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Actions for tickets' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add integration' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add service' })).toBeNull();
+  });
+});
+
+describe('adding a GitHub account from Integrations', () => {
+  const guided = (over: FakeRoutes = {}): FakeRoutes => ({
+    ...common(),
+    'GET /v1/integrations': () => [],
+    'GET /v1/connections': () => [],
+    ...over,
+  });
+
+  it('offers the guided path and sends GitHub back to Integrations, with the manual form as the alternative', async () => {
+    const posted: { action: string; manifest: string }[] = [];
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
+      posted.push({ action: this.action, manifest: new FormData(this).get('manifest') as string });
+    });
+    try {
+      const calls = render(
+        guided({ 'POST /v1/connections/registration': () => ({ url: 'https://github.com/organizations/acme/settings/apps/new?state=s1', manifest: '{"name":"acme-oakassistant"}' }) }),
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: 'Add account' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.type(await within(dialog).findByLabelText('Organization'), 'acme');
+      expect(within(dialog).getByText(/Have an App already, or prefer to enter the App ID and key by hand/)).toBeTruthy();
+      await user.click(within(dialog).getByRole('button', { name: 'Create the GitHub App on GitHub' }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(sent(calls, 'POST', '/v1/connections/registration')[0]?.body).toMatchObject({
+        org: 'acme',
+        redirect_url: `${window.location.origin}${window.location.pathname}`,
+      });
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
+  const returned = (state: string, over: FakeRoutes) => {
+    function Search() {
+      return <output aria-label="Search">{useLocation().search}</output>;
+    }
+    const backend = createFakeBackend(guided(over));
+    renderInHost(
+      <TooltipProvider>
+        <IntegrationsPage />
+        <Search />
+      </TooltipProvider>,
+      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/integrations`, route: `/addons/${ADDON_ID}/integrations?code=c0de&state=${state}` },
+    );
+    return backend.calls;
+  };
+
+  it('finishes the registration on return and shows the new account with its install link', async () => {
+    let done = false;
+    const calls = returned('return-int-1', {
+      'GET /v1/connections': () => (done ? [connection({ name: 'acme-oakassistant', accounts: [], install_url: 'https://github.com/apps/acme/installations/new' })] : []),
+      'POST /v1/connections/registration/complete': () => {
+        done = true;
+        return new Response(JSON.stringify(connection({ name: 'acme-oakassistant' })), { status: 201 });
+      },
+    });
+    const accounts = within(await screen.findByRole('region', { name: 'Accounts' }));
+    expect(await accounts.findByRole('link', { name: 'acme-oakassistant' })).toBeTruthy();
+    expect(accounts.getByText('Not installed yet')).toBeTruthy();
+    expect((await accounts.findByRole('link', { name: /Install on GitHub/ })).getAttribute('href')).toBe('https://github.com/apps/acme/installations/new');
+    expect(sent(calls, 'POST', '/v1/connections/registration/complete')[0]?.body).toEqual({ code: 'c0de', state: 'return-int-1' });
+    await waitFor(() => expect(screen.getByLabelText('Search').textContent).toBe(''));
+  });
+
+  it('shows a failed return on Integrations and keeps the code for a retry', async () => {
+    returned('return-int-2', {
+      'POST /v1/connections/registration/complete': () =>
+        json({ error: { code: 'unavailable', message: 'GitHub created the App, but OakAssistant could not fetch its key from GitHub.' } }, { status: 502 }),
+    });
+    expect(await screen.findByText(/could not fetch its key/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByLabelText('Search').textContent).toBe('?code=c0de&state=return-int-2');
   });
 });

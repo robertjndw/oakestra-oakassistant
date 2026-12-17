@@ -9,7 +9,6 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { adminMe, connection, githubPlatform, memberMe, repository, setupFixture, templateDefinition, workflow, workflowTemplates } from '../../test/fixtures';
-import type { WorkflowDefinition } from '../api';
 import { WorkflowsPage } from './WorkflowsPage';
 
 function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
@@ -64,7 +63,7 @@ describe('WorkflowsPage', () => {
       'GET /v1/workflow-templates': () => json({ error: { code: 'internal', message: 'database is locked' } }, { status: 500 }),
     });
     await user.click((await screen.findAllByRole('button', { name: /New workflow/ }))[0] as HTMLElement);
-    expect(await screen.findByText('Could not load the form')).toBeInTheDocument();
+    expect(await screen.findByText('Could not load the templates')).toBeInTheDocument();
   });
 
   it('tells a non-admin that an administrator has to create the first one, without a button', async () => {
@@ -87,7 +86,7 @@ describe('WorkflowsPage', () => {
     expect(screen.getByText('Reviews each new head commit of a pull request.')).toBeInTheDocument();
     expect(screen.getAllByText('Version 3').length).toBeGreaterThan(0);
     expect(screen.getByText('oakestra/oakestra')).toBeInTheDocument();
-    expect(screen.getByText('No repositories')).toBeInTheDocument();
+    expect(screen.getByText('No repository chosen')).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Run Issue triage' })).not.toBeChecked();
     await user.click(screen.getByRole('switch', { name: 'Run Pull request review' }));
     await waitFor(() => expect(calls('POST', '/v1/workflows/w1/disable')).toHaveLength(1));
@@ -100,111 +99,26 @@ describe('WorkflowsPage', () => {
     expect(screen.getByText('On')).toBeInTheDocument();
   });
 
-  it('creates a workflow from a template under a free name and opens it', async () => {
-    const { user, calls } = render({
-      'GET /v1/workflows': () => [workflow()],
-      'POST /v1/workflows': ({ body }) => new Response(JSON.stringify({ ...workflow({ id: 'w9', name: (body as { definition: { name: string } }).definition.name }), warnings: [] }), { status: 201 }),
-    });
+  it('only asks which template to start from, then opens its unsaved draft', async () => {
+    const { user, calls } = render({ 'GET /v1/workflows': () => [workflow()] });
     await user.click((await screen.findAllByRole('button', { name: /New workflow/ }))[0] as HTMLElement);
     const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
-    // The first template is the default choice and its name is taken, so the suggestion is numbered.
-    expect(await within(dialog).findByLabelText('Name')).toHaveValue('Pull request review (2)');
-    await user.click(within(dialog).getByRole('radio', { name: /Issue triage/ }));
-    expect(within(dialog).getByLabelText('Name')).toHaveValue('Issue triage');
-    await user.click(within(dialog).getByRole('checkbox', { name: 'oakestra/docs' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Create workflow' }));
-    await waitFor(() => expect(calls('POST', '/v1/workflows')).toHaveLength(1));
-    const body = calls('POST', '/v1/workflows')[0]?.body as { definition: { name: string; repositories: string[] } };
-    expect(body.definition.name).toBe('Issue triage');
-    expect(body.definition.repositories).toEqual(['GitHub App:oakestra/docs']);
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' }).textContent).toBe(`/addons/${ADDON_ID}/workflows/w9`));
+    expect(within(dialog).queryByLabelText('Name')).toBeNull();
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    await user.click(await within(dialog).findByRole('radio', { name: /^Issue triage/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' }).textContent).toBe(`/addons/${ADDON_ID}/workflows/new`));
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?template=triage');
+    expect(calls('POST', '/v1/workflows')).toHaveLength(0);
   });
 
-  describe('creating from each template', () => {
-    // The switch that gives each template its rights, and what turning it on writes.
-    const cases = [
-      ['review', 'Pull request review', 'switch', 'Allow "Request changes"', 'request_changes', true],
-      ['triage', 'Issue triage', 'switch', 'Make the changes', 'apply_changes', true],
-      ['enrichment', 'Bug enrichment', 'switch', 'Add the verdict label', 'apply_changes', true],
-      ['fix-issue', 'Fix issue', 'combobox', 'After the plan', 'after_plan', 'ask'],
-    ] as const;
-
-    const open = async (routes: FakeRoutes = {}) => {
-      const host = render({
-        'GET /v1/workflows': () => [],
-        'POST /v1/workflows': ({ body }) => new Response(JSON.stringify({ ...workflow({ id: 'w9', name: (body as { definition: { name: string } }).definition.name }), warnings: [] }), { status: 201 }),
-        ...routes,
-      });
-      await host.user.click((await screen.findAllByRole('button', { name: /New workflow/ }))[0] as HTMLElement);
-      return { ...host, dialog: await screen.findByRole('dialog', { name: 'New workflow' }) };
-    };
-
-    it.each(cases)('shows the form of %s right after it is chosen and creates the workflow with the changed value only', async (id, name, role, control, setting, value) => {
-      const { user, dialog, calls } = await open();
-      await user.click(await within(dialog).findByRole('radio', { name: new RegExp(`^${name}`) }));
-      expect(within(dialog).getByLabelText('Name')).toHaveValue(name);
-      const field = within(dialog).getByRole(role, { name: control });
-      if (role === 'switch') {
-        await user.click(field);
-      } else {
-        await user.click(field);
-        await user.click(await screen.findByRole('option', { name: 'Ask for approval' }));
-      }
-      await user.click(within(dialog).getByRole('button', { name: 'Create workflow' }));
-      await waitFor(() => expect(calls('POST', '/v1/workflows')).toHaveLength(1));
-      const sent = (calls('POST', '/v1/workflows')[0]?.body as { definition: WorkflowDefinition }).definition;
-      const wanted = structuredClone(workflowTemplates().find((t) => t.id === id)?.definition as WorkflowDefinition);
-      (wanted.settings as Record<string, { value: unknown }>)[setting]!.value = value;
-      wanted.repositories = [];
-      // No workflow named Bug enrichment is there, so a triage starts none.
-      if (id === 'triage') (wanted.settings as Record<string, { value: unknown }>).enrichment_workflow!.value = '';
-      expect(sent).toEqual(wanted);
-      expect(JSON.stringify(sent.settings)).toBe(JSON.stringify(wanted.settings));
-    });
-
-    it('shows the settings of a template in sections, and none for a blank workflow', async () => {
-      const { user, dialog } = await open();
-      await user.click(await within(dialog).findByRole('radio', { name: /^Issue triage/ }));
-      for (const group of ['Changes the workflow makes', 'Labels', 'Triage']) expect(within(dialog).getByRole('region', { name: group })).toBeInTheDocument();
-      await user.click(within(dialog).getByRole('radio', { name: /^Blank/ }));
-      expect(within(dialog).queryByRole('region', { name: 'Labels' })).toBeNull();
-      await user.click(within(dialog).getByRole('radio', { name: /^Fix issue/ }));
-      expect(within(dialog).getByRole('region', { name: 'Approval' })).toBeInTheDocument();
-      expect(within(dialog).queryByRole('region', { name: 'Labels' })).toBeNull();
-    });
-
-    it('does not carry what was typed for one template over to the next', async () => {
-      const { user, dialog } = await open();
-      await user.click(await within(dialog).findByRole('radio', { name: /^Issue triage/ }));
-      await user.click(within(dialog).getByRole('switch', { name: 'Make the changes' }));
-      await user.click(within(dialog).getByRole('radio', { name: /^Bug enrichment/ }));
-      expect(within(dialog).getByRole('switch', { name: 'Add the verdict label' })).not.toBeChecked();
-      await user.click(within(dialog).getByRole('radio', { name: /^Issue triage/ }));
-      expect(within(dialog).getByRole('switch', { name: 'Make the changes' })).not.toBeChecked();
-    });
-
-    it('starts no enrichment from a triage when no workflow of that name is there, and keeps the one that is', async () => {
-      const first = await open();
-      await first.user.click(await within(first.dialog).findByRole('radio', { name: /^Issue triage/ }));
-      expect(within(first.dialog).getByLabelText('Workflow for bugs')).toHaveValue('');
-      first.unmount();
-
-      const second = await open({ 'GET /v1/workflows': () => [workflow({ id: 'w4', name: 'Bug enrichment' })] });
-      await second.user.click(await within(second.dialog).findByRole('radio', { name: /^Issue triage/ }));
-      expect(within(second.dialog).getByLabelText('Workflow for bugs')).toHaveValue('Bug enrichment');
-    });
-
-    it('puts a refused setting at its field and keeps the dialog', async () => {
-      const { user, dialog } = await open({
-        'POST /v1/workflows': () =>
-          json({ error: { code: 'unprocessable', message: 'The definition has problems.', details: { problems: [{ path: 'settings.max_labels.value', message: 'This must lie between 0 and 10.' }] } } }, { status: 422 }),
-      });
-      await user.click(await within(dialog).findByRole('radio', { name: /^Issue triage/ }));
-      await user.click(within(dialog).getByRole('button', { name: 'Create workflow' }));
-      expect(await within(dialog).findByText('This must lie between 0 and 10.')).toBeInTheDocument();
-      expect(within(dialog).getByLabelText('Most labels per issue')).toHaveAttribute('aria-invalid', 'true');
-      expect(screen.getByRole('dialog', { name: 'New workflow' })).toBeInTheDocument();
-    });
+  it('offers a blank start', async () => {
+    const { user } = render({ 'GET /v1/workflows': () => [] });
+    await user.click((await screen.findAllByRole('button', { name: /New workflow/ }))[0] as HTMLElement);
+    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
+    await user.click(await within(dialog).findByRole('radio', { name: /^Blank/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByLabelText('Query')).toHaveTextContent('?template=blank');
   });
 
   it('says in plain words whether a workflow changes things or only comments, where it can tell', async () => {
@@ -223,35 +137,6 @@ describe('WorkflowsPage', () => {
     expect(screen.queryByText(/Only comments\.$/, { selector: 'li' })).toBeNull();
   });
 
-  it('starts a blank workflow from one agent step', async () => {
-    const { user, calls } = render({
-      'GET /v1/workflows': () => [],
-      'POST /v1/workflows': () => new Response(JSON.stringify({ ...workflow({ id: 'w9' }), warnings: [] }), { status: 201 }),
-    });
-    await user.click((await screen.findAllByRole('button', { name: /New workflow/ }))[0] as HTMLElement);
-    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
-    await user.click(await within(dialog).findByRole('radio', { name: /Blank/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Create workflow' }));
-    await waitFor(() => expect(calls('POST', '/v1/workflows')).toHaveLength(1));
-    const body = calls('POST', '/v1/workflows')[0]?.body as { definition: { name: string; steps: { uses: string }[]; repositories: string[] } };
-    expect(body.definition.name).toBe('New workflow');
-    expect(body.definition.steps.map((s) => s.uses)).toEqual(['agent']);
-    expect(body.definition.repositories).toEqual([]);
-    // A blank workflow is a placeholder to build on, so it opens in the designer.
-    expect(await screen.findByLabelText('Query')).toHaveTextContent('?tab=definition');
-  });
-
-  it('puts a refused name at the name field', async () => {
-    const { user } = render({
-      'GET /v1/workflows': () => [],
-      'POST /v1/workflows': () => json({ error: { code: 'unprocessable', message: 'name: a workflow with this name exists' } }, { status: 422 }),
-    });
-    await user.click((await screen.findAllByRole('button', { name: /New workflow/ }))[0] as HTMLElement);
-    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
-    await user.click(await within(dialog).findByRole('button', { name: 'Create workflow' }));
-    expect(await within(dialog).findByText('a workflow with this name exists')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true');
-  });
 });
 
 describe('import problems', () => {

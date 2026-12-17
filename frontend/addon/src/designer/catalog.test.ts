@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { catalogFixture, sample } from '../../test/designer';
 import type { WorkflowDefinition } from '../api/types';
-import { groupByCategory, lacksItem, paletteEntries, referencesAt, switchedOff } from './catalog';
+import { groupByCategory, lacksItem, matchWords, paletteEntries, referencesAt, repositoryEventGroups, switchedOff } from './catalog';
 import { emptyHistory, record, redo, undo } from './history';
 
 const def = (over: Partial<WorkflowDefinition>): WorkflowDefinition => ({ ...sample(), ...over });
@@ -12,8 +12,8 @@ describe('catalog helpers', () => {
 
   it('knows when no trigger brings an issue or a pull request', () => {
     expect(lacksItem(def({ triggers: [{ event: 'webhook.received' }, { event: 'schedule.due' }] }), catalog)).toBe(true);
-    expect(lacksItem(def({ triggers: [{ event: 'webhook.received' }, { event: 'issue.opened' }] }), catalog)).toBe(false);
-    expect(lacksItem(def({ triggers: [{ command: 'fix' }] }), catalog)).toBe(false);
+    expect(lacksItem(def({ triggers: [{ event: 'webhook.received' }, { repository: { repositories: [], events: [{ event: 'issue.opened' }] } }] }), catalog)).toBe(false);
+    expect(lacksItem(def({ triggers: [{ repository: { repositories: [], events: [{ command: 'fix' }] } }] }), catalog)).toBe(false);
     expect(lacksItem(def({ triggers: [] }), catalog)).toBe(false);
   });
 
@@ -54,7 +54,7 @@ describe('catalog helpers', () => {
 
   it('lists what a template may read, with types: the event, the item, earlier steps, loop.previous', () => {
     const d = sample();
-    d.triggers = [{ event: 'issue.opened' }];
+    d.triggers = [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }];
     const refs = referencesAt(d, catalog, 'steps[3].repeat.steps[1]');
     const paths = refs.map((r) => r.path);
     expect(paths).toEqual(expect.arrayContaining(['event.name', 'item.title', 'steps.look.state', 'steps.check.state', 'loop.previous.check.state', 'loop.previous.next.state', 'loop.index']));
@@ -65,6 +65,40 @@ describe('catalog helpers', () => {
     expect(referencesAt(hook, catalog, 'steps[0]').map((r) => r.path)).toContain('event.body');
     expect(referencesAt(hook, catalog, 'steps[0]').some((r) => r.path.startsWith('item.'))).toBe(false);
     expect(referencesAt(d, catalog, 'finally[0]').map((r) => r.path)).toContain('run.state');
+  });
+});
+
+describe('the events of a repository trigger', () => {
+  const catalog = catalogFixture();
+  const repo = (events: WorkflowDefinition['triggers'][number][]) => def({ triggers: events });
+  const itemFields = (d: WorkflowDefinition) => referencesAt(d, catalog, 'steps[0]').filter((r) => r.path.startsWith('item.'));
+
+  it('groups them by Issues, Pull requests, Comments and Other workflows, without the ones only a wait watches', () => {
+    const groups = repositoryEventGroups(catalog);
+    expect(groups.map((g) => g.title)).toEqual(['Issues', 'Pull requests', 'Comments', 'Other workflows']);
+    const names = groups.flatMap((g) => g.events.map((e) => e.name));
+    expect(names).toContain('issue.opened');
+    expect(names).toContain('workflow.started');
+    expect(names).not.toContain('comment.thumbs_up');
+    expect(names).not.toContain('webhook.received');
+  });
+
+  it('says them in plain words', () => {
+    expect(matchWords(catalog, { event: 'issue.opened' })).toBe('Issue opened');
+    expect(matchWords(catalog, { command: 'triage', on: 'issue' })).toBe('/oak triage');
+    expect(matchWords(catalog, { event: 'made.up' })).toBe('made.up');
+  });
+
+  it('reads the item type for references from the events inside every repository trigger', () => {
+    const pulls = repo([{ repository: { repositories: [], events: [{ event: 'pull.opened' }, { command: 'review', on: 'pull' }] } }]);
+    expect(itemFields(pulls).length).toBeGreaterThan(0);
+    const issues = repo([{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }]);
+    const mixed = repo([{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }, { repository: { repositories: [], events: [{ event: 'pull.opened' }] } }]);
+    const asPaths = (d: WorkflowDefinition) => itemFields(d).map((r) => r.path).sort();
+    const typeFields = (name: string) => (catalog.types.find((t) => t.name === name)?.fields ?? []).map((f) => `item.${f.name}`).sort();
+    expect(asPaths(pulls)).toEqual(typeFields('pull'));
+    expect(asPaths(issues)).toEqual(typeFields('issue'));
+    expect(asPaths(mixed)).toEqual(typeFields('item'));
   });
 });
 

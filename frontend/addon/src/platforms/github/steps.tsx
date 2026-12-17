@@ -23,7 +23,7 @@ import { ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { useCompleteRegistration, useConnections, useRegistration, useRegistrationUrl, useVerifyStep } from '../../api';
+import { type Connection, useCompleteRegistration, useConnections, useRegistration, useRegistrationUrl, useVerifyStep } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { ConnectionForm, HandleField } from '../../components/connection-form';
 import { errorFor, formLevelError, inlineLinkClassName, postForm, safeHref } from '../../lib';
@@ -61,11 +61,15 @@ const LOGIN = /^[A-Za-z0-9](?:-?[A-Za-z0-9])*$/;
 /** Where GitHub sends the browser back to: this page, without the query GitHub adds itself. */
 const returnUrl = () => `${window.location.origin}${window.location.pathname}`;
 
-export function GitHubAppStep({ step, admin, onDone }: StepProps) {
+/**
+ * Creating the App on GitHub (or entering an existing one by hand), shared by the setup step and
+ * the Add account dialog under Integrations. GitHub sends the browser back to the page this was
+ * started on, where `GitHubAppReturn` finishes the registration.
+ */
+export function GitHubAppSetup({ admin, needsAttention = false, onSaved }: { admin: boolean; needsAttention?: boolean; onSaved: (connection: Connection) => void | Promise<unknown> }) {
   const connections = useConnections();
   const manifest = useRegistration();
   const urlRequest = useRegistrationUrl();
-  const { verify, pending, error } = useStepVerifier(step, onDone);
   const [owner, setOwner] = useState<AppOwner>('organization');
   const [org, setOrg] = useState('');
   // What the person typed as the App's name; until then an organization's App gets the suggestion.
@@ -126,8 +130,6 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
 
   return (
     <Stack gap="lg">
-      <StepStatus step={step} checking={pending} />
-      <BackendErrorAlert title="Could not run the check" error={error} />
       {admin ? (
         <>
           <Stack gap="sm">
@@ -240,7 +242,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
             </p>
           </Stack>
           <Separator />
-          <details className="oas:text-sm" open={(!!connection && step.status !== 'done') || undefined}>
+          <details className="oas:text-sm" open={(!!connection && needsAttention) || undefined}>
             <summary className={cn('oas:w-fit oas:cursor-pointer oas:rounded-sm oas:font-medium', focusRingClassName)}>
               {connection ? 'Edit the App ID and key by hand' : 'Have an App already, or prefer to enter the App ID and key by hand?'}
             </summary>
@@ -265,11 +267,22 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
                   <BackendErrorAlert title="Could not prepare the GitHub link" error={urlRequest.error} />
                 </>
               )}
-              <ConnectionForm idPrefix="gh-app" kind={KIND} connection={connection} submitLabel="Save and check" onSaved={() => verify()} />
+              <ConnectionForm idPrefix="gh-app" kind={KIND} connection={connection} submitLabel="Save and check" onSaved={onSaved} />
             </Stack>
           </details>
         </>
       ) : null}
+    </Stack>
+  );
+}
+
+export function GitHubAppStep({ step, admin, onDone }: StepProps) {
+  const { verify, pending, error } = useStepVerifier(step, onDone);
+  return (
+    <Stack gap="lg">
+      <StepStatus step={step} checking={pending} />
+      <BackendErrorAlert title="Could not run the check" error={error} />
+      <GitHubAppSetup admin={admin} needsAttention={step.status !== 'done'} onSaved={() => verify()} />
     </Stack>
   );
 }

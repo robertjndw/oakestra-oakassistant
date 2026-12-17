@@ -98,7 +98,7 @@ func (e *Engine) integrationWarnings(ctx context.Context, x *workflow.Definition
 	if len(uses) == 0 || x.AllowPrivateToPublic {
 		return nil, nil
 	}
-	repos, _, err := e.resolveRepositories(ctx, x)
+	repos, _, _, err := e.resolveRepositories(ctx, x, true)
 	if err != nil {
 		return nil, err
 	}

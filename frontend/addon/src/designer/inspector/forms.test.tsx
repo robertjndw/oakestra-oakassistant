@@ -10,7 +10,6 @@ stubFlowDom();
 
 const base = (): WorkflowDefinition => ({
   name: 'Forms',
-  repositories: [],
   triggers: [{ id: 'hook', event: 'webhook.received', with: { secret_name: 'x' }, vendor: { keep: 1 } }],
   steps: [
     { id: 'look', uses: 'agent', ui: { x: 1 }, with: { prompt: 'Look', paths: ['a'], output: { urgent: 'boolean' }, env: { A: '1' } } },
@@ -307,7 +306,7 @@ describe('containers', () => {
 describe('triggers and the workflow', () => {
   it('edits the id of a trigger and keeps the trigger keys it does not know', async () => {
     const { last, user } = open();
-    await pick('Trigger');
+    await pick('Webhook trigger');
     const id = screen.getByRole('textbox', { name: 'Id' });
     await user.type(id, '2');
     expect(last().triggers[0]).toEqual({ id: 'hook2', event: 'webhook.received', with: { secret_name: 'x' }, vendor: { keep: 1 } });
@@ -348,8 +347,7 @@ describe('repeat maximum', () => {
 
 const waiting = (): WorkflowDefinition => ({
   name: 'Waits',
-  repositories: [],
-  triggers: [{ command: 'fix', on: 'issue' }],
+  triggers: [{ repository: { repositories: [], events: [{ command: 'fix', on: 'issue' }] } }],
   cancel_on: { stopped: [{ command: 'stop' }] },
   steps: [
     { id: 'plan', uses: 'agent', with: { prompt: 'Plan' } },

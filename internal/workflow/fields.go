@@ -13,23 +13,28 @@ import (
 // without one (webhook, schedule, manual). Decode uses it for the defaults
 // of once_per and if_running before any catalog is at hand; an unknown
 // event counts as without an item there and is refused by Validate.
-func ItemLess(triggers []Match) bool {
+func ItemLess(triggers []Trigger) bool {
 	if len(triggers) == 0 {
 		return false
 	}
-	events := Events()
 	for _, t := range triggers {
-		if t.Event == "" || slices.ContainsFunc(events, func(e EventType) bool { return e.Name == t.Event }) {
+		if t.Repository != nil || t.Event == "" || itemEvent(t.Event) {
 			return false
 		}
 	}
 	return true
 }
 
+// itemEvent reports whether name is one of this package's events with an
+// item, which only a repository trigger listens to.
+func itemEvent(name string) bool {
+	return slices.ContainsFunc(Events(), func(e EventType) bool { return e.Name == name })
+}
+
 // TriggerKey is what identifies trigger i of a definition outside it (the
 // stored row of a webhook or a schedule): its id, else its event and place.
 // A trigger with an id keeps what belongs to it across edits that move it.
-func TriggerKey(t Match, i int) string {
+func TriggerKey(t Trigger, i int) string {
 	if t.ID != "" {
 		return t.ID
 	}

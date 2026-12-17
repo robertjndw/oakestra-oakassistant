@@ -120,12 +120,14 @@ settings:
     help: 'Given to the model for every plan and change: coding rules, what to avoid, or the language to write in.'
     group: Instructions
     max_length: 4000
-repositories: []
 triggers:
-  - event: issue.assigned_to_assistant
-  - command: fix
-    on: issue
-    from: ["{{ settings.approvers }}"]
+  - repository:
+      repositories: []
+      events:
+      - event: issue.assigned_to_assistant
+      - command: fix
+        on: issue
+        from: ["{{ settings.approvers }}"]
 once_per: event
 if_running: skip
 cancel_on:

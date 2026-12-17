@@ -38,11 +38,6 @@ type TestRunSource interface {
 	SuccessfulDryRun(ctx context.Context) (bool, error)
 }
 
-// RepositoryPoller polls one repository now; *poller.Poller implements it.
-type RepositoryPoller interface {
-	PollRepository(ctx context.Context, id string) error
-}
-
 type checkJSON struct {
 	ID      string `json:"id"`
 	OK      bool   `json:"ok"`
@@ -114,8 +109,7 @@ type setupStep struct {
 	platform forge.Kind
 	action   *actionJSON
 	// run verifies the step. force is true for the verify route, where the
-	// steps that have a side effect or a cost worth asking for (polling, a
-	// model call) perform it.
+	// steps that have a cost worth asking for (a model call) perform it.
 	run func(ctx context.Context, force bool) stepResult
 	// local steps call nothing outside the addon unless forced, so anyone
 	// may have them evaluated.

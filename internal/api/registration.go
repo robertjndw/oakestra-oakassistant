@@ -104,7 +104,7 @@ func (a *API) registrar(kind forge.Kind) (forge.Platform, forge.Registrar, error
 	}
 	reg, ok := a.opts.Factory.Registrar(p.Kind)
 	if !ok {
-		return p, nil, httpx.Unavailable("%s connections cannot be registered from here; enter them on the Connections page", p.Name)
+		return p, nil, httpx.Unavailable("%s connections cannot be registered from here; enter them under Integrations", p.Name)
 	}
 	return p, reg, nil
 }

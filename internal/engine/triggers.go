@@ -64,7 +64,7 @@ func (e *Engine) triggerOf(w Workflow, key, event string) (workflow.Match, bool)
 	}
 	for i, t := range w.run.Triggers {
 		if workflow.TriggerKey(t, i) == key && (event == "" || t.Event == event) {
-			return t, true
+			return t.Match, true
 		}
 	}
 	return workflow.Match{}, false
@@ -553,7 +553,7 @@ func (e *Engine) StartItemLess(ctx context.Context, req ManualTriggerStart) (Run
 		case req.Trigger != "" && k == req.Trigger,
 			req.Trigger == "" && (len(w.run.Triggers) == 1 || x.Event == "manual.started"):
 			if key == "" {
-				t, key = x, k
+				t, key = x.Match, k
 			}
 		}
 	}

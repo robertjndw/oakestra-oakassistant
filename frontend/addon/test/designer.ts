@@ -4,7 +4,6 @@ import realCatalog from './catalog.json';
 /** Every kind of container, references of each kind, and keys the types do not know. */
 export const sample = (): WorkflowDefinition => ({
   name: 'Sample',
-  repositories: [],
   triggers: [{ id: 'hook', event: 'webhook.received', ui: { x: 1 } }],
   vendor_key: { keep: true },
   if: { field: 'event.body.kind', is: 'alert' },
@@ -51,5 +50,27 @@ export const sample = (): WorkflowDefinition => ({
 });
 
 
-/** The catalog the server serves, generated from blocks.MustCatalog() (see test/catalog.json). */
-export const catalogFixture = (): Catalog => structuredClone(realCatalog);
+/**
+ * The catalog the server serves, generated from blocks.MustCatalog() (see test/catalog.json), with the
+ * trigger nodes the server lists in front of the events where the file predates them.
+ */
+export const catalogFixture = (): Catalog => {
+  const catalog = structuredClone(realCatalog) as Catalog;
+  const event = (name: string) => catalog.events.find((e) => e.name === name)!;
+  const itemless = (id: string, name: string) => ({ id, title: event(name).title ?? name, description: event(name).description, icon: event(name).icon, category: 'General', events: [name] });
+  catalog.triggers ??= [
+    {
+      id: 'repository',
+      title: 'Repository',
+      description: 'Something happens in a repository: an issue or pull request, a comment command, another workflow.',
+      icon: 'folder-git-2',
+      category: 'Repository',
+      events: catalog.events.filter((e) => (e.source === 'repository' || e.source === 'workflow') && !e.watched).map((e) => e.name),
+      requires: 'connection',
+    },
+    itemless('webhook', 'webhook.received'),
+    itemless('schedule', 'schedule.due'),
+    itemless('manual', 'manual.started'),
+  ];
+  return catalog;
+};

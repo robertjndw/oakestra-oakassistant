@@ -81,7 +81,7 @@ function ReproductionCommands() {
         <TriangleAlertIcon aria-hidden />
         <AlertTitle>This runs code from the repository</AlertTitle>
         <AlertDescription>
-          The commands below and commands chosen by the AI run inside the job container, on one of your worker nodes. Only switch
+          The commands below and commands chosen by the AI run inside a container, on one of your worker nodes. Only switch
           this on for repositories you trust.
         </AlertDescription>
       </Alert>
@@ -140,12 +140,12 @@ export function RepositorySettings({ repository, endpoints, admin }: { repositor
         <TextareaField
           name="agent_notes"
           label="Notes for the assistant"
-          description="Anything the assistant should know about this project. It reads this before every job."
+          description="Anything the assistant should know about this project. It reads this before every run."
           rows={4}
           placeholder="For example: we use conventional commits, tests live in tests/, ignore generated files."
         />
       </FormSection>
-      <FormSection id="placement" title="Placement" description="Where job containers run. Without a cluster Oakestra chooses a worker node." collapsible summary={<PlacementSummary />}>
+      <FormSection id="placement" title="Placement" description="Where its containers run. Without a cluster Oakestra chooses a worker node." collapsible summary={<PlacementSummary />}>
         <TextField name="placement_cluster" label="Cluster" mono autoComplete="off" />
         <TextField name="placement_node" label="Node" description="Only together with a cluster." mono autoComplete="off" />
       </FormSection>

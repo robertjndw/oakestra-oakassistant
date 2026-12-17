@@ -614,7 +614,32 @@ func (s *Store) UpdateRepository(ctx context.Context, id string, p RepositoryPat
 // DeleteRepository removes a repository with its feature settings and job
 // history (ON DELETE CASCADE).
 func (s *Store) DeleteRepository(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM repositories WHERE id = ?`, id)
+	return deleteRepository(ctx, s.db, id)
+}
+
+// DeleteRepositoryTx is DeleteRepository inside the caller's transaction,
+// so taking a repository out of every workflow and deleting it commit
+// together or not at all.
+func (s *Store) DeleteRepositoryTx(ctx context.Context, tx *sql.Tx, id string) error {
+	return deleteRepository(ctx, tx, id)
+}
+
+// DeleteRepositoryIfUnused deletes a repository only while no workflow
+// listens to it, decided by the delete statement itself, so a workflow saved
+// on it in the meantime keeps it (its listening rows would go with it).
+// workflow_repositories belongs to the engine and is only read here.
+func (s *Store) DeleteRepositoryIfUnused(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM repositories WHERE id = ?
+		AND NOT EXISTS (SELECT 1 FROM workflow_repositories WHERE repository_id = ?)`, id, id)
+	if err != nil {
+		return false, fmt.Errorf("forge: delete repository: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func deleteRepository(ctx context.Context, q store.Querier, id string) error {
+	res, err := q.ExecContext(ctx, `DELETE FROM repositories WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("forge: delete repository: %w", err)
 	}

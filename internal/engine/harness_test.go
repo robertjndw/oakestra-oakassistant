@@ -243,7 +243,7 @@ func (h *harness) do(op func(e *Engine) error) {
 // save stores a template (or definition) for repoA.
 func (h *harness) save(d *workflow.Definition) Workflow {
 	h.t.Helper()
-	d.Repositories = []string{repoRefA}
+	d.SetRepositories(repoRefA)
 	var s Saved
 	h.do(func(e *Engine) error {
 		var err error

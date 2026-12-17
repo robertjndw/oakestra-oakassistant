@@ -2,7 +2,7 @@ import { Background, Controls, type EdgeTypes, type NodeTypes, type OnInit, type
 import baseCss from '@xyflow/react/dist/base.css?inline';
 import { useMemo, useRef } from 'react';
 
-import { titleOf } from './catalog';
+import { titleOf, triggerTitle } from './catalog';
 import { useDesigner } from './context';
 import type { Layout } from './layout';
 import { stepAt } from './model';
@@ -54,22 +54,24 @@ const keyOf = (node: { data: { kind: string; path?: string } }): string | undefi
 
 export default function Canvas({ layout }: { layout: Layout }) {
   const { def, catalog, selected, actions, run } = useDesigner();
-  const nodes = useMemo(
-    () =>
-      layout.nodes.map((n) => {
-        const key = keyOf(n);
-        const step = n.data.kind === 'step' || n.data.kind === 'repeat' || n.data.kind === 'branch' || n.data.kind === 'parallel' ? stepAt(def, n.data.path ?? '') : undefined;
-        const ariaLabel = step ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}${run ? `, ${stateText(run.rowOf(n.data.path ?? '')?.state)}` : ''}` : n.data.kind === 'trigger' ? 'Trigger' : n.data.kind === 'condition' ? 'Condition' : undefined;
-        const interactive = key !== undefined;
-        // Handles are given up front so edges (and their plus buttons) exist before anything is measured.
-        const handles = [
-          { type: 'target' as const, position: Position.Top, x: (n.width ?? 0) / 2, y: 0, width: 1, height: 1 },
-          { type: 'source' as const, position: Position.Bottom, x: (n.width ?? 0) / 2, y: n.height ?? 0, width: 1, height: 1 },
-        ];
-        return { ...n, handles, selected: key !== undefined && key === selected, ariaLabel, selectable: interactive, focusable: interactive, draggable: false, connectable: false, deletable: false };
-      }),
-    [layout.nodes, def, catalog, selected, run],
-  );
+  const nodes = useMemo(() => {
+    const triggerLabel = (path: string | undefined) => {
+      const t = def.triggers?.[Number(/\[(\d+)\]/.exec(path ?? '')?.[1])];
+      return t ? `${triggerTitle(catalog, t)} trigger` : 'Trigger';
+    };
+    return layout.nodes.map((n) => {
+      const key = keyOf(n);
+      const step = n.data.kind === 'step' || n.data.kind === 'repeat' || n.data.kind === 'branch' || n.data.kind === 'parallel' ? stepAt(def, n.data.path ?? '') : undefined;
+      const ariaLabel = step ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}${run ? `, ${stateText(run.rowOf(n.data.path ?? '')?.state)}` : ''}` : n.data.kind === 'trigger' ? triggerLabel(n.data.path) : n.data.kind === 'condition' ? 'Condition' : undefined;
+      const interactive = key !== undefined;
+      // Handles are given up front so edges (and their plus buttons) exist before anything is measured.
+      const handles = [
+        { type: 'target' as const, position: Position.Top, x: (n.width ?? 0) / 2, y: 0, width: 1, height: 1 },
+        { type: 'source' as const, position: Position.Bottom, x: (n.width ?? 0) / 2, y: n.height ?? 0, width: 1, height: 1 },
+      ];
+      return { ...n, handles, selected: key !== undefined && key === selected, ariaLabel, selectable: interactive, focusable: interactive, draggable: false, connectable: false, deletable: false };
+    });
+  }, [layout.nodes, def, catalog, selected, run]);
   const onNodesChange: OnNodesChange = (changes) => {
     for (const c of changes.getByType('select')) {
       if (!c.selected) continue;

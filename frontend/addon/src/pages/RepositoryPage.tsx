@@ -1,4 +1,4 @@
-import { type AddonCrumbProps, useAddonPath, useTabParam } from '@oakestra/dashboard-sdk';
+import { type AddonCrumbProps, useAddonPath } from '@oakestra/dashboard-sdk';
 import {
   Alert,
   AlertDescription,
@@ -6,138 +6,89 @@ import {
   Button,
   ConfirmDialog,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   EmptyState,
+  Fact,
+  FactList,
+  Item,
+  ItemContent,
   ItemGroup,
+  ItemTitle,
   Page,
   QueryState,
+  RelativeTime,
   RowMenu,
   SectionCard,
-  Tabs,
-  TabsList,
-  TabsTrigger,
+  StatusBadge,
 } from '@oakestra/ui';
-import { ArrowRightIcon, HistoryIcon, ListChecksIcon, PlayIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ListChecksIcon, ShieldCheckIcon, Trash2Icon, WorkflowIcon } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import {
-  type Repository,
-  useDeleteRepository,
-  useIsAdmin,
-  useJobs,
-  useLLMEndpoints,
-  useRepository,
-  useRuns,
-  useVerifyRepository,
-} from '../api';
+import { type Repository, useConnections, useDeleteRepository, useIsAdmin, useLLMEndpoints, useRepository, useVerifyRepository } from '../api';
 import { CheckDialog } from '../components/checks';
-import { JobRow } from '../components/job-row';
 import { RepositorySettings } from '../components/repository-settings';
-import { RepositoryWorkflows } from '../components/repository-workflows';
-import { RunRow } from '../components/run-row';
 import { RepositoryStatus } from '../components/repository-status';
-import { RunNowDialog } from '../components/run-now-dialog';
 import { SetupBanner } from '../components/setup-banner';
 import { useRepositoryWording } from '../platforms/wording';
-
-const GENERAL_TAB = 'general';
-const WORKFLOWS_TAB = 'workflows';
-const ACTIVITY_TAB = 'activity';
-const TABS = [
-  { id: GENERAL_TAB, label: 'General' },
-  { id: WORKFLOWS_TAB, label: 'Workflows' },
-  { id: ACTIVITY_TAB, label: 'Activity' },
-];
 
 // Shares the page's query, so the crumb costs no extra request.
 export function RepositoryCrumb({ params }: AddonCrumbProps) {
   return useRepository(params.repositoryId).data?.full_name ?? 'Repository';
 }
 
-function RecentJobs({ repositoryId }: { repositoryId: string }) {
-  const jobs = useJobs({ repositoryId });
+/** Read-only: which workflow listens here is decided in the workflow's Repository trigger. */
+function UsedBy({ repository }: { repository: Repository }) {
   const path = useAddonPath();
   return (
-    <SectionCard
-      title="Recent jobs"
-      description="The last five jobs on this repository."
-      actions={
-        <Button variant="ghost" size="sm" asChild>
-          <Link to={`${path('jobs')}?repository=${encodeURIComponent(repositoryId)}`}>
-            View all jobs <ArrowRightIcon aria-hidden />
-          </Link>
-        </Button>
-      }
-      flush
-    >
-      <QueryState query={jobs} scope="section" errorTitle="Could not load the jobs">
-        {(list) =>
-          list.length === 0 ? (
-            <EmptyState icon={<HistoryIcon />} title="No jobs yet" description="They appear as soon as a pull request or issue needs attention." />
-          ) : (
-            <ItemGroup aria-label="Recent jobs">
-              {list.slice(0, 5).map((job) => (
-                <JobRow key={job.id} job={job} />
-              ))}
-            </ItemGroup>
-          )
-        }
-      </QueryState>
+    <SectionCard title="Used by" description="The workflows whose Repository trigger names this repository. Change that in the workflow itself.">
+      {repository.workflows.length === 0 ? (
+        <EmptyState size="sm" icon={<WorkflowIcon />} title="No workflow uses this repository" description="Choose it in the Repository trigger of a workflow to use it." />
+      ) : (
+        <ItemGroup aria-label="Workflows that use this repository">
+          {repository.workflows.map((w) => (
+            <Item key={w.id} size="sm">
+              <ItemContent>
+                <ItemTitle>
+                  <Link to={path('workflows', w.id)} className="oas:underline-offset-2 oas:hover:underline">
+                    {w.name}
+                  </Link>
+                  <StatusBadge tone={w.enabled ? 'success' : 'neutral'}>{w.enabled ? 'On' : 'Off'}</StatusBadge>
+                </ItemTitle>
+              </ItemContent>
+            </Item>
+          ))}
+        </ItemGroup>
+      )}
     </SectionCard>
   );
 }
 
-function RecentRuns({ repositoryId }: { repositoryId: string }) {
-  const runs = useRuns({ repositoryId });
+function Health({ repository, accountName }: { repository: Repository; accountName?: string }) {
   const path = useAddonPath();
   return (
-    <SectionCard
-      title="Recent runs"
-      description="The last five runs of workflows on this repository."
-      actions={
-        <Button variant="ghost" size="sm" asChild>
-          <Link to={`${path('runs')}?repository=${encodeURIComponent(repositoryId)}`}>
-            View all runs <ArrowRightIcon aria-hidden />
-          </Link>
-        </Button>
-      }
-      flush
-    >
-      <QueryState query={runs} scope="section" errorTitle="Could not load the runs">
-        {(list) =>
-          list.length === 0 ? (
-            <EmptyState icon={<ListChecksIcon />} title="No runs yet" description="They appear as soon as a workflow has a pull request or issue to handle." />
-          ) : (
-            <ItemGroup aria-label="Recent runs">
-              {list.slice(0, 5).map((run) => (
-                <RunRow key={run.id} run={run} />
-              ))}
-            </ItemGroup>
-          )
-        }
-      </QueryState>
+    <SectionCard title="Health">
+      <FactList labelWidth="md">
+        <Fact label="Status">
+          <RepositoryStatus repository={repository} />
+        </Fact>
+        <Fact label="Last checked">
+          <RelativeTime value={repository.last_polled_at} fallback="never" />
+        </Fact>
+        <Fact label="Account">
+          {accountName ? (
+            <Link to={path('integrations', 'accounts', repository.connection_id)} className="oas:underline oas:underline-offset-2">
+              {accountName}
+            </Link>
+          ) : undefined}
+        </Fact>
+      </FactList>
     </SectionCard>
   );
-}
-
-function Activity({ repository }: { repository: Repository }) {
-  return (
-    <>
-      <RecentRuns repositoryId={repository.id} />
-      <RecentJobs repositoryId={repository.id} />
-    </>
-  );
-}
-
-function Settings({ repository, admin }: { repository: Repository; admin: boolean }) {
-  const endpoints = useLLMEndpoints();
-  // The servers only fill a drop-down, so the form does not wait for them.
-  return <RepositorySettings repository={repository} endpoints={endpoints.data ?? []} admin={admin} />;
 }
 
 /**
- * One repository: its own settings, the workflows that run on it, and what happened lately.
+ * One repository: its health, the workflows that use it, and its own settings. Which
+ * workflows use it is decided in their Repository triggers.
  */
 export function RepositoryPage() {
   const { repositoryId } = useParams();
@@ -146,12 +97,12 @@ export function RepositoryPage() {
   const admin = useIsAdmin();
   const { name: forge } = useRepositoryWording(repositoryId);
   const query = useRepository(repositoryId);
+  const connections = useConnections();
+  const endpoints = useLLMEndpoints();
   const repository = query.data;
-  const tabIds = useMemo(() => TABS.map((t) => t.id), []);
-  const [tab, setTab] = useTabParam(tabIds);
   const verify = useVerifyRepository();
   const remove = useDeleteRepository();
-  const [dialog, setDialog] = useState<'run' | 'check' | 'remove'>();
+  const [dialog, setDialog] = useState<'check' | 'remove'>();
   const close = () => setDialog(undefined);
 
   return (
@@ -161,40 +112,29 @@ export function RepositoryPage() {
       pending={query.isPending}
       description="Changes apply from the next check of the repository."
       meta={repository ? <RepositoryStatus repository={repository} /> : null}
-      tabs={
-        repository ? (
-          // All tabs share one path, so a route tab row would mark them all as current.
-          <Tabs value={tab} onValueChange={setTab}>
-            <TabsList variant="underline" aria-label="Repository sections">
-              {TABS.map((t) => (
-                <TabsTrigger key={t.id} value={t.id}>
-                  {t.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        ) : null
-      }
       actions={
-        repository && admin ? (
+        repository ? (
           <>
-            <Button onClick={() => setDialog('run')}>
-              <PlayIcon aria-hidden /> Run now
+            <Button variant="outline" asChild>
+              <Link to={`${path('runs')}?repository=${encodeURIComponent(repository.id)}`}>
+                <ListChecksIcon aria-hidden /> View runs
+              </Link>
             </Button>
-            <RowMenu label="More actions" size="icon">
-              <DropdownMenuItem
-                onSelect={() => {
-                  setDialog('check');
-                  verify.mutate(repository.id);
-                }}
-              >
-                <ShieldCheckIcon aria-hidden /> Check access
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setDialog('remove')}>
-                <Trash2Icon aria-hidden /> Remove repository
-              </DropdownMenuItem>
-            </RowMenu>
+            {admin ? (
+              <RowMenu label="More actions" size="icon">
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setDialog('check');
+                    verify.mutate(repository.id);
+                  }}
+                >
+                  <ShieldCheckIcon aria-hidden /> Check access
+                </DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onSelect={() => setDialog('remove')}>
+                  <Trash2Icon aria-hidden /> Remove repository
+                </DropdownMenuItem>
+              </RowMenu>
+            ) : null}
           </>
         ) : null
       }
@@ -205,8 +145,8 @@ export function RepositoryPage() {
         errorTitle="Could not load the repository"
         notFound={{
           title: 'Repository not found',
-          description: 'OakAssistant does not watch a repository with this id (any more).',
-          back: { href: path('repositories'), label: 'Back to repositories' },
+          description: 'No workflow uses a repository with this id (any more).',
+          back: { href: path('integrations'), label: 'Back to integrations' },
         }}
       >
         {(found) => (
@@ -217,16 +157,14 @@ export function RepositoryPage() {
                 <AlertDescription>{found.last_error}</AlertDescription>
               </Alert>
             ) : null}
-            {/* Hidden rather than unmounted, so an unsaved draft survives a look at the activity. */}
-            <div hidden={tab !== GENERAL_TAB}>
-              <Settings repository={found} admin={admin} />
-            </div>
-            {tab === WORKFLOWS_TAB ? <RepositoryWorkflows repository={found} /> : null}
-            {tab === ACTIVITY_TAB ? <Activity repository={found} /> : null}
+            <Health repository={found} accountName={connections.data?.find((c) => c.id === found.connection_id)?.name} />
+            <UsedBy repository={found} />
+            {/* The servers only fill a drop-down, so the form does not wait for them. */}
+            <RepositorySettings repository={found} endpoints={endpoints.data ?? []} admin={admin} />
             {dialog === 'check' ? (
               <CheckDialog
                 name={found.full_name}
-                description="Checks that the connection can still read this repository and that it can be polled for news."
+                description="Checks that the account can still read this repository and that it can be polled for news."
                 pendingText="Checking..."
                 pending={verify.isPending}
                 error={verify.error}
@@ -238,23 +176,12 @@ export function RepositoryPage() {
               open={dialog === 'remove'}
               onOpenChange={(open) => !open && close()}
               title={`Remove ${found.full_name}?`}
-              description={`OakAssistant stops watching this repository and its runs and job history are deleted. Comments it already posted stay on ${forge}.`}
+              description={`OakAssistant stops watching this repository and its runs are deleted. Comments it already posted stay on ${forge}. A workflow that still names it adds it again when it is saved.`}
               confirmLabel="Remove"
               pendingLabel="Removing..."
               destructive
               pending={remove.isPending}
-              onConfirm={() => remove.mutate(found, { onSuccess: () => void navigate(path('repositories')), onSettled: close })}
-            />
-            <RunNowDialog
-              open={dialog === 'run'}
-              onOpenChange={(open) => !open && close()}
-              repositoryId={found.id}
-              title={`Run now on ${found.full_name}`}
-              onStarted={(run) => {
-                close();
-                void navigate(path('runs', run.id));
-              }}
-              onViewRuns={(workflow, id) => void navigate(`${path('runs')}?repository=${encodeURIComponent(id)}&workflow=${encodeURIComponent(workflow)}`)}
+              onConfirm={() => remove.mutate(found, { onSuccess: () => void navigate(path('integrations')), onSettled: close })}
             />
           </>
         )}

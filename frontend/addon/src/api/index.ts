@@ -21,7 +21,6 @@ import type {
   ImportState,
   Job,
   JobDetail,
-  JobFilter,
   LLMEndpoint,
   Integration,
   IntegrationInput,
@@ -34,7 +33,6 @@ import type {
   RegistrationForm,
   RegistrationInput,
   Repository,
-  RepositoryCreate,
   RepositoryLabel,
   RepositoryPatch,
   Run,
@@ -81,7 +79,6 @@ export function fieldOf(error: unknown): { field: string; message: string } | un
 
 const enc = encodeURIComponent;
 
-const baseQuery = (version: number | undefined) => (version === undefined ? '' : `?base_version=${version}`);
 
 /** The typed backend calls on top of the SDK's JSON client. */
 export function createClient(json: AddonClient) {
@@ -119,7 +116,6 @@ export function createClient(json: AddonClient) {
       post<{ checks: Check[] }>(`/v1/connections/${enc(id)}/verify`),
 
     repositories: (signal?: AbortSignal) => get<Repository[]>('/v1/repositories', signal),
-    createRepository: (input: RepositoryCreate) => post<Repository>('/v1/repositories', input),
     updateRepository: (id: string, changes: RepositoryPatch) =>
       patch<Repository>(`/v1/repositories/${enc(id)}`, changes),
     deleteRepository: (id: string) => del(`/v1/repositories/${enc(id)}`),
@@ -146,8 +142,6 @@ export function createClient(json: AddonClient) {
     testIntegration: (id: string, path?: string) =>
       post<IntegrationTestResult>(`/v1/integrations/${enc(id)}/test`, path ? { path } : {}),
 
-    jobs: (filter: JobFilter, signal?: AbortSignal) =>
-      get<Job[]>('/v1/jobs', signal, { repository_id: filter.repositoryId, state: filter.state }),
     job: (id: string, signal?: AbortSignal) => get<JobDetail>(`/v1/jobs/${enc(id)}`, signal),
     cancelJob: (id: string) => post<Job>(`/v1/jobs/${enc(id)}/cancel`),
     repositoryLabels: (repositoryId: string, signal?: AbortSignal) =>
@@ -172,10 +166,6 @@ export function createClient(json: AddonClient) {
     deleteWorkflow: (id: string) => del(`/v1/workflows/${enc(id)}`),
     setWorkflowEnabled: (id: string, enabled: boolean) =>
       post<Workflow>(`/v1/workflows/${enc(id)}/${enabled ? 'enable' : 'disable'}`),
-    attachRepository: (id: string, repositoryId: string, baseVersion?: number) =>
-      post<WorkflowSaved>(`/v1/workflows/${enc(id)}/repositories/${enc(repositoryId)}${baseQuery(baseVersion)}`),
-    detachRepository: (id: string, repositoryId: string, baseVersion?: number) =>
-      json.delete<WorkflowSaved>(`/v1/workflows/${enc(id)}/repositories/${enc(repositoryId)}${baseQuery(baseVersion)}`),
     startItemLessRun: ({ workflowId, ...body }: StartItemLessRunInput) => post<RunDetail>(`/v1/workflows/${enc(workflowId)}/runs`, body),
     /** The key may hold `#`, which would otherwise start a URL fragment. The secret goes in the body, never the URL. */
     setTriggerSecret: (workflowId: string, key: string, secret: string) =>
@@ -302,19 +292,6 @@ export const useIntegrations = () => {
   return useQuery({
     queryKey: key('integrations'),
     queryFn: ({ signal }) => client.integrations(signal),
-  });
-};
-
-export const useJobs = (filter: JobFilter = {}) => {
-  const client = useClient();
-  return useQuery({
-    queryKey: key('jobs', filter.repositoryId ?? '', filter.state ?? ''),
-    queryFn: ({ signal }) => client.jobs(filter, signal),
-    // Changing a filter keeps the old rows up, so the filter bar does not vanish and lose focus.
-    placeholderData: keepPreviousData,
-    // Fast while something is running, so a run shows its progress without a manual refresh.
-    refetchInterval: (query) =>
-      query.state.data?.some((j) => isActiveJob(j.state)) ? ACTIVE_JOB_POLL_MS : POLL_MS,
   });
 };
 
@@ -539,12 +516,6 @@ export const useSyncConnection = () =>
     invalidate: ['connections', 'discovery'],
   });
 
-export const useCreateRepository = () =>
-  useApiMutation((c, input: RepositoryCreate) => c.createRepository(input), {
-    invalidate: ['repositories', 'discovery', 'workflows', 'workflow', 'workflow-export'],
-    success: (repository) => `Repository ${repository.full_name} added`,
-  });
-
 export const useUpdateRepository = (options: { errorMessage?: string; quiet?: boolean } = {}) =>
   useApiMutation((c, v: { id: string; patch: RepositoryPatch }) => c.updateRepository(v.id, v.patch), {
     invalidate: ['repositories'],
@@ -698,16 +669,6 @@ export const useSetWorkflowEnabled = () =>
     invalidate: WORKFLOW_KEYS,
     errorMessage: 'Could not change the workflow',
   });
-
-/** Attach or detach one repository: a new version of the workflow, so the base version guards a lost update. */
-export const useSetWorkflowRepository = () =>
-  useApiMutation(
-    (c, v: { id: string; repositoryId: string; attach: boolean; baseVersion?: number }) =>
-      v.attach ? c.attachRepository(v.id, v.repositoryId, v.baseVersion) : c.detachRepository(v.id, v.repositoryId, v.baseVersion),
-    {
-      invalidate: WORKFLOW_KEYS,
-    },
-  );
 
 export const useStartItemLessRun = () =>
   useApiMutation((c, input: StartItemLessRunInput) => c.startItemLessRun(input), {

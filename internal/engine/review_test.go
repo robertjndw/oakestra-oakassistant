@@ -22,8 +22,11 @@ import (
 const docsFlow = `
 name: Docs
 triggers:
-  - command: fix
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: fix
+          on: issue
 steps:
   - id: code
     uses: agent
@@ -251,8 +254,11 @@ func (h *harness) jobsOfStep(runID, stepID string) []jobs.Job {
 const askFlow = `
 name: Ask
 triggers:
-  - command: ask
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: ask
+          on: issue
 steps:
   - id: answer
     uses: agent
@@ -411,9 +417,12 @@ func TestJobCleanupIndependentOfTheRow(t *testing.T) {
 const askTwice = `
 name: Ask
 triggers:
-  - command: ask
-    on: issue
-  - event: workflow.started
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: ask
+          on: issue
+        - event: workflow.started
 if_running: skip
 steps:
   - id: answer
@@ -425,8 +434,11 @@ steps:
 const goFlow = `
 name: Go
 triggers:
-  - command: go
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: go
+          on: issue
 steps:
   - uses: start_workflow
     with:
@@ -491,7 +503,7 @@ func TestVisibilityIsJudgedPerRun(t *testing.T) {
 	h.addDocs()
 	h.forge.SetPrivate(repoA, true)
 	review := template(t, "review")
-	review.Repositories = []string{repoRefA, "fake:oak/docs"}
+	review.SetRepositories(repoRefA, "fake:oak/docs")
 	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: review}); err != nil {
 		t.Errorf("a review on a private and a public repository: %v", err)
 	}
@@ -500,15 +512,19 @@ func TestVisibilityIsJudgedPerRun(t *testing.T) {
 	// still refused, and so is one on the public repository that reads the
 	// private one by name.
 	pr := yamlDef(t, docsFlow)
-	pr.Name, pr.Repositories = "Docs from private", []string{repoRefA}
+	pr.Name = "Docs from private"
+	pr.SetRepositories(repoRefA)
 	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: pr}); !hasProblem(err, "allow_private_to_public") {
 		t.Errorf("private into public: %v", err)
 	}
 	reads := yamlDef(t, `
 name: Reads private
 triggers:
-  - command: look
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: look
+          on: issue
 steps:
   - id: look
     uses: agent
@@ -521,7 +537,7 @@ steps:
     with:
       body: "{{ steps.look.output.summary }}"
 `)
-	reads.Repositories = []string{"fake:oak/docs"}
+	reads.SetRepositories("fake:oak/docs")
 	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: reads}); !hasProblem(err, "allow_private_to_public") {
 		t.Errorf("public run reading private: %v", err)
 	}
@@ -530,8 +546,11 @@ steps:
 const noteFlow = `
 name: Note
 triggers:
-  - command: note
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: note
+          on: issue
 steps:
   - id: note
     uses: forge.comment

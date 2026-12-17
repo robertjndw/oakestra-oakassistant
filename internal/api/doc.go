@@ -46,17 +46,17 @@
 //	GET    /repositories                    list (bare array); each carries workflows:
 //	                                        [{id, name, enabled}], the workflows whose
 //	                                        current version listens there
-//	POST   /repositories                    admin; optional workflows: [ids] attaches the new
-//	                                        repository to each (a new version of each), all
-//	                                        or nothing: a refused attach takes back the
-//	                                        versions saved before, deletes the repository
-//	                                        and answers 422 naming workflows[i]
+//	POST   /repositories                    admin; adds a repository (a workflow listens to
+//	                                        it only by naming it in a repository trigger)
 //	GET    /repositories/{id}
 //	PATCH  /repositories/{id}               admin; null clears poll_interval_seconds
 //	                                        and llm_endpoint_id
-//	DELETE /repositories/{id}               admin; first saves a version of every workflow
-//	                                        that names it without it, then deletes it and
-//	                                        its jobs
+//	DELETE /repositories/{id}               admin; saves a version of every workflow that
+//	                                        names it without it and deletes it and its jobs,
+//	                                        all in one transaction (409 naming the workflow
+//	                                        when one cannot be saved so, e.g. enabled with a
+//	                                        trigger left without repositories; then nothing
+//	                                        changed)
 //	POST   /repositories/{id}/verify        admin; {checks: [...]}
 //	GET    /repositories/{id}/labels        admin; {labels: [{name, color, description}]}
 //	                                        read from the forge now, sorted by name;
@@ -74,8 +74,12 @@
 //	GET    /workflow-templates              bare array of {id, name, description, yaml,
 //	                                        definition}: the built-in templates
 //	GET    /workflow-catalog                the catalog definitions are checked against:
-//	                                        {events, steps, types, settings}; events and steps
-//	                                        carry title, category and icon for a builder
+//	                                        {triggers, events, steps, types, settings}; triggers
+//	                                        are the trigger nodes ({id, title, description,
+//	                                        icon, category, events: [names], requires?}:
+//	                                        repository first, requires connection, then
+//	                                        webhook, schedule, manual); events and steps carry
+//	                                        title, category and icon for a builder
 //	GET    /workflows                       bare array; ?repository_id= keeps those whose
 //	                                        current version listens there
 //	POST   /workflows                       admin; {definition} or {yaml}, enabled? -> 201
@@ -88,7 +92,8 @@
 //	                                        references included, and absent when it did not decode
 //	GET    /workflows/{id}                  {id, name, description, enabled, version,
 //	                                        definition (as written, settings included),
-//	                                        repositories (refs), repository_ids,
+//	                                        repositories (refs, the union over its
+//	                                        repository triggers), repository_ids,
 //	                                        triggers?, created_at, updated_at}; triggers
 //	                                        lists a workflow without an item's triggers:
 //	                                        [{key, event, url?, has_secret, needs_secret,
@@ -108,10 +113,6 @@
 //	                                        created_at}, newest first
 //	GET    /workflows/{id}/versions/{n}     one version, also of a deleted workflow
 //	GET    /workflows/{id}/export           application/yaml; ?version=n
-//	POST   /workflows/{id}/repositories/{repository_id}
-//	                                        admin; also DELETE; attaches or detaches as a
-//	                                        new version (?base_version= guards it like PUT);
-//	                                        no change, no version
 //	POST   /workflows/{id}/runs             admin; {repository_id, kind (issue|pull), number,
 //	                                        dry_run} -> 201 the run, as GET /runs/{id}; a
 //	                                        workflow without an item takes {trigger?, inputs?,
@@ -194,20 +195,20 @@
 //	POST   /setup/{step}/verify             admin; re-runs one step now, returns that step
 //
 // The setup checklist runs the steps oakestra, public_url, forge_connection,
-// forge_access, llm_endpoint, decision_model, repository and test_run in
-// that order; a step is blocked until the required step before it is done.
-// decision_model is optional: it never counts against complete and never
-// blocks later steps. The status is done, todo
+// forge_access, llm_endpoint, decision_model, workflow and test_run in that
+// order; a step is blocked until the required step before it is done.
+// forge_connection, forge_access and decision_model are optional: they never
+// count against complete and never block later steps (only repository
+// triggers need an account). workflow is done once a workflow is enabled; it
+// reads only the engine's tables. The status is done, todo
 // (something to do), failing (set up but a check fails; message and hint say
 // what and where to fix) or blocked. Results are cached for 20 seconds and any
-// admin write drops the cache; the verify route bypasses it, and for the
-// repository step also polls the repository. Each step's check runs at most
+// admin write drops the cache; the verify route bypasses it. Each step's check runs at most
 // once at a time, detached from the request, and is cached even when the
 // request that started it was cancelled. Only an admin's GET runs checks
 // that leave the addon; anyone else gets the cache or stored results: the
 // connection's last checks (forge.Store.LastVerification, written by the
-// connection verify route and the checklist), the repository's last poll,
-// and otherwise a todo saying nobody checked the step since the start. The
+// connection verify route and the checklist), and otherwise a todo saying nobody checked the step since the start. The
 // llm_endpoint step never calls the model on a GET: it shows the default
 // endpoint's stored last Verify (llm.EndpointStore.LastVerification) with
 // checked_at, and todo with a Check hint when there is none or the endpoint
@@ -230,16 +231,19 @@
 // JSON body; GET answers JSON and export YAML that decodes to the same
 // definition. A definition Save refuses is a 422 whose message names the
 // first problem and whose details are {problems: [{path, message}]}: what
-// workflow.Validate finds, a step type the server lacks, a repository or
-// connection that does not exist, private input feeding a public
+// workflow.Validate finds, a step type the server lacks, a connection that
+// does not exist or a repository it cannot see, an enabled workflow whose
+// repository trigger names no repository, private input feeding a public
 // repository, a second workflow taking assignments of the assistant on a
 // repository, a name another workflow has. Validate answers the same list
-// with 200 and saves nothing. Definitions are readable by every user, as
+// with 200 and saves nothing. A create or update that names a repository
+// nobody added yet, which its connection can see, adds it with the defaults
+// of POST /repositories, once every other check passed (taken back if the
+// save fails after all and no workflow listens to it by then); validate accepts it and adds nothing. Definitions are readable by every user, as
 // a repository's settings are: they hold admin text and repository
-// references, never a secret. Saving, enabling, attaching, starting and
+// references, never a secret. Saving, enabling, starting and
 // backfilling are admin only; backfill planning too, since it reads the
-// forge. A version is immutable; PUT and the attach routes save a new one
-// on base_version, and the 409 for a stale one names the current version.
+// forge. A version is immutable; PUT saves a new one on base_version, and the 409 for a stale one names the current version.
 //
 // A run carries {id, workflow_id, workflow_name (of the pinned version),
 // version, repository_id ("" without an item), item {kind, number, title,

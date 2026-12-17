@@ -21,6 +21,7 @@ import { useState } from 'react';
 
 import { type RunDetail, useRepositories, useStartRun, useWorkflows, type WorkflowDefinition } from '../api';
 import { errorFor, formLevelError } from '../lib';
+import { repositoryEvents } from '../designer/model';
 import { useRepositoryWording } from '../platforms/wording';
 import { BackendErrorAlert } from './backend-error';
 
@@ -28,7 +29,7 @@ export type ItemKind = 'issue' | 'pull';
 
 /** Whether a workflow is about pull requests or issues, from what starts it. Issues when it cannot tell. */
 export function defaultKind(definition: WorkflowDefinition): ItemKind {
-  const first = definition.triggers.find((t) => t.event || t.on);
+  const first = repositoryEvents(definition).map((e) => e.match).find((m) => m.event || m.on);
   if (!first) return 'issue';
   if (first.on === 'pull' || first.event?.startsWith('pull.')) return 'pull';
   return 'issue';
@@ -123,7 +124,7 @@ export function RunWorkflowForm({
                 ))}
               </SelectContent>
             </Select>
-            {usableWorkflows.length === 0 ? <FieldDescription>No workflow is switched on for a repository yet. Create one on the Workflows page.</FieldDescription> : <FieldDescription>{current?.description}</FieldDescription>}
+            {usableWorkflows.length === 0 ? <FieldDescription>No workflow with a Repository trigger is switched on yet. Create one on the Workflows page.</FieldDescription> : <FieldDescription>{current?.description}</FieldDescription>}
             <FieldError>{error('workflow')}</FieldError>
           </Field>
         )}

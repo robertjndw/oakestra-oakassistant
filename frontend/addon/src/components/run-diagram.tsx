@@ -39,7 +39,7 @@ const rowKey = (path: string, iteration: string) => `${path}|${iteration}`;
  * row per round, so each repeat gets a chooser for the round shown (the last by default) and the
  * canvas, the details beside it and the aria names all follow it.
  */
-export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRun }: { definition: WorkflowDefinition; catalog: Catalog; steps: RunStep[]; repositoryId: string | null; dryRun: boolean }) {
+export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRun, runId }: { definition: WorkflowDefinition; catalog: Catalog; steps: RunStep[]; repositoryId: string | null; dryRun: boolean; runId?: string }) {
   const [selected, setSelected] = useState<string>();
   const [chosen, setChosen] = useState<Record<string, number>>({});
   const layout = useMemo(() => layoutDefinition(definition), [definition]);
@@ -115,7 +115,7 @@ export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRu
           ) : null}
           {node ? (
             <ol aria-label="Selected step">
-              <StepLine node={node} repositoryId={repositoryId} dryRun={dryRun} bare />
+              <StepLine node={node} repositoryId={repositoryId} dryRun={dryRun} runId={runId} bare />
             </ol>
           ) : selected && /^(steps|finally)\[/.test(selected) ? (
             <p className="oas:text-sm oas:text-muted-foreground">{stateText(undefined)}: this step did not run in the round shown.</p>
@@ -129,11 +129,11 @@ export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRu
 }
 
 /** Loads what the diagram needs: the workflow version the run pinned and the catalog that names its steps. */
-export default function RunDiagram({ workflowId, version, steps, repositoryId, dryRun }: { workflowId: string; version: number; steps: RunStep[]; repositoryId: string | null; dryRun: boolean }) {
+export default function RunDiagram({ workflowId, version, steps, repositoryId, dryRun, runId }: { workflowId: string; version: number; steps: RunStep[]; repositoryId: string | null; dryRun: boolean; runId?: string }) {
   const pinned = useWorkflowVersion(workflowId, version);
   const catalog = useWorkflowCatalog();
   if (pinned.isError) return <BackendErrorAlert title="Could not load the version this run used" error={pinned.error} />;
   if (catalog.isError) return <BackendErrorAlert title="Could not load the list of blocks" error={catalog.error} />;
   if (!pinned.data || !catalog.data) return <Skeleton className="oas:h-[34rem] oas:w-full" />;
-  return <RunDiagramView definition={pinned.data.definition} catalog={catalog.data} steps={steps} repositoryId={repositoryId} dryRun={dryRun} />;
+  return <RunDiagramView definition={pinned.data.definition} catalog={catalog.data} steps={steps} repositoryId={repositoryId} dryRun={dryRun} runId={runId} />;
 }

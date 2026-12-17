@@ -100,7 +100,7 @@ func (*SetIssueType) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 // SetIssueTypeBlock is the catalog entry and implementation of the step type forge.set_issue_type.
 func SetIssueTypeBlock() steps.Block {
 	return steps.Block{Impl: NewSetIssueType(), Type: workflow.StepType{ID: SetIssueTypeStep, Kind: workflow.KindAction,
-		Title: "Set issue type", Category: workflow.CategoryForge, Icon: "shapes", Needs: workflow.NeedsItem, Writes: true,
+		Title: "Set issue type", Category: workflow.CategoryRepository, Icon: "shapes", Needs: workflow.NeedsItem, Writes: true,
 		Description: "Gives an issue one of the forge's issue types.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),

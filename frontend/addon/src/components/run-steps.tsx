@@ -4,9 +4,9 @@ import { ChevronDownIcon } from 'lucide-react';
 import { createContext, useContext } from 'react';
 import { Link } from 'react-router';
 
-import type { Preview, RunStep, WorkflowDefinition } from '../api';
+import { type Preview, type RunStep, useJob, type WorkflowDefinition } from '../api';
 import { formatPath, listSteps, parsePath } from '../designer/model';
-import { describeCases, formatTime, formatTimeout, isSent, StepStateBadge } from '../lib';
+import { describeCases, formatCount, formatDuration, formatTime, formatTimeout, isSent, StepStateBadge, usageLine } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 import { JobPreview } from './job-preview';
 import { LabelsRepository } from './label-picker';
@@ -176,7 +176,31 @@ export const armNotTaken = (arm: Arm): boolean => arm.steps.length > 0 && arm.st
 
 const label = (step: RunStep) => step.step_id || step.uses || step.kind;
 
-function StepList({ nodes, repositoryId, dryRun, ...props }: { nodes: readonly Node[]; repositoryId: string | null; dryRun: boolean } & React.ComponentProps<'ol'>) {
+/**
+ * What a step that ran an agent cost: the time it took, its tokens and which model answered. Read from
+ * the step's own record.
+ */
+function StepUsage({ jobId }: { jobId: string }) {
+  const job = useJob(jobId).data;
+  if (!job) return null;
+  const tokens = job.llm_usage.prompt_tokens + job.llm_usage.completion_tokens;
+  // A running step's time is on its own page, which ticks; a list of rows should not re-render every second.
+  const took = job.started_at && job.finished_at ? formatDuration(job.finished_at - job.started_at) : undefined;
+  const parts = [
+    took ? `took ${took}` : undefined,
+    tokens > 0 ? `${formatCount(tokens)} tokens` : undefined,
+    job.model ? `model ${job.model}` : undefined,
+    job.decision_model ? `decision model ${job.decision_model}` : undefined,
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return (
+    <span className="oas:text-xs oas:text-muted-foreground" title={usageLine(job, true) ?? undefined}>
+      {parts.join(', ')}
+    </span>
+  );
+}
+
+function StepList({ nodes, repositoryId, dryRun, runId, ...props }: { nodes: readonly Node[]; repositoryId: string | null; dryRun: boolean; runId?: string } & React.ComponentProps<'ol'>) {
   return (
     <ol {...props}>
       {foldSwitchedOff(nodes).map((entry) =>
@@ -185,7 +209,7 @@ function StepList({ nodes, repositoryId, dryRun, ...props }: { nodes: readonly N
             {entry.switchedOff.length} steps are switched off in the workflow&apos;s settings: {entry.switchedOff.map((n) => label(n.step)).join(', ')}.
           </li>
         ) : (
-          <StepLine key={`${entry.step.path}|${entry.step.iteration ?? ''}`} node={entry} repositoryId={repositoryId} dryRun={dryRun} />
+          <StepLine key={`${entry.step.path}|${entry.step.iteration ?? ''}`} node={entry} repositoryId={repositoryId} dryRun={dryRun} runId={runId} />
         ),
       )}
     </ol>
@@ -199,7 +223,7 @@ function previewHeading(preview: Preview, dryRun: boolean): string {
 }
 
 /** One step with what it did. `bare` leaves out its rounds and arms, for a view that shows them elsewhere. */
-export function StepLine({ node, repositoryId, dryRun, bare = false }: { node: Node; repositoryId: string | null; dryRun: boolean; bare?: boolean }) {
+export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { node: Node; repositoryId: string | null; dryRun: boolean; runId?: string; bare?: boolean }) {
   const names = useContext(CaseNamesContext);
   const { step } = node;
   const path = useAddonPath();
@@ -222,9 +246,15 @@ export function StepLine({ node, repositoryId, dryRun, bare = false }: { node: N
         ) : null}
         {step.attempt > 1 ? <span className="oas:text-xs oas:text-muted-foreground">Attempt {step.attempt}</span> : null}
         {step.job_id ? (
-          <Link to={path('jobs', step.job_id)} className="oas:text-xs oas:underline oas:underline-offset-2">
-            Job log
-          </Link>
+          <>
+            {runId ? (
+              <Link to={path('runs', runId, 'jobs', step.job_id)} className="oas:text-xs oas:underline oas:underline-offset-2">
+                Details and log
+                <span className="oas:sr-only"> of {label(step)}</span>
+              </Link>
+            ) : null}
+            <StepUsage jobId={step.job_id} />
+          </>
         ) : null}
       </div>
       {step.state === 'cancelled' && failedInside(node) ? <p className="oas:text-sm oas:text-muted-foreground">Stopped because {label(failedInside(node)!)} inside it failed.</p> : null}
@@ -272,7 +302,7 @@ export function StepLine({ node, repositoryId, dryRun, bare = false }: { node: N
               <p className="oas:text-xs oas:font-medium oas:text-muted-foreground">{armLabel(arm, step.path, names)}
                 {armNotTaken(arm) ? <span className="oas:font-normal"> (not taken)</span> : null}
               </p>
-              <StepList nodes={arm.steps} repositoryId={repositoryId} dryRun={dryRun} className="oas:divide-y" />
+              <StepList nodes={arm.steps} repositoryId={repositoryId} dryRun={dryRun} runId={runId} className="oas:divide-y" />
             </li>
           ))}
         </ol>
@@ -285,7 +315,7 @@ export function StepLine({ node, repositoryId, dryRun, bare = false }: { node: N
                 Round {round.index + 1}
                 {round.steps[0] ? <> · <RelativeTime value={round.steps[0].step.started_at} /></> : null}
               </p>
-              <StepList nodes={round.steps} repositoryId={repositoryId} dryRun={dryRun} className="oas:divide-y" />
+              <StepList nodes={round.steps} repositoryId={repositoryId} dryRun={dryRun} runId={runId} className="oas:divide-y" />
             </li>
           ))}
         </ol>
@@ -295,18 +325,18 @@ export function StepLine({ node, repositoryId, dryRun, bare = false }: { node: N
 }
 
 /** The steps a run took so far, in order, with the rounds of a repeat nested under it. */
-export function RunSteps({ steps, repositoryId, dryRun, caseNames = {} }: { steps: RunStep[]; repositoryId: string | null; dryRun: boolean; caseNames?: CaseNames }) {
+export function RunSteps({ steps, repositoryId, dryRun, runId, caseNames = {} }: { steps: RunStep[]; repositoryId: string | null; dryRun: boolean; runId?: string; caseNames?: CaseNames }) {
   const { main, after } = buildTimeline(steps);
   return (
     <CaseNamesContext value={caseNames}>
     <div className="oas:space-y-4">
       {main.length > 0 ? (
-        <StepList nodes={main} repositoryId={repositoryId} dryRun={dryRun} aria-label="Steps" className="oas:divide-y" />
+        <StepList nodes={main} repositoryId={repositoryId} dryRun={dryRun} runId={runId} aria-label="Steps" className="oas:divide-y" />
       ) : null}
       {after.length > 0 ? (
         <div>
           <p className="oas:text-sm oas:font-medium">After the run</p>
-          <StepList nodes={after} repositoryId={repositoryId} dryRun={dryRun} aria-label="Steps after the run" className="oas:divide-y" />
+          <StepList nodes={after} repositoryId={repositoryId} dryRun={dryRun} runId={runId} aria-label="Steps after the run" className="oas:divide-y" />
         </div>
       ) : null}
     </div>

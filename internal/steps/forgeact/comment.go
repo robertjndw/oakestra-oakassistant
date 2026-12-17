@@ -148,7 +148,7 @@ func sanitize(s string) string {
 // CommentBlock is the catalog entry and implementation of the step type forge.comment.
 func CommentBlock() steps.Block {
 	return steps.Block{Impl: NewComment(), Type: workflow.StepType{ID: CommentStep, Kind: workflow.KindAction,
-		Title: "Comment", Category: workflow.CategoryForge, Icon: "message-square", Needs: workflow.NeedsItem, Writes: true,
+		Title: "Comment", Category: workflow.CategoryRepository, Icon: "message-square", Needs: workflow.NeedsItem, Writes: true,
 		Description: "Posts a comment. Mentions in it never notify anyone.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),

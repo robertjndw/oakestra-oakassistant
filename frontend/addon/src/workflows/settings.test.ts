@@ -6,8 +6,7 @@ import { applySettings, fieldSchema, formSchema, formValues, fromForm, problemFi
 
 const withSettings = (settings: Record<string, unknown>): WorkflowDefinition => ({
   name: 'Mine',
-  repositories: [],
-  triggers: [{ command: 'run', on: 'issue' }],
+  triggers: [{ repository: { repositories: [], events: [{ command: 'run', on: 'issue' }] } }],
   settings,
   steps: [{ id: 'a', uses: 'agent' }],
 });
@@ -38,7 +37,7 @@ describe('readSettings', () => {
 
   it('knows nothing of a definition without settings', () => {
     expect(readSettings(withSettings({}))).toEqual([]);
-    expect(readSettings({ name: 'x', repositories: [], triggers: [], steps: [] })).toEqual([]);
+    expect(readSettings({ name: 'x', triggers: [], steps: [] })).toEqual([]);
   });
 });
 

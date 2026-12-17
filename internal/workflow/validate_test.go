@@ -12,10 +12,16 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
-// doc builds a definition on issues (or pull requests with pull set)
+// doc builds a definition with a repository trigger on issues (or pull requests with pull set)
 // around the given steps YAML, indented by two spaces.
-func doc(triggers, steps string) string {
-	return "name: Test\nrepositories: [github:o/r]\ntriggers: " + triggers + "\nsteps:\n" + steps
+func doc(events, steps string) string {
+	return "name: Test\ntriggers: " + repoTrigger(events) + "\nsteps:\n" + steps
+}
+
+// repoTrigger is a trigger list of one repository trigger on github:o/r
+// with the given events (a YAML list).
+func repoTrigger(events string) string {
+	return "[{repository: {repositories: [github:o/r], events: " + events + "}}]"
 }
 
 const onIssue = "[{event: issue.opened}]"
@@ -47,10 +53,10 @@ func TestValidateProblems(t *testing.T) {
 		{"templated protected path", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {protected_paths: ['{{ item.title }}'], changes: '{{ steps.a.changes }}', title: t}}\n"),
 			"steps[1].with.protected_paths", "must be written out"},
 		{"templated workflow name", doc(onIssue, "  - {uses: start_workflow, with: {workflow: '{{ item.title }}'}}\n"), "steps[0].with.workflow", "must be written out"},
-		{"templated approver", "name: T\nrepositories: []\ntriggers: [{command: fix, on: issue, from: ['{{ item.author }}']}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n",
-			"triggers[0].from[0]", "not a login"},
-		{"templated command", "name: T\nrepositories: []\ntriggers: [{command: '{{ x }}'}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n",
-			"triggers[0].command", "not a command name"},
+		{"templated approver", "name: T\ntriggers: [{repository: {repositories: [], events: [{command: fix, on: issue, from: ['{{ item.author }}']}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n",
+			"triggers[0].repository.events[0].from[0]", "not a login"},
+		{"templated command", "name: T\ntriggers: [{repository: {repositories: [], events: [{command: '{{ x }}'}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n",
+			"triggers[0].repository.events[0].command", "not a command name"},
 		{"later step", doc(onIssue, "  - {uses: forge.comment, with: {body: '{{ steps.b.url }}'}}\n  - {id: b, uses: forge.comment, with: {body: x}}\n"),
 			"steps[0].with.body", "comes later"},
 		{"own if", doc(onIssue, "  - {id: a, if: {field: steps.a.url, exists: true}, uses: forge.comment, with: {body: x}}\n"),
@@ -107,27 +113,27 @@ func TestValidateProblems(t *testing.T) {
 		{"on_failure on a wait", doc(onIssue, "  - id: w\n    on_failure: continue\n    wait: {for: {go: [{command: go}]}, timeout: 1d}\n"), "steps[0].on_failure", "only goes with uses"},
 		{"bad on_failure", doc(onIssue, "  - {uses: forge.comment, on_failure: retry, with: {body: x}}\n"), "steps[0].on_failure", "fail or continue"},
 		{"with on control step", doc(onIssue, "  - {id: e, end: {state: done}, with: {a: 1}}\n"), "steps[0].with", "only goes with uses"},
-		{"watched event as trigger", doc("[{event: pull.feedback}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].event", "only works in a wait"},
+		{"watched event as trigger", doc("[{event: pull.feedback}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].repository.events[0].event", "only works in a wait"},
 		{"watched event without of", doc(onIssue, "  - id: w\n    wait: {for: {fb: [{event: pull.feedback}]}, timeout: 1d}\n"), "steps[0].wait.for.fb[0]", "needs of"},
 		{"of without a target", doc(onIssue, "  - {id: c, uses: forge.add_labels, with: {labels: [a]}}\n  - id: w\n    wait: {for: {up: [{event: comment.thumbs_up, of: c}]}, timeout: 1d}\n"),
 			"steps[1].wait.for.up[0].of", "they need a comment"},
 		{"of a later step", doc(onIssue, "  - id: w\n    wait: {for: {up: [{event: comment.thumbs_up, of: c}]}, timeout: 1d}\n  - {id: c, uses: forge.comment, with: {body: x}}\n"),
 			"steps[0].wait.for.up[0].of", "comes later"},
-		{"of in a trigger", "name: T\nrepositories: []\ntriggers: [{command: go, of: x}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers[0].of", `"of" is not a key`},
-		{"from without sender", doc("[{event: issue.assigned_to_assistant, from: [alice]}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].from", "does not say who"},
-		{"on with a typed event", doc("[{event: issue.opened, on: issue}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].on", "adds nothing"},
-		{"event and command", doc("[{event: issue.opened, command: go}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0]", "not both"},
-		{"unknown event", doc("[{event: issue.exploded}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].event", "not an event"},
-		{"head on issues", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "once_per: head\n", "triggers[0]", "once_per head needs"},
-		{"head on a command without on", doc("[{command: go}]", "  - {uses: forge.comment, with: {body: x}}\n") + "once_per: head\n", "triggers[0]", "once_per head needs"},
+		{"of in a trigger", "name: T\ntriggers: [{repository: {repositories: [], events: [{command: go, of: x}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers[0].repository.events[0].of", `"of" is not a key`},
+		{"from without sender", doc("[{event: issue.assigned_to_assistant, from: [alice]}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].repository.events[0].from", "does not say who"},
+		{"on with a typed event", doc("[{event: issue.opened, on: issue}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].repository.events[0].on", "adds nothing"},
+		{"event and command", doc("[{event: issue.opened, command: go}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].repository.events[0]", "not both"},
+		{"unknown event", doc("[{event: issue.exploded}]", "  - {uses: forge.comment, with: {body: x}}\n"), "triggers[0].repository.events[0].event", "not an event"},
+		{"head on issues", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "once_per: head\n", "triggers[0].repository.events[0]", "once_per head needs"},
+		{"head on a command without on", doc("[{command: go}]", "  - {uses: forge.comment, with: {body: x}}\n") + "once_per: head\n", "triggers[0].repository.events[0]", "once_per head needs"},
 		{"bad once_per", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "once_per: always\n", "once_per", "item, head or event"},
-		{"bad repository", "name: T\nrepositories: [oakestra/oakestra]\ntriggers: " + onIssue + "\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "repositories[0]", "not a repository"},
-		{"dot dot repository", "name: T\nrepositories: ['github:o/../r']\ntriggers: " + onIssue + "\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "repositories[0]", "not a repository"},
-		{"duplicate repository", "name: T\nrepositories: [github:o/r, github:O/R]\ntriggers: " + onIssue + "\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "repositories[1]", "listed twice"},
-		{"no name", "repositories: []\ntriggers: " + onIssue + "\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "name", "Give the workflow a name"},
-		{"name with newline", "name: \"a\\nb\"\nrepositories: []\ntriggers: " + onIssue + "\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "name", "one line"},
-		{"no triggers", "name: T\nrepositories: []\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers", "at least one trigger"},
-		{"no steps", "name: T\nrepositories: []\ntriggers: " + onIssue + "\n", "steps", "at least one step"},
+		{"bad repository", "name: T\ntriggers: [{repository: {repositories: [oakestra/oakestra], events: " + onIssue + "}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers[0].repository.repositories[0]", "not a repository"},
+		{"dot dot repository", "name: T\ntriggers: [{repository: {repositories: ['github:o/../r'], events: " + onIssue + "}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers[0].repository.repositories[0]", "not a repository"},
+		{"duplicate repository", "name: T\ntriggers: [{repository: {repositories: [github:o/r, github:O/R], events: " + onIssue + "}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers[0].repository.repositories[1]", "listed twice"},
+		{"no name", "triggers: " + repoTrigger(onIssue) + "\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "name", "Give the workflow a name"},
+		{"name with newline", "name: \"a\\nb\"\ntriggers: " + repoTrigger(onIssue) + "\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "name", "one line"},
+		{"no triggers", "name: T\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers", "at least one trigger"},
+		{"no steps", "name: T\ntriggers: " + repoTrigger(onIssue) + "\n", "steps", "at least one step"},
 		{"wait in finally", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "finally:\n  - id: w\n    wait: {for: {go: [{command: go}]}, timeout: 1d}\n",
 			"finally[0]", "finally may only use step types"},
 		{"finally read by a step", doc(onIssue, "  - {uses: forge.comment, with: {body: '{{ steps.f.url }}'}}\n") + "finally:\n  - {id: f, uses: forge.comment, with: {body: x}}\n",
@@ -159,7 +165,7 @@ func TestValidateProblems(t *testing.T) {
 		{"case-changed path", doc(onIssue, "  - {uses: forge.comment, with: {body: '{{ Item.title }}'}}\n"), "steps[0].with.body", "is not a template"},
 		{"text into a number", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, max_changed_files: 'n{{ item.number }}'}}\n"),
 			"steps[1].with.max_changed_files", "only text"},
-		{"early on a trigger", "name: T\nrepositories: []\ntriggers: [{command: go, early: true}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers[0].early", `"early" is not a key`},
+		{"early on a trigger", "name: T\ntriggers: [{repository: {repositories: [], events: [{command: go, early: true}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers[0].repository.events[0].early", `"early" is not a key`},
 		{"early on an event", doc(onIssue, "  - id: w\n    wait: {for: {c: [{event: issue.closed, early: true}]}, timeout: 1d}\n"), "steps[0].wait.for.c[0].early", "only applies to commands in a wait"},
 		{"early in cancel_on", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "cancel_on: {stop: [{command: stop, early: true}]}\n", "cancel_on.stop[0].early", "only applies to commands in a wait"},
 		{"too many asks", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "if: {all: [{ask: a}, {ask: b}, {ask: c}, {ask: d}, {ask: e}, {ask: f}]}\n", "if.all[5].ask", "at most 5 questions"},
@@ -207,7 +213,7 @@ func TestValidateAccepts(t *testing.T) {
 		{"pull fields on pulls", doc(onPull, "  - {if: {all: [{field: item.draft, is: false}, {field: item.head_sha, exists: true}]}, uses: forge.comment, with: {body: x}}\n")},
 		{"labels contain", doc(onIssue, "  - {if: {any: [{field: item.labels, contains: Bug}, {not: {field: event.author, in: [alice, null]}}]}, uses: forge.comment, with: {body: x}}\n")},
 		{"repository in text", doc(onIssue, "  - {uses: forge.comment, with: {body: 'in {{ item.repository }} #{{ item.number }}'}}\n")},
-		{"owner with slashes", "name: T\nrepositories: ['gitlab:group/sub/project']\ntriggers: " + onIssue + "\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n"},
+		{"owner with slashes", "name: T\ntriggers: [{repository: {repositories: ['gitlab:group/sub/project'], events: " + onIssue + "}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n"},
 		{"early command in a wait", doc(onIssue, "  - id: w\n    wait: {for: {go: [{command: go, early: true}]}, timeout: 1d}\n")},
 		{"timeout outcome with continue", doc(onIssue, "  - id: w\n    wait: {for: {go: [{command: go}]}, timeout: 1d, on_timeout: continue}\n  - {if: {field: steps.w.outcome, is: timeout}, uses: forge.comment, with: {body: x}}\n")},
 	} {
@@ -227,8 +233,7 @@ func TestValidateAccepts(t *testing.T) {
 func TestValidateReportsAll(t *testing.T) {
 	d, err := workflow.DecodeYAML([]byte(`
 name: ""
-repositories: [nope]
-triggers: [{event: nope}]
+triggers: [{repository: {repositories: [nope], events: [{event: nope}]}}]
 steps:
   - uses: nope
   - {uses: forge.comment, with: {body: '{{ steps.x.y }}'}}
@@ -241,7 +246,7 @@ steps:
 	for _, p := range ps {
 		paths = append(paths, p.Path)
 	}
-	want := []string{"name", "repositories[0]", "triggers[0].event", "steps[0].uses", "steps[1].with.body"}
+	want := []string{"name", "triggers[0].repository.repositories[0]", "triggers[0].repository.events[0].event", "steps[0].uses", "steps[1].with.body"}
 	if !reflect.DeepEqual(paths, want) {
 		t.Errorf("paths = %v, want %v", paths, want)
 	}
@@ -253,8 +258,7 @@ steps:
 func TestRepositories(t *testing.T) {
 	b := []byte(`
 name: T
-repositories: [github:o/app, github:o/lib]
-triggers: [{event: pull.opened}]
+triggers: [{repository: {repositories: [github:o/app, github:o/lib], events: [{event: pull.opened}]}}]
 steps:
   - {id: w, uses: agent, with: {repository: github:o/docs, tools: edit, prompt: x}}
   - {uses: forge.open_pull, with: {repository: github:o/docs, changes: '{{ steps.w.changes }}', title: t}}

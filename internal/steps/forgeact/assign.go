@@ -114,7 +114,7 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 // AssignBlock is the catalog entry and implementation of the step type forge.assign.
 func AssignBlock() steps.Block {
 	return steps.Block{Impl: NewAssign(), Type: workflow.StepType{ID: AssignStep, Kind: workflow.KindAction,
-		Title: "Assign", Category: workflow.CategoryForge, Icon: "user-plus", Needs: workflow.NeedsItem, Writes: true,
+		Title: "Assign", Category: workflow.CategoryRepository, Icon: "user-plus", Needs: workflow.NeedsItem, Writes: true,
 		Description: "Assigns assignable users; anyone else is dropped and named in the preview. Never unassigns.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),

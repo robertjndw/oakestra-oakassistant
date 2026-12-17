@@ -54,7 +54,7 @@ func TestFromTakesLogins(t *testing.T) {
 		{"[alice smith]", false},
 		{"['']", false},
 	} {
-		d, err := workflow.DecodeYAML([]byte("name: T\nrepositories: []\ntriggers: [{command: fix, on: issue, from: " + tt.from + "}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n"))
+		d, err := workflow.DecodeYAML([]byte("name: T\ntriggers: [{repository: {repositories: [], events: [{command: fix, on: issue, from: " + tt.from + "}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n"))
 		if err != nil {
 			if tt.ok {
 				t.Fatalf("%s: %v", tt.from, err)

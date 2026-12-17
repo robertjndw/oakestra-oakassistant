@@ -20,7 +20,7 @@ func TestMistakeWording(t *testing.T) {
 		want []string
 	}{
 		{"unknown step type", doc(onIssue, "  - {uses: forge.coment, with: {body: x}}\n"), "steps[0].uses",
-			[]string{`"forge.coment" is not a step type.`, "Did you mean forge.comment?", "The step types are agent, review"}},
+			[]string{`"forge.coment" is not a step type.`, "Did you mean forge.comment?", "The step types are agent, http.request"}},
 		{"unknown input", doc(onIssue, "  - {uses: forge.comment, with: {body: x, makrer: m}}\n"), "steps[0].with.makrer",
 			[]string{`"makrer" is not an input of forge.comment.`, "Did you mean marker?", "It takes on, body, marker."}},
 		{"wrong reference", doc(onIssue, writer+"  - {uses: forge.comment, with: {body: '{{ steps.wirte.output.title }}'}}\n"), "steps[1].with.body",

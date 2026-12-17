@@ -119,15 +119,14 @@ func run() error {
 	if _, err := legacyimport.Run(ctx, legacyimport.Options{DB: db, Repos: forges, Engine: eng, Logger: logger}); err != nil {
 		return err
 	}
-	// The poller is built before the admin API, which triggers a poll when a
-	// setup step is verified; its events go to the engine.
+	// The poller's events go to the engine.
 	p := poller.New(poller.Options{DB: db, Repos: forges, Forges: factory,
 		Sink: eng.Sink(), Logger: logger})
 	admin := api.New(api.Options{
 		DB: db, Forges: forges, Factory: factory,
 		LLM: endpoints, Integrations: integrationStore, IntegrationClient: integrationClient,
 		IntegrationUsers: eng.IntegrationUsers,
-		Oakestra:         oak, Poller: p, PublicURL: cfg.PublicURL, WebhookURL: cfg.WebhookURL,
+		Oakestra:         oak, PublicURL: cfg.PublicURL, WebhookURL: cfg.WebhookURL,
 		Engine: eng, Jobs: jobMgr, FeatureOutcomes: jobMgr, TestRuns: testRuns{eng, jobMgr},
 		AuthMode: cfg.AdminAuth, Introspector: introspector, Logger: logger,
 	})

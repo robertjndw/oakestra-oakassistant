@@ -346,7 +346,7 @@ func TestRunKeepsItsVersion(t *testing.T) {
 	if err := d.SetSetting("plan_expiry_days", 1); err != nil {
 		t.Fatal(err)
 	}
-	d.Repositories = []string{repoRefA}
+	d.SetRepositories(repoRefA)
 	s, err := h.e.Save(t.Context(), SaveRequest{ID: w.ID, Definition: d})
 	if err != nil {
 		t.Fatal(err)
@@ -504,8 +504,9 @@ func TestSaveChecks(t *testing.T) {
 	}
 	h.forge.SetPrivate(repoA, true)
 	d := func() *workflow.Definition {
-		return &workflow.Definition{Name: "Cross", Repositories: []string{repoRefA},
-			Triggers: []workflow.Match{{Command: "go", On: workflow.OnIssue}}, OncePer: workflow.OncePerEvent,
+		return &workflow.Definition{Name: "Cross",
+			Triggers: []workflow.Trigger{{Repository: &workflow.RepositoryTrigger{Repositories: []string{repoRefA},
+				Events: []workflow.Match{{Command: "go", On: workflow.OnIssue}}}}}, OncePer: workflow.OncePerEvent,
 			IfRunning: workflow.IfRunningSkip,
 			Steps: []workflow.Step{
 				{ID: "a", Uses: "agent", With: map[string]any{"tools": "edit", "prompt": "Fix it."}},
@@ -517,7 +518,7 @@ func TestSaveChecks(t *testing.T) {
 	}
 	unknown := d()
 	unknown.Steps[0].With["repository"] = "fake:oak/missing"
-	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: unknown}); !hasProblem(err, "has not been added") {
+	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: unknown}); !hasProblem(err, "cannot see the repository") {
 		t.Errorf("unknown repository: %v", err)
 	}
 	// Visibility nobody can tell fails closed.
@@ -534,12 +535,13 @@ func TestSaveChecks(t *testing.T) {
 	}
 
 	a := template(t, "fix-issue")
-	a.Repositories = []string{repoRefA}
+	a.SetRepositories(repoRefA)
 	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: a}); err != nil {
 		t.Fatal(err)
 	}
 	b := template(t, "fix-issue-apply")
-	b.Name, b.Repositories = "Fix issue 2", []string{repoRefA}
+	b.Name = "Fix issue 2"
+	b.SetRepositories(repoRefA)
 	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: b}); !hasProblem(err, "issue.assigned_to_assistant") {
 		t.Errorf("second assignment listener: %v", err)
 	}
@@ -549,7 +551,7 @@ func TestSaveChecks(t *testing.T) {
 	}
 
 	tr := template(t, "triage")
-	tr.Repositories = []string{repoRefA}
+	tr.SetRepositories(repoRefA)
 	s, err := h.e.Save(t.Context(), SaveRequest{Definition: tr})
 	if err != nil {
 		t.Fatal(err)

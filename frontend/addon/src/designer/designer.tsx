@@ -2,15 +2,17 @@ import { Button, ConfirmDialog, InlineCode } from '@oakestra/ui';
 import { ArrowDownIcon, ArrowUpIcon, CopyIcon, PlusIcon, Redo2Icon, Trash2Icon, Undo2Icon, ZapIcon } from 'lucide-react';
 import { type KeyboardEvent, useMemo, useState } from 'react';
 
-import type { Catalog, Problem, WorkflowDefinition } from '../api/types';
+import { useConnections } from '../api';
+import type { Catalog, Problem, Trigger, WorkflowDefinition } from '../api/types';
 import Canvas from './canvas';
-import { paletteEntries, titleOf, triggerEntries } from './catalog';
+import { paletteEntries, titleOf, triggerEntries, triggerTitle } from './catalog';
 import { DesignerProvider, type DesignerActions } from './context';
 import { StepInspector } from './inspector/step-form';
+import { RepositoryTriggerInspector } from './inspector/repository-trigger-form';
 import { TriggerInspector } from './inspector/trigger-form';
 import { WorkflowPanel } from './inspector/workflow-panel';
 import { type Layout, layoutDefinition, type Slot } from './layout';
-import { childLists, duplicateStep, formatPath, insertStep, insertTrigger, listSteps, moveStep, parsePath, placementRefusal, removalImpact, removeStep, removeTrigger, stepAt } from './model';
+import { childLists, duplicateStep, formatPath, insertStep, insertTrigger, listSteps, moveStep, parsePath, placementRefusal, removalImpact, removeStep, removeTrigger, repositoryOf, stepAt } from './model';
 import { Palette } from './palette';
 import { mapProblems, placeProblem } from './problems';
 
@@ -62,6 +64,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
   const problems = useMemo(() => mapProblems(def, list), [def, list]);
   const stepPath = isStepKey(selected) && stepAt(def, selected) ? selected : undefined;
   const trigger = triggerIndex(selected);
+  const selectedTrigger = trigger !== undefined ? def.triggers?.[trigger] : undefined;
   const place = stepPath ? placeOf(stepPath) : undefined;
 
   const apply = (next: WorkflowDefinition | undefined, then?: string) => {
@@ -134,7 +137,6 @@ export default function Designer({ definition: def, catalog, problems: list, rea
   };
 
   const steps = picker && picker.list !== 'triggers' ? paletteEntries(def, catalog, picker.list) : [];
-  const triggers = triggerEntries(catalog, def);
   const impact = removing ? removalImpact(def, removing) : [];
 
   return (
@@ -184,9 +186,15 @@ export default function Designer({ definition: def, catalog, problems: list, rea
           </div>
           <aside aria-label="Details" className="oas:max-h-[max(32rem,calc(100dvh-21rem))] oas:overflow-auto oas:rounded-lg oas:border oas:p-3">
             <h3 className="oas:mb-3 oas:text-sm oas:font-semibold">
-              {stepPath ? titleOf(catalog, stepAt(def, stepPath)!).title : trigger !== undefined ? 'Trigger' : 'Workflow'}
+              {stepPath ? titleOf(catalog, stepAt(def, stepPath)!).title : selectedTrigger ? `${triggerTitle(catalog, selectedTrigger)} trigger` : 'Workflow'}
             </h3>
-            {stepPath ? <StepInspector path={stepPath} /> : trigger !== undefined ? <TriggerInspector index={trigger} /> : <WorkflowPanel />}
+            {stepPath ? (
+              <StepInspector path={stepPath} />
+            ) : trigger !== undefined && selectedTrigger ? (
+              repositoryOf(selectedTrigger) ? <RepositoryTriggerInspector index={trigger} /> : <TriggerInspector index={trigger} />
+            ) : (
+              <WorkflowPanel />
+            )}
           </aside>
         </div>
         {list.length > 0 ? (
@@ -202,23 +210,29 @@ export default function Designer({ definition: def, catalog, problems: list, rea
         ) : null}
       </div>
       <Palette
-        open={picker !== undefined}
+        open={picker !== undefined && picker.list !== 'triggers'}
         onOpenChange={(open) => !open && setPicker(undefined)}
-        title={picker?.list === 'triggers' ? 'Add a trigger' : 'Add a step'}
-        entries={picker?.list === 'triggers' ? triggers : steps}
+        title="Add a step"
+        entries={steps}
         onPick={(id) => {
           if (!picker) return;
           setPicker(undefined);
-          if (picker.list === 'triggers') {
-            const entry = triggers.find((t) => t.id === id);
-            const index = def.triggers?.length ?? 0;
-            if (entry) apply(insertTrigger(def, index, entry.make(def)), `triggers[${index}]`);
-            return;
-          }
           const entry = steps.find((s) => s.id === id);
           if (entry) apply(insertStep(def, picker.list, picker.index, entry.make(def)), `${picker.list}[${picker.index}]`);
         }}
       />
+      {picker?.list === 'triggers' ? (
+        <TriggerPalette
+          def={def}
+          catalog={catalog}
+          onClose={() => setPicker(undefined)}
+          onPick={(made) => {
+            setPicker(undefined);
+            const index = def.triggers?.length ?? 0;
+            apply(insertTrigger(def, index, made), `triggers[${index}]`);
+          }}
+        />
+      ) : null}
       <ConfirmDialog
         open={removing !== undefined}
         onOpenChange={(open) => !open && setRemoving(undefined)}
@@ -241,4 +255,24 @@ function childListLength(def: WorkflowDefinition, list: string): number {
     if (found) return found.steps.length;
   }
   return list === 'finally' ? (def.finally?.length ?? 0) : 0;
+}
+
+/** The trigger picker. Mounted only while it is open, so only an editor that adds a trigger asks which accounts exist. */
+function TriggerPalette({ def, catalog, onClose, onPick }: { def: WorkflowDefinition; catalog: Catalog; onClose: () => void; onPick: (trigger: Trigger) => void }) {
+  const connections = useConnections();
+  // While the accounts load, Repository is offered: the server checks on save anyway.
+  const entries = triggerEntries(catalog, def, { hasConnection: connections.data === undefined || connections.data.length > 0 });
+  return (
+    <Palette
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="Add a trigger"
+      entries={entries}
+      onPick={(id) => {
+        const entry = entries.find((t) => t.id === id);
+        if (entry) onPick(entry.make(def));
+        else onClose();
+      }}
+    />
+  );
 }

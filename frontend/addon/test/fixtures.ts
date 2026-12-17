@@ -27,11 +27,11 @@ export const memberMe = () => ({ username: 'member', admin: false });
 
 /**
  * A built-in template as the backend serves it (the golden files of internal/workflow), with the
- * repository of the fixtures. Tests run from frontend/addon; the repository root is two levels up.
+ * repository of the fixtures in its Repository triggers. Tests run from frontend/addon; the repository root is two levels up.
  */
 export const templateDefinition = (id: string): WorkflowDefinition => {
   const def = JSON.parse(readFileSync(resolve(process.cwd(), '../../internal/workflow/testdata', `template-${id}.json`), 'utf8')) as WorkflowDefinition;
-  return { ...def, repositories: ['GitHub App:oakestra/oakestra'] };
+  return { ...def, triggers: def.triggers.map((t) => (t.repository ? { ...t, repository: { ...t.repository, repositories: ['GitHub App:oakestra/oakestra'] } } : t)) };
 };
 
 /** A workflow as the backend serves it; the definition is a small review workflow unless given. */
@@ -44,8 +44,7 @@ export const workflow = (over: Partial<Workflow> = {}): Workflow => ({
   definition: {
     name: 'Pull request review',
     description: 'Reviews each new head commit of a pull request.',
-    repositories: ['GitHub App:oakestra/oakestra'],
-    triggers: [{ command: 'review', on: 'pull' }],
+    triggers: [{ repository: { repositories: ['GitHub App:oakestra/oakestra'], events: [{ command: 'review', on: 'pull' }] } }],
     steps: [
       { id: 'review', uses: 'review' },
       { id: 'post', uses: 'review.post', with: { review: '${{ steps.review.outputs.review }}' } },
@@ -160,17 +159,17 @@ const STEP_TITLES: [string, string][] = [
   ['forge_access', 'Install the App on your repositories'],
   ['llm_endpoint', 'Connect a language model'],
   ['decision_model', 'Add a decision model'],
-  ['repository', 'Add a repository'],
+  ['workflow', 'Switch on a first workflow'],
   ['test_run', 'Try a test run'],
 ];
 
-/** The backend's steps (the decision model one optional, `todo` unless given); `status` maps a step id to its status, the rest is blocked. */
+/** The backend's steps (the decision model and the two code host ones optional, `todo` unless given); `status` maps a step id to its status, the rest is blocked. */
 export function setupFixture(
   status: Partial<Record<string, SetupStep['status']>>,
   overrides: Partial<Record<string, Partial<SetupStep>>> = {},
 ): Setup {
   const steps = STEP_TITLES.map(([id, title]): SetupStep => {
-    const optional = id === 'decision_model';
+    const optional = id === 'decision_model' || id.startsWith('forge_');
     const s = status[id] ?? (optional ? 'todo' : 'blocked');
     return {
       id,
@@ -257,6 +256,7 @@ export const decisionModel = (over: Partial<LLMEndpoint> = {}): LLMEndpoint =>
 export const job = (over: Partial<Job> = {}): Job => ({
   id: 'j1',
   repository_id: 'r1',
+  run_id: 'run1',
   feature: 'pr_review',
   subject: { kind: 'pull', number: 42, title: 'Fix the scheduler', url: 'https://github.com/oakestra/oakestra/pull/42' },
   state: 'done',

@@ -1,11 +1,17 @@
 {
   "name": "Docs follow-up",
-  "repositories": [
-    "github:oakestra/oakestra"
-  ],
   "triggers": [
     {
-      "event": "pull.opened"
+      "repository": {
+        "repositories": [
+          "github:oakestra/oakestra"
+        ],
+        "events": [
+          {
+            "event": "pull.opened"
+          }
+        ]
+      }
     }
   ],
   "once_per": "item",

@@ -15,7 +15,6 @@
       "help": "Which documentation the assistant reads and fixes."
     }
   },
-  "repositories": [],
   "triggers": [
     {
       "id": "weekly",

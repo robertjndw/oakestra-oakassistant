@@ -10,9 +10,11 @@ import (
 // later builder can serve it as JSON; the step implementations are
 // registered by id elsewhere.
 type Catalog struct {
-	Events []EventType  `json:"events"`
-	Steps  []StepType   `json:"steps"`
-	Types  []ObjectType `json:"types"`
+	// Triggers are the trigger nodes a builder offers, over Events.
+	Triggers []TriggerType `json:"triggers"`
+	Events   []EventType   `json:"events"`
+	Steps    []StepType    `json:"steps"`
+	Types    []ObjectType  `json:"types"`
 	// Settings are the types a definition's settings may have.
 	Settings []SettingType `json:"settings"`
 }
@@ -27,6 +29,12 @@ type EventType struct {
 	Category    string `json:"category"`
 	Icon        string `json:"icon"`
 	Description string `json:"description"`
+	// TriggerTitle and TriggerSummary name the trigger node of an event
+	// without an item in the catalog's triggers, where Description, the
+	// event's full reference, is too long to pick from; empty means Title
+	// and Description.
+	TriggerTitle   string `json:"-"`
+	TriggerSummary string `json:"-"`
 	// Source is where the event comes from (SourceRepository,
 	// SourceWorkflow), which decides what a run it starts is about.
 	Source string `json:"source"`
@@ -126,20 +134,84 @@ const (
 	SourceManual   = "manual"
 )
 
-// Categories a builder lists step types and events under.
+// Categories a builder lists step types under, in the order the catalog
+// lists the step types: the general ones first, then those about
+// repositories and code.
 const (
-	CategoryAgents   = "Agents"
-	CategoryReview   = "Review"
-	CategoryIssues   = "Issues"
-	CategoryFix      = "Fix issue"
-	CategoryForge    = "Forge"
-	CategoryWorkflow = "Workflow"
-	CategoryPulls    = "Pull requests"
-	CategoryComments = "Comments"
-	CategoryTriggers = "Triggers"
-	// CategoryIntegrations holds the steps that send to outside services.
-	CategoryIntegrations = "Integrations"
+	CategoryAI         = "AI"
+	CategoryMessages   = "Messages and HTTP"
+	CategoryWorkflow   = "Workflow"
+	CategoryRepository = "Repository"
+	CategoryReview     = "Code review"
+	CategoryIssues     = "Issues"
+	CategoryFix        = "Fix an issue"
 )
+
+// StepCategories lists the step categories in catalog order.
+func StepCategories() []string {
+	return []string{CategoryAI, CategoryMessages, CategoryWorkflow, CategoryRepository, CategoryReview, CategoryIssues, CategoryFix}
+}
+
+// Categories a builder lists events under. A repository trigger offers its
+// events grouped by the first four; CategoryGeneral holds the events of the
+// triggers without an item, and is also the category of those trigger
+// nodes.
+const (
+	CategoryPulls          = "Pull requests"
+	CategoryComments       = "Comments"
+	CategoryOtherWorkflows = "Other workflows"
+	CategoryGeneral        = "General"
+)
+
+// TriggerType is a trigger node a builder offers: the repository trigger,
+// or one trigger without an item (a webhook, a schedule, a form).
+type TriggerType struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Icon        string `json:"icon"`
+	Category    string `json:"category"`
+	// Events are the names of the events the node can listen to: every
+	// event with an item that starts runs for the repository trigger, the
+	// one event of a trigger without an item.
+	Events []string `json:"events"`
+	// Requires names what must exist before the node is of use:
+	// RequiresConnection for the repository trigger.
+	Requires string `json:"requires,omitempty"`
+}
+
+// TriggerRepository is the id of the repository trigger node, and
+// RequiresConnection says it needs a connection to a forge.
+const (
+	TriggerRepository  = "repository"
+	RequiresConnection = "connection"
+)
+
+// triggerTypes are the trigger nodes over events: the repository trigger
+// first, then one per event without an item, named after its source.
+func triggerTypes(events []EventType) []TriggerType {
+	repo := TriggerType{ID: TriggerRepository, Title: "Repository", Icon: "folder-git-2", Category: CategoryRepository,
+		Requires: RequiresConnection, Events: []string{},
+		Description: "Starts when something happens in the repositories you choose, such as a new issue or pull request."}
+	out := []TriggerType{repo}
+	for _, ev := range events {
+		switch {
+		case ev.HasItem() && !ev.Watched:
+			out[0].Events = append(out[0].Events, ev.Name)
+		case !ev.HasItem():
+			title, desc := ev.TriggerTitle, ev.TriggerSummary
+			if title == "" {
+				title = ev.Title
+			}
+			if desc == "" {
+				desc = ev.Description
+			}
+			out = append(out, TriggerType{ID: ev.Source, Title: title, Description: desc, Icon: ev.Icon,
+				Category: CategoryGeneral, Events: []string{ev.Name}})
+		}
+	}
+	return out
+}
 
 // Input is one input of a step type.
 type Input struct {

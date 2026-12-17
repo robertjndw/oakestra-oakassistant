@@ -108,6 +108,10 @@ func (e *Engine) ImportTx(ctx context.Context, tx *sql.Tx, plan ImportPlan) (Imp
 	defs := make([]*workflow.Definition, 0, len(plan.Workflows))
 	for i, w := range plan.Workflows {
 		chk, err := e.check(ctx, w.Definition)
+		if err == nil {
+			// The features' repositories are all added; nothing is added here.
+			_, err = e.addRepositories(ctx, nil, &chk)
+		}
 		if err != nil {
 			return ImportResult{}, fmt.Errorf("engine: import workflow %d (%s): %w", i, w.Definition.Name, err)
 		}

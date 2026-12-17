@@ -13,7 +13,32 @@
 // enabled workflow per repository listening to
 // issue.assigned_to_assistant) and stores it as a new immutable version. A
 // run pins the version it started with; editing a workflow never changes
-// a run in progress. Disabling stops new runs only: live runs go on with
+// a run in progress. Versions stored in the older form (repositories at the
+// top) decode through workflow's lift, so runs pinned to them go on.
+//
+// Each repository trigger listens only on the repositories it names: Save
+// resolves them to ids and stores, per repository, the indexes of the
+// repository triggers that name it (workflow_repositories.triggers) and
+// whether one of those listens to the assignment, never matching on
+// reference text at run time, since connections can be renamed. An event on
+// a repository is matched only against those triggers' matchers, and
+// start_workflow, a manual run and a backfill need the repository to be
+// listened to (start_workflow by a trigger with workflow.started). A
+// repository the definition names (a trigger's or a step's) that nobody
+// added yet but its connection can see (in its discovery, or, where the
+// discovery stopped at its cap, by the repository's own checks) is added on
+// the way by SaveRequest.Repositories, the admin API's way of adding one,
+// only once every other check passed, and taken back when the save fails
+// after all unless a workflow listens to it by then (the delete itself
+// decides); Validate accepts it and adds nothing, and a definition naming
+// one the connection cannot see is refused. An enabled workflow (Save and
+// SetEnabled, judged again inside their transactions) with a repository
+// trigger without repositories is refused at
+// triggers[i].repository.repositories; switched off it saves.
+// DetachRepository takes a repository out of every workflow and deletes it
+// in one transaction, or changes nothing.
+//
+// Disabling stops new runs only: live runs go on with
 // their version. Deleting is soft (the name is free again, the runs stay
 // readable) and cancels live runs like a person's cancel, finally
 // included. start_workflow names its target; a target that is missing,
@@ -46,8 +71,10 @@
 //
 //   - workflows: one row per workflow, its current version and enabled.
 //   - workflow_versions: the canonical JSON of every version.
-//   - workflow_repositories: where each workflow listens, with a flag for
-//     the assignment trigger (checked inside the save's transaction).
+//   - workflow_repositories: where each workflow listens, with the indexes
+//     of the repository triggers naming the repository (triggers, 00021)
+//     and a flag for the assignment trigger among them (checked inside the
+//     save's transaction).
 //   - runs: one per run, with the dedupe key (unique), state, the
 //     condition's stored answers, the template data the run started with
 //     (item, event, and the forge event), how it ended (outcome, reason,

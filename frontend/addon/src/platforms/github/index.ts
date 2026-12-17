@@ -1,5 +1,5 @@
 import type { PlatformModule } from '../types';
 import { githubUi } from './lib';
-import { GitHubAppReturn, GitHubAppStep } from './steps';
+import { GitHubAppReturn, GitHubAppSetup, GitHubAppStep } from './steps';
 
-export const github: PlatformModule = { ...githubUi, ConnectionStep: GitHubAppStep, Return: GitHubAppReturn };
+export const github: PlatformModule = { ...githubUi, ConnectionStep: GitHubAppStep, AccountSetup: GitHubAppSetup, Return: GitHubAppReturn };

@@ -84,10 +84,12 @@ settings:
     type: integer
     min: 1
     max: 9
-repositories: [fake:o/r]
 triggers:
-  - {command: go, on: issue, from: ["{{ settings.people }}", bob]}
-  - {event: issue.opened, if: {field: settings.flag, is: false}}
+  - repository:
+      repositories: [fake:o/r]
+      events:
+        - {command: go, on: issue, from: ["{{ settings.people }}", bob]}
+        - {event: issue.opened, if: {field: settings.flag, is: false}}
 steps:
   - id: wait
     wait:
@@ -118,11 +120,10 @@ steps:
 // spliced into a list, in from, in a timeout and in a condition's value.
 func TestExpandEveryType(t *testing.T) {
 	x := expandYAML(t, settingsFlow)
-	if !reflect.DeepEqual(x.Triggers[0].From, []string{"alice", "bob"}) {
-		t.Errorf("from = %v", x.Triggers[0].From)
-	}
-	if len(x.Triggers) != 1 {
-		t.Errorf("the switched-off trigger is still there: %+v", x.Triggers)
+	if evs := x.Triggers[0].Repository.Events; len(evs) != 1 {
+		t.Errorf("the switched-off event is still there: %+v", evs)
+	} else if !reflect.DeepEqual(evs[0].From, []string{"alice", "bob"}) {
+		t.Errorf("from = %v", evs[0].From)
 	}
 	if x.Steps[0].Wait.Timeout.String() != "3d" {
 		t.Errorf("timeout = %q", x.Steps[0].Wait.Timeout)
@@ -195,8 +196,7 @@ name: S
 settings:
   a: "{{ settings.b }}"
   b: x
-repositories: [fake:o/r]
-triggers: [{command: go, on: issue}]
+triggers: [{repository: {repositories: [fake:o/r], events: [{command: go, on: issue}]}}]
 steps:
   - uses: forge.comment
     with: {body: "{{ settings.a }}"}
@@ -211,8 +211,7 @@ settings:
   layout:
     value: "{{severity}}: {{title}}\n\n{{body}}\n\n{{suggestion}}"
     type: longtext
-repositories: [fake:o/r]
-triggers: [{command: review, on: pull}]
+triggers: [{repository: {repositories: [fake:o/r], events: [{command: review, on: pull}]}}]
 steps:
   - id: review
     uses: review
@@ -326,7 +325,7 @@ func TestLiteralRulesThroughSettings(t *testing.T) {
 			"settings.r.value", "steps[0].with.repository"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ps := settingProblems(t, "name: S\nsettings:\n  "+c.settings+"\nrepositories: [fake:o/r]\ntriggers: [{command: go, on: issue}]\nsteps:\n  - "+c.step+"\n")
+			ps := settingProblems(t, "name: S\nsettings:\n  "+c.settings+"\ntriggers: [{repository: {repositories: [fake:o/r], events: [{command: go, on: issue}]}}]\nsteps:\n  - "+c.step+"\n")
 			wantProblem(t, ps, c.path, c.text)
 		})
 	}
@@ -336,8 +335,7 @@ settings:
   people:
     value: ["not a login"]
     type: list
-repositories: [fake:o/r]
-triggers: [{command: go, on: issue, from: ["{{ settings.people }}"]}]
+triggers: [{repository: {repositories: [fake:o/r], events: [{command: go, on: issue, from: ["{{ settings.people }}"]}]}}]
 steps:
   - {uses: forge.comment, with: {body: x}}
 `)
@@ -350,8 +348,7 @@ steps:
 name: S
 settings:
   docs: fake:o/docs
-repositories: [fake:o/app]
-triggers: [{command: go, on: issue}]
+triggers: [{repository: {repositories: [fake:o/app], events: [{command: go, on: issue}]}}]
 steps:
   - {id: a, uses: agent, with: {repository: "{{ settings.docs }}", prompt: x, output: {s: string}}}
   - {uses: forge.comment, with: {body: "{{ steps.a.output.s }}"}}
@@ -389,23 +386,23 @@ func TestSettingsProblems(t *testing.T) {
 		{"map in text", "a: {value: {k: v}, type: map}", `"say {{ settings.a }}"`, "steps[0].with.body", "cannot be placed inside text"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ps := settingProblems(t, "name: S\nsettings:\n  "+c.settings+"\nrepositories: [fake:o/r]\ntriggers: [{command: go, on: issue}]\nsteps:\n  - {uses: forge.comment, with: {body: "+c.use+"}}\n")
+			ps := settingProblems(t, "name: S\nsettings:\n  "+c.settings+"\ntriggers: [{repository: {repositories: [fake:o/r], events: [{command: go, on: issue}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: "+c.use+"}}\n")
 			wantProblem(t, ps, c.path, c.text)
 		})
 	}
 	// The unknown setting's problem names the ones there are.
-	ps := settingProblems(t, "name: S\nsettings:\n  alpha: x\nrepositories: [fake:o/r]\ntriggers: [{command: go, on: issue}]\nsteps:\n  - {uses: forge.comment, with: {body: \"{{ settings.alpah }}\"}}\n")
+	ps := settingProblems(t, "name: S\nsettings:\n  alpha: x\ntriggers: [{repository: {repositories: [fake:o/r], events: [{command: go, on: issue}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: \"{{ settings.alpah }}\"}}\n")
 	wantProblem(t, ps, "steps[0].with.body", "alpha")
 	// A matcher's if may only look at settings.
-	ps = settingProblems(t, "name: S\nrepositories: [fake:o/r]\ntriggers: [{event: issue.opened, if: {field: item.title, is: x}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n")
-	wantProblem(t, ps, "triggers[0].if.field", "may only look at settings")
+	ps = settingProblems(t, "name: S\ntriggers: [{repository: {repositories: [fake:o/r], events: [{event: issue.opened, if: {field: item.title, is: x}}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n")
+	wantProblem(t, ps, "triggers[0].repository.events[0].if.field", "may only look at settings")
 	// Switching off every trigger leaves a workflow nothing starts, which
 	// Validate refuses as it refuses one written without triggers.
-	ps = settingProblems(t, "name: S\nsettings:\n  on: false\nrepositories: [fake:o/r]\ntriggers: [{event: issue.opened, if: {field: settings.on, is: true}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n")
+	ps = settingProblems(t, "name: S\nsettings:\n  on: false\ntriggers: [{repository: {repositories: [fake:o/r], events: [{event: issue.opened, if: {field: settings.on, is: true}}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n")
 	if len(ps) == 0 {
 		t.Error("a workflow whose every trigger is switched off was accepted")
 	}
-	if got := workflow.UnusedSettings(mustDecode(t, "name: S\nsettings:\n  a: x\n  b: y\nrepositories: [fake:o/r]\ntriggers: [{command: go, on: issue}]\nsteps:\n  - {uses: forge.comment, with: {body: \"{{ settings.a }}\"}}\n"), blocks.MustCatalog()); !reflect.DeepEqual(got, []string{"b"}) {
+	if got := workflow.UnusedSettings(mustDecode(t, "name: S\nsettings:\n  a: x\n  b: y\ntriggers: [{repository: {repositories: [fake:o/r], events: [{command: go, on: issue}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: \"{{ settings.a }}\"}}\n"), blocks.MustCatalog()); !reflect.DeepEqual(got, []string{"b"}) {
 		t.Errorf("unused = %v", got)
 	}
 }

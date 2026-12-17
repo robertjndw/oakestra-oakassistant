@@ -100,9 +100,13 @@ func Run(ctx context.Context, o Options) (Report, error) {
 			return false
 		}
 		def.Name = g.name
+		// The feature templates have one repository trigger, the one the
+		// features' repositories become.
+		refs := make([]string, 0, len(g.repos))
 		for _, r := range g.repos {
-			def.Repositories = append(def.Repositories, r.ref)
+			refs = append(refs, r.ref)
 		}
+		def.SetRepositories(refs...)
 		ps, _, err := o.Engine.Validate(ctx, def)
 		if err != nil {
 			checkErr = err

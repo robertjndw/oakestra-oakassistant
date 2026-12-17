@@ -1,9 +1,11 @@
 # The plan's custom example: a pull request that changes documented
 # behaviour gets a docs pull request in another repository and a link to it.
 name: Docs follow-up
-repositories: [github:oakestra/oakestra]
 triggers:
-  - event: pull.opened
+  - repository:
+      repositories: [github:oakestra/oakestra]
+      events:
+        - event: pull.opened
 once_per: item
 if_running: skip
 if:

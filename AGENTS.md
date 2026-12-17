@@ -1,7 +1,10 @@
 # AGENTS.md
 
-OakAssistant: an Oakestra root addon for AI-assisted repository maintenance (PR review, issue
-triage, bug enrichment, fix issue). It polls the forge (no inbound forge webhooks; workflows may expose webhook triggers of their own), runs every job as its own
+OakAssistant: a general workflow engine on Oakestra, packaged as a root addon, that runs assistants;
+maintaining code repositories (PR review, issue triage, bug enrichment, fix issue) is its first use case, not
+its shape. A workflow is trigger nodes plus steps; everything about repositories sits in one grouped Repository
+trigger, set up through an account under Integrations. It polls the forge (no inbound forge webhooks; workflows
+may expose webhook triggers of their own), runs every job as its own
 Oakestra one_shot service, and publishes results from the server. Go 1.26 module
 `github.com/robertjndw/oakestra-oakassistant`, `CGO_ENABLED=0`, env prefix `OAS_`, Oakestra
 application `oakassistant` in namespace `oas`.
@@ -81,11 +84,15 @@ internal/jobs         container executor: queue, state machine, Oakestra service
 internal/legacyimport the one-off import of the fixed features at startup: repo_features, fix_runs and the
                       features' jobs become workflows, waiting or ended runs and records of handled items, in
                       one transaction marked by the setting legacy_import (its report, GET /admin/v1/import)
-internal/workflow     workflow definitions: decode (YAML, JSON), the catalog's shape (NewCatalog), its events and
+internal/workflow     workflow definitions: decode (YAML, JSON; the older form is lifted into one repository
+                      trigger, never written), triggers (a Repository trigger with its repositories and events,
+                      or one event without an item; Listeners, ListenedRepositories), the catalog's shape
+                      (NewCatalog: trigger nodes, events, step categories from general to coding), its events and
                       object types and the inputs step types share (no step type itself), settings and their
                       expansion (Expand), Validate, templates and conditions, the one step-tree walker (Walk,
                       WalkList, Step.Children, StepAt; branch and parallel steps), the built-in templates (one per
-                      feature, its options as settings, plus alert-to-issue, weekly-docs and question-to-chat)
+                      feature, its options as settings, with a Repository trigger naming no repository, plus
+                      alert-to-issue, weekly-docs and question-to-chat)
 internal/steps        the contract step types implement for the engine (Block, AgentStep, ActionStep, Env, Claim,
                       Skip/Fail/Retry, optional OutcomeChecker, TriggerObserver, Phased, Wording, InputChecker),
                       their Registry and start_workflow's catalog entry (the engine implements it); Integrations
@@ -147,14 +154,22 @@ internal/llm          OpenAI-compatible client, llm_endpoints store (sealed keys
                       decision model), Resolve, ResolveDecision, Decide (/systemone, /decisions), endpoint self-checks
 internal/api          admin API under /admin/v1 (admin listener only); platforms, connections and the
                       registration routes are built from the registered drivers, never from one platform
-                      (also the setup checklist, GET /admin/v1/setup, and the settings routes: max_concurrent_jobs,
+                      (also the setup checklist, GET /admin/v1/setup, whose forge steps are optional and whose `workflow` step replaces the repository step, and the settings routes: max_concurrent_jobs,
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
                       job_timeout, job_launch_timeout, job_max_steps, job_token_budget, job_memory_mb,
                       max_auto_jobs_per_repo, max_auto_jobs_per_author_hour, max_auto_runs_per_workflow); workflows
-                      (CRUD in JSON or YAML, versions, export, validate, enable/disable, repositories, runs on a
+                      (CRUD in JSON or YAML, versions, export, validate, enable/disable, runs on a
                       number or from a trigger with inputs, trigger secrets, backfill,
-                      outcomes), workflow-templates, workflow-catalog, runs (list, get, retry, cancel), import
-frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template
+                      outcomes; a save adds the repositories its triggers name; no attach routes),
+                      workflow-templates, workflow-catalog (trigger nodes, events, steps), runs (list, get, retry,
+                      cancel), import
+frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template. Sidebar:
+                      Workflows, Runs, Integrations, Models, Setup, Settings. Workflows: a designer (`src/designer`)
+                      whose Repository node holds repositories and events; new ones open on an unsaved draft at
+                      `workflows/new?template=<id>`. Runs is the only execution list (a job is the detail of a run's
+                      step, `runs/:runId/jobs/:jobId`). Integrations has Accounts (`integrations/accounts/:id`) and
+                      Services, and a repository's settings at `integrations/repositories/:id`; the old paths
+                      (connections, repositories, jobs) redirect
 oakestra-addon.json   marketplace manifest: services oas (host port 8098) and oas_ui, ui block
 deploy/               register-addon.py (stdlib), env.example (every OAS_ variable), smoke.sh
 compose.yaml          demo next to the dashboard dev stack (UI, mock addons manager registration)
@@ -173,9 +188,10 @@ Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00
 (repositories.poll_state and last_* columns), `jobs` (jobs incl. jobs.phase, jobs.owner,
 jobs.checkout_repository_id, the outcome columns, job_events, job_changes), `llm` (llm_endpoints), `integrations` (integrations, `00020_integrations.sql`; the admin routes under
 `/admin/v1/integrations` list, read, create, update, delete and test them, see `internal/api/doc.go`),
-`engine` (workflows, workflow_versions, workflow_repositories, runs incl. runs.imported, run_steps, run_jobs,
+`engine` (workflows, workflow_versions, workflow_repositories incl. its `triggers` column, runs incl. runs.imported, run_steps, run_jobs,
 run_events, run_targets, workflow_triggers; `00016_engine.sql`, `00018_runs_imported.sql`,
-`00019_runs_without_repository.sql`, which also makes runs.repository_id and jobs.repository_id nullable). repo_features and fix_runs belonged to
+`00019_runs_without_repository.sql`, which also makes runs.repository_id and jobs.repository_id nullable, and
+`00021_trigger_repositories.sql`, which adds `workflow_repositories.triggers`). repo_features and fix_runs belonged to
 the removed features; nothing writes them any more, and only `legacyimport` reads them. `legacyimport` writes
 workflows and runs only through `engine.ImportTx`, jobs only through `jobs.EndOwnerTx`, and its marker through
 `store.PutSetting`. The frontend lives in `frontend/addon`.
@@ -434,10 +450,28 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   input would refuse; problems point at the setting. Storage, export and the API keep the definition
   as written. A step or matcher switched off by settings never runs: the step shows skipped with
   `engine.SkipSwitchedOff`, the matcher is absent, so its event stores no run.
+- Where a workflow listens is its repository triggers (`repository: {repositories, events}`), nothing else:
+  there is no top-level `repositories` and no attach or detach (`POST /repositories` takes no `workflows`). A
+  trigger starts runs only on its own repositories: Save resolves each reference to an id and stores per repository
+  the indexes of the repository triggers naming it (`workflow_repositories.triggers`), and an event on a repository
+  is matched only against those triggers' matchers, never by reference text at run time (connections can be
+  renamed); `start_workflow` (`workflow.started`), a manual run and a backfill need such a row too. A trigger
+  switched off by settings (`Trigger.Off`) listens nowhere but keeps its index. The older stored form (top-level
+  `repositories`, item matchers directly in `triggers`) is only read: `Decode` lifts it into one repository trigger
+  at index 0, since versions are immutable and runs pin them; it is never written, and a definition that has a
+  repository trigger and a top-level `repositories` is a decode problem. Outside a repository trigger a trigger
+  names only events without an item. Save adds a repository its triggers or steps name that is not added yet but
+  its connection can see (`SaveRequest.Repositories`, only after every other check passed, taken back when the
+  save fails after all unless a workflow listens to it by then; `Validate` accepts and stores nothing); one the
+  connection cannot see is a problem, and past a truncated discovery the repository's own checks decide.
+  No repositories is valid in a draft or template, but an enabled workflow (Save, `SetEnabled`) with a
+  repository trigger without any is refused at `triggers[i].repository.repositories` (judged again inside the
+  transaction), and a repository delete that would leave one so is a 409 that changes nothing: the delete and
+  every workflow's new version are one transaction (`engine.DetachRepository`).
 - Workflow versions are immutable and a run pins the version it started with. Disabling a workflow
   only stops new runs; deleting it cancels its live runs (finally runs). Save refuses what
   `workflow.Validate` refuses plus step types the server lacks, repositories or connections that do
-  not exist, a private repository feeding a public one without `allow_private_to_public` (judged per
+  not exist or cannot be seen, a private repository feeding a public one without `allow_private_to_public` (judged per
   run: what a run on each listened repository reads, itself plus the repositories its steps name,
   against what it writes; unknown visibility fails closed) and a second enabled workflow listening to
   `issue.assigned_to_assistant` on a repository. A real run checks visibility again before its condition,
@@ -472,11 +506,11 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Change sets of engine jobs are kept until the step that consumes them finished or the run ended,
   then released by the sweep, also after a crash. Dry runs write nothing to the forge, reactions
   included: their steps get a read-only forge, and a wait ends the dry run with a note.
-- Runs without an item (all triggers webhook, schedule or manual; `workflow.IsItemLess`) store `repository_id`
+- Runs without an item (no repository trigger, all triggers webhook, schedule or manual; `workflow.IsItemLess`) store `repository_id`
   NULL (`Run.RepositoryID` ""), `item_kind` '' and `item_number` 0; their jobs belong to the repository the step
   checks out, or to none (NULL). No step reads `Env.Repository`, `Env.Forge` or `Env.Item` there
   (`steps.Run.ItemLess`): a step acts only on what its repository input names, or on the item an earlier step
-  produced through its on input. Validate refuses mixing trigger kinds, `repositories`, `cancel_on`, once_per item
+  produced through its on input. Validate refuses mixing repository triggers with the others, `cancel_on`, once_per item
   or head, `item.*`, waits without `of`, item steps without an on input, and repository steps without a repository
   input (an agent with `workspace: none` excepted). `if_running` defaults to allow there.
 - A trigger start (`triggers.Host.Start`) is one transaction: the dedupe key

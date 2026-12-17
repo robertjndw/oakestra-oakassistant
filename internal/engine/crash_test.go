@@ -281,8 +281,11 @@ func TestCrashAtEveryPointB(t *testing.T) {
 const docsWatchFlow = `
 name: Docs
 triggers:
-  - command: docs
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: docs
+          on: issue
 steps:
   - id: code
     uses: agent

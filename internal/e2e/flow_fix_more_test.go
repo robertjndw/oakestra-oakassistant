@@ -277,7 +277,7 @@ func defFrom(t *testing.T, y string) *workflow.Definition {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Repositories = []string{repoRef}
+	d.SetRepositories(repoRef)
 	return d
 }
 

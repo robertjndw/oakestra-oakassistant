@@ -25,16 +25,12 @@ const (
 	StepAccess        = "forge_access"
 	StepLLMEndpoint   = "llm_endpoint"
 	StepDecisionModel = "decision_model"
-	StepRepository    = "repository"
+	StepWorkflow      = "workflow"
 	StepTestRun       = "test_run"
 )
 
 // maxListedRepos caps the repositories named in a message.
 const maxListedRepos = 5
-
-// maxPolledRepos caps how many repositories one verification looks at when
-// the first ones fail.
-const maxCheckedRepos = 5
 
 func (a *API) setupSteps(ctx context.Context) []setupStep {
 	kind := a.setupKind(ctx)
@@ -67,6 +63,9 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 			action:      regAction,
 			run:         a.checkConnection,
 			stored:      a.storedConnectionStep,
+			// Only repository triggers need an account on a forge; a
+			// workflow on a webhook, a schedule or a form does without.
+			optional: true,
 		},
 		{
 			id:          StepAccess,
@@ -75,6 +74,7 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 			platform:    kind,
 			run:         a.checkAccess,
 			stored:      a.storedAccess,
+			optional:    true,
 		},
 		{
 			id:    StepLLMEndpoint,
@@ -97,12 +97,12 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 			optional: true,
 		},
 		{
-			id:    StepRepository,
-			title: "Add a repository",
-			description: "Choose a repository the connection can see and which workflows run on it. OakAssistant then checks it regularly " +
-				"for new pull requests and issues. This step is done when the repository is readable and has been checked once without problems.",
-			run:    a.checkRepository,
-			stored: a.storedRepository,
+			id:    StepWorkflow,
+			title: "Create a workflow",
+			description: "A workflow is a trigger and the steps it runs: a repository trigger for issues and pull requests, a webhook, " +
+				"a schedule or a form. Start from a template or a blank one. This step is done when a workflow is switched on.",
+			run:   a.checkWorkflow,
+			local: true,
 		},
 		{
 			id:    StepTestRun,
@@ -151,7 +151,7 @@ func (a *API) setupText(kind forge.Kind) forge.SetupText {
 	or(&t.Connection.Title, "Connect "+name)
 	or(&t.Connection.Description, "OakAssistant works on "+name+" through a "+identity+" of its own, so it never uses your personal account. "+
 		"Add a connection with the address of the "+name+" API and the credentials of that "+identity+".")
-	or(&t.Connection.Todo, "Add a connection on the Connections page.")
+	or(&t.Connection.Todo, "Add a connection under Integrations.")
 	or(&t.RegistrationLabel, "Register OakAssistant on "+name)
 	or(&t.Access.Title, "Give the connection access to your repositories")
 	or(&t.Access.Description, "The connection needs access to the repositories OakAssistant should watch. "+
@@ -610,114 +610,28 @@ func (a *API) checkDecisionModel(ctx context.Context, force bool) stepResult {
 	return res
 }
 
-func (a *API) checkRepository(ctx context.Context, force bool) stepResult {
-	repos, err := a.opts.Forges.ListRepositories(ctx, forge.RepositoryFilter{})
+// checkWorkflow is done once a workflow is switched on; it reads only the
+// engine's tables.
+func (a *API) checkWorkflow(ctx context.Context, _ bool) stepResult {
+	if a.opts.Engine == nil {
+		return stepResult{Status: stepTodo, Message: "The workflow engine is not running."}
+	}
+	list, err := a.opts.Engine.Workflows(ctx)
 	if err != nil {
 		return a.internalFailure(ctx, err)
 	}
-	var enabled []forge.Repository
-	for _, r := range repos {
-		if r.Enabled {
-			enabled = append(enabled, r)
+	for _, wf := range list {
+		if wf.Enabled {
+			msg := fmt.Sprintf("The workflow %q is switched on.", wf.Name)
+			return stepResult{Status: stepDone, Message: msg, Checks: []checkJSON{okCheck("workflow_enabled", msg)}}
 		}
 	}
-	if len(enabled) == 0 {
-		return stepResult{Status: stepTodo, Message: "No repository is being watched yet.",
-			Hint: "Open the Repositories page, choose \"Add repository\", pick one the connection can see and choose which workflows run on it."}
+	if len(list) > 0 {
+		return stepResult{Status: stepTodo, Message: "No workflow is switched on yet.",
+			Hint: "Open a workflow on the Workflows page and switch it on. A repository trigger needs at least one repository first."}
 	}
-	var first stepResult
-	for i, r := range enabled {
-		if i >= maxCheckedRepos {
-			break
-		}
-		res := a.checkOneRepository(ctx, r, force)
-		if res.Status == stepDone {
-			return res
-		}
-		if i == 0 {
-			first = res
-		}
-	}
-	return first
-}
-
-// storedRepository judges the repositories by their stored poll results
-// alone, without asking the forge.
-func (a *API) storedRepository(ctx context.Context) (stepResult, bool) {
-	repos, err := a.opts.Forges.ListRepositories(ctx, forge.RepositoryFilter{})
-	if err != nil {
-		return stepResult{}, false
-	}
-	var first stepResult
-	found := false
-	for _, r := range repos {
-		if !r.Enabled {
-			continue
-		}
-		res := pollResult(r, nil)
-		res.CheckedAt = r.LastPolledAt
-		if res.Status == stepDone {
-			return res, true
-		}
-		if !found {
-			first, found = res, true
-		}
-	}
-	return first, found
-}
-
-func (a *API) checkOneRepository(ctx context.Context, r forge.Repository, force bool) stepResult {
-	name := r.Repo.FullName()
-	var checks []forge.Check
-	f, err := a.opts.Factory.ForConnection(ctx, r.ConnectionID)
-	if err != nil {
-		checks = []forge.Check{a.buildFailure(ctx, r.ConnectionID, err), skipped(forge.CheckRepoInstalled), skipped(forge.CheckRepoReadable)}
-	} else if checks, err = f.VerifyRepository(ctx, r.Repo); err != nil {
-		a.log.WarnContext(ctx, "setup: verifying repository failed", "repository", name, "err", err)
-		checks = []forge.Check{{ID: forge.CheckRepoInstalled, Message: a.platformName(f.Kind()) + " could not be asked about " + name + " just now.", Hint: "Try again in a minute."},
-			skipped(forge.CheckRepoReadable)}
-	}
-	out := toChecks(checks)
-	if !checkOK(checks, forge.CheckRepoInstalled, forge.CheckRepoReadable) {
-		return failing(out)
-	}
-
-	// The poll is what proves the whole path works (token, API calls,
-	// stored cursors), so the verify route runs one now.
-	if force && a.opts.Poller != nil {
-		if err := a.opts.Poller.PollRepository(ctx, r.ID); err != nil {
-			a.log.WarnContext(ctx, "setup: poll failed", "repository", name, "err", err)
-		}
-		if fresh, err := a.opts.Forges.GetRepository(ctx, r.ID); err == nil {
-			r = fresh
-		}
-	}
-	return pollResult(r, out)
-}
-
-// pollResult adds the outcome of r's last poll to the checks before it.
-func pollResult(r forge.Repository, out []checkJSON) stepResult {
-	name := r.Repo.FullName()
-	poll := checkJSON{ID: "first_poll"}
-	switch {
-	case r.LastPolledAt.IsZero():
-		out = append(out, checkJSON{ID: "first_poll", Message: name + " has not been checked for new activity yet.",
-			Hint: "This happens automatically within a minute or two. Press Check again to do it right now."})
-		return stepResult{Status: stepTodo, Message: out[len(out)-1].Message, Hint: out[len(out)-1].Hint, Checks: out}
-	case r.LastError != "":
-		poll.Message = "The last check of " + name + " for new activity failed."
-		poll.Hint = "Open the repository on the Repositories page to see the details. Usual causes are a permission the connection lacks " +
-			"(read access to contents, issues and pull requests) or the connection having lost access to the repository."
-	default:
-		poll.OK = true
-		poll.Message = name + " is readable and was checked for new activity without problems."
-	}
-	out = append(out, poll)
-	res := failing(out)
-	if res.Status == stepDone {
-		res.Message = poll.Message
-	}
-	return res
+	return stepResult{Status: stepTodo, Message: "No workflow exists yet.",
+		Hint: "Open the Workflows page, choose \"New workflow\" and start from a template or a blank workflow."}
 }
 
 func (a *API) checkTestRun(ctx context.Context, _ bool) stepResult {

@@ -1,4 +1,4 @@
-import { createFakeBackend, renderInHost } from '@oakestra/dashboard-sdk/testing';
+import { createFakeBackend, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { TooltipProvider } from '@oakestra/ui';
 import { fireEvent, screen } from '@testing-library/react';
 import { type ReactElement, useState } from 'react';
@@ -60,10 +60,10 @@ export function Harness({ initial, readOnly = false, problems = [], onChange }: 
   );
 }
 
-/** The designer reads the repositories and connections for the workflow panel, so it needs a host. */
-export function render(ui: ReactElement) {
-  const backend = createFakeBackend({ 'GET /v1/repositories': () => [], 'GET /v1/connections': () => [], 'GET /v1/integrations': () => [] });
-  return renderInHost(ui, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' });
+/** The designer reads repositories, accounts and integrations for its forms, so it needs a host; `routes` replace the empty answers. */
+export function render(ui: ReactElement, routes: FakeRoutes = {}) {
+  const backend = createFakeBackend({ 'GET /v1/repositories': () => [], 'GET /v1/connections': () => [], 'GET /v1/integrations': () => [], ...routes });
+  return { ...renderInHost(ui, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' }), backend };
 }
 
 

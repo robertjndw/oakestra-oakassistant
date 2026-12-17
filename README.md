@@ -1,11 +1,15 @@
 # oakestra-oakassistant
 
-Oakestra's Developer Assistant for automatic repository maintenance.
+A workflow engine on Oakestra that runs assistants.
 
-OakAssistant is an [Oakestra](https://oakestra.io) root addon that looks after a list of GitHub
-repositories with the help of a language model you choose. What it does is written down in
-**workflows**: when to start, whether to go on, and which steps to run. Four built-in workflows
-cover what most teams ask for:
+OakAssistant is an [Oakestra](https://oakestra.io) root addon. What it does is written down in
+**workflows**: a **trigger** says when to start, an optional condition says whether to go on, and
+**steps** say what to do, with a language model you choose where a step needs one. A trigger is an
+event in a code repository, a call to a webhook, a schedule or a form someone fills in. Steps can
+run an agent on a task you write, call an HTTP API, send a chat message, or work on a repository.
+
+Maintaining code repositories is the first use case, and it comes with four built-in workflow
+templates:
 
 - **Pull request review**: reviews a pull request at its head commit when someone asks, with inline
   comments on changed lines. It comments or requests changes; it never approves.
@@ -19,11 +23,11 @@ cover what most teams ask for:
   a maintainer's thumbs-up, then writes the change, opens the pull request and answers its review
   comments.
 
-Each of them is a template that only comments until you switch on the setting that lets it
-do more. Your own workflows use the same steps, plus a generic
-`agent` step that runs a task you write. A workflow can, for example, open a docs pull request in
-the docs repository and link it whenever a pull request changes documented behaviour (see
-[the docs follow-up](#a-second-example-the-docs-follow-up)).
+Each of them only comments until you switch on the setting that lets it do more. Your own
+workflows use the same steps, plus a generic `agent` step that runs a task you write. A workflow
+can, for example, open a docs pull request in the docs repository and link it whenever a pull
+request changes documented behaviour (see [the docs
+follow-up](#a-second-example-the-docs-follow-up)).
 
 It is built for private networks: it asks GitHub for changes instead of receiving webhooks, so it
 needs no public URL and no inbound connection from the internet. Every job runs as its own
@@ -33,10 +37,10 @@ OpenAI-compatible API, for example the
 
 What it does **not** do: it never approves or merges pull requests, never pushes code except the
 one branch of a fix you approved (or of a workflow you wrote that opens a pull request), never
-removes labels, never creates labels or invents users, never acts on repositories you did not
-add, and never processes the backlog that existed before you added a repository, unless you ask
-for a backfill. Only GitHub is supported today (github.com and GitHub Enterprise Server through a
-GitHub App).
+removes labels, never creates labels or invents users, never acts on repositories no workflow
+names, and never processes the backlog that existed before a repository was first polled, unless
+you ask for a backfill. Only GitHub is supported today (github.com and GitHub Enterprise Server
+through a GitHub App).
 
 Updating from a version with the fixed features (a mode per feature and repository)? Read
 [Updating from the fixed features](#updating-from-the-fixed-features): the old settings are
@@ -96,14 +100,15 @@ Worker nodes never talk to the model server directly and never receive the model
 
 **Job flow.**
 
-1. The poller checks every enabled repository on its interval (60 seconds by default): changed
-   issues, changed pull requests and new comments, each with its own cursor and ETag. The first
-   poll of a repository only records a baseline, so adding a repository never works through its
-   backlog.
-2. Each [workflow](#workflows) that lists the repository decides whether an event starts a run
-   (for example "pull request got a new head commit"). A run has a dedupe key, so the same
-   trigger never yields two runs. The server walks the run through its steps: steps that need
-   the model queue a job, the others run on the server.
+1. The poller checks every repository that a workflow's repository trigger has added, on its
+   interval (60 seconds by default): changed issues, changed pull requests and new comments, each
+   with its own cursor and ETag. The first poll of a repository only records a baseline, so a
+   new repository never works through its backlog.
+2. Each [workflow](#workflows) whose repository trigger names the repository decides whether an
+   event starts a run (for example "pull request got a new head commit"). Workflows with a
+   webhook, schedule or form trigger start without the poller. A run has a dedupe key, so the
+   same trigger never yields two runs. The server walks the run through its steps: steps that
+   need the model queue a job, the others run on the server.
 3. The server creates an Oakestra service for the job. Its environment holds only
    `OAS_PUBLIC_URL`, `OAS_JOB_ID` and a random per-job token.
 4. The runner fetches its spec with that token, once, and gets a session token back that only lives
@@ -189,18 +194,20 @@ definition.
 
 ## First start: the setup checklist
 
-Open **OakAssistant** in the dashboard. Until setup is complete it opens on a checklist of seven
-steps plus one optional step; the checklist stays reachable later under **Setup**. Each step checks
-itself against the real system, shows "done" only when the check passes, and otherwise says in plain
-words what is wrong and where to fix it. A step stays blocked until the required step before it is
-done. The optional step never counts against "complete" and never blocks the steps after it. Results
+Open **OakAssistant** in the dashboard. Until setup is complete it opens on a checklist of eight
+steps, three of them optional; the checklist stays reachable later under **Setup**, and once it is
+complete the addon opens on **Workflows**. Each step checks itself against the real system, shows
+"done" only when the check passes, and otherwise says in plain words what is wrong and where to fix
+it. A step stays blocked until the required step before it is done. An optional step never counts
+against "complete" and never blocks the steps after it. The GitHub steps (3 and 4) and the decision
+model (6) are optional: only workflows with a repository trigger need a GitHub account, so a
+workflow that starts from a webhook, a schedule or a form works without them. Results
 are cached for 20 seconds; the step's check button runs it again at once. Each check runs at most
 once at a time and finishes even when the page that asked for it was closed. Only admins make the
 page check anything: other users see the cached results, or the stored results of the last checks of
-the GitHub App, the language model and the repository's last poll, and "not checked since the addon
-started" for the rest.
+the GitHub App and the language model, and "not checked since the addon started" for the rest.
 
-![The setup checklist with all seven steps done, each with a one-line result such as "2 worker node(s) are online"](docs/images/setup.png)
+![The setup checklist with all steps done, each with a one-line result such as "2 worker node(s) are online"](docs/images/setup.png)
 
 1. **Connect to Oakestra.** The addon logs in with `OAS_OAKESTRA_USER` and
    `OAS_OAKESTRA_PASSWORD` and asks each cluster's resource abstractor for its nodes. The check
@@ -213,7 +220,8 @@ started" for the rest.
    the root host; it cannot prove that every worker can reach it, so keep the firewall rule from
    the install in mind.
 
-3. **Create the GitHub App.** First choose who owns it:
+3. **Create the GitHub App (optional).** This is the account that makes the Repository trigger
+   usable; it is set up here and later managed under **Integrations**. First choose who owns it:
 
    | Owner | App | Installable on |
    | --- | --- | --- |
@@ -225,8 +233,8 @@ started" for the rest.
    else; creating it needs an owner of the organization or a member with the "GitHub App
    manager" role. GitHub installs a private App only on the account that owns it, which is why
    an App owned by an assistant account is created public. Public means anyone could install
-   it; that does no harm, because nothing runs on a repository until an admin adds it in
-   OakAssistant, but such repositories do show up in the repository picker. Whoever owns it,
+   it; that does no harm, because nothing runs on a repository until a workflow's repository
+   trigger names it, but such repositories do show up in the trigger's repository picker. Whoever owns it,
    what the App posts appears as the App's bot, `<app name>[bot]`.
 
    **Assistant account (optional).** GitHub lets nobody request a review from an App or mention it,
@@ -238,7 +246,7 @@ started" for the rest.
    only stores its login: it never signs in as the account and holds no password or token for it.
    With an assistant account as the App's owner it is filled in for you when the App carries the
    account's name; for the other owners create one if you want reviewer requests, for example
-   `acme-oakassistant`. It can be changed later on the Connections page. Assigning the account to an
+   `acme-oakassistant`. It can be changed later on the account's page under **Integrations**. Assigning the account to an
    issue starts the fix workflow of that repository, and `@account fix` works like `/oak fix`.
 
    App names are unique across GitHub and may not be another account's login, unless that
@@ -283,7 +291,7 @@ started" for the rest.
    in OakAssistant stay as they are. When a private App moves to an assistant account, also
    choose "Make public" under "Advanced", or it cannot be installed on your organization.
 
-4. **Install the App on your repositories.** On the App's settings page choose "Install App",
+4. **Install the App on your repositories (optional).** On the App's settings page choose "Install App",
    pick the account that holds the repositories and select them (or all). For a private App
    GitHub only offers the account that owns it (see above). Installing it on an organization
    needs an owner of that organization: a member can only send a request, which waits for an
@@ -305,9 +313,9 @@ started" for the rest.
    check failed (jobs then use the language model), and otherwise stays a to-do that you can
    leave. Like the language model step, only the Check button makes the model decide.
 
-7. **Add a repository.** Choose a repository the App can see and which workflows run on it. The
-   check mints a token narrowed to that repository, reads it, and runs a first poll; it passes
-   when the repository is readable and the poll succeeded.
+7. **Create a workflow.** Start from a template or a blank workflow. This step is done once a
+   workflow is switched on; it reads only the addon's own database. A workflow with a Repository
+   trigger gets its repositories there, see [Workflows](#workflows).
 
 8. **Try a test run.** Dry run a workflow on a pull request or issue. Nothing is posted; the
    run shows the review or comment it would have written. The step is done once a dry run has
@@ -316,12 +324,13 @@ started" for the rest.
 ## Workflows
 
 A **workflow** says when OakAssistant acts, whether it should, and what it does. It is stored in
-the addon's database, not in your repositories, and it is global: one workflow lists the
-repositories it works on, written as `connection:owner/name` (the connection's name, then the
-repository). A workflow has:
+the addon's database, not in your repositories, and it is global. A workflow has:
 
-- **triggers**: forge events (an issue was opened, a pull request got a new head commit, the
-  assistant was assigned) and comment commands (`/oak review`);
+- **triggers**, each a node of one kind. A **Repository** trigger holds the repositories to
+  listen on, written as `connection:owner/name` (the account's name, then the repository), and
+  the events and comment commands it reacts to (an issue was opened, a pull request got a new head
+  commit, the assistant was assigned, `/oak review`). A **Webhook**, a **Schedule** and a **Form**
+  trigger start a workflow without a repository, see [Triggers without an item](#triggers-without-an-item-webhook-schedule-form);
 - an optional **condition** (`if`): free field checks on the item, and `ask` questions that a
   model answers;
 - **steps** that run in order: a step type from the catalog (review a pull request, post a
@@ -334,11 +343,37 @@ editing a workflow never changes a run in progress. Workflows are written in the
 the common settings, or a YAML editor) and are imported and exported as YAML or JSON; see
 [Writing a workflow](#writing-a-workflow).
 
-**A new installation has no workflows**, so nothing happens until you create one. Create them
-from the built-in templates below; the Workflows page offers them, and `GET
-/admin/v1/workflow-templates` returns them as YAML and as definitions. An installation that
+**A new installation has no workflows**, so nothing happens until you create one. On the Workflows
+page, **New workflow** asks only for a template or a blank workflow, then opens the designer on
+an unsaved draft (`workflows/new?template=<id>`). A template
+for repositories arrives with one Repository trigger that says "Choose a repository". Pick the
+repositories there (any the account can see, private ones marked; typing a name works too) and the
+events to react to. A repository nobody added yet that the account can see is added when you
+save. While a
+Repository trigger has no repository the workflow is saved switched off, and the page says so;
+it cannot be switched on before. `GET
+/admin/v1/workflow-templates` returns the templates as YAML and as definitions. An installation that
 used the fixed features before workflows existed gets its workflows made for it, once; see
 [Updating from the fixed features](#updating-from-the-fixed-features).
+
+### The sidebar and Integrations
+
+The sidebar has **Workflows**, **Runs**, **Integrations**, **Models**, **Setup** and **Settings**
+(admins).
+
+**Integrations** has two lists. **Accounts** are GitHub Apps and their installations (see
+[the setup checklist](#first-start-the-setup-checklist)). The Repository trigger needs at least
+one; without it the trigger is disabled and links here. An account's
+page (`integrations/accounts/<id>`) shows its state and check, lets an admin edit or delete it
+and lists the repositories in use. A repository's own settings (poll interval, model, notes,
+reproduction, placement) are at `integrations/repositories/<id>`, reached from there or from a
+workflow; the page also lists the workflows that name it. **Services** are what steps send to: an
+HTTP API or a chat webhook (see [`http.request`](#httprequest) and
+[`notify.send`](#notifysend)). Accounts and services are separate in the API (`/connections` and
+`/integrations`) because their credentials and drivers differ.
+
+Old addresses still work: `connections` and `repositories` lead to Integrations, `repositories/<id>`
+to the repository's page and `jobs` to Runs.
 
 ### The built-in workflows
 
@@ -353,8 +388,9 @@ template only comments (or posts a commenting review); one setting gives it the 
 | `enrichment` (Bug enrichment) | an issue with the `bug` label is opened, reopened or updated, triage found a bug, `/oak enrich` | One comment, edited in place: what is missing, suspected files and commits, a reproduction recipe and, with [reproduction](#reproduction-mode) on, a verdict. | `apply_changes` also adds the `reproduced` or `cannot-reproduce` label after a verdict, when the repository has it. |
 | `fix-issue` (Fix issue) | the assistant account assigned to an open issue, `/oak fix [note]` | The plan, as one comment that says it is only a suggestion, and the status line under it. `/oak stop` takes the assistant off the assignees. It never writes code. | `after_plan: ask` waits for a maintainer's approval, then writes one commit on `oakassistant/issue-<n>` and opens a draft pull request that closes the issue. It answers the pull request's review feedback with commits and replies, until the pull request ends or `max_feedback_rounds` is reached. `after_plan: build` does the same right away, as an automatic run under the caps for automatic runs. |
 
-Every template starts with `repositories: []`: you give it the repositories it works on. The
-review template starts only on a request unless `auto_review` is on.
+Every repository template starts with one Repository trigger that names no repository: you give it
+the repositories it works on. The review template starts only on a request unless `auto_review` is
+on.
 
 Three more templates show what workflows without an item can do. Like the others they are saved
 disabled; their placeholders are settings (`repository`, `chat`) whose example values name nothing
@@ -368,27 +404,30 @@ that exists, so saving is refused until you fill them in, and the error names th
 
 ### Managing workflows
 
-- **Attach and detach** a repository (`POST` and
-  `DELETE /workflows/{id}/repositories/{repository_id}`). The repository's page lists the workflows
-  that run on it. Each change is a new version of the workflow. A repository you add later runs only
-  the workflows it is attached to (`POST /repositories` takes `workflows`, a list of ids, and
-  attaches them as it creates the repository).
+- **Where it listens** is set in its Repository triggers: add or remove a repository there and
+  save, which makes a new version. A repository's page under Integrations lists the
+  workflows that name it but changes none of them. A trigger starts runs only on the repositories
+  it names itself, so a second Repository trigger can listen to other repositories and other
+  events.
 - **Enable and disable**: a disabled workflow starts no new runs, and its live runs go on. A
-  disabled workflow can still be run as a dry run.
+  disabled workflow can still be run as a dry run. Enabling, or saving a workflow that stays
+  enabled, is refused while a Repository trigger names no repository ("Choose at least one
+  repository, or save the workflow switched off."); a workflow saved switched off may have one.
 - **Delete**: cancels the workflow's live runs (their `finally` steps run), frees the name and
   keeps the runs readable.
 - **Versions**: the Workflows page and `GET /workflows/{id}/versions` list them, newest first.
   Saving needs the version you edited (`base_version`); if somebody saved in between, the save is
   refused as a lost update and nothing is overwritten.
 - **Names are unique** (the `start_workflow` step finds its target by name).
-- A repository that is deleted is first taken out of every workflow that names it.
+- A repository that is deleted is first taken out of every workflow that names it; that is
+  refused (409, naming the workflow) when a workflow would be left enabled with a Repository
+  trigger without repositories, so switch it off first. A refused delete changes nothing.
 
 Everything above is also in the admin API: `GET/POST /admin/v1/workflows`,
 `POST /workflows/validate` (checks a definition and saves nothing; it also returns the input as
 canonical `definition` JSON and as `yaml`, settings references kept, whenever it decoded),
 `GET/PUT/DELETE /workflows/{id}`, `POST /workflows/{id}/enable` and `/disable`,
-`GET /workflows/{id}/versions`, `GET /workflows/{id}/export` (YAML), `POST` and
-`DELETE /workflows/{id}/repositories/{repository_id}`, `POST /workflows/{id}/runs`,
+`GET /workflows/{id}/versions`, `GET /workflows/{id}/export` (YAML), `POST /workflows/{id}/runs`,
 `GET /workflows/{id}/backfill`, `GET /workflows/{id}/outcomes`, `GET /runs`, `GET /runs/{id}`,
 `POST /runs/{id}/retry` and `/cancel`, `GET /workflow-templates`, `GET /workflow-catalog` and
 `GET /import`.
@@ -403,9 +442,10 @@ Reading needs a signed-in user, changing and testing an administrator.
 ### Triggers and comment commands
 
 The poller checks each repository on its interval (see [How it works](#how-it-works)) and hands
-every event to the workflows that list it. A trigger that matches and passes the workflow's
-`once_per` rule starts a run. The first poll of a repository only records a baseline, so adding
-a repository never works through its backlog.
+every event to the Repository triggers that name it; an event on one repository is matched only
+against the triggers that name that repository. An event or command that matches and passes the
+workflow's `once_per` rule starts a run. The first poll of a repository only records a baseline,
+so a new repository never works through its backlog.
 
 A comment whose line starts with `/oak <command>` is a command. Commands are not built in: a
 command works when a workflow that runs on the repository names it, as a trigger, in `cancel_on`
@@ -450,10 +490,14 @@ once.
 
 ### Runs
 
-A run is one execution of a workflow on one issue or pull request. The Runs page lists them
-(running, waiting, done, skipped, failed, cancelled) and shows one run as a timeline of its
-steps: state, the inputs a step got, what it wrote or would have written, a note in one
-sentence, the job behind an agent step, and for a wait what it waits for and until when. A run
+A run is one execution of a workflow: on one issue or pull request for a Repository trigger, or
+one call, schedule time or form submission for the other triggers. The Runs page is the only list
+of executions (running, waiting, done, skipped, failed, cancelled) and shows one run as a timeline
+of its steps: state, the inputs a step got, what it wrote or would have written, a note in one
+sentence, the job behind an agent step, and for a wait what it waits for and until when. The
+detail of an agent step (`runs/<run>/jobs/<job>` in the UI) shows its events, the model's
+transcript, its token usage and the preview of what was or would be written. A "job" is the
+container a step starts. A run
 that cannot go on for a reason that will not pass by itself (revoked credentials, a repository
 removed after the workflow was saved) shows that as its `problem`, and fails its step after a
 day.
@@ -464,8 +508,7 @@ day.
   outputs. It is refused for a deleted workflow's run, for a run that was carried over from the
   fixed features, and when another live run of the workflow is on the same item.
 - **Cancel** ends a live run; its `finally` steps run.
-- A job's service on Oakestra is deleted as soon as the job ends. An agent step's job page shows
-  its events, the model's transcript and its token usage.
+- A job's service on Oakestra is deleted as soon as the job ends.
 
 **Dry runs.** A dry run (admin only: `POST /admin/v1/workflows/{id}/runs` with
 `{"repository_id", "kind": "issue" or "pull", "number", "dry_run": true}`) runs the whole workflow
@@ -475,7 +518,7 @@ note saying what a real run would wait for. It also works on a disabled workflow
 the safe way to judge a model and a definition before switching one on.
 
 **Triage existing issues (backfill).** OakAssistant only reacts to what happens after a
-repository is added. To catch up on the backlog, use the backfill of a workflow: it lists the
+repository's first poll. To catch up on the backlog, use the backfill of a workflow: it lists the
 repository's open issues (newest first, marking those a run handled or is handling), and lets you
 pick up to 100 per batch, for example only the ones without labels
 (`GET /workflows/{id}/backfill?repository_id=` and `POST` to the same path with
@@ -494,7 +537,8 @@ label and for Fast and Thorough come from `GET
 the database. Triages younger than a week count as pending. The outcomes of triages that ran
 before workflows existed are counted in the workflow that replaced them.
 
-Per repository you can also set a poll interval (15 seconds to 24 hours), an LLM endpoint and a
+Per repository you can also set, on its page under **Integrations** (`integrations/repositories/<id>`),
+a poll interval (15 seconds to 24 hours), an LLM endpoint and a
 model other than the default, notes for the model (`agent_notes`, added to every prompt for the
 repository, after its own `AGENTS.md` and `REVIEW.md` from the default branch), and a cluster or
 cluster and node the repository's jobs must run on.
@@ -639,12 +683,14 @@ decodes to the same definition.
 # with "/oak needinfo".
 name: Ask for missing information
 description: Comments with what a bug report is missing and adds the needs-info label.
-repositories: [github:oakestra/oakestra]     # connection:owner/name
 triggers:
-  - event: issue.opened
-  - command: needinfo                        # "/oak needinfo" on an issue
-    on: issue
-    once_per: event                          # every command runs, not once per issue
+  - repository:                              # the one trigger for events in code repositories
+      repositories: [github:oakestra/oakestra]   # connection:owner/name
+      events:
+        - event: issue.opened
+        - command: needinfo                  # "/oak needinfo" on an issue
+          on: issue
+          once_per: event                    # every command runs, not once per issue
 once_per: item                               # item, head or event
 if_running: skip                             # skip or replace
 if:
@@ -678,8 +724,8 @@ steps:
 
 The pieces, in the order a run goes through them:
 
-1. A **trigger** matches an event or a command. A run starts when the trigger matches and the
-   dedupe key is new.
+1. A **trigger** matches an event or a command: a repository trigger on the events it lists for
+   the repositories it names. A run starts when it matches and the dedupe key is new.
 2. The **condition** (`if`) decides whether the run goes on. A run it stops is stored as
    skipped.
 3. The **steps** run in order. A step may have its own `if`: a step whose condition is false
@@ -697,7 +743,6 @@ it started with.
 
 ```yaml
 name: Ask for missing information
-repositories: [github:oakestra/oakestra]
 settings:
   on_edit: false                         # short form: the value alone, its type follows from it
   label:
@@ -716,9 +761,12 @@ settings:
     max: 30
     help: Days to wait for an answer before the run ends.
 triggers:
-  - event: issue.opened
-  - event: issue.updated
-    if: {field: settings.on_edit, is: true}    # the trigger is absent while this is false
+  - repository:
+      repositories: [github:oakestra/oakestra]
+      events:
+        - event: issue.opened
+        - event: issue.updated
+          if: {field: settings.on_edit, is: true}    # the event is absent while this is false
 once_per: item
 steps:
   - id: ask
@@ -767,9 +815,11 @@ steps:
   (`labels: ["triage", "{{ settings.extra }}"]`). A wait's `timeout` may be
   `"{{ settings.days }}d"`. A condition may test `field: settings.x` and use settings in `is`,
   `in` and `contains`.
-- **Switching things off.** A trigger, a `cancel_on` entry or a case of a wait may have an `if`
-  that looks only at settings; while it is false the matcher is not there, so its event stores no
-  run (a workflow whose triggers are all off is refused). A step whose `if` looks only at settings
+- **Switching things off.** A trigger, an event of a repository trigger, a `cancel_on` entry or a
+  case of a wait may have an `if` that looks only at settings; while it is false the matcher is not
+  there, so its event stores no run (a workflow whose triggers are all off is refused). A
+  repository trigger whose own `if`, or the `if` of every one of its events, is false is switched
+  off as a whole: it listens nowhere, and the other triggers keep their position. A step whose `if` looks only at settings
   and is false is switched off: the run shows it as skipped, with the reason "It is switched off in
   the workflow's settings."
 - **Constants.** `workflow.Expand` puts every value in place once, before the definition is
@@ -784,7 +834,32 @@ steps:
 
 ### Triggers
 
-A trigger is `event: <name>` or `command: <name>`, one of the two. Events:
+A trigger is exactly one of `repository` or `event`. In the designer they are trigger nodes:
+Repository, Webhook, Schedule and Form (`GET /admin/v1/workflow-catalog` lists them as `triggers`).
+
+```yaml
+triggers:
+  - repository:
+      repositories: [github:oakestra/oakestra]   # connection:owner/name; empty in a draft or template
+      events:                                    # at least one
+        - event: issue.opened
+        - command: triage                        # "/oak triage"
+          on: issue
+          once_per: event
+        - event: pull.opened
+          if: {field: settings.auto_review, is: true}
+```
+
+A **repository trigger** names the repositories it listens to and, under `events`, the matchers
+that start a run: an `event: <name>` or a `command: <name>`, one of the two, each with its own
+`on`, `from`, `once_per` and `if`. It may carry an `id` and an `if` (settings only) of its own
+next to `repository`. A workflow may have several repository triggers, for other repositories or
+other events. A trigger starts runs only on the repositories it names itself: saving resolves
+each reference to the repository's id, so renaming an account later changes nothing. Naming no
+repository is fine in a draft or a template, not in a workflow that is switched on. Any other
+trigger names an event without an item (webhook, schedule, form), like `- {id: alert, event:
+webhook.received}`, and cannot name a command or an event with an item; a repository trigger and
+those cannot be mixed in one workflow. Events:
 
 | Event | Meaning |
 | --- | --- |
@@ -797,10 +872,13 @@ A trigger is `event: <name>` or `command: <name>`, one of the two. Events:
 | `pull.review_requested` | the assistant's handle was asked to review a pull request; the forge does not say by whom |
 | `pull.updated` | a pull request changed in a way no other event covers |
 | `comment.created` | someone other than the assistant commented on an issue or pull request |
-| `workflow.started` | another workflow's `start_workflow` step started this one on its item |
+| `workflow.started` | another workflow's `start_workflow` step started this one on its item (listed under Other workflows) |
 | `comment.thumbs_up`, `pull.feedback` | found by watching, so only in a wait (see below) |
 
 `GET /admin/v1/workflow-catalog` lists them with the forge event each one comes from.
+
+The designer groups the events of a repository trigger as Issues, Pull requests, Comments and Other
+workflows, and comment commands are added there too.
 
 - `on: issue` or `on: pull` narrows a command or a `comment.created` to one kind of item.
 - `from: [login, ...]` narrows who may cause an event or command (at most 50 logins). It applies
@@ -808,8 +886,9 @@ A trigger is `event: <name>` or `command: <name>`, one of the two. Events:
   reactions and feedback need anyway.
 - `once_per` is the dedupe key of the run: `item` (one run per issue or pull request, ever),
   `head` (one per head commit, pull requests only) or `event` (one per event, so every
-  command runs). The workflow-level value is the default (`item`) and a trigger may override
-  it. The same key never yields two runs. A failed, cancelled or skipped run under a key runs
+  command runs). The workflow-level value is the default (`item`) and an event or command of a
+  repository trigger may override it. `once_per`, `if_running` and `cancel_on` stay at the
+  top of the workflow. The same key never yields two runs. A failed, cancelled or skipped run under a key runs
   again only by a command, a retry, or an event that asks for it again (a review request).
 - `if_running: skip` (the default) refuses a second live run on the same item. `replace`
   lets a command cancel the live automatic run of the item and take its place; an automatic
@@ -820,8 +899,8 @@ A trigger is `event: <name>` or `command: <name>`, one of the two. Events:
 #### Triggers without an item: webhook, schedule, form
 
 Three more events start a workflow from outside the forge. Their runs have **no repository and
-no item**: a workflow's triggers are either all forge events and commands or all of these, and
-such a workflow lists no `repositories`, has no `cancel_on`, and every step that needs a
+no item**: a workflow's triggers are either all repository triggers or all of these, and
+such a workflow has no repository trigger, no `cancel_on`, and every step that needs a
 repository names it in its `repository` input (an `agent` with `workspace: none` needs none).
 `item.*` does not exist there; `event.*` holds what the trigger brings. `once_per` is `event`
 and `if_running` defaults to `allow` (runs go side by side; `skip` and `replace` still work).
@@ -942,11 +1021,13 @@ missing, so the steps that need them are skipped. Without it a failure fails the
 # maintainer says the question is answered or the issue is closed.
 name: Ask for the version
 description: Asks for the version up to three times and gives up politely.
-repositories: [github:oakestra/oakestra]
 triggers:
-  - command: version
-    on: issue
-    once_per: event
+  - repository:
+      repositories: [github:oakestra/oakestra]
+      events:
+        - command: version
+          on: issue
+          once_per: event
 if_running: skip
 cancel_on:
   stopped:
@@ -1458,7 +1539,8 @@ the server fails such a job and says why.
 ### A second example: the docs follow-up
 
 A pull request that changes behaviour the docs describe gets a pull request in the docs
-repository, and a link to it. The two repositories may be on different connections. The server's
+repository, and a link to it. The two repositories may be on different accounts; only the one the
+trigger listens on is named there, the docs repository is named by the steps that use it. The server's
 end-to-end tests run this example over two repositories.
 
 <!-- smoke:docs-follow-up -->
@@ -1467,9 +1549,11 @@ end-to-end tests run this example over two repositories.
 # request in the docs repository and a link to it.
 name: Docs follow-up
 description: Opens a docs pull request when a pull request changes documented behaviour.
-repositories: [github:oakestra/oakestra]
 triggers:
-  - event: pull.opened
+  - repository:
+      repositories: [github:oakestra/oakestra]
+      events:
+        - event: pull.opened
 once_per: item
 if_running: skip
 if:
@@ -1545,8 +1629,8 @@ Whatever the model is told to edit, the change goes only to the docs repository 
 | --- | --- |
 | a definition | 256 KiB, nesting 32 deep, 20000 values; unknown keys, anchors, aliases and several YAML documents are refused |
 | name, description | 100 and 2000 characters |
-| repositories | 100 per workflow |
-| triggers | 20 |
+| repositories | 100 per workflow, over all its repository triggers |
+| triggers | 20, counting each trigger and each event or command of a repository trigger |
 | steps | 100 in all, counting those in repeats and `finally`; repeats nest 3 deep, `max` 1 to 100 |
 | cases of a wait or `cancel_on`, matchers per case | 10 and 10 |
 | `from` | 50 logins |
@@ -1571,7 +1655,7 @@ They are gone. **At the first start after the update the old settings are import
 installation does the same as before:
 
 - Per feature, repositories with the same mode and the same options share **one workflow**
-  (at most 100 repositories each). A repository without stored settings had the feature in
+  (at most 100 repositories each), which names them in its one Repository trigger. A repository without stored settings had the feature in
   `suggest`, the old default. A feature that was `off` on a repository makes no workflow for it.
 - Every feature takes its one template (`review`, `triage`, `enrichment`, `fix-issue`) and the
   mode only sets its switch: `suggest` has `request_changes` and `apply_changes` off and
@@ -1610,15 +1694,16 @@ installation does the same as before:
 - **It runs once.** The import is one transaction marked in the database (the setting
   `legacy_import`): a crash before the end leaves nothing and the next start runs it again, and
   after it, no start imports again. The old tables stay as they were, unread.
-- **A repository added later runs only the workflows it is attached to.** New repositories no
-  longer start with every feature in `suggest`; attach workflows when you add one.
+- **A repository added later runs only the workflows that name it.** New repositories no
+  longer start with every feature in `suggest`; add the repository to a workflow's Repository
+  trigger.
 
 What else changed: the routes for features, feature options and per-feature jobs are gone.
 
 | Before | Now |
 | --- | --- |
 | `GET /features` | `GET /workflow-templates`, `GET /workflow-catalog`, `GET /workflows` |
-| `PATCH /repositories/{id}` with `features` | `PUT /workflows/{id}`; `POST` and `DELETE /workflows/{id}/repositories/{repository_id}` to switch a workflow on or off for one repository |
+| `PATCH /repositories/{id}` with `features` | `PUT /workflows/{id}`, naming the repository in its Repository trigger or taking it out |
 | `POST /jobs` | `POST /workflows/{id}/runs` |
 | `POST /jobs/{id}/retry` | `POST /runs/{id}/retry` |
 | `GET /repositories/{id}/outcomes/{feature}` | `GET /workflows/{id}/outcomes?repository_id=` |
@@ -1779,7 +1864,7 @@ Every job says in its events what decided: "Decision model judge answered 14 que
 (an error, a 501, the job's budget, 30 seconds without an answer), "The decision model did not
 answer (...); the language model decides instead." and the job carries on as if there were none,
 so a Fast triage becomes Thorough. The job's result then has no `decisions` block; when there is
-one, it holds the probability of each answer and the job page shows them.
+one, it holds the probability of each answer and the step's detail page shows them.
 
 ## Configuration reference
 
@@ -1944,8 +2029,8 @@ manager, and every change needs a dashboard user with the `Admin` role.
 
 ## Operations
 
-**Logs.** The server logs JSON lines to stdout (`OAS_LOG_LEVEL`). Each job keeps its own history
-in the UI: its events (with errors in plain words), the model's transcript, the token usage and
+**Logs.** The server logs JSON lines to stdout (`OAS_LOG_LEVEL`). Each job keeps its own history,
+shown in the detail of its run's step in the UI: its events (with errors in plain words), the model's transcript, the token usage and
 the preview of what was or would be written.
 The job's service is deleted as soon as the job ends, so do not count on finding the runner's
 output on the worker.
@@ -2016,7 +2101,7 @@ ETags), git over HTTP for one seeded repository (`demo-org/app`, a small Go proj
 and a CODEOWNERS file), a scripted OpenAI-compatible model under `/v1` and a control API under
 `/__fake` that hands out the App id, private key and model key and opens issues and pull
 requests, pushes commits, comments, reacts, assigns, reviews and merges as any user; see
-`cmd/oas-fakeforge/doc.go`. To use it by hand, create a GitHub connection with base URL
+`cmd/oas-fakeforge/doc.go`. To use it by hand, create a GitHub account under Integrations with base URL
 `http://oas-fakeforge:10040/api/v3`, the App id as its `app_id` and the private key as its secret
 (both from `curl -s http://127.0.0.1:10031/__fake/app`), and an LLM endpoint with base URL
 `http://oas-fakeforge:10040/v1`, that file's `model_api_key` and model `fake-model`, plus the
@@ -2026,15 +2111,16 @@ answer 501).
 `deploy/smoke.sh` checks this stack in two parts. Without a forge it covers health, the listener
 split, the job API refusing unknown tokens, the removed feature routes, the four workflow
 templates and the catalog, the setup checklist states and settings validation. It also checks
-that a connection and model endpoints with failing checks explain them in plain words without
-echoing a secret, and workflows (a bad definition is a 422 with its path, attach and detach,
-versions, a lost update, the YAML export imported again). Last come a repository created with a
-workflow attached, a run refused while the forge cannot be read, and the delete rules.
+that an account and model endpoints with failing checks explain them in plain words without
+echoing a secret, and workflows (a bad definition is a 422 with its path,
+versions, a lost update, the YAML export imported again). Last come a repository named by a
+workflow's Repository trigger (an enabled workflow with a trigger that names none is refused), a
+run refused while the forge cannot be read, and the delete rules.
 
 The second part is a full run against the fake forge, every job a real `oas-runner` process, with
-workflows made from the templates:
+workflows made from the templates, with the repository chosen in their Repository trigger:
 
-- the connection and the endpoint pass all their checks, and the setup checklist is walked to a
+- the account and the endpoint pass all their checks, and the setup checklist is walked to a
   dry-run review that posts nothing;
 - a pull request gets exactly one review per head commit, with an inline comment, and a
   `/oak review` from a user without write access starts no run;
@@ -2230,7 +2316,7 @@ from there.
   and calls `GET spec` before the runner does can take over that one job; the runner then stops
   the job with an error (see [Security model](#security-model)), but a forged result that was
   already published stays published.
-- Connections and LLM endpoints accept plain `http://` base URLs, for local fakes and gateways
+- Accounts and LLM endpoints accept plain `http://` base URLs, for local fakes and gateways
   inside a trusted network; credentials then cross that network unencrypted.
 - The dashboard roles behind the admin API are cached for 60 seconds, so taking away someone's
   admin role takes up to a minute to apply.

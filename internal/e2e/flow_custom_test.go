@@ -338,11 +338,13 @@ func TestDocsFollowUpCrashAfterEachWrite(t *testing.T) {
 // issue and forge.comment posts its answer, defused, on the issue.
 const explainFlow = `
 name: Explain
-repositories: [fake:oak/app]
 triggers:
-  - command: explain
-    on: issue
-  - event: workflow.started
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: explain
+          on: issue
+        - event: workflow.started
 steps:
   - id: explain
     uses: agent
@@ -404,9 +406,11 @@ func TestCustomCommentOnly(t *testing.T) {
 // starts Explain on them.
 const labelFlow = `
 name: Label bugs
-repositories: [fake:oak/app]
 triggers:
-  - event: issue.opened
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - event: issue.opened
 if:
   ask: Is this issue a bug report?
   threshold: 0.6

@@ -22,8 +22,7 @@ function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; en
 const YAML = 'name: Review\ntriggers:\n  - command: review\n';
 const base = (): WorkflowDefinition => ({
   name: 'Review',
-  repositories: [],
-  triggers: [{ command: 'review', on: 'pull' }],
+  triggers: [{ repository: { repositories: [], events: [{ command: 'review', on: 'pull' }] } }],
   steps: [
     { id: 'look', uses: 'agent', with: { prompt: 'Look' } },
     { id: 'tell', uses: 'notify.send', with: { text: 'Hi' } },

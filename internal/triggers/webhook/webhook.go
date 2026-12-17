@@ -105,7 +105,8 @@ func fields(body any, at time.Time, delivery string) map[string]any {
 // Block is the catalog entry and implementation of webhook.received.
 func Block() triggers.Block {
 	return triggers.Block{Impl: Webhook{}, Event: workflow.EventType{
-		Name: Event, Title: "Webhook", Category: workflow.CategoryTriggers, Icon: "webhook", Source: workflow.SourceWebhook, NeedsID: true,
+		Name: Event, Title: "Webhook", Category: workflow.CategoryGeneral, Icon: "webhook", Source: workflow.SourceWebhook, NeedsID: true,
+		TriggerSummary: "Starts when another service sends a request.",
 		Description: "An outside service calls POST /hooks/<address> on the public listener with a JSON body of at most 256 KiB, " +
 			"authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. " +
 			"A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. " +

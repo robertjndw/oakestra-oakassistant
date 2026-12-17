@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -103,10 +104,9 @@ func TestCatalogOrder(t *testing.T) {
 	for _, st := range MustCatalog().Steps {
 		ids = append(ids, st.ID)
 	}
-	want := []string{"agent", "review", "review.post", "triage", "enrich", "fix.plan", "fix.post_plan", "fix.implement",
-		"forge.open_pull", "fix.feedback", "fix.push_and_reply", "fix.hand_over", "fix.post_status", "forge.comment",
-		"forge.add_labels", "forge.assign", "forge.unassign_assistant", "forge.set_issue_type", "forge.create_issue", "http.request",
-		"notify.send", "start_workflow"}
+	want := []string{"agent", "http.request", "notify.send", "start_workflow", "forge.comment", "forge.add_labels", "forge.assign",
+		"forge.unassign_assistant", "forge.set_issue_type", "forge.create_issue", "forge.open_pull", "review", "review.post", "triage",
+		"enrich", "fix.plan", "fix.post_plan", "fix.implement", "fix.feedback", "fix.push_and_reply", "fix.hand_over", "fix.post_status"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("catalog order = %v, want %v", ids, want)
 	}
@@ -138,5 +138,78 @@ func TestRegistryRefuses(t *testing.T) {
 	}
 	if _, err := Registry([]steps.Block{{Type: typ("a", workflow.KindAction), Impl: action{}}, steps.StartWorkflowBlock()}); err != nil {
 		t.Errorf("a valid list: %v", err)
+	}
+}
+
+// TestStepCategoryOrder: the catalog lists the step types grouped by
+// category, in the order of workflow.StepCategories, since a builder shows
+// them as they come.
+func TestStepCategoryOrder(t *testing.T) {
+	cats := workflow.StepCategories()
+	last := 0
+	for _, b := range Steps() {
+		i := slices.Index(cats, b.Type.Category)
+		if i < 0 {
+			t.Errorf("%s: category %q is not one of %v", b.Type.ID, b.Type.Category, cats)
+			continue
+		}
+		if i < last {
+			t.Errorf("%s (%s) comes after a step of %s", b.Type.ID, b.Type.Category, cats[last])
+		}
+		last = i
+	}
+}
+
+// TestCatalogTriggers: the trigger nodes are the repository trigger first,
+// with every event with an item that starts runs, then one node per
+// trigger without an item, each with its one event.
+func TestCatalogTriggers(t *testing.T) {
+	c := MustCatalog()
+	var ids []string
+	for _, tt := range c.Triggers {
+		ids = append(ids, tt.ID)
+		if tt.Title == "" || tt.Description == "" || tt.Category == "" || !iconRe.MatchString(tt.Icon) {
+			t.Errorf("trigger %s: title %q, category %q, icon %q, description %q", tt.ID, tt.Title, tt.Category, tt.Icon, tt.Description)
+		}
+		for _, name := range tt.Events {
+			ev, ok := c.Event(name)
+			if !ok {
+				t.Errorf("trigger %s: unknown event %s", tt.ID, name)
+				continue
+			}
+			if ev.HasItem() != (tt.ID == workflow.TriggerRepository) || ev.Watched {
+				t.Errorf("trigger %s offers %s (source %s, watched %v)", tt.ID, name, ev.Source, ev.Watched)
+			}
+		}
+	}
+	if want := []string{"repository", "webhook", "schedule", "manual"}; !slices.Equal(ids, want) {
+		t.Fatalf("trigger ids = %v, want %v", ids, want)
+	}
+	repo := c.Triggers[0]
+	if repo.Requires != workflow.RequiresConnection || repo.Category != workflow.CategoryRepository {
+		t.Errorf("repository trigger = %+v", repo)
+	}
+	for _, name := range []string{"issue.opened", "pull.review_requested", "comment.created", "workflow.started"} {
+		if !slices.Contains(repo.Events, name) {
+			t.Errorf("the repository trigger does not offer %s: %v", name, repo.Events)
+		}
+	}
+	for _, name := range []string{"comment.thumbs_up", "pull.feedback", "webhook.received"} {
+		if slices.Contains(repo.Events, name) {
+			t.Errorf("the repository trigger offers %s", name)
+		}
+	}
+	for _, tt := range c.Triggers[1:] {
+		if len(tt.Events) != 1 || tt.Requires != "" || tt.Category != workflow.CategoryGeneral {
+			t.Errorf("trigger %s = %+v", tt.ID, tt)
+		}
+		// The picker shows one plain sentence; the event keeps its full
+		// reference.
+		if ev, _ := c.Event(tt.Events[0]); tt.Description == ev.Description || strings.Count(tt.Description, ". ") > 0 {
+			t.Errorf("trigger %s describes itself with %q", tt.ID, tt.Description)
+		}
+	}
+	if c.Triggers[3].Title != "Form" {
+		t.Errorf("the manual trigger is titled %q", c.Triggers[3].Title)
 	}
 }

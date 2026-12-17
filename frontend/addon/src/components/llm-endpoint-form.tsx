@@ -303,7 +303,7 @@ export function LLMEndpointForm({
         </Field>
         {withOverrides && features.length > 0 ? (
           <FieldSet className="oas:gap-3">
-            <FieldLegend variant="label">Different model for one kind of job (optional)</FieldLegend>
+            <FieldLegend variant="label">Different model for one kind of task (optional)</FieldLegend>
             <FieldDescription>Leave a kind on "same as above" to use the model chosen above for it.</FieldDescription>
             {features.map((feature) => (
               <Field key={feature.id} className="oas:gap-1">

@@ -53,9 +53,6 @@ type Options struct {
 	LLM *llm.EndpointStore
 	// Oakestra is the client the setup checklist verifies.
 	Oakestra oakestra.Client
-	// Poller polls a repository on demand when its setup step is verified;
-	// nil skips that.
-	Poller RepositoryPoller
 	// PublicURL is OAS_PUBLIC_URL, which the setup checklist verifies.
 	PublicURL string
 	// WebhookURL is OAS_WEBHOOK_URL, the base of webhook addresses shown

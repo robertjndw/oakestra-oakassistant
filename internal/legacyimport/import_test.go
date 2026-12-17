@@ -371,7 +371,7 @@ func TestImportNamesAvoidExistingWorkflows(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Name = "pull request review"
-	if _, err := e.eng.Save(t.Context(), engine.SaveRequest{Definition: d, By: "admin"}); err != nil {
+	if _, err := e.eng.Save(t.Context(), engine.SaveRequest{Definition: d, By: "admin", Enabled: new(false)}); err != nil {
 		t.Fatal(err)
 	}
 	rep := e.run(t)

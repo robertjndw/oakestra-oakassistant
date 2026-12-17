@@ -111,7 +111,6 @@ describe('layoutDefinition', () => {
   it('shows a placeholder with its slot for every empty list', () => {
     const def: WorkflowDefinition = {
       name: 'Empty',
-      repositories: [],
       triggers: [{ event: 'manual.started' }, { event: 'schedule.due' }],
       steps: [
         { id: 'r', repeat: { max: 2, steps: [] } },

@@ -34,6 +34,10 @@ type Fake struct {
 
 	// MaxItems caps polling pages; 0 means no cap. Set it before use.
 	MaxItems int
+	// MaxDiscovered caps the repositories Discover lists, in name order,
+	// and sets Truncated past it, like a forge listing that stops at its
+	// page cap; 0 means no cap. Set it before use.
+	MaxDiscovered int
 	// OnCommit, when set, names the commits CommitFiles makes: it gets the
 	// commit without its SHA and returns the id to store it under. A test
 	// that serves a real repository to the runner uses it to make the same
@@ -536,6 +540,9 @@ func (f *Fake) Discover(context.Context) (forge.Discovery, error) {
 	}
 	slices.Sort(d.Accounts)
 	slices.SortFunc(d.Repositories, func(a, b forge.DiscoveredRepo) int { return strings.Compare(a.Repo.FullName(), b.Repo.FullName()) })
+	if f.MaxDiscovered > 0 && len(d.Repositories) > f.MaxDiscovered {
+		d.Repositories, d.Truncated = d.Repositories[:f.MaxDiscovered], true
+	}
 	return d, nil
 }
 

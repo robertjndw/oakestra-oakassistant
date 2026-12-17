@@ -31,42 +31,48 @@
       "group": "Labels"
     }
   },
-  "repositories": [],
   "triggers": [
     {
-      "event": "issue.opened",
-      "if": {
-        "not": {
-          "field": "settings.bug_label",
-          "is": ""
-        }
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "issue.opened",
+            "if": {
+              "not": {
+                "field": "settings.bug_label",
+                "is": ""
+              }
+            }
+          },
+          {
+            "event": "issue.reopened",
+            "if": {
+              "not": {
+                "field": "settings.bug_label",
+                "is": ""
+              }
+            }
+          },
+          {
+            "event": "issue.updated",
+            "if": {
+              "not": {
+                "field": "settings.bug_label",
+                "is": ""
+              }
+            }
+          },
+          {
+            "event": "workflow.started"
+          },
+          {
+            "command": "enrich",
+            "on": "issue",
+            "once_per": "event"
+          }
+        ]
       }
-    },
-    {
-      "event": "issue.reopened",
-      "if": {
-        "not": {
-          "field": "settings.bug_label",
-          "is": ""
-        }
-      }
-    },
-    {
-      "event": "issue.updated",
-      "if": {
-        "not": {
-          "field": "settings.bug_label",
-          "is": ""
-        }
-      }
-    },
-    {
-      "event": "workflow.started"
-    },
-    {
-      "command": "enrich",
-      "on": "issue",
-      "once_per": "event"
     }
   ],
   "once_per": "item",

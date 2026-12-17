@@ -40,8 +40,11 @@ func (c *countingIntegrations) Send(_ context.Context, _, text string) error {
 const outsideFlow = `
 name: Outside
 triggers:
-  - command: go
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: go
+          on: issue
 steps:
   - id: call
     uses: http.request

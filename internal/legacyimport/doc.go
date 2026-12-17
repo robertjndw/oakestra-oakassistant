@@ -20,8 +20,9 @@
 // same mode and the same effective options (parsed with the features'
 // leniency: unknown keys ignored, out-of-range numbers clamped) share one
 // workflow, at most 100 repositories each; off makes none. Each feature
-// takes its one template (review, triage, enrichment, fix-issue) and sets
-// its settings to the options; the switch that gives the template its
+// takes its one template (review, triage, enrichment, fix-issue), names
+// the repositories in its one repository trigger and sets its settings to
+// the options; the switch that gives the template its
 // rights follows the mode alone: suggest has apply_changes and
 // request_changes off and after_plan stop, apply has them on (review:
 // request_changes as the option said) and after_plan ask, or build when

@@ -181,7 +181,7 @@ export function TriggersCard({ workflow, admin }: { workflow: Workflow; admin: b
   const titleOf = (event: string) => catalog.data?.events.find((e) => e.name === event)?.title ?? event;
   if (triggers.length === 0) return null;
   return (
-    <SectionCard title="Triggers" description="These start runs from outside the forge, so a run has no issue or pull request.">
+    <SectionCard title="Triggers" description="What starts this workflow: a call to its address, a due time or a form.">
       <ul aria-label="Triggers" className="oas:divide-y">
         {triggers.map((t) => (
           <li key={t.key} className="oas:space-y-3 oas:py-3 oas:first:pt-0 oas:last:pb-0">

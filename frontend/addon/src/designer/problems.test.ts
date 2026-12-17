@@ -17,9 +17,16 @@ describe('placeProblem', () => {
   it('puts triggers and the condition on their nodes, and the rest on the workflow', () => {
     expect(placeProblem(def, { path: 'triggers[0].with.cron', message: 'm' })).toMatchObject({ key: 'triggers[0]', field: 'with.cron' });
     expect(placeProblem(def, { path: 'if.field', message: 'm' })).toMatchObject({ key: 'if', field: 'field' });
-    expect(placeProblem(def, { path: 'repositories[0]', message: 'm' })).toMatchObject({ key: '', field: 'repositories[0]' });
+    expect(placeProblem(def, { path: 'name', message: 'm' })).toMatchObject({ key: '', field: 'name' });
     expect(placeProblem(def, { path: 'steps[9].with.x', message: 'm' }).key).toBe('');
     expect(placeProblem(def, { path: '', message: 'm' }).key).toBe('');
+  });
+
+  it('puts what is inside a Repository trigger on its node, with the event as the field', () => {
+    const repo = { ...def, triggers: [{ repository: { repositories: ['gh:o/a'], events: [{ event: 'issue.opened' }, { command: 'fix' }, { event: 'pull.opened', from: ['x'] }] } }] };
+    expect(placeProblem(repo, { path: 'triggers[0].repository.events[2].from', message: 'm' })).toEqual({ key: 'triggers[0]', field: 'repository.events[2].from', message: 'm' });
+    expect(placeProblem(repo, { path: 'triggers[0].repository.repositories[0]', message: 'm' })).toMatchObject({ key: 'triggers[0]', field: 'repository.repositories[0]' });
+    expect(fieldProblem(mapProblems(repo, [{ path: 'triggers[0].repository.repositories[0]', message: 'gone' }]).byNode.get('triggers[0]'), 'repository.repositories')).toBe('gone');
   });
 
   it('groups by node and finds the sentence for a field or what lies below it', () => {

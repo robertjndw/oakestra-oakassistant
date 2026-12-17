@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -130,11 +131,12 @@ func (e *Engine) offerAll(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	if err != nil {
 		return err
 	}
-	for _, wf := range wfs {
+	for _, l := range wfs {
+		wf := l.wf
 		if consumed[wf.ID] {
 			continue
 		}
-		if err := e.tryStart(ctx, fg, repo, wf, in, res); err != nil {
+		if err := e.tryStart(ctx, fg, repo, l, in, res); err != nil {
 			if store.IsUniqueViolation(err) {
 				// Another delivery of the same event won the race; its run is
 				// the one.
@@ -165,12 +167,14 @@ func (e *Engine) offerAll(ctx context.Context, fg forge.Forge, repo forge.Reposi
 // lets the author give it, for the kind of item the workflow runs on, or
 // with of for a pull request a run of the workflow opened. Only people
 // with write access count, so nobody else gets an answer either way.
-func (e *Engine) namesCommand(ctx context.Context, repo forge.Repository, wfs []Workflow, in *incoming) (bool, error) {
+func (e *Engine) namesCommand(ctx context.Context, repo forge.Repository, wfs []listening, in *incoming) (bool, error) {
 	kind := kindOf(in.subject)
-	for _, wf := range wfs {
-		def := wf.run
+	for _, l := range wfs {
+		wf, def := l.wf, l.wf.run
+		here := listenersAt(def, l.on)
 		kinds := map[string]bool{}
-		for _, t := range def.Triggers {
+		for _, h := range here {
+			t := h.Match
 			k := t.On
 			if t.Event != "" {
 				if et, ok := e.catalog.Event(t.Event); ok {
@@ -185,8 +189,8 @@ func (e *Engine) namesCommand(ctx context.Context, repo forge.Repository, wfs []
 			}
 		}
 		var ms []workflow.Match
-		for _, t := range def.Triggers {
-			if t.Command != "" {
+		for _, h := range here {
+			if t := h.Match; t.Command != "" {
 				t.Of = ""
 				ms = append(ms, t)
 			}
@@ -271,37 +275,83 @@ func (e *Engine) liveRunsAt(ctx context.Context, repoID string, s forge.Subject)
 	return out, rows.Err()
 }
 
+// listening is an enabled workflow on a repository with the indexes of
+// its repository triggers that listen there.
+type listening struct {
+	wf Workflow
+	on []int
+}
+
+// listenersAt are the matchers of def's repository triggers among on: a
+// trigger starts runs only on the repositories it names.
+func listenersAt(def *workflow.Definition, on []int) []workflow.Listener {
+	var out []workflow.Listener
+	for _, l := range def.Listeners() {
+		if slices.Contains(on, l.Trigger) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // listeners are the enabled workflows on a repository.
-func (e *Engine) listeners(ctx context.Context, repoID string) ([]Workflow, error) {
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT w.id FROM workflows w JOIN workflow_repositories wr ON wr.workflow_id = w.id
+func (e *Engine) listeners(ctx context.Context, repoID string) ([]listening, error) {
+	rows, err := e.o.DB.QueryContext(ctx, `SELECT w.id, wr.triggers FROM workflows w JOIN workflow_repositories wr ON wr.workflow_id = w.id
 		WHERE wr.repository_id = ? AND w.enabled = 1 AND w.deleted_at IS NULL ORDER BY w.created_at, w.id`, repoID)
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	type row struct {
+		id string
+		on []int
+	}
+	var found []row
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var r row
+		var raw string
+		if err := rows.Scan(&r.id, &raw); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		ids = append(ids, id)
+		if err := json.Unmarshal([]byte(raw), &r.on); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("engine: triggers of workflow %s on repository %s: %w", r.id, repoID, err)
+		}
+		found = append(found, r)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	out := make([]Workflow, 0, len(ids))
-	for _, id := range ids {
-		w, err := e.Workflow(ctx, id)
+	out := make([]listening, 0, len(found))
+	for _, r := range found {
+		w, err := e.Workflow(ctx, r.id)
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, w)
+		out = append(out, listening{wf: w, on: r.on})
 	}
 	return out, nil
+}
+
+// triggersOn are the indexes of the repository triggers of a workflow's
+// current version that listen on a repository; ok is false when none do.
+func triggersOn(ctx context.Context, q store.Querier, workflowID, repoID string) (on []int, ok bool, err error) {
+	var raw string
+	err = q.QueryRowContext(ctx, `SELECT triggers FROM workflow_repositories WHERE workflow_id = ? AND repository_id = ?`,
+		workflowID, repoID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if err := json.Unmarshal([]byte(raw), &on); err != nil {
+		return nil, false, fmt.Errorf("engine: triggers of workflow %s on repository %s: %w", workflowID, repoID, err)
+	}
+	return on, true, nil
 }
 
 // record is the event as templates read it, with its item, built once.
@@ -752,16 +802,16 @@ func (e *Engine) earlyFor(ctx context.Context, q store.Querier, st *state, s *wo
 // if_running and, for automatic runs, the flood caps, all in the
 // transaction that inserts the run. Questions for a model are only asked
 // once the run exists and passed the caps.
-func (e *Engine) tryStart(ctx context.Context, fg forge.Forge, repo forge.Repository, wf Workflow, in *incoming, res *settled) error {
-	def := wf.run
+func (e *Engine) tryStart(ctx context.Context, fg forge.Forge, repo forge.Repository, l listening, in *incoming, res *settled) error {
+	wf, def := l.wf, l.wf.run
 	var trig *workflow.Match
-	for i := range def.Triggers {
-		ok, err := matches(ctx, def.Triggers[i], in, nil, nil)
+	for _, h := range listenersAt(def, l.on) {
+		ok, err := matches(ctx, h.Match, in, nil, nil)
 		if err != nil {
 			return err
 		}
 		if ok {
-			trig = &def.Triggers[i]
+			trig = &h.Match
 			break
 		}
 	}

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -11,8 +12,7 @@ import (
 
 const minimalYAML = `
 name: Minimal
-repositories: [github:o/r]
-triggers: [{event: issue.opened}]
+triggers: [{repository: {repositories: [github:o/r], events: [{event: issue.opened}]}}]
 steps:
   - uses: forge.comment
     with: {body: hello}
@@ -27,7 +27,7 @@ func TestDecodeFillsDefaults(t *testing.T) {
 		t.Errorf("defaults not filled: once_per %q, if_running %q", d.OncePer, d.IfRunning)
 	}
 	j, _ := d.Encode()
-	want := `{"name":"Minimal","repositories":["github:o/r"],"triggers":[{"event":"issue.opened"}],"once_per":"item","if_running":"skip","steps":[{"uses":"forge.comment","with":{"body":"hello"}}]}`
+	want := `{"name":"Minimal","triggers":[{"repository":{"repositories":["github:o/r"],"events":[{"event":"issue.opened"}]}}],"once_per":"item","if_running":"skip","steps":[{"uses":"forge.comment","with":{"body":"hello"}}]}`
 	if string(j) != want {
 		t.Errorf("canonical JSON\n got %s\nwant %s", j, want)
 	}
@@ -85,7 +85,7 @@ func encodeVariant(t *testing.T, knobs string) string {
 	if v, ok := k["thr"]; ok {
 		cond["threshold"] = v
 	}
-	def := map[string]any{"name": "n", "repositories": []any{}, "triggers": []any{trigger}, "if": cond, "steps": []any{step, wait}}
+	def := map[string]any{"name": "n", "triggers": []any{map[string]any{"repository": map[string]any{"repositories": []any{}, "events": []any{trigger}}}}, "if": cond, "steps": []any{step, wait}}
 	d, err := decodeTree(def)
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,8 @@ func TestYAMLExportQuotesTrickyText(t *testing.T) {
 	tricky := []string{"true", "null", "1", "1.5", "0x10", "~", "- a", "a: b", "#c", "{{ item.title }}", "  lead", "trail  ",
 		"multi\nline\n", "multi\nline no end", "  indented\nblock\n", "tab\there", "quote ' and \"", "", "yes", "on", "été"}
 	for _, s := range tricky {
-		d := &Definition{Name: "n", Repositories: []string{}, Triggers: []Match{{Event: "issue.opened"}}, OncePer: OncePerItem,
+		d := &Definition{Name: "n", Triggers: []Trigger{{Repository: &RepositoryTrigger{Repositories: []string{},
+			Events: []Match{{Event: "issue.opened"}}}}}, OncePer: OncePerItem,
 			IfRunning: IfRunningSkip, Steps: []Step{{Uses: "forge.comment", With: map[string]any{"body": s}}}}
 		assertRoundTrip(t, d)
 	}
@@ -252,5 +253,81 @@ func assertRoundTrip(t *testing.T, d *Definition) {
 	}
 	if !bytes.Equal(j, j2) || !reflect.DeepEqual(d, fromYAML) {
 		t.Errorf("YAML round trip changed the definition\nYAML:\n%s\nbefore: %s\nafter:  %s", y, j, j2)
+	}
+}
+
+// Stored versions are immutable and were written before repository triggers
+// existed, so the older form (top-level repositories, item matchers directly
+// in triggers) is still read and lifted into one repository trigger.
+func TestDecodeLiftsOlderForm(t *testing.T) {
+	const steps = "steps:\n  - {uses: forge.comment, with: {body: x}}\n"
+	for _, c := range []struct {
+		name, src string
+		want      string // canonical JSON of the triggers
+	}{
+		{"repositories and item triggers", "name: T\nrepositories: [github:o/r, github:o/s]\ntriggers: [{event: issue.opened}, {command: go, on: issue}]\n" + steps,
+			`[{"repository":{"repositories":["github:o/r","github:o/s"],"events":[{"event":"issue.opened"},{"command":"go","on":"issue"}]}}]`},
+		{"item trigger ids are dropped", "name: T\nrepositories: [github:o/r]\ntriggers: [{id: a, event: issue.opened}]\n" + steps,
+			`[{"repository":{"repositories":["github:o/r"],"events":[{"event":"issue.opened"}]}}]`},
+		{"no repositories, only item-less triggers", "name: T\nrepositories: []\ntriggers: [{id: h, event: webhook.received}]\n" +
+			"steps:\n  - {uses: agent, with: {workspace: none, prompt: x}}\n",
+			`[{"id":"h","event":"webhook.received"}]`},
+		{"item-less triggers keep their order after the lift", "name: T\nrepositories: [github:o/r]\n" +
+			"triggers: [{id: h, event: webhook.received}, {event: issue.opened}, {event: schedule.due, with: {cron: '0 6 * * *'}}]\n" + steps,
+			`[{"repository":{"repositories":["github:o/r"],"events":[{"event":"issue.opened"}]}},{"id":"h","event":"webhook.received"},{"event":"schedule.due","with":{"cron":"0 6 * * *"}}]`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, err := DecodeYAML([]byte(c.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tj, err := json.Marshal(d.Triggers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(tj) != c.want {
+				t.Errorf("triggers\n got %s\nwant %s", tj, c.want)
+			}
+			if c.name == "item-less triggers keep their order after the lift" && (d.Triggers[0].Repository == nil || d.Triggers[1].ID != "h") {
+				t.Errorf("repository trigger is not first: %+v", d.Triggers)
+			}
+			// Writing a lifted definition uses only the new form, and reading
+			// that back gives the same definition.
+			j, err := d.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var top map[string]json.RawMessage
+			if err := json.Unmarshal(j, &top); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := top["repositories"]; ok {
+				t.Errorf("encoded form still has top-level repositories: %s", j)
+			}
+			back, err := DecodeJSON(j)
+			if err != nil {
+				t.Fatalf("decode of the encoded form: %v", err)
+			}
+			j2, _ := back.Encode()
+			if !bytes.Equal(j, j2) {
+				t.Errorf("not stable:\n%s\n%s", j, j2)
+			}
+		})
+	}
+}
+
+func TestDecodeRefusesTopLevelRepositoriesWithRepositoryTrigger(t *testing.T) {
+	_, err := DecodeYAML([]byte("name: T\nrepositories: [github:o/r]\ntriggers: [{repository: {repositories: [github:o/r], events: [{event: issue.opened}]}}]\n" +
+		"steps:\n  - {uses: forge.comment, with: {body: x}}\n"))
+	ps, ok := errors.AsType[Problems](err)
+	if !ok {
+		t.Fatalf("error %v is not Problems", err)
+	}
+	found := false
+	for _, p := range ps {
+		found = found || p.Path == "repositories"
+	}
+	if !found {
+		t.Errorf("no problem at repositories: %v", ps)
 	}
 }

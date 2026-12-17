@@ -142,10 +142,7 @@ type expander struct {
 }
 
 func (x *expander) definition(d *Definition) {
-	d.Triggers = x.matchers(d.Triggers, "triggers", "triggers")
-	if d.Triggers == nil {
-		d.Triggers = []Match{}
-	}
+	d.Triggers = x.triggers(d.Triggers)
 	d.CancelOn = x.cases(d.CancelOn, "cancel_on", "cancel_on")
 	if d.If != nil {
 		d.If = settled(x.cond(d.If, "if", "if", false))
@@ -247,13 +244,63 @@ func (x *expander) timeout(w *Wait, p string) {
 
 // matchers expands a list of matchers, leaving out those whose if the
 // settings make false.
-func (x *expander) matchers(ms []Match, op, ep string) []Match {
+// triggers expands the triggers. An event trigger whose if is false is left
+// out, like any matcher; a repository trigger keeps its place and is
+// switched off (Trigger.Off), so the indexes stored for repository
+// triggers (where each listens) mean the same in the written and the
+// expanded definition. Repository references are never templates.
+func (x *expander) triggers(ts []Trigger) []Trigger {
+	out := []Trigger{}
+	var idx []int
+	dropped := false
+	for i := range ts {
+		t := ts[i]
+		op, ep := fmt.Sprintf("triggers[%d]", i), fmt.Sprintf("triggers[%d]", len(out))
+		if t.Repository == nil {
+			ms := x.matchers([]Match{t.Match}, "triggers", "triggers", i, len(out))
+			if len(ms) == 0 {
+				dropped = true
+				continue
+			}
+			t.Match = ms[0]
+			out = append(out, t)
+			idx = append(idx, i)
+			continue
+		}
+		if t.If != nil {
+			_, known, val := x.cond(t.If, op+".if", ep+".if", true)
+			t.If = nil
+			if known && !val {
+				t.Off = true
+			}
+		}
+		written := len(t.Repository.Events)
+		t.Repository.Events = x.matchers(t.Repository.Events, op+".repository.events", ep+".repository.events", 0, 0)
+		if t.Repository.Events == nil {
+			t.Repository.Events = []Match{}
+		}
+		if written > 0 && len(t.Repository.Events) == 0 {
+			t.Off = true
+		}
+		out = append(out, t)
+		idx = append(idx, i)
+	}
+	if dropped {
+		x.pm.index["triggers"] = idx
+	}
+	return out
+}
+
+// matchers expands a list of matchers, leaving out those whose if is
+// false. first and firstOut are the written and expanded index of ms[0]
+// in its list, for a list expanded one entry at a time (the triggers).
+func (x *expander) matchers(ms []Match, op, ep string, first, firstOut int) []Match {
 	var out []Match
 	var idx []int
 	dropped := false
 	for i := range ms {
 		m := ms[i]
-		mop, mep := fmt.Sprintf("%s[%d]", op, i), fmt.Sprintf("%s[%d]", ep, len(out))
+		mop, mep := fmt.Sprintf("%s[%d]", op, first+i), fmt.Sprintf("%s[%d]", ep, firstOut+len(out))
 		if m.If != nil {
 			_, known, val := x.cond(m.If, mop+".if", mep+".if", true)
 			if known && !val {
@@ -285,7 +332,8 @@ func (x *expander) matchers(ms []Match, op, ep string) []Match {
 		out = append(out, m)
 		idx = append(idx, i)
 	}
-	if dropped {
+	// The triggers keep their own index map (triggers above).
+	if dropped && op != "triggers" {
 		x.pm.index[ep] = idx
 	}
 	return out
@@ -315,7 +363,7 @@ func (x *expander) cases(cs Cases, op, ep string) Cases {
 	}
 	out := Cases{}
 	for _, name := range sortedCaseNames(cs) {
-		ms := x.matchers(cs[name], op+"."+name, ep+"."+name)
+		ms := x.matchers(cs[name], op+"."+name, ep+"."+name, 0, 0)
 		if len(ms) == 0 && len(cs[name]) > 0 {
 			continue
 		}
@@ -662,13 +710,28 @@ func cloneDefinition(d *Definition) *Definition {
 		out.Settings[i].Value = clone(out.Settings[i].Value)
 		out.Settings[i].Options = slices.Clone(out.Settings[i].Options)
 	}
-	out.Repositories = slices.Clone(d.Repositories)
-	out.Triggers = cloneMatches(d.Triggers)
+	out.Triggers = cloneTriggers(d.Triggers)
 	out.CancelOn = cloneCases(d.CancelOn)
 	out.If = cloneCondition(d.If)
 	out.Steps = cloneSteps(d.Steps)
 	out.Finally = cloneSteps(d.Finally)
 	return &out
+}
+
+func cloneTriggers(ts []Trigger) []Trigger {
+	if ts == nil {
+		return nil
+	}
+	out := make([]Trigger, len(ts))
+	for i, t := range ts {
+		t.Match = cloneMatches([]Match{t.Match})[0]
+		if t.Repository != nil {
+			t.Repository = &RepositoryTrigger{Repositories: slices.Clone(t.Repository.Repositories),
+				Events: cloneMatches(t.Repository.Events)}
+		}
+		out[i] = t
+	}
+	return out
 }
 
 func cloneMatches(ms []Match) []Match {

@@ -1,23 +1,26 @@
-import { Alert, AlertDescription, Button, Input, OptionSelect } from '@oakestra/ui';
+import { Alert, AlertDescription, Button, Input } from '@oakestra/ui';
 import { Trash2Icon } from 'lucide-react';
 
-import type { Json, Match } from '../../api/types';
+import type { Json, Trigger } from '../../api/types';
 import { eventOf, ITEMLESS_SOURCES } from '../catalog';
 import { useDesigner } from '../context';
 import { removeTrigger, updateTrigger } from '../model';
 import { fieldProblem } from '../problems';
 import { ConditionEditor } from './condition-editor';
-import { FieldRow, ListRows, UnknownKeys } from './controls';
+import { FieldRow, UnknownKeys } from './controls';
 import { FieldsEditor } from './fields-editor';
 import { InputControl } from './input-control';
 import { ScheduleForm } from './schedule-form';
 
-const KNOWN = ['id', 'event', 'command', 'on', 'from', 'once_per', 'with', 'if', 'early', 'of'];
+const KNOWN = ['id', 'event', 'with', 'if'];
 
-function withKey(m: Match, key: string, value: unknown): Match {
-  if (value === undefined) return Object.fromEntries(Object.entries(m).filter(([k]) => k !== key));
-  return (key in m ? Object.fromEntries(Object.entries(m).map(([k, v]) => [k, k === key ? value : v])) : { ...m, [key]: value }) as Match;
+/** Sets or drops one key and keeps the others where they were, so the YAML view does not reorder them. */
+export function withKey<T extends Record<string, unknown>>(m: T, key: string, value: unknown): T {
+  if (value === undefined) return Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) as T;
+  return (key in m ? Object.fromEntries(Object.entries(m).map(([k, v]) => [k, k === key ? value : v])) : { ...m, [key]: value }) as T;
 }
+
+/** An event trigger: a webhook, a schedule or a form. Events with an item live inside a Repository trigger. */
 
 export function TriggerInspector({ index }: { index: number }) {
   const { def, catalog, readOnly, actions, problems } = useDesigner();
@@ -26,12 +29,12 @@ export function TriggerInspector({ index }: { index: number }) {
   const key = `triggers[${index}]`;
   const placed = problems.byNode.get(key);
   const event = eventOf(catalog, trigger.event);
-  const set = (fn: (m: Match) => Match, edit?: string) => {
+  const set = (fn: (m: Trigger) => Trigger, edit?: string) => {
     const next = updateTrigger(def, index, fn);
     if (next) actions.change(next, edit);
   };
   const unknown = Object.keys(trigger).filter((k) => !KNOWN.includes(k));
-  const withValues = (trigger.with ?? {});
+  const withValues = trigger.with ?? {};
   const itemless = event !== undefined && ITEMLESS_SOURCES.has(event.source ?? '');
   const setWith = (name: string, v: Json | undefined, edit?: string) =>
     set((m) => {
@@ -41,7 +44,7 @@ export function TriggerInspector({ index }: { index: number }) {
     }, edit);
   return (
     <div className="oas:flex oas:flex-col oas:gap-4" key={key}>
-      <p className="oas:text-sm oas:text-muted-foreground">{event?.description ?? (trigger.command ? 'Starts a run when a person writes this command in a comment.' : 'This server does not know this event.')}</p>
+      <p className="oas:text-sm oas:text-muted-foreground">{event?.description ?? 'This server does not know this event.'}</p>
       {(placed ?? [])
         .filter((p) => p.field === '')
         .map((p, i) => (
@@ -49,26 +52,6 @@ export function TriggerInspector({ index }: { index: number }) {
             <AlertDescription>{p.message}</AlertDescription>
           </Alert>
         ))}
-      {trigger.command !== undefined ? (
-        <FieldRow label="Command" htmlFor="trigger-command" description="Written as /oak <command> or @handle <command>." error={fieldProblem(placed, 'command')}>
-          <Input id="trigger-command" value={trigger.command} readOnly={readOnly} onChange={(e) => set((m) => ({ ...m, command: e.target.value }), `command:${key}`)} />
-        </FieldRow>
-      ) : null}
-      {trigger.command !== undefined || event?.item === 'any' ? (
-        <FieldRow label="On" htmlFor="trigger-on">
-          <OptionSelect
-            id="trigger-on"
-            disabled={readOnly}
-            value={trigger.on ?? ''}
-            emptyOption={{ label: 'Issues and pull requests' }}
-            options={[
-              { value: 'issue', label: 'Issues' },
-              { value: 'pull', label: 'Pull requests' },
-            ]}
-            onValueChange={(v) => set((m) => withKey(m, 'on', v === '' ? undefined : v))}
-          />
-        </FieldRow>
-      ) : null}
       {event?.source === 'webhook' ? (
         <Alert variant="info">
           <AlertDescription>
@@ -102,23 +85,11 @@ export function TriggerInspector({ index }: { index: number }) {
           />
         ))
       )}
-      {(trigger.event && !event) || itemless ? null : (
-        <FieldRow label="Only from these people" description="Logins. Empty means anyone allowed to start it." error={fieldProblem(placed, 'from')}>
-          <ListRows label="Login" value={trigger.from ?? []} readOnly={readOnly} onChange={(next) => set((m) => withKey(m, 'from', next.length === 0 ? undefined : next), `from:${key}`)} />
-        </FieldRow>
-      )}
-      {itemless ? null : (
-      <FieldRow label="One run per" htmlFor="trigger-once-per" description="Leave it to use the workflow's own.">
-        <OptionSelect
-          id="trigger-once-per"
-          disabled={readOnly}
-          value={trigger.once_per ?? ''}
-          emptyOption={{ label: `The workflow's (${def.once_per ?? 'item'})` }}
-          options={['item', 'head', 'event'].map((v) => ({ value: v, label: v }))}
-          onValueChange={(v) => set((m) => withKey(m, 'once_per', v === '' ? undefined : v))}
-        />
-      </FieldRow>
-      )}
+      {event && !itemless ? (
+        <Alert variant="warning">
+          <AlertDescription>This event is about an issue or pull request, so it belongs inside a Repository trigger. Add a Repository trigger and choose it there.</AlertDescription>
+        </Alert>
+      ) : null}
       <FieldRow
         label={event?.needs_id ? 'Id' : 'Id (optional)'}
         htmlFor="trigger-id"

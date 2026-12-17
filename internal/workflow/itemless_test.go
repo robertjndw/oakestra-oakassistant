@@ -51,10 +51,13 @@ func TestItemLessRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, path, msg string
 	}{
-		{"mixed triggers", itemLessDoc("[{event: issue.opened}, {event: schedule.due, with: {cron: '0 6 * * *'}}]", agentNone),
+		{"mixed triggers", itemLessDoc("[{repository: {repositories: [github:o/r], events: [{event: issue.opened}]}}, {event: schedule.due, with: {cron: '0 6 * * *'}}]", agentNone),
 			"triggers", "Split this workflow in two"},
-		{"repositories", "name: T\nrepositories: [github:o/r]\ntriggers: " + hookTrigger + "\nsteps:\n" + agentNone,
-			"repositories", "listens to no repository"},
+		{"item-less event among repository events", itemLessDoc("[{repository: {repositories: [github:o/r], events: [{event: webhook.received}]}}]", agentNone),
+			"triggers[0].repository.events[0].event", "a trigger of its own"},
+		{"command outside a repository trigger", itemLessDoc("[{repository: {repositories: [github:o/r], events: [{event: issue.opened}]}}, {command: go}, {event: pull.opened}]", agentNone), "triggers[1]", "belongs among the events of a repository trigger"},
+		{"item event outside a repository trigger", itemLessDoc("[{repository: {repositories: [github:o/r], events: [{event: issue.opened}]}}, {event: pull.opened}]", agentNone),
+			"triggers[1]", "belongs among the events of a repository trigger"},
 		{"cancel_on", "name: T\ntriggers: " + hookTrigger + "\ncancel_on: {x: [{event: issue.closed}]}\nsteps:\n" + agentNone,
 			"cancel_on", "runs of this workflow have none"},
 		{"once_per item", itemLessDoc("[{id: alerts, event: webhook.received, once_per: item}]", agentNone),

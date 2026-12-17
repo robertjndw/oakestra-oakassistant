@@ -26,7 +26,6 @@ import {
   useRepositories,
   useRuns,
   useSetWorkflowEnabled,
-  useSetWorkflowRepository,
   useWorkflow,
   type Workflow,
 } from '../api';
@@ -39,6 +38,8 @@ import { TriageOutcomesSection } from '../components/triage-outcomes';
 import { DefinitionEditor } from '../components/workflow-editor';
 import { WorkflowSettings } from '../components/workflow-settings';
 import { WorkflowVersions } from '../components/workflow-versions';
+import { repositoryName } from '../designer/nodes';
+import { triggersWithoutRepository } from '../designer/model';
 import { plural } from '../lib';
 import { useBaseline, useUnsavedWarning } from '../workflows/baseline';
 import { modeOf } from '../workflows/mode';
@@ -64,42 +65,42 @@ export function WorkflowCrumb({ params }: AddonCrumbProps) {
   return useWorkflow(params.workflowId).data?.name ?? 'Workflow';
 }
 
-function Repositories({ workflow, admin }: { workflow: Workflow; admin: boolean }) {
+/** Where a workflow with a Repository trigger listens. Read here, changed in the trigger itself. */
+function Repositories({ workflow, onEdit }: { workflow: Workflow; onEdit: () => void }) {
   const repositories = useRepositories();
-  const set = useSetWorkflowRepository();
+  const path = useAddonPath();
   return (
-    <SectionCard title="Repositories" description="Where this workflow runs. Changing it saves a new version.">
-      <QueryState query={repositories} scope="section" errorTitle="Could not load the repositories">
-        {(all) =>
-          all.length === 0 ? (
-            <EmptyState size="sm" title="No repository yet" description="Add a repository first, then attach the workflow to it." />
-          ) : (
-            <ItemGroup aria-label="Repositories">
-              {all.map((r) => {
-                const attached = workflow.repository_ids.includes(r.id);
-                return (
-                  <div key={r.id} className="oas:flex oas:items-center oas:justify-between oas:gap-3 oas:border-b oas:py-2 oas:last:border-b-0">
-                    <span className="oas:text-sm">{r.full_name}</span>
-                    {admin ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={set.isPending}
-                        aria-label={`${attached ? 'Detach' : 'Attach'} ${r.full_name}`}
-                        onClick={() => set.mutate({ id: workflow.id, repositoryId: r.id, attach: !attached, baseVersion: workflow.version })}
-                      >
-                        {attached ? 'Detach' : 'Attach'}
-                      </Button>
-                    ) : (
-                      <StatusBadge tone={attached ? 'success' : 'neutral'}>{attached ? 'Attached' : 'Not attached'}</StatusBadge>
-                    )}
-                  </div>
-                );
-              })}
-            </ItemGroup>
-          )
-        }
-      </QueryState>
+    <SectionCard
+      title="Repositories"
+      description="Where its Repository trigger listens. Change them in the trigger on the Definition tab."
+      actions={
+        <Button variant="ghost" size="sm" onClick={onEdit}>
+          Open the trigger <ArrowRightIcon aria-hidden />
+        </Button>
+      }
+    >
+      {workflow.repositories.length === 0 ? (
+        <EmptyState size="sm" title="No repository chosen" description="Until one is chosen the workflow stays switched off." />
+      ) : (
+        <ItemGroup aria-label="Repositories">
+          {workflow.repositories.map((ref, i) => {
+            const id = workflow.repository_ids[i];
+            const known = repositories.data?.find((r) => r.id === id);
+            return (
+              <div key={ref} className="oas:flex oas:items-center oas:justify-between oas:gap-3 oas:border-b oas:py-2 oas:text-sm oas:last:border-b-0">
+                {known ? (
+                  <Link to={path('integrations', 'repositories', known.id)} className="oas:underline-offset-2 oas:hover:underline">
+                    {known.full_name}
+                  </Link>
+                ) : (
+                  <span>{repositoryName(ref)}</span>
+                )}
+                {known && !known.enabled ? <StatusBadge tone="neutral">Paused</StatusBadge> : null}
+              </div>
+            );
+          })}
+        </ItemGroup>
+      )}
     </SectionCard>
   );
 }
@@ -216,6 +217,7 @@ export function WorkflowPage() {
       >
         {(found) => {
           const mode = modeOf(found.definition);
+          const missing = triggersWithoutRepository(found.definition).length > 0;
           return (
             <>
               {tab === OVERVIEW ? (
@@ -226,15 +228,20 @@ export function WorkflowPage() {
                         <Switch
                           id="workflow-enabled"
                           checked={found.enabled}
-                          disabled={enable.isPending}
+                          disabled={enable.isPending || (!found.enabled && missing)}
                           onCheckedChange={(enabled) => enable.mutate({ id: found.id, enabled })}
                         />
                       ) : null}
                       <label htmlFor={admin ? 'workflow-enabled' : undefined} className="oas:text-sm">
-                        {found.enabled ? (isItemLess(found) ? 'On: calls and due times start runs' : 'On: new items start runs') : 'Off: no new runs start'}
+                        {found.enabled ? 'On: its triggers start runs' : 'Off: no new runs start'}
                       </label>
                       {admin ? null : <StatusBadge tone={found.enabled ? 'success' : 'neutral'}>{found.enabled ? 'On' : 'Off'}</StatusBadge>}
                     </div>
+                    {missing ? (
+                      <p className="oas:mt-2 oas:text-sm" data-testid="workflow-missing">
+                        To switch it on, choose at least one repository in its Repository trigger on the Definition tab.
+                      </p>
+                    ) : null}
                     <p className="oas:mt-2 oas:text-sm oas:text-muted-foreground">
                       {plural(found.definition.triggers.length, 'trigger')}, {plural(found.definition.steps.length, 'step')}. Open the Definition tab for the details.
                     </p>
@@ -244,7 +251,7 @@ export function WorkflowPage() {
                       </p>
                     ) : null}
                   </SectionCard>
-                  {isItemLess(found) ? <TriggersCard workflow={found} admin={admin} /> : <Repositories workflow={found} admin={admin} />}
+                  {isItemLess(found) ? <TriggersCard workflow={found} admin={admin} /> : found.definition.triggers.length > 0 ? <Repositories workflow={found} onEdit={() => setTab(DEFINITION)} /> : null}
                 </>
               ) : null}
               {/* Hidden rather than unmounted, so an unsaved draft survives a look at another tab. */}

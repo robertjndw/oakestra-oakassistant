@@ -111,8 +111,11 @@ name: Reads a setting
 settings:
   target: fake:oak/docs
 triggers:
-  - command: look
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: look
+          on: issue
 steps:
   - id: look
     uses: agent
@@ -125,7 +128,7 @@ steps:
     with:
       body: "{{ steps.look.output.summary }}"
 `)
-		d.Repositories = []string{"fake:oak/docs"}
+		d.SetRepositories("fake:oak/docs")
 		if err := d.SetSetting("target", target); err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +155,7 @@ steps:
 func TestUnusedSettingWarns(t *testing.T) {
 	h := newHarness(t)
 	d := yamlDef(t, "settings:\n  spare: x\n"+noteFlow)
-	d.Repositories = []string{repoRefA}
+	d.SetRepositories(repoRefA)
 	s, err := h.e.Save(t.Context(), SaveRequest{Definition: d})
 	if err != nil {
 		t.Fatal(err)

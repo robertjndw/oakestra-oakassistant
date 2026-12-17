@@ -85,7 +85,7 @@ export function RunsPage() {
   );
 
   return (
-    <Page title="Runs" description="Every run of a workflow on an issue or pull request, newest first. A run's agent steps start the jobs.">
+    <Page title="Runs" description="Every run of every workflow, newest first. Open one to see its steps, what each one did and what it cost.">
       <SetupBanner />
       <QueryState query={query} skeleton="list" errorTitle="Could not load the runs">
         {(rows) => (
@@ -105,7 +105,7 @@ export function RunsPage() {
                 description={
                   filtered
                     ? 'Choose "All repositories", "All workflows" and "All states" to see every run.'
-                    : 'Runs appear here once a workflow on a watched repository has an issue or pull request to handle. An administrator can also start one by hand from the workflow.'
+                    : 'Runs appear here once a trigger starts a workflow. An administrator can also start one by hand from the workflow.'
                 }
               />
             }

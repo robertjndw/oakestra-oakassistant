@@ -257,7 +257,7 @@ describe('RunPage', () => {
     expect(second).toHaveTextContent('It mentions the dashboard.');
   });
 
-  it('links a step to its job and shows what it wrote as text, with only http links clickable', async () => {
+  it('links a step to its detail under the run and shows what it wrote as text, with only http links clickable', async () => {
     renderRun({
       'GET /v1/runs/run1': () =>
         runDetail({
@@ -271,10 +271,28 @@ describe('RunPage', () => {
         }),
       'GET /v1/jobs/j1': () => jobDetail(),
     });
-    expect(await screen.findByRole('link', { name: 'Job log' })).toHaveAttribute('href', `/addons/${ADDON_ID}/jobs/j1`);
+    expect(await screen.findByRole('link', { name: /Details and log/ })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run1/jobs/j1`);
     expect(screen.getByText('Posted <b>nothing</b>')).toBeInTheDocument();
     expect(screen.getByText(/<script>alert\(1\)<\/script> hello/)).toBeInTheDocument();
     expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
+  });
+
+  it('shows what an agent step cost, the duration, tokens and models, so the run needs no job list', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () => runDetail({ steps: [runStep({ job_id: 'j1' }), runStep({ id: 'rs2', path: 'steps[1]', step_id: 'post' })] }),
+      'GET /v1/jobs/j1': () => jobDetail({ model: 'qwen-7b', decision_model: 'judge', llm_usage: { requests: 2, steps: 5, prompt_tokens: 2000, completion_tokens: 300 } }),
+    });
+    const usage = await screen.findByText(/2\.3K tokens/);
+    expect(usage).toHaveTextContent('took 1 min 30 s');
+    expect(usage).toHaveTextContent('model qwen-7b');
+    expect(usage).toHaveTextContent('decision model judge');
+    // A step that ran no agent has nothing to show.
+    expect(screen.getAllByText(/tokens/)).toHaveLength(1);
+  });
+
+  it('links the repository of the run to its settings under Integrations', async () => {
+    renderRun({ 'GET /v1/runs/run1': () => runDetail() });
+    expect(await screen.findByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r1`);
   });
 
   it('retries a failed run and cancels a live one, only in the states the backend allows', async () => {

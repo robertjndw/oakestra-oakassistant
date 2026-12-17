@@ -267,90 +267,197 @@ func TestWorkflowTemplatesAndCatalog(t *testing.T) {
 	}
 }
 
-func TestWorkflowRepositories(t *testing.T) {
+func TestWorkflowRepositoryRoutesAreGone(t *testing.T) {
 	e := newFlowEnv(t)
 	review := e.createWorkflow(e.template("review"))
-	other := e.createRepo(e.conn.ID, "oak/other")
-	e.fake.AddRepo(repoOf("oak/other"))
-
-	path := Prefix + "/workflows/" + review.ID + "/repositories/" + other.ID
-	code, raw := e.example("Attach a repository to a workflow", http.MethodPost, path, "")
-	var s savedJSON
-	mustDecode(t, raw, &s)
-	if code != http.StatusOK || s.Version != 2 || len(s.RepositoryIDs) != 2 || !slices.Contains(s.Repositories, "fake:oak/other") {
-		t.Fatalf("attach = %d %s", code, raw)
-	}
-	// Attaching again changes nothing.
-	e.call(http.MethodPost, path, "", http.StatusOK, &s)
-	if s.Version != 2 {
-		t.Fatalf("second attach made version %d", s.Version)
-	}
-	code, raw = e.do(http.MethodDelete, path+"?base_version=1", "", "")
-	if code != http.StatusConflict {
-		t.Fatalf("stale detach = %d %s", code, raw)
-	}
-	e.call(http.MethodDelete, path+"?base_version=2", "", http.StatusOK, &s)
-	if s.Version != 3 || len(s.RepositoryIDs) != 1 {
-		t.Fatalf("detach = %+v", s)
-	}
-	e.call(http.MethodPost, Prefix+"/workflows/"+review.ID+"/repositories/r_missing", "", http.StatusNotFound, nil)
-	e.call(http.MethodPost, Prefix+"/workflows/w_missing/repositories/"+other.ID, "", http.StatusNotFound, nil)
-
-	// A new repository can be attached in the same request that adds it.
-	triage := e.createWorkflow(e.template("triage"))
-	e.fake.AddRepo(repoOf("oak/third"))
-	body := mustJSON(map[string]any{"connection_id": e.conn.ID, "full_name": "oak/third", "workflows": []string{review.ID, triage.ID}})
-	code, raw = e.example("Add a repository and attach it to workflows", http.MethodPost, Prefix+"/repositories", body)
-	var created repositoryJSON
-	mustDecode(t, raw, &created)
-	if code != http.StatusCreated || len(created.Workflows) != 2 {
-		t.Fatalf("create with workflows = %d %s", code, raw)
+	path := Prefix + "/workflows/" + review.ID + "/repositories/" + e.repo.ID
+	for _, method := range []string{http.MethodPost, http.MethodDelete, http.MethodPut} {
+		code, raw := e.do(method, path, "", "")
+		if code < 400 {
+			t.Fatalf("%s %s = %d %s", method, path, code, raw)
+		}
 	}
 	var wf workflowJSON
-	e.call(http.MethodGet, Prefix+"/workflows/"+triage.ID, "", http.StatusOK, &wf)
-	if !slices.Contains(wf.RepositoryIDs, created.ID) || wf.Version != 2 {
-		t.Fatalf("triage after the attach = %+v", wf)
+	e.call(http.MethodGet, Prefix+"/workflows/"+review.ID, "", http.StatusOK, &wf)
+	if wf.Version != 1 || len(wf.RepositoryIDs) != 1 {
+		t.Fatalf("a removed route changed the workflow: %+v", wf)
 	}
+}
 
-	// An unknown workflow refuses the create before anything is written.
-	e.fake.AddRepo(repoOf("oak/fourth"))
-	code, raw = e.do(http.MethodPost, Prefix+"/repositories",
-		mustJSON(map[string]any{"connection_id": e.conn.ID, "full_name": "oak/fourth", "workflows": []string{"w_missing"}}), "")
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "workflows[0]") {
-		t.Fatalf("unknown workflow = %d %s", code, raw)
-	}
-
-	// A workflow that refuses the repository undoes the whole create: a
-	// second enabled workflow listening to assignments of the assistant on
-	// the same repository is refused.
-	fix1 := e.createWorkflow(strings.Replace(e.template("fix-issue"), "repositories: [fake:oak/app]", "repositories: []", 1))
-	fix2Def := strings.Replace(e.template("fix-issue"), "repositories: [fake:oak/app]", "repositories: [fake:oak/other]", 1)
-	fix2Def = strings.Replace(fix2Def, "name: Fix issue", "name: Fix issue too", 1)
-	fix2 := e.createWorkflow(fix2Def)
-	code, raw = e.example("Add a repository a workflow refuses", http.MethodPost, Prefix+"/repositories",
-		mustJSON(map[string]any{"connection_id": e.conn.ID, "full_name": "oak/fourth", "workflows": []string{fix1.ID, fix2.ID}}))
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "workflows[1]") {
-		t.Fatalf("refused attach = %d %s", code, raw)
-	}
-	e.call(http.MethodGet, Prefix+"/workflows/"+fix1.ID, "", http.StatusOK, &wf)
-	if len(wf.RepositoryIDs) != 0 {
-		t.Fatalf("the first attach was not taken back: %+v", wf)
+// The trigger is the only place that says where a workflow listens, so
+// POST /repositories takes no list of workflows.
+func TestRepositoryCreateTakesNoWorkflows(t *testing.T) {
+	e := newFlowEnv(t)
+	review := e.createWorkflow(e.template("review"))
+	e.fake.AddRepo(repoOf("oak/third"))
+	code, raw := e.do(http.MethodPost, Prefix+"/repositories",
+		mustJSON(map[string]any{"connection_id": e.conn.ID, "full_name": "oak/third", "workflows": []string{review.ID}}), "")
+	if code != http.StatusBadRequest || !strings.Contains(string(raw), "workflows") {
+		t.Fatalf("with workflows = %d %s", code, raw)
 	}
 	var repos []repositoryJSON
 	e.call(http.MethodGet, Prefix+"/repositories", "", http.StatusOK, &repos)
+	if len(repos) != 1 {
+		t.Fatalf("a refused create left a repository: %+v", repos)
+	}
+	var created repositoryJSON
+	e.call(http.MethodPost, Prefix+"/repositories",
+		mustJSON(map[string]any{"connection_id": e.conn.ID, "full_name": "oak/third"}), http.StatusCreated, &created)
+	if created.FullName != "oak/third" || len(created.Workflows) != 0 {
+		t.Fatalf("created = %+v", created)
+	}
+}
+
+// otherRepo is the env's review template listening to oak/other instead.
+func (e *flowEnv) otherRepo(id string) string {
+	return strings.Replace(e.template(id), "fake:oak/app", "fake:oak/other", 1)
+}
+
+func (e *flowEnv) repositoryNamed(full string) (repositoryJSON, bool) {
+	e.t.Helper()
+	var repos []repositoryJSON
+	e.call(http.MethodGet, Prefix+"/repositories", "", http.StatusOK, &repos)
 	for _, r := range repos {
-		if r.FullName == "oak/fourth" {
-			t.Fatalf("the repository was left behind: %+v", r)
+		if r.FullName == full {
+			return r, true
 		}
 	}
+	return repositoryJSON{}, false
+}
 
-	// Deleting a repository takes it out of every workflow first.
-	e.call(http.MethodDelete, Prefix+"/repositories/"+created.ID, "", http.StatusNoContent, nil)
-	for _, id := range []string{review.ID, triage.ID} {
-		e.call(http.MethodGet, Prefix+"/workflows/"+id, "", http.StatusOK, &wf)
-		if slices.Contains(wf.RepositoryIDs, created.ID) || slices.Contains(wf.Repositories, "fake:oak/third") {
-			t.Fatalf("workflow %s still names the deleted repository: %+v", id, wf)
-		}
+func TestWorkflowSaveAddsRepository(t *testing.T) {
+	e := newFlowEnv(t)
+	e.fake.AddRepo(repoOf("oak/other"))
+	if _, ok := e.repositoryNamed("oak/other"); ok {
+		t.Fatal("the repository exists before the save")
+	}
+
+	// Validate says it is fine and stores nothing.
+	var vr validateJSON
+	e.call(http.MethodPost, Prefix+"/workflows/validate", mustJSON(map[string]any{"yaml": e.otherRepo("review")}), http.StatusOK, &vr)
+	if len(vr.Problems) != 0 {
+		t.Fatalf("validate = %+v", vr)
+	}
+	if _, ok := e.repositoryNamed("oak/other"); ok {
+		t.Fatal("validate added the repository")
+	}
+
+	var s savedJSON
+	e.call(http.MethodPost, Prefix+"/workflows", mustJSON(map[string]any{"yaml": e.otherRepo("review")}), http.StatusCreated, &s)
+	r, ok := e.repositoryNamed("oak/other")
+	if !ok || !r.Enabled {
+		t.Fatalf("repository after the save = %+v, %v", r, ok)
+	}
+	if !slices.Equal(s.Repositories, []string{"fake:oak/other"}) || !slices.Equal(s.RepositoryIDs, []string{r.ID}) {
+		t.Fatalf("saved = %+v", s)
+	}
+	var wf workflowJSON
+	e.call(http.MethodGet, Prefix+"/workflows/"+s.ID, "", http.StatusOK, &wf)
+	if !slices.Equal(wf.RepositoryIDs, []string{r.ID}) || !slices.Equal(wf.Repositories, []string{"fake:oak/other"}) {
+		t.Fatalf("workflow = %+v", wf)
+	}
+}
+
+func TestWorkflowSaveRefusesUnseenRepository(t *testing.T) {
+	e := newFlowEnv(t)
+	def := e.otherRepo("review")
+	code, raw := e.do(http.MethodPost, Prefix+"/workflows", mustJSON(map[string]any{"yaml": def}), "")
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"path":"triggers[0].repository.repositories[0]"`) ||
+		!strings.Contains(string(raw), "cannot see the repository oak/other") {
+		t.Fatalf("create = %d %s", code, raw)
+	}
+	var vr validateJSON
+	e.call(http.MethodPost, Prefix+"/workflows/validate", mustJSON(map[string]any{"yaml": def}), http.StatusOK, &vr)
+	if len(vr.Problems) != 1 || vr.Problems[0].Path != "triggers[0].repository.repositories[0]" {
+		t.Fatalf("validate = %+v", vr)
+	}
+	if _, ok := e.repositoryNamed("oak/other"); ok {
+		t.Fatal("a refused save added the repository")
+	}
+}
+
+func TestWorkflowEnabledNeedsRepositories(t *testing.T) {
+	e := newFlowEnv(t)
+	tp, _ := workflow.LookupTemplate("review")
+	empty := string(tp.YAML)
+
+	code, raw := e.do(http.MethodPost, Prefix+"/workflows", mustJSON(map[string]any{"yaml": empty}), "")
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"path":"triggers[0].repository.repositories"`) {
+		t.Fatalf("enabled create = %d %s", code, raw)
+	}
+	var s savedJSON
+	e.call(http.MethodPost, Prefix+"/workflows", mustJSON(map[string]any{"yaml": empty, "enabled": false}), http.StatusCreated, &s)
+	if s.Enabled || len(s.Repositories) != 0 {
+		t.Fatalf("disabled create = %+v", s)
+	}
+	code, raw = e.do(http.MethodPost, Prefix+"/workflows/"+s.ID+"/enable", "", "")
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "triggers[0].repository.repositories") {
+		t.Fatalf("enable = %d %s", code, raw)
+	}
+	var wf workflowJSON
+	e.call(http.MethodGet, Prefix+"/workflows/"+s.ID, "", http.StatusOK, &wf)
+	if wf.Enabled {
+		t.Fatalf("a refused enable switched it on: %+v", wf)
+	}
+}
+
+// Deleting a repository takes it out of the workflows that name it, unless
+// that would leave an enabled workflow without any repository.
+func TestRepositoryDeleteDetaches(t *testing.T) {
+	e := newFlowEnv(t)
+	e.fake.AddRepo(repoOf("oak/other"))
+	both := strings.Replace(e.template("review"), "repositories: [fake:oak/app]", "repositories: [fake:oak/app, fake:oak/other]", 1)
+	review := e.createWorkflow(both)
+	other, ok := e.repositoryNamed("oak/other")
+	if !ok {
+		t.Fatal("the save did not add oak/other")
+	}
+
+	e.call(http.MethodDelete, Prefix+"/repositories/"+other.ID, "", http.StatusNoContent, nil)
+	var wf workflowJSON
+	e.call(http.MethodGet, Prefix+"/workflows/"+review.ID, "", http.StatusOK, &wf)
+	if wf.Version != 2 || !slices.Equal(wf.Repositories, []string{"fake:oak/app"}) || slices.Contains(wf.RepositoryIDs, other.ID) {
+		t.Fatalf("workflow after the delete = %+v", wf)
+	}
+
+	// The last repository of an enabled workflow stays.
+	code, raw := e.do(http.MethodDelete, Prefix+"/repositories/"+e.repo.ID, "", "")
+	if code < 400 || code == http.StatusNotFound || !strings.Contains(string(raw), review.Name) {
+		t.Fatalf("delete of the last repository = %d %s", code, raw)
+	}
+	if _, ok := e.repositoryNamed("oak/app"); !ok {
+		t.Fatal("the refused delete removed the repository")
+	}
+
+	// A disabled workflow may be left without one.
+	e.call(http.MethodPost, Prefix+"/workflows/"+review.ID+"/disable", "", http.StatusOK, nil)
+	e.call(http.MethodDelete, Prefix+"/repositories/"+e.repo.ID, "", http.StatusNoContent, nil)
+	e.call(http.MethodGet, Prefix+"/workflows/"+review.ID, "", http.StatusOK, &wf)
+	if len(wf.Repositories) != 0 {
+		t.Fatalf("workflow = %+v", wf)
+	}
+}
+
+// A refused repository delete changes no workflow, not even one saved
+// before the workflow that refused it was looked at.
+func TestRepositoryDeleteIsAllOrNothing(t *testing.T) {
+	e := newFlowEnv(t)
+	e.fake.AddRepo(repoOf("oak/other"))
+	both := strings.Replace(e.template("review"), "repositories: [fake:oak/app]", "repositories: [fake:oak/app, fake:oak/other]", 1)
+	a := e.createWorkflow(strings.Replace(both, "name: ", "name: A both ", 1))
+	b := e.createWorkflow(strings.Replace(e.template("review"), "name: ", "name: B only ", 1))
+
+	code, raw := e.do(http.MethodDelete, Prefix+"/repositories/"+e.repo.ID, "", "")
+	if code != http.StatusConflict || !strings.Contains(string(raw), b.Name) {
+		t.Fatalf("delete = %d %s", code, raw)
+	}
+	var wf workflowJSON
+	e.call(http.MethodGet, Prefix+"/workflows/"+a.ID, "", http.StatusOK, &wf)
+	if wf.Version != 1 || !slices.Equal(wf.Repositories, []string{"fake:oak/app", "fake:oak/other"}) || !slices.Contains(wf.RepositoryIDs, e.repo.ID) {
+		t.Fatalf("A after the refused delete = %+v", wf)
+	}
+	if _, ok := e.repositoryNamed("oak/app"); !ok {
+		t.Fatal("the refused delete removed the repository")
 	}
 }
 
@@ -396,8 +503,6 @@ func TestWorkflowAuth(t *testing.T) {
 		{"user disables", http.MethodPost, w + "/disable", "", http.StatusForbidden},
 		{"user enables", http.MethodPost, w + "/enable", "", http.StatusForbidden},
 		{"user deletes", http.MethodDelete, w, "", http.StatusForbidden},
-		{"user attaches", http.MethodPost, w + "/repositories/" + e.repo.ID, "", http.StatusForbidden},
-		{"user detaches", http.MethodDelete, w + "/repositories/" + e.repo.ID, "", http.StatusForbidden},
 		{"user starts a run", http.MethodPost, w + "/runs", `{"repository_id":"r","kind":"issue","number":1}`, http.StatusForbidden},
 		{"user plans a backfill", http.MethodGet, w + "/backfill?repository_id=" + e.repo.ID, "", http.StatusForbidden},
 		{"user backfills", http.MethodPost, w + "/backfill", `{"repository_id":"r","numbers":[1]}`, http.StatusForbidden},

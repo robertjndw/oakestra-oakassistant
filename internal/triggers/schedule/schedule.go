@@ -239,7 +239,8 @@ func (r *Runner) Tick(ctx context.Context) error {
 // Block is the catalog entry and implementation of schedule.due.
 func Block() triggers.Block {
 	return triggers.Block{Impl: Schedule{}, Event: workflow.EventType{
-		Name: Event, Title: "Schedule", Category: workflow.CategoryTriggers, Icon: "calendar-clock", Source: workflow.SourceSchedule,
+		Name: Event, Title: "Schedule", Category: workflow.CategoryGeneral, Icon: "calendar-clock", Source: workflow.SourceSchedule,
+		TriggerSummary: "Starts at set times, such as every Monday at 9.",
 		Description: "Starts a run at the times of a cron expression in a time zone, at least 5 minutes apart. " +
 			"After the server was down, the times it missed give one run, not one each.",
 		Inputs: []workflow.Input{

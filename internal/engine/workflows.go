@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,18 @@ type SaveRequest struct {
 	// BaseVersion, when set, is the version the change was made on; a
 	// save over a newer version is refused with a *ConflictError.
 	BaseVersion int
+	// Repositories adds what the definition names but nobody added yet,
+	// when its connection can see it; nil refuses such a definition as
+	// before.
+	Repositories RepositoryAdder
+}
+
+// RepositoryAdder adds a repository the way an admin adds one (the admin
+// API's checks, the forge's table), for a save that names one its
+// connection can see, and takes it back when that save fails after all.
+type RepositoryAdder interface {
+	AddRepository(ctx context.Context, connectionID string, repo forge.Repo) (forge.Repository, error)
+	RemoveRepository(ctx context.Context, id string) error
 }
 
 // Saved is the result of a save: the workflow and warnings that do not
@@ -75,6 +88,13 @@ func (e *Engine) Save(ctx context.Context, req SaveRequest) (Saved, error) {
 	if err != nil {
 		return Saved{}, err
 	}
+	if err := e.checkEnabledSave(ctx, req, chk); err != nil {
+		return Saved{}, err
+	}
+	added, err := e.addRepositories(ctx, req.Repositories, &chk)
+	if err != nil {
+		return Saved{}, err
+	}
 	var id string
 	err = e.tx(ctx, "save-workflow", func(tx *sql.Tx) error {
 		var err error
@@ -82,6 +102,7 @@ func (e *Engine) Save(ctx context.Context, req SaveRequest) (Saved, error) {
 		return err
 	})
 	if err != nil {
+		e.removeRepositories(ctx, req.Repositories, added)
 		return Saved{}, err
 	}
 	e.wakeTriggers()
@@ -108,16 +129,34 @@ func (e *Engine) Validate(ctx context.Context, d *workflow.Definition) (workflow
 	return nil, warnings, err
 }
 
-// checked is a definition that passed Save's checks: its canonical JSON,
-// the ids of the repositories it listens to, and whether it listens to
-// the assignment, as its settings have it.
+// checked is a definition that passed Save's checks: its canonical JSON
+// and where it listens, as its settings have it.
 type checked struct {
-	raw      []byte
-	listen   []string
-	assigned bool
+	raw    []byte
+	listen []listenRow
+	// add are the repositories it names that are not added yet; Save adds
+	// them before it stores anything else.
+	add []pendingRepository
 	// run is the expanded definition, whose triggers workflow_triggers
 	// follows.
 	run *workflow.Definition
+}
+
+// listenRow is one row of workflow_repositories: a repository (its id, or
+// the key of a pending one) and the repository triggers listening there.
+type listenRow struct {
+	repoID   string
+	key      string
+	triggers []int
+	assigned bool
+}
+
+// pendingRepository is a repository a definition names that is not added
+// yet but its connection can see. key is the reference in lower case.
+type pendingRepository struct {
+	key  string
+	path string
+	repo forge.Repository
 }
 
 // check runs Save's checks that read only definitions, repositories and
@@ -147,7 +186,7 @@ func (e *Engine) check(ctx context.Context, d *workflow.Definition) (checked, er
 	if len(ps) > 0 {
 		return checked{}, ps
 	}
-	repos, ps, err := e.resolveRepositories(ctx, x)
+	repos, pending, ps, err := e.resolveRepositories(ctx, x, true)
 	if err != nil {
 		return checked{}, err
 	}
@@ -164,11 +203,134 @@ func (e *Engine) check(ctx context.Context, d *workflow.Definition) (checked, er
 	if err != nil {
 		return checked{}, err
 	}
-	listen := []string{}
-	for _, ref := range x.Repositories {
-		listen = append(listen, repos[strings.ToLower(ref)].ID)
+	var add []pendingRepository
+	for _, p := range pending {
+		add = append(add, p)
 	}
-	return checked{raw: raw, listen: listen, assigned: x.ListensTo(assignedEvent), run: x}, nil
+	slices.SortFunc(add, func(a, b pendingRepository) int { return strings.Compare(a.key, b.key) })
+	return checked{raw: raw, listen: listenRows(x, repos), add: add, run: x}, nil
+}
+
+// listenRows says, per listened repository, which repository triggers of
+// d listen there and whether one of them listens to the assignment, so an
+// event on a repository only reaches the triggers that name it.
+func listenRows(d *workflow.Definition, repos map[string]forge.Repository) []listenRow {
+	var out []listenRow
+	at := map[string]int{}
+	for i, t := range d.Triggers {
+		if t.Repository == nil || t.Off {
+			continue
+		}
+		assigned := slices.ContainsFunc(t.Repository.Events, func(m workflow.Match) bool { return m.Event == assignedEvent })
+		for _, ref := range t.Repository.Repositories {
+			key := strings.ToLower(ref)
+			r := repos[key]
+			// Two references may name one repository in different case.
+			id := key
+			if r.ID != "" {
+				id = "id:" + r.ID
+			}
+			j, seen := at[id]
+			if !seen {
+				j = len(out)
+				at[id] = j
+				out = append(out, listenRow{repoID: r.ID, key: key})
+			}
+			if !slices.Contains(out[j].triggers, i) {
+				out[j].triggers = append(out[j].triggers, i)
+			}
+			out[j].assigned = out[j].assigned || assigned
+		}
+	}
+	return out
+}
+
+// unchosen is the sentence on a repository trigger without repositories in
+// an enabled workflow.
+const unchosen = "Choose at least one repository, or save the workflow switched off."
+
+// unchosenProblems are the repository triggers of x, not switched off,
+// that name no repository.
+func unchosenProblems(x *workflow.Definition) workflow.Problems {
+	var ps workflow.Problems
+	for i, t := range x.Triggers {
+		if t.Repository != nil && !t.Off && len(t.Repository.Repositories) == 0 {
+			ps = append(ps, workflow.Problem{Path: fmt.Sprintf("triggers[%d].repository.repositories", i), Message: unchosen})
+		}
+	}
+	return ps
+}
+
+// checkEnabledSave refuses a save that leaves the workflow enabled with a
+// repository trigger that names no repository: it would listen nowhere
+// while looking switched on.
+func (e *Engine) checkEnabledSave(ctx context.Context, req SaveRequest, chk checked) error {
+	enabled := true
+	switch {
+	case req.Enabled != nil:
+		enabled = *req.Enabled
+	case req.ID != "":
+		err := e.o.DB.QueryRowContext(ctx, `SELECT enabled FROM workflows WHERE id = ? AND deleted_at IS NULL`, req.ID).Scan(&enabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if !enabled {
+		return nil
+	}
+	if ps := unchosenProblems(chk.run); len(ps) > 0 {
+		return ps
+	}
+	return nil
+}
+
+// addRepositories adds the repositories chk names that are not added yet,
+// through add, and fills their ids into chk's rows. It adds nothing
+// unless every one can be added: one refused takes back those added
+// before. Without add such a definition is refused as one naming an
+// unknown repository.
+func (e *Engine) addRepositories(ctx context.Context, add RepositoryAdder, chk *checked) ([]string, error) {
+	if len(chk.add) == 0 {
+		return nil, nil
+	}
+	if add == nil {
+		var ps workflow.Problems
+		for _, p := range chk.add {
+			ps = append(ps, workflow.Problem{Path: p.path, Message: fmt.Sprintf(
+				"The repository %s has not been added to OakAssistant, and this save cannot add it. Save the workflow from its editor, which adds it, or correct the name.", p.repo.Repo.FullName())})
+		}
+		return nil, ps
+	}
+	ids := map[string]string{}
+	var added []string
+	for _, p := range chk.add {
+		r, err := add.AddRepository(ctx, p.repo.ConnectionID, p.repo.Repo)
+		if err != nil {
+			e.removeRepositories(ctx, add, added)
+			return nil, err
+		}
+		added = append(added, r.ID)
+		ids[p.key] = r.ID
+	}
+	for i := range chk.listen {
+		if chk.listen[i].repoID == "" {
+			chk.listen[i].repoID = ids[chk.listen[i].key]
+		}
+	}
+	return added, nil
+}
+
+// removeRepositories takes back the repositories a failed save added.
+func (e *Engine) removeRepositories(ctx context.Context, add RepositoryAdder, ids []string) {
+	ctx = context.WithoutCancel(ctx)
+	for _, id := range ids {
+		if err := add.RemoveRepository(ctx, id); err != nil {
+			e.log.WarnContext(ctx, "engine: cannot take back a repository a failed save added", "repository", id, "err", err)
+		}
+	}
 }
 
 func traced(ps workflow.Problems, written func(workflow.Problem) workflow.Problem) workflow.Problems {
@@ -237,13 +399,22 @@ func (e *Engine) saveTx(ctx context.Context, tx *sql.Tx, req SaveRequest, chk ch
 	if _, err := tx.ExecContext(ctx, `DELETE FROM workflow_repositories WHERE workflow_id = ?`, id); err != nil {
 		return "", err
 	}
-	for _, rid := range chk.listen {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO workflow_repositories (workflow_id, repository_id, assigned)
-			VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, id, rid, chk.assigned); err != nil {
+	for _, row := range chk.listen {
+		trig, err := encodeJSON(row.triggers)
+		if err != nil {
+			return "", err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO workflow_repositories (workflow_id, repository_id, assigned, triggers)
+			VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, id, row.repoID, row.assigned, trig); err != nil {
 			return "", err
 		}
 	}
 	if enabled {
+		// Judged again here: an enable that committed after Save's first
+		// look must not leave a trigger without repositories switched on.
+		if ps := unchosenProblems(chk.run); len(ps) > 0 {
+			return "", ps
+		}
 		if err := assignedConflict(ctx, tx, id); err != nil {
 			return "", err
 		}
@@ -325,14 +496,24 @@ func eachLiveStep(d *workflow.Definition, fn func(s *workflow.Step, path string)
 	})
 }
 
-// resolveRepositories maps every repository d names (what it listens to,
-// what its steps check out or write) to a stored repository. Keys are the
-// references in lower case.
-func (e *Engine) resolveRepositories(ctx context.Context, d *workflow.Definition) (map[string]forge.Repository, workflow.Problems, error) {
+// resolveRepositories maps every repository d names (what its repository
+// triggers listen to, what its steps check out or write) to a stored
+// repository. Keys are the references in lower case. With addable, a
+// reference to a repository nobody added yet that its connection can see
+// is no problem: it is in pending, keyed the same, and in the map as a
+// repository without an id, so the visibility checks judge it like the
+// others.
+func (e *Engine) resolveRepositories(ctx context.Context, d *workflow.Definition, addable bool) (
+	repos map[string]forge.Repository, pending map[string]pendingRepository, ps workflow.Problems, err error) {
 	type ref struct{ text, path string }
 	var refs []ref
-	for i, r := range d.Repositories {
-		refs = append(refs, ref{r, fmt.Sprintf("repositories[%d]", i)})
+	for i, t := range d.Triggers {
+		if t.Repository == nil || t.Off {
+			continue
+		}
+		for j, r := range t.Repository.Repositories {
+			refs = append(refs, ref{r, fmt.Sprintf("triggers[%d].repository.repositories[%d]", i, j)})
+		}
 	}
 	eachLiveStep(d, func(s *workflow.Step, path string) {
 		typ, ok := e.catalog.Step(s.Uses)
@@ -350,54 +531,151 @@ func (e *Engine) resolveRepositories(ctx context.Context, d *workflow.Definition
 	})
 	conns, err := e.o.Repos.ListConnections(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	all, err := e.o.Repos.ListRepositories(ctx, forge.RepositoryFilter{})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	out := map[string]forge.Repository{}
-	var ps workflow.Problems
+	pending = map[string]pendingRepository{}
+	seen := map[string]*discovered{}
 	for _, r := range refs {
+		key := strings.ToLower(r.text)
 		repo, problem := findRepository(conns, all, r.text)
+		if problem == errNotAdded && addable {
+			repo, problem = e.discoverable(ctx, conns, r.text, seen)
+			if problem == "" {
+				if _, dup := pending[key]; !dup {
+					pending[key] = pendingRepository{key: key, path: r.path, repo: repo}
+				}
+			}
+		} else if problem == errNotAdded {
+			problem = notAdded(conns, r.text)
+		}
 		if problem != "" {
 			ps = append(ps, workflow.Problem{Path: r.path, Message: problem})
 			continue
 		}
-		out[strings.ToLower(r.text)] = repo
+		out[key] = repo
 	}
-	return out, ps, nil
+	return out, pending, ps, nil
 }
 
+// errNotAdded is findRepository's problem for a repository of an existing
+// connection that nobody added; callers turn it into a sentence.
+const errNotAdded = "not added"
+
 // findRepository finds the repository a connection:owner/name reference
-// names; problem is a sentence when there is none.
+// names; problem is a sentence when there is none, errNotAdded when the
+// connection exists but the repository was not added.
 func findRepository(conns []forge.Connection, all []forge.Repository, text string) (repo forge.Repository, problem string) {
 	connName, owner, name, err := workflow.ParseRepository(text)
 	if err != nil {
 		return forge.Repository{}, err.Error()
 	}
-	var conn *forge.Connection
-	for i := range conns {
-		if strings.EqualFold(conns[i].Name, connName) {
-			conn = &conns[i]
-		}
-	}
+	conn := connectionNamed(conns, connName)
 	if conn == nil {
 		names := make([]string, 0, len(conns))
 		for _, c := range conns {
 			names = append(names, c.Name)
 		}
 		if len(names) == 0 {
-			return forge.Repository{}, fmt.Sprintf("No connection is named %q, and none is set up yet. Connect the forge first.", connName)
+			return forge.Repository{}, fmt.Sprintf("No account is named %q, and none is set up yet. Set one up under Integrations first.", connName)
 		}
-		return forge.Repository{}, fmt.Sprintf("No connection is named %q. Write the name of one of the connections: %s.", connName, strings.Join(names, ", "))
+		return forge.Repository{}, fmt.Sprintf("No account is named %q. Write the name of one of the accounts under Integrations: %s.", connName, strings.Join(names, ", "))
 	}
 	for _, r := range all {
 		if r.ConnectionID == conn.ID && strings.EqualFold(r.Repo.Owner, owner) && strings.EqualFold(r.Repo.Name, name) {
 			return r, ""
 		}
 	}
-	return forge.Repository{}, fmt.Sprintf("The repository %s/%s of the connection %s has not been added to OakAssistant. Add it under Repositories, or correct the name.", owner, name, conn.Name)
+	return forge.Repository{}, errNotAdded
+}
+
+func connectionNamed(conns []forge.Connection, name string) *forge.Connection {
+	for i := range conns {
+		if strings.EqualFold(conns[i].Name, name) {
+			return &conns[i]
+		}
+	}
+	return nil
+}
+
+// notAdded is the sentence for a repository nobody added, where adding it
+// on the way is not offered.
+func notAdded(conns []forge.Connection, text string) string {
+	connName, owner, name, _ := workflow.ParseRepository(text)
+	if c := connectionNamed(conns, connName); c != nil {
+		connName = c.Name
+	}
+	return fmt.Sprintf("The repository %s/%s of the account %s has not been added to OakAssistant. Save the workflow from its editor, which adds it, or correct the name.", owner, name, connName)
+}
+
+// discovered is one connection's discovery, asked once per check.
+type discovered struct {
+	d   forge.Discovery
+	err error
+}
+
+// discoverable finds a repository nobody added among what its connection
+// can see, as the repository to add (the forge's spelling of its name);
+// problem says why it cannot be added otherwise.
+func (e *Engine) discoverable(ctx context.Context, conns []forge.Connection, text string, seen map[string]*discovered) (
+	repo forge.Repository, problem string) {
+	connName, owner, name, _ := workflow.ParseRepository(text)
+	conn := connectionNamed(conns, connName)
+	dd, ok := seen[conn.ID]
+	if !ok {
+		got, err := e.discover(ctx, conn.ID)
+		dd = &discovered{d: got, err: err}
+		seen[conn.ID] = dd
+	}
+	if dd.err != nil {
+		e.log.WarnContext(ctx, "engine: cannot list what a connection can see", "connection", conn.Name, "err", dd.err)
+		return forge.Repository{}, fmt.Sprintf("The account %s could not be asked whether it can see %s/%s just now. Try again in a minute.", conn.Name, owner, name)
+	}
+	for _, dr := range dd.d.Repositories {
+		if strings.EqualFold(dr.Repo.Owner, owner) && strings.EqualFold(dr.Repo.Name, name) {
+			return forge.Repository{ConnectionID: conn.ID, Repo: dr.Repo, Enabled: true}, ""
+		}
+	}
+	if dd.d.Truncated {
+		// The listing stops at its cap, so its silence proves nothing: ask
+		// about this one repository, as the repository verify route does.
+		// Its visibility stays unknown, which the visibility checks count
+		// as private where read and public where written.
+		return e.readable(ctx, conn, forge.Repo{Owner: owner, Name: name})
+	}
+	return forge.Repository{}, fmt.Sprintf("The account %s cannot see the repository %s/%s. Correct the name, or give the account access to it "+
+		"where it is set up on the forge, then try again.", conn.Name, owner, name)
+}
+
+// readable accepts a repository beyond a truncated discovery when the
+// connection is installed there and can read it.
+func (e *Engine) readable(ctx context.Context, conn *forge.Connection, r forge.Repo) (repo forge.Repository, problem string) {
+	unknown := fmt.Sprintf("The account %s could not be asked whether it can read %s just now. Try again in a minute.", conn.Name, r.FullName())
+	fg, err := e.o.Forges.ForConnection(ctx, conn.ID)
+	if err != nil {
+		e.log.WarnContext(ctx, "engine: cannot reach a connection to check a repository", "connection", conn.Name, "err", err)
+		return forge.Repository{}, unknown
+	}
+	cctx, cancel := e.callCtx(ctx)
+	defer cancel()
+	checks, err := fg.VerifyRepository(cctx, r)
+	if err != nil {
+		e.log.WarnContext(ctx, "engine: cannot check a repository", "connection", conn.Name, "repository", r.FullName(), "err", err)
+		return forge.Repository{}, unknown
+	}
+	ok := map[string]bool{}
+	for _, c := range checks {
+		ok[c.ID] = c.OK
+	}
+	if ok[forge.CheckRepoInstalled] && ok[forge.CheckRepoReadable] {
+		return forge.Repository{ConnectionID: conn.ID, Repo: r, Enabled: true}, ""
+	}
+	return forge.Repository{}, fmt.Sprintf("The account %s cannot read the repository %s. Correct the name, or give the account access to it "+
+		"where it is set up on the forge, then try again.", conn.Name, r.FullName())
 }
 
 // checkVisibility refuses a workflow that reads a private repository and
@@ -449,7 +727,7 @@ func (e *Engine) runVisibility(ctx context.Context, st *state) (string, error) {
 			var err error
 			// A repository removed since the save is left out of the map
 			// and counts as of unknown visibility.
-			if repos, _, err = e.resolveRepositories(ctx, st.def); err != nil {
+			if repos, _, _, err = e.resolveRepositories(ctx, st.def, false); err != nil {
 				return "", err
 			}
 		}
@@ -709,7 +987,9 @@ func (e *Engine) WorkflowIDsForRepository(ctx context.Context, repoID string) ([
 // SetEnabled turns a workflow on or off. Off only stops new runs: runs in
 // progress go on with their version (a fix waiting for review feedback
 // keeps waiting). On is refused when another enabled workflow listens to
-// issue.assigned_to_assistant on one of its repositories.
+// issue.assigned_to_assistant on one of its repositories, and when a
+// repository trigger names no repository (workflow.Problems at its
+// repositories).
 func (e *Engine) SetEnabled(ctx context.Context, id string, enabled bool) error {
 	w, err := e.Workflow(ctx, id)
 	if err != nil {
@@ -727,6 +1007,13 @@ func (e *Engine) SetEnabled(ctx context.Context, id string, enabled bool) error 
 		}
 		if version != w.Version {
 			return &StateError{Msg: "The workflow was saved in the meantime; try again."}
+		}
+		// w.run is the version this transaction found current, so the
+		// check holds for what is enabled.
+		if enabled && w.run != nil {
+			if ps := unchosenProblems(w.run); len(ps) > 0 {
+				return ps
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE workflows SET enabled = ?, updated_at = ? WHERE id = ?`,
 			enabled, store.Millis(e.now()), id); err != nil {
@@ -799,4 +1086,112 @@ func (e *Engine) Delete(ctx context.Context, id, by string) error {
 func isStateError(err error) bool {
 	_, ok := errors.AsType[*StateError](err)
 	return ok
+}
+
+// DetachError says which workflow cannot be saved without a repository that
+// is being deleted; Err is why (workflow.Problems, a *ConflictError, ...).
+type DetachError struct {
+	Workflow string
+	Err      error
+}
+
+func (e *DetachError) Error() string { return fmt.Sprintf("workflow %q: %v", e.Workflow, e.Err) }
+
+func (e *DetachError) Unwrap() error { return e.Err }
+
+// DetachRepository takes ref, the repository repoID as workflows name it,
+// out of every workflow's repository triggers and then deletes the
+// repository through del, all in one transaction: either every workflow is
+// saved without it and it is gone, or nothing changed. Each new version is
+// checked outside the transaction like any save (the forge is asked only
+// there) and stored on the version it was made from, so a save in between
+// refuses the whole delete instead of being overwritten; a workflow that
+// started listening there in the meantime refuses it too. A workflow left
+// enabled with a repository trigger without repositories refuses it.
+func (e *Engine) DetachRepository(ctx context.Context, repoID, ref, by string, del func(context.Context, *sql.Tx) error) error {
+	ids, err := e.WorkflowIDsForRepository(ctx, repoID)
+	if err != nil {
+		return err
+	}
+	type save struct {
+		name string
+		req  SaveRequest
+		chk  checked
+	}
+	var saves []save
+	known := map[string]bool{}
+	for _, id := range ids {
+		wf, err := e.Workflow(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		known[wf.ID] = true
+		// The engine may share the definition it returned, so the change
+		// goes into a deep copy, made through the canonical encoding.
+		raw, err := wf.Definition.Encode()
+		if err != nil {
+			return err
+		}
+		d, err := workflow.DecodeJSON(raw)
+		if err != nil {
+			return err
+		}
+		if !d.RemoveRepository(ref) {
+			continue
+		}
+		chk, err := e.check(ctx, d)
+		if err == nil && len(chk.add) > 0 {
+			_, err = e.addRepositories(ctx, nil, &chk)
+		}
+		if err == nil && wf.Enabled {
+			if ps := unchosenProblems(chk.run); len(ps) > 0 {
+				err = ps
+			}
+		}
+		if err != nil {
+			if _, ok := errors.AsType[workflow.Problems](err); ok {
+				return &DetachError{Workflow: wf.Name, Err: err}
+			}
+			return err
+		}
+		saves = append(saves, save{name: wf.Name, chk: chk,
+			req: SaveRequest{ID: wf.ID, Definition: d, By: by, BaseVersion: wf.Version}})
+	}
+	err = e.tx(ctx, "detach-repository", func(tx *sql.Tx) error {
+		for _, s := range saves {
+			if _, err := e.saveTx(ctx, tx, s.req, s.chk); err != nil {
+				return &DetachError{Workflow: s.name, Err: err}
+			}
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT w.id, w.name FROM workflow_repositories wr JOIN workflows w ON w.id = wr.workflow_id
+			WHERE wr.repository_id = ? AND w.deleted_at IS NULL`, repoID)
+		if err != nil {
+			return err
+		}
+		var late string
+		for rows.Next() {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if !known[id] && late == "" {
+				late = name
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if late != "" {
+			return &DetachError{Workflow: late, Err: &StateError{Msg: "It started listening to the repository in the meantime; try again."}}
+		}
+		return del(ctx, tx)
+	})
+	if err == nil && len(saves) > 0 {
+		e.wakeTriggers()
+	}
+	return err
 }

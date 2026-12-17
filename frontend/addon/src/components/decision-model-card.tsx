@@ -127,7 +127,7 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
         {health === 'failing' ? (
           <Alert variant="warning">
             <TriangleAlertIcon aria-hidden />
-            <AlertDescription>The decision model is not answering. Jobs use your language model until it does.</AlertDescription>
+            <AlertDescription>The decision model is not answering. Runs use your language model until it does.</AlertDescription>
           </Alert>
         ) : null}
         <FactList>
@@ -167,7 +167,7 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
         title="Delete the decision model?"
         description={`${
           decisionsOnly ? `${current.name} only serves decisions, so it is deleted as well.` : `${current.name} stays as a language model.`
-        } Jobs use your language model for every decision again.`}
+        } Runs use your language model for every decision again.`}
         error={clear.error || remove.error ? errorText(clear.error ?? remove.error) : undefined}
         confirmLabel="Delete decision model"
         pendingLabel="Deleting..."

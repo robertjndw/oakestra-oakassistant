@@ -237,19 +237,6 @@ func (v *validator) definition() {
 	if utf8.RuneCountInString(d.Description) > maxDescriptionLength {
 		v.ps.add("description", "The description may be at most %d characters.", maxDescriptionLength)
 	}
-	if len(d.Repositories) > maxRepositories {
-		v.ps.add("repositories", "A workflow may list at most %d repositories.", maxRepositories)
-	}
-	seen := map[string]bool{}
-	for i, r := range d.Repositories {
-		p := fmt.Sprintf("repositories[%d]", i)
-		if _, _, _, err := ParseRepository(r); err != nil {
-			v.ps.add(p, "%s", sentence(err.Error()))
-		} else if seen[strings.ToLower(r)] {
-			v.ps.add(p, "%s is listed twice.", r)
-		}
-		seen[strings.ToLower(r)] = true
-	}
 	if !slices.Contains([]string{OncePerItem, OncePerHead, OncePerEvent}, d.OncePer) {
 		v.ps.add("once_per", "once_per must be item, head or event, not %q.", clip(d.OncePer, 40))
 	}
@@ -257,16 +244,29 @@ func (v *validator) definition() {
 		v.ps.add("if_running", "if_running must be skip, replace or allow, not %q.", clip(d.IfRunning, 40))
 	}
 	v.itemLessRules()
+	matchers := 0
+	for _, t := range d.Triggers {
+		matchers++
+		if t.Repository != nil {
+			matchers += len(t.Repository.Events)
+		}
+	}
 	switch {
 	case len(d.Triggers) == 0:
-		v.ps.add("triggers", "Add at least one trigger: an event or a command.")
-	case len(d.Triggers) > maxTriggers:
-		v.ps.add("triggers", "A workflow may have at most %d triggers.", maxTriggers)
+		v.ps.add("triggers", "Add at least one trigger: a repository trigger with its events, a webhook, a schedule or a form.")
+	case matchers > maxTriggers:
+		v.ps.add("triggers", "A workflow may have at most %d triggers and events of repository triggers together.", maxTriggers)
 	}
 	ids := map[string]string{}
+	repos := 0
 	for i, t := range d.Triggers {
 		p := fmt.Sprintf("triggers[%d]", i)
-		v.trigger(t, p)
+		if t.Repository != nil {
+			repos += len(t.Repository.Repositories)
+			v.repositoryTrigger(t, p)
+		} else {
+			v.eventTrigger(t, p)
+		}
 		switch prev, dup := ids[t.ID]; {
 		case t.ID == "":
 		case !idRe.MatchString(t.ID):
@@ -276,6 +276,12 @@ func (v *validator) definition() {
 		default:
 			ids[t.ID] = p
 		}
+	}
+	if len(d.Triggers) > 0 && !slices.ContainsFunc(d.Triggers, func(t Trigger) bool { return !t.Off }) {
+		v.ps.add("triggers", "The settings switch every trigger off, so nothing would start this workflow.")
+	}
+	if repos > maxRepositories {
+		v.ps.add("triggers", "A workflow's repository triggers may name at most %d repositories together.", maxRepositories)
 	}
 	v.cases(d.CancelOn, "cancel_on", scope{steps: true, order: 1 << 30, waitEvent: true}, true)
 	if d.If != nil {
@@ -290,6 +296,52 @@ func (v *validator) definition() {
 
 func plainLine(s string) bool {
 	return !strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// repositoryTrigger checks a repository trigger: its references and its
+// events. No repositories is not a problem here (a template or a draft has
+// none); the engine refuses it on an enabled workflow.
+func (v *validator) repositoryTrigger(t Trigger, path string) {
+	rp := path + ".repository"
+	seen := map[string]bool{}
+	for j, r := range t.Repository.Repositories {
+		p := fmt.Sprintf("%s.repositories[%d]", rp, j)
+		if _, _, _, err := ParseRepository(r); err != nil {
+			v.ps.add(p, "%s", sentence(err.Error()))
+		} else if seen[strings.ToLower(r)] {
+			v.ps.add(p, "%s is listed twice.", r)
+		}
+		seen[strings.ToLower(r)] = true
+	}
+	if len(t.Repository.Events) == 0 && !t.Off {
+		v.ps.add(rp+".events", "Add at least one event or comment command the trigger starts runs on.")
+	}
+	for j, m := range t.Repository.Events {
+		p := fmt.Sprintf("%s.events[%d]", rp, j)
+		if et, ok := v.c.Event(m.Event); ok && !et.HasItem() {
+			v.ps.add(p+".event", "%s is about no issue or pull request, so it is a trigger of its own, not an event of a repository trigger.", et.Name)
+			continue
+		}
+		if m.ID != "" {
+			v.ps.add(p+".id", "An id names the trigger, not one of its events; put it next to repository.")
+		}
+		v.trigger(m, p)
+	}
+}
+
+// eventTrigger checks a trigger outside a repository trigger: only events
+// without an item stand there.
+func (v *validator) eventTrigger(t Trigger, path string) {
+	if et, ok := v.c.Event(t.Event); t.Command != "" || ok && et.HasItem() {
+		what := "A comment command"
+		if t.Command == "" {
+			what = et.Name
+		}
+		v.ps.add(path, "%s is about an issue or pull request, so it belongs among the events of a repository trigger, "+
+			"which also names the repositories it listens to.", what)
+		return
+	}
+	v.trigger(t.Match, path)
 }
 
 func (v *validator) trigger(t Match, path string) {
@@ -1028,7 +1080,8 @@ func (v *validator) path(p, at string, sc scope) (vtype, bool) {
 // they all agree, item otherwise.
 func (v *validator) itemType() string {
 	kind := ""
-	for _, t := range v.d.Triggers {
+	for _, l := range v.d.Listeners() {
+		t := l.Match
 		k := t.On
 		if t.Event != "" {
 			et, _ := v.c.Event(t.Event)

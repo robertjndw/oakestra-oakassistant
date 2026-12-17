@@ -22,11 +22,22 @@ import (
 
 // Steps returns every step block the server ships, in the order the
 // catalog lists them (the admin API serves that order, and Validate names
-// the step types in it). Blocks that write comment commands into what they
+// the step types in it): grouped by category, in the order of
+// workflow.StepCategories, so a builder can list them as they come. Blocks that write comment commands into what they
 // post get "", the default trigger.
 func Steps() []steps.Block {
 	return []steps.Block{
 		agentstep.Block(),
+		httpreq.Block(),
+		notify.Block(),
+		steps.StartWorkflowBlock(),
+		forgeact.CommentBlock(),
+		forgeact.AddLabelsBlock(),
+		forgeact.AssignBlock(),
+		forgeact.UnassignBlock(),
+		forgeact.SetIssueTypeBlock(),
+		createissue.Block(),
+		forgeact.OpenPullBlock(),
 		reviewstep.Block(),
 		reviewstep.PostBlock(),
 		triagestep.Block(""),
@@ -34,20 +45,10 @@ func Steps() []steps.Block {
 		fixstep.PlanBlock(),
 		fixstep.PostPlanBlock(""),
 		fixstep.ImplementBlock(""),
-		forgeact.OpenPullBlock(),
 		fixstep.FeedbackBlock(),
 		fixstep.PushBlock(),
 		fixstep.HandOverBlock(),
 		fixstep.PostStatusBlock(""),
-		forgeact.CommentBlock(),
-		forgeact.AddLabelsBlock(),
-		forgeact.AssignBlock(),
-		forgeact.UnassignBlock(),
-		forgeact.SetIssueTypeBlock(),
-		createissue.Block(),
-		httpreq.Block(),
-		notify.Block(),
-		steps.StartWorkflowBlock(),
 	}
 }
 

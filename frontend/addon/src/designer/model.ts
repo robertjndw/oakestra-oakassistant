@@ -1,4 +1,4 @@
-import type { WorkflowDefinition, WorkflowStep } from '../api/types';
+import type { Match, RepositoryTrigger, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
 import { definitionReads, rewriteDefinition, rewriteStep, stepReads } from './refs';
 
 // Every function here is pure: it returns a new definition that shares what it did not touch, and
@@ -388,8 +388,6 @@ export function removalImpact(def: WorkflowDefinition, path: string): Impact[] {
     .filter((i) => i.readBy.length > 0);
 }
 
-type Trigger = WorkflowDefinition['triggers'][number];
-
 /** Adds a trigger at `index` of the list. */
 export function insertTrigger(def: WorkflowDefinition, index: number, trigger: Trigger): WorkflowDefinition | undefined {
   const list = def.triggers ?? [];
@@ -406,4 +404,38 @@ export function updateTrigger(def: WorkflowDefinition, index: number, fn: (trigg
 export function removeTrigger(def: WorkflowDefinition, index: number): WorkflowDefinition | undefined {
   const list = def.triggers ?? [];
   return index >= 0 && index < list.length ? { ...def, triggers: list.filter((_t, i) => i !== index) } : undefined;
+}
+
+/** The repository block of a trigger, with both lists present even where the server left one out. */
+export function repositoryOf(trigger: Trigger | undefined): RepositoryTrigger | undefined {
+  const r = trigger?.repository;
+  if (!isObj(r)) return undefined;
+  return { ...r, repositories: Array.isArray(r.repositories) ? r.repositories : [], events: Array.isArray(r.events) ? r.events : [] };
+}
+
+/** Changes the repository block of the trigger at `index`; undefined when that trigger is not a repository trigger. */
+export function updateRepository(def: WorkflowDefinition, index: number, fn: (r: RepositoryTrigger) => RepositoryTrigger): WorkflowDefinition | undefined {
+  const current = repositoryOf(def.triggers?.[index]);
+  return current && updateTrigger(def, index, (t) => ({ ...t, repository: fn(current) }));
+}
+
+export interface PlacedEvent {
+  /** The index of the repository trigger in `triggers`. */
+  trigger: number;
+  /** The index in its `events`. */
+  index: number;
+  match: Match;
+}
+
+/** Every event and command inside the repository triggers, in document order. */
+export function repositoryEvents(def: WorkflowDefinition): PlacedEvent[] {
+  return (def.triggers ?? []).flatMap((t, trigger) => (repositoryOf(t)?.events ?? []).map((match, index) => ({ trigger, index, match })));
+}
+
+/** The indexes of the repository triggers that name no repository yet: such a workflow can only be saved switched off. */
+export function triggersWithoutRepository(def: WorkflowDefinition): number[] {
+  return (def.triggers ?? []).flatMap((t, i) => {
+    const r = repositoryOf(t);
+    return r && r.repositories.length === 0 ? [i] : [];
+  });
 }

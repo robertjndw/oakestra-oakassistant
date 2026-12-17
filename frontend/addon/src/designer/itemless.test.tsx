@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
 import { Harness, pick, render, stubFlowDom } from '../../test/designer-harness';
-import type { Integration, WorkflowDefinition } from '../api/types';
+import type { Integration, RepositoryTrigger, WorkflowDefinition } from '../api/types';
 import { paletteEntries, referencesAt, triggerEntries } from './catalog';
 import { moveStep, placementRefusal } from './model';
 import { IntegrationSelect } from './inspector/integration-input';
@@ -17,37 +17,41 @@ import { generateSecret } from '../workflows/secret';
 stubFlowDom();
 
 const catalog = catalogFixture();
-const def = (over: Partial<WorkflowDefinition> = {}): WorkflowDefinition => ({ name: 'W', repositories: [], triggers: [], steps: [], ...over });
+const def = (over: Partial<WorkflowDefinition> = {}): WorkflowDefinition => ({ name: 'W', triggers: [], steps: [], ...over });
+const repo = (r: RepositoryTrigger = { repositories: [], events: [] }) => ({ repository: r });
 
 describe('trigger choices', () => {
-  const entry = (d: WorkflowDefinition, id: string) => triggerEntries(catalog, d).find((e) => e.id === id)!;
+  const entry = (d: WorkflowDefinition, id: string, hasConnection = true) => triggerEntries(catalog, d, { hasConnection }).find((e) => e.id === id)!;
 
-  it('groups the triggers without an item apart from the others', () => {
+  it('offers one node each: Repository, Webhook, Schedule and Form, all usable on an empty workflow', () => {
     const all = triggerEntries(catalog, def());
-    expect(all.find((e) => e.id === 'event:webhook.received')?.category).toBe('Without an issue or pull request');
-    expect(all.find((e) => e.id === 'event:schedule.due')?.category).toBe('Without an issue or pull request');
-    expect(all.find((e) => e.id === 'event:manual.started')?.category).toBe('Without an issue or pull request');
-    expect(all.find((e) => e.id === 'event:issue.opened')?.category).not.toBe('Without an issue or pull request');
+    expect(all.map((e) => e.id)).toEqual(['trigger:repository', 'trigger:webhook', 'trigger:schedule', 'trigger:manual']);
     expect(all.every((e) => e.disabled === undefined)).toBe(true);
   });
 
   it('refuses a mix before it is made, with the reason, in both directions', () => {
-    const withIssue = def({ triggers: [{ event: 'issue.opened' }] });
-    expect(entry(withIssue, 'event:webhook.received').disabled).toMatch(/triggers about an issue or pull request/);
-    expect(entry(withIssue, 'event:webhook.received').disabled).toMatch(/second workflow/);
-    expect(entry(withIssue, 'event:issue.closed').disabled).toBeUndefined();
+    const withRepository = def({ triggers: [repo({ repositories: [], events: [{ event: 'issue.opened' }] })] });
+    expect(entry(withRepository, 'trigger:webhook').disabled).toMatch(/Repository trigger/);
+    expect(entry(withRepository, 'trigger:webhook').disabled).toMatch(/second workflow/);
+    expect(entry(withRepository, 'trigger:repository').disabled).toBeUndefined();
     const withHook = def({ triggers: [{ id: 'h', event: 'webhook.received' }] });
-    expect(entry(withHook, 'command').disabled).toMatch(/triggers that have no issue or pull request/);
-    expect(entry(withHook, 'event:issue.opened').disabled).toBeDefined();
-    expect(entry(withHook, 'event:schedule.due').disabled).toBeUndefined();
-    expect(entry(def({ triggers: [{ command: 'fix' }] }), 'event:schedule.due').disabled).toBeDefined();
+    expect(entry(withHook, 'trigger:repository').disabled).toMatch(/webhook, schedule or form/);
+    expect(entry(withHook, 'trigger:schedule').disabled).toBeUndefined();
   });
 
-  it('gives a trigger that needs an id a free one, and a schedule a cron to start from', () => {
+  it('disables Repository without an account and says where to set one up', () => {
+    const e = entry(def(), 'trigger:repository', false);
+    expect(e.disabled).toMatch(/account/);
+    expect(e.fix).toBe('integrations');
+    expect(entry(def(), 'trigger:webhook', false).disabled).toBeUndefined();
+  });
+
+  it('starts a Repository node empty, gives a trigger that needs an id a free one, and a schedule a cron to start from', () => {
+    expect(entry(def(), 'trigger:repository').make(def())).toEqual({ repository: { repositories: [], events: [] } });
     const d = def({ triggers: [{ id: 'webhook', event: 'webhook.received' }] });
-    expect(entry(d, 'event:webhook.received').make(d)).toEqual({ event: 'webhook.received', id: 'webhook_2' });
-    expect(entry(def(), 'event:schedule.due').make(def())).toEqual({ event: 'schedule.due', with: { cron: '0 * * * *' } });
-    expect(entry(def(), 'event:manual.started').make(def())).toEqual({ event: 'manual.started' });
+    expect(entry(d, 'trigger:webhook').make(d)).toEqual({ event: 'webhook.received', id: 'webhook_2' });
+    expect(entry(def(), 'trigger:schedule').make(def())).toEqual({ event: 'schedule.due', with: { cron: '0 * * * *' } });
+    expect(entry(def(), 'trigger:manual').make(def())).toEqual({ event: 'manual.started' });
   });
 });
 
@@ -118,7 +122,7 @@ describe('schedule', () => {
     const seen: WorkflowDefinition[] = [];
     const user = userEvent.setup();
     render(<Harness initial={def({ triggers: [{ id: 'nightly', event: 'schedule.due', with: { cron: '0 6 * * *', timezone: 'UTC' } }], steps: [{ id: 's', uses: 'agent', with: { workspace: 'none', prompt: 'x' } }] })} onChange={(d) => seen.push(d)} />);
-    await pick('Trigger');
+    await pick('Schedule trigger');
     expect(await screen.findByText('Every day at 06:00 (UTC).')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('At'), { target: { value: '07:15' } });
     expect(seen.at(-1)?.triggers[0]?.with?.cron).toBe('15 7 * * *');
@@ -133,7 +137,7 @@ describe('manual trigger form fields', () => {
     const seen: WorkflowDefinition[] = [];
     const user = userEvent.setup();
     render(<Harness initial={def({ triggers: [{ id: 'm', event: 'manual.started' }], steps: [{ id: 's', uses: 'agent', with: { workspace: 'none', prompt: 'x' } }] })} onChange={(d) => seen.push(d)} />);
-    await pick('Trigger');
+    await pick('Started by hand trigger');
     await user.click(await screen.findByRole('button', { name: 'Add a field' }));
     expect(seen.at(-1)?.triggers[0]?.with?.fields).toEqual({ field_1: { type: 'text' } });
     await user.click(screen.getByText('field_1'));
@@ -196,7 +200,7 @@ describe('integration inputs', () => {
   });
 
   it('is what the designer shows for the integration input of a step', async () => {
-    render(<Harness initial={def({ triggers: [{ command: 'run', on: 'issue' }], steps: [{ id: 'tell', uses: 'notify.send', with: { integration: 'ops', text: 'Hi' } }] })} />);
+    render(<Harness initial={def({ triggers: [repo({ repositories: [], events: [{ command: 'run', on: 'issue' }] })], steps: [{ id: 'tell', uses: 'notify.send', with: { integration: 'ops', text: 'Hi' } }] })} />);
     await pick('Send a message tell');
     expect(await screen.findByRole('combobox', { name: 'integration' })).toBeInTheDocument();
   });
@@ -260,7 +264,7 @@ describe('workflow panel without an item', () => {
     const seen: WorkflowDefinition[] = [];
     const user = userEvent.setup();
     const { unmount } = render(<Harness initial={hook()} onChange={(d) => seen.push(d)} />);
-    expect(await screen.findByText(/listens to no repository/)).toBeInTheDocument();
+    expect(await screen.findByText(/every call, due time or form starts its own run/)).toBeInTheDocument();
     expect(screen.queryByText('Cancel the run when')).toBeNull();
     expect(screen.queryByText('Repositories')).toBeNull();
     unmount();

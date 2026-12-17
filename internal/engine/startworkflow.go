@@ -46,24 +46,24 @@ func (s startWorkflow) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (
 	if !t.Enabled {
 		return steps.Result{}, steps.Skip("The workflow %q is disabled.", name)
 	}
+	on, listens, err := triggersOn(ctx, e.o.DB, t.ID, st.run.RepositoryID)
+	if err != nil {
+		return steps.Result{}, err
+	}
+	if !listens {
+		return steps.Result{}, steps.Skip("The workflow %q does not run on this repository.", name)
+	}
+	// Only a repository trigger that names this repository may take it.
 	var trig *workflow.Match
 	in := &incoming{names: []string{workflowStarted}, repoID: st.run.RepositoryID, subject: st.run.Subject}
-	for i := range t.run.Triggers {
-		if ok, _ := matches(ctx, t.run.Triggers[i], in, nil, nil); ok {
-			trig = &t.run.Triggers[i]
+	for _, l := range listenersAt(t.run, on) {
+		if ok, _ := matches(ctx, l.Match, in, nil, nil); ok {
+			trig = &l.Match
 			break
 		}
 	}
 	if trig == nil {
-		return steps.Result{}, steps.Skip("The workflow %q has no %s trigger for this item.", name, workflowStarted)
-	}
-	var on int
-	if err := e.o.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_repositories WHERE workflow_id = ? AND repository_id = ?`,
-		t.ID, st.run.RepositoryID).Scan(&on); err != nil {
-		return steps.Result{}, err
-	}
-	if on == 0 {
-		return steps.Result{}, steps.Skip("The workflow %q does not run on this repository.", name)
+		return steps.Result{}, steps.Skip("The workflow %q has no %s trigger for this item on this repository.", name, workflowStarted)
 	}
 	if st.run.DryRun {
 		return steps.Result{Preview: &steps.Preview{Kind: startWorkflowStep,

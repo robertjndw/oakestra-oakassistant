@@ -1,6 +1,6 @@
-import type { Catalog, CatalogEvent, CatalogOutput, CatalogStep, Condition, Json, WorkflowDefinition, WorkflowStep } from '../api/types';
+import type { Catalog, CatalogEvent, CatalogOutput, CatalogStep, CatalogTrigger, Condition, Json, Match, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
 import { readSettings } from '../workflows/settings';
-import { parsePath, previousIterationSteps, stepAt, stepKind, stepsBefore, uniqueId } from './model';
+import { parsePath, previousIterationSteps, repositoryEvents, repositoryOf, stepAt, stepKind, stepsBefore, uniqueId } from './model';
 
 /** Event sources that bring no issue or pull request with them. */
 export const ITEMLESS_SOURCES = new Set(['webhook', 'schedule', 'manual']);
@@ -16,7 +16,7 @@ export function stepType(catalog: Catalog, step: WorkflowStep): CatalogStep | un
 /** True when every trigger comes from a source without an item, so steps that need one cannot work. */
 export function lacksItem(def: WorkflowDefinition, catalog: Catalog): boolean {
   const triggers = def.triggers ?? [];
-  return triggers.length > 0 && triggers.every((t) => ITEMLESS_SOURCES.has(eventOf(catalog, t.event)?.source ?? ''));
+  return triggers.length > 0 && triggers.every((t) => triggerKindOf(catalog, t) === 'itemless');
 }
 
 export const NO_ITEM_REASON = 'Needs an issue or pull request, and this workflow\'s triggers do not provide one.';
@@ -133,9 +133,9 @@ export function matches(entry: { title: string; description: string; category: s
 
 export type TriggerKind = 'item' | 'itemless';
 
-/** Whether a trigger is about an issue or pull request (events of a forge or a workflow, commands) or about none. */
-export function triggerKindOf(catalog: Catalog, t: { event?: string; command?: string }): TriggerKind | undefined {
-  if (t.command !== undefined) return 'item';
+/** Whether a trigger is about an issue or pull request (a repository trigger) or about none (webhook, schedule, form). */
+export function triggerKindOf(catalog: Catalog, t: Trigger): TriggerKind | undefined {
+  if (repositoryOf(t)) return 'item';
   const e = eventOf(catalog, t.event);
   if (!e) return undefined;
   return ITEMLESS_SOURCES.has(e.source ?? '') ? 'itemless' : 'item';
@@ -143,8 +143,9 @@ export function triggerKindOf(catalog: Catalog, t: { event?: string; command?: s
 
 // Short, because it repeats on every refused entry; the server's full wording (triggers are all about an
 // issue or pull request or all without one) is boiled down to the reason.
-const REASON_ITEMLESS = 'Cannot be combined with triggers about an issue or pull request. Make a second workflow for this.';
-const REASON_ITEM = 'Cannot be combined with triggers that have no issue or pull request. Make a second workflow for this.';
+const REASON_ITEMLESS = 'Cannot be combined with a Repository trigger. Make a second workflow for this.';
+const REASON_ITEM = 'Cannot be combined with a webhook, schedule or form trigger. Make a second workflow for this.';
+export const NO_CONNECTION_REASON = 'Needs an account, such as a GitHub App, to watch repositories.';
 
 /** The five-field cron of a new schedule: every hour on the hour. */
 export const DEFAULT_CRON = '0 * * * *';
@@ -156,55 +157,102 @@ export interface TriggerEntry {
   category: string;
   icon?: string;
   disabled?: string;
-  make: (def: WorkflowDefinition) => Record<string, Json>;
+  /** Where to go to remove the reason it is disabled. */
+  fix?: 'integrations';
+  make: (def: WorkflowDefinition) => Trigger;
+}
+
+/** What a server without the grouped triggers in its catalog would have offered: the same four nodes. */
+function fallbackTriggers(catalog: Catalog): CatalogTrigger[] {
+  const repository: CatalogTrigger = {
+    id: 'repository',
+    title: 'Repository',
+    description: 'Something happens in a repository: an issue or pull request opens, a comment names a command, and more.',
+    icon: 'folder-git-2',
+    category: 'Triggers',
+    events: catalog.events.filter((e) => !ITEMLESS_SOURCES.has(e.source ?? '') && !e.watched).map((e) => e.name),
+    requires: 'connection',
+  };
+  const rest = catalog.events
+    .filter((e) => ITEMLESS_SOURCES.has(e.source ?? ''))
+    .map((e): CatalogTrigger => ({ id: e.source ?? e.name, title: e.title ?? e.name, description: e.description, icon: e.icon, category: 'Triggers', events: [e.name] }));
+  return [repository, ...rest];
+}
+
+export const catalogTriggers = (catalog: Catalog): CatalogTrigger[] => catalog.triggers ?? fallbackTriggers(catalog);
+
+function makeEventTrigger(e: CatalogEvent | undefined, name: string, def: WorkflowDefinition): Trigger {
+  const trigger: Trigger = { event: name };
+  // Something outside the definition (a webhook's address and secret) belongs to such a trigger, so it needs a name that survives edits.
+  if (e?.needs_id) trigger.id = uniqueId(def, name.split('.')[0] ?? 'trigger');
+  const withDefaults: Record<string, Json> = {};
+  for (const i of e?.inputs ?? []) {
+    if (i.name === 'cron') withDefaults.cron = DEFAULT_CRON;
+    else if (i.required && i.default !== undefined) withDefaults[i.name] = i.default;
+  }
+  if (Object.keys(withDefaults).length > 0) trigger.with = withDefaults;
+  return trigger;
 }
 
 /**
- * Triggers are chosen from the events the catalog lists, plus a command. The ones without an issue or
- * pull request have a group of their own, and are refused, with the reason, beside triggers of the
- * other kind: the server would refuse the save, and it is kinder to say so before the choice.
+ * The trigger nodes the catalog offers: Repository, then one per trigger without an item. Repository
+ * needs an account to watch with, and the two kinds do not mix in one workflow: both are listed with
+ * the reason rather than hidden, since the server would refuse the save.
  */
-export function triggerEntries(catalog: Catalog, def?: WorkflowDefinition): TriggerEntry[] {
+export function triggerEntries(catalog: Catalog, def: WorkflowDefinition | undefined, { hasConnection = true }: { hasConnection?: boolean } = {}): TriggerEntry[] {
   const existing = new Set((def?.triggers ?? []).map((t) => triggerKindOf(catalog, t)).filter((k): k is TriggerKind => k !== undefined));
   const refuse = (kind: TriggerKind): string | undefined => {
     if (existing.size === 0 || (existing.size === 1 && existing.has(kind))) return undefined;
     return kind === 'itemless' ? REASON_ITEMLESS : REASON_ITEM;
   };
-  const events = catalog.events
-    .filter((e) => !e.watched)
-    .map((e): TriggerEntry => {
-      const kind: TriggerKind = ITEMLESS_SOURCES.has(e.source ?? '') ? 'itemless' : 'item';
-      return {
-        id: `event:${e.name}`,
-        title: e.title ?? e.name,
-        description: e.description,
-        category: kind === 'itemless' ? 'Without an issue or pull request' : (e.category ?? 'Events'),
-        icon: e.icon,
-        disabled: refuse(kind),
-        make: (d) => {
-          const trigger: Record<string, Json> = { event: e.name };
-          // Something outside the definition (a webhook's address and secret) belongs to such a trigger, so it needs a name that survives edits.
-          if (e.needs_id) trigger.id = uniqueId(d, e.name.split('.')[0] ?? 'trigger');
-          const withDefaults: Record<string, Json> = {};
-          for (const i of e.inputs ?? []) {
-            if (i.name === 'cron') withDefaults.cron = DEFAULT_CRON;
-            else if (i.required && i.default !== undefined) withDefaults[i.name] = i.default;
-          }
-          if (Object.keys(withDefaults).length > 0) trigger.with = withDefaults;
-          return trigger;
-        },
-      };
-    });
-  const command: TriggerEntry = {
-    id: 'command',
-    title: 'Command',
-    description: 'A person writes a command such as /oak <name> in a comment.',
-    category: 'Comments',
-    icon: 'message-square',
-    disabled: refuse('item'),
-    make: () => ({ command: 'run', on: 'issue' }),
-  };
-  return [command, ...events];
+  return catalogTriggers(catalog).map((t): TriggerEntry => {
+    const isRepository = t.id === 'repository';
+    const kind: TriggerKind = isRepository ? 'item' : 'itemless';
+    const needsAccount = t.requires === 'connection' && !hasConnection;
+    const event = t.events[0] ?? '';
+    return {
+      id: `trigger:${t.id}`,
+      title: t.title,
+      description: t.description,
+      category: t.category ?? 'Triggers',
+      icon: t.icon,
+      disabled: needsAccount ? NO_CONNECTION_REASON : refuse(kind),
+      fix: needsAccount ? 'integrations' : undefined,
+      make: (d) => (isRepository ? { repository: { repositories: [], events: [] } } : makeEventTrigger(eventOf(catalog, event), event, d)),
+    };
+  });
+}
+
+/** How the repository trigger groups its events, in this order. */
+const EVENT_GROUPS: { title: string; test: (e: CatalogEvent) => boolean }[] = [
+  { title: 'Issues', test: (e) => e.source === 'repository' && e.item === 'issue' },
+  { title: 'Pull requests', test: (e) => e.source === 'repository' && e.item === 'pull' },
+  { title: 'Comments', test: (e) => e.source === 'repository' && e.item !== 'issue' && e.item !== 'pull' },
+  { title: 'Other workflows', test: (e) => e.source === 'workflow' },
+];
+
+export interface EventGroup {
+  title: string;
+  events: CatalogEvent[];
+}
+
+/** The events a repository trigger offers: those with an item that start a run, never the ones only a wait watches. */
+export function repositoryEventGroups(catalog: Catalog): EventGroup[] {
+  const listed = catalogTriggers(catalog).find((t) => t.id === 'repository')?.events;
+  const offered = catalog.events.filter((e) => (listed ? listed.includes(e.name) : !e.watched && !ITEMLESS_SOURCES.has(e.source ?? '')));
+  return EVENT_GROUPS.map((g) => ({ title: g.title, events: offered.filter(g.test) })).filter((g) => g.events.length > 0);
+}
+
+/** What a trigger node is called: Repository, or its event's title. */
+export function triggerTitle(catalog: Catalog, t: Trigger): string {
+  if (repositoryOf(t)) return 'Repository';
+  return eventOf(catalog, t.event)?.title ?? t.event ?? 'Trigger';
+}
+
+/** A matcher in plain words: the event's title, or the command as it is written. */
+export function matchWords(catalog: Catalog, m: Match): string {
+  if (m.command !== undefined) return `/oak ${m.command}`.trim();
+  return eventOf(catalog, m.event)?.title ?? m.event ?? 'Unknown event';
 }
 
 // What a step's settings switch off: only conditions that read settings alone can be decided here,
@@ -299,7 +347,9 @@ export function referencesAt(def: WorkflowDefinition, catalog: Catalog, path: st
     for (const f of fieldsOf(catalog, 'event', 'event')) out.push({ path: `event.${f.name}`, type: f.type, description: f.description, group: 'The event' });
   }
   if (!lacksItem(def, catalog)) {
-    const itemType = def.triggers?.every((t) => (t.on ?? eventOf(catalog, t.event)?.item) === 'pull') ? 'pull' : def.triggers?.every((t) => (t.on ?? eventOf(catalog, t.event)?.item) === 'issue') ? 'issue' : 'item';
+    // Only when every event of every repository trigger is about the same kind does item have its fields.
+    const kinds = repositoryEvents(def).map(({ match }) => match.on ?? eventOf(catalog, match.event)?.item);
+    const itemType = kinds.length > 0 && kinds.every((k) => k === 'pull') ? 'pull' : kinds.length > 0 && kinds.every((k) => k === 'issue') ? 'issue' : 'item';
     for (const f of fieldsOf(catalog, itemType, 'item')) out.push({ path: `item.${f.name}`, type: f.type, description: f.description, group: 'The issue or pull request' });
   }
   if (path) {

@@ -276,7 +276,7 @@ func TestSetupDecisionModelStep(t *testing.T) {
 		t.Fatalf("unconfigured = %+v, complete %v", st, s.Complete)
 	}
 	for _, other := range s.Steps {
-		if other.ID != StepDecisionModel && other.Optional {
+		if other.ID != StepDecisionModel && other.ID != StepConnection && other.ID != StepAccess && other.Optional {
 			t.Fatalf("%s is optional", other.ID)
 		}
 	}

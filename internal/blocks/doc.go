@@ -8,12 +8,16 @@
 // one is an error; start_workflow is the one block without an
 // implementation, because the engine implements it (steps.EngineImplemented).
 //
+// Steps lists the blocks grouped by category in the order of
+// workflow.StepCategories (general ones first, then those about
+// repositories and code), since a builder shows them in catalog order.
 // Adding a step type is one package under internal/steps that exports its
-// block, plus one line in Steps.
+// block, plus one line in Steps, in its category's place.
 //
 // Triggers lists the triggers without an item the same way (webhook,
 // schedule, manual, one line each): Catalog appends their events after
-// the forge's, and DefaultTriggers is the triggers.Registry the engine
+// the forge's, and the catalog offers one trigger node per trigger after
+// the repository trigger, and DefaultTriggers is the triggers.Registry the engine
 // fires them from.
 //
 // Integrations adapts the integrations package (store and client) to

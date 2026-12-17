@@ -18,8 +18,11 @@ import (
 const branchFlow = `
 name: Branch
 triggers:
-  - command: go
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: go
+          on: issue
 steps:
   - id: ask
     uses: agent
@@ -130,8 +133,11 @@ func TestBranchArmIsKeptOnRetry(t *testing.T) {
 const parallelFlow = `
 name: Parallel
 triggers:
-  - command: go
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: go
+          on: issue
 steps:
   - id: both
     parallel:
@@ -246,8 +252,11 @@ func TestParallelCancelStopsEveryLane(t *testing.T) {
 const nestedFlow = `
 name: Nested
 triggers:
-  - command: go
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: go
+          on: issue
 steps:
   - id: loop
     repeat:
@@ -361,7 +370,7 @@ func randomFlow(seed uint64) string {
 	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	n := 0
 	var b strings.Builder
-	b.WriteString("name: Random\ntriggers:\n  - command: go\n    on: issue\nsteps:\n")
+	b.WriteString("name: Random\ntriggers:\n  - repository:\n      repositories: [fake:oak/app]\n      events: [{command: go, on: issue}]\nsteps:\n")
 	var list func(indent string, depth int, inLane bool)
 	leaf := func(indent string) {
 		n++

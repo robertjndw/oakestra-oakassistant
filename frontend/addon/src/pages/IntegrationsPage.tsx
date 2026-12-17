@@ -27,15 +27,30 @@ import {
   Stack,
 } from '@oakestra/ui';
 import { DataList } from '@oakestra/ui/data-table';
-import { CircleCheckIcon, CircleXIcon, PencilIcon, PlayIcon, PlugIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import { CircleCheckIcon, CircleXIcon, LinkIcon, PencilIcon, PlayIcon, PlugIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
-import { errorText, type Integration, useDeleteIntegration, useIntegrations, useIsAdmin, useTestIntegration } from '../api';
+import {
+  type Connection,
+  errorText,
+  type Integration,
+  useConnections,
+  useDeleteIntegration,
+  useIntegrations,
+  useIsAdmin,
+  useRepositories,
+  useTestIntegration,
+} from '../api';
+import { AccountRow } from '../components/account-row';
 import { BackendErrorAlert } from '../components/backend-error';
 import { PendingStatus } from '../components/checks';
+import { ConnectionDialog } from '../components/connection-dialogs';
 import { IntegrationForm, KIND_LABELS } from '../components/integration-form';
+import { SetupBanner } from '../components/setup-banner';
+import { returnHandlers } from '../platforms';
 
 // Module scope: this feeds the row model and must keep its identity.
+const accountSearchValue = (connection: Connection) => `${connection.name} ${connection.base_url} ${Object.values(connection.config).join(' ')} ${connection.handle}`;
 const searchValue = (integration: Integration) => `${integration.name} ${integration.kind} ${integration.base_url}`;
 
 function IntegrationDialog({ integration, onClose }: { integration?: Integration; onClose: () => void }) {
@@ -43,9 +58,9 @@ function IntegrationDialog({ integration, onClose }: { integration?: Integration
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>{integration ? `Edit ${integration.name}` : 'Add integration'}</DialogTitle>
+          <DialogTitle>{integration ? `Edit ${integration.name}` : 'Add service'}</DialogTitle>
           <DialogDescription>
-            An integration lets workflows call an HTTP service or post to a chat channel. The credential stays on the server.
+            A service lets the steps of a workflow call an HTTP API or post to a chat channel. The credential stays on the server.
           </DialogDescription>
         </DialogHeader>
         <IntegrationForm integration={integration} onSaved={onClose} onCancel={onClose} />
@@ -158,9 +173,9 @@ function IntegrationRow({ integration, admin }: { integration: Integration; admi
         open={dialog === 'delete'}
         onOpenChange={(open) => !open && close()}
         title={`Delete ${integration.name}?`}
-        description="This only works when no workflow uses the integration."
+        description="This only works when no workflow uses the service."
         error={remove.error ? errorText(remove.error) : undefined}
-        confirmLabel="Delete integration"
+        confirmLabel="Delete service"
         pendingLabel="Deleting..."
         destructive
         pending={remove.isPending}
@@ -170,51 +185,115 @@ function IntegrationRow({ integration, admin }: { integration: Integration; admi
   );
 }
 
-export function IntegrationsPage() {
-  const query = useIntegrations();
-  const admin = useIsAdmin();
+function Accounts({ admin }: { admin: boolean }) {
+  const query = useConnections();
+  const repositories = useRepositories();
   const [adding, setAdding] = useState(false);
   const addButton = admin ? (
     <Button onClick={() => setAdding(true)}>
-      <PlusIcon aria-hidden /> Add integration
+      <PlusIcon aria-hidden /> Add account
     </Button>
   ) : null;
   return (
-    <Page title="Integrations" description="The outside services workflows can reach: HTTP APIs and chat channels.">
-      <QueryState query={query} skeleton="cards" errorTitle="Could not load the integrations">
-        {(rows) => (
-          <SectionCard
-            title="Services"
-            description="Workflows name an integration to send a request or a message. Credentials are kept on the server and never shown."
-            actions={rows.length > 0 ? addButton : undefined}
-          >
-            {rows.length > 0 ? (
-              <DataList
-                label="Integrations"
-                noun="integration"
-                data={rows}
-                getRowId={(integration) => integration.id}
-                searchValue={searchValue}
-                hideSearch
-                renderItem={(integration) => <IntegrationRow integration={integration} admin={admin} />}
-              />
-            ) : (
-              <EmptyState
-                size="sm"
-                icon={<PlugIcon />}
-                title="No integrations yet"
-                description={
-                  admin
-                    ? 'Integrations let a workflow call an HTTP service or post to Slack, Mattermost or Discord, for example to announce a triaged issue. Add one to use it in a workflow.'
-                    : 'An administrator can add the services workflows may call or post to.'
-                }
-                actions={addButton}
-              />
-            )}
-          </SectionCard>
-        )}
+    <SectionCard
+      title="Accounts"
+      description="An account is the login OakAssistant works as on a code host such as GitHub. Once one is connected, a workflow can use the Repository trigger to react to issues and pull requests."
+      actions={query.data && query.data.length > 0 ? addButton : undefined}
+    >
+      <QueryState query={query} scope="section" skeleton="list" errorTitle="Could not load the accounts">
+        {(rows) =>
+          rows.length > 0 ? (
+            <DataList
+              label="Accounts"
+              noun="account"
+              data={rows}
+              getRowId={(connection) => connection.id}
+              searchValue={accountSearchValue}
+              hideSearch
+              renderItem={(connection) => (
+                <AccountRow
+                  connection={connection}
+                  admin={admin}
+                  repositories={(repositories.data ?? []).filter((r) => r.connection_id === connection.id).length}
+                />
+              )}
+            />
+          ) : (
+            <EmptyState
+              size="sm"
+              icon={<LinkIcon />}
+              title="No accounts yet"
+              description={
+                admin
+                  ? 'Without an account the Repository trigger is not available. Add one here: the guided steps create the GitHub App for you.'
+                  : 'An administrator has to add an account before workflows can use the Repository trigger.'
+              }
+              actions={addButton}
+            />
+          )
+        }
+      </QueryState>
+      {adding ? <ConnectionDialog onClose={() => setAdding(false)} /> : null}
+    </SectionCard>
+  );
+}
+
+function Services({ admin }: { admin: boolean }) {
+  const query = useIntegrations();
+  const [adding, setAdding] = useState(false);
+  const addButton = admin ? (
+    <Button onClick={() => setAdding(true)}>
+      <PlusIcon aria-hidden /> Add service
+    </Button>
+  ) : null;
+  return (
+    <SectionCard
+      title="Services"
+      description="A service is an outside system that the steps of a workflow send to: an HTTP API or a chat channel. A step names the service. Credentials are kept on the server and never shown."
+      actions={query.data && query.data.length > 0 ? addButton : undefined}
+    >
+      <QueryState query={query} scope="section" skeleton="list" errorTitle="Could not load the services">
+        {(rows) =>
+          rows.length > 0 ? (
+            <DataList
+              label="Services"
+              noun="service"
+              data={rows}
+              getRowId={(integration) => integration.id}
+              searchValue={searchValue}
+              hideSearch
+              renderItem={(integration) => <IntegrationRow integration={integration} admin={admin} />}
+            />
+          ) : (
+            <EmptyState
+              size="sm"
+              icon={<PlugIcon />}
+              title="No services yet"
+              description={
+                admin
+                  ? 'Add a service so a workflow can call an HTTP API or post to Slack, Mattermost or Discord, for example to announce a triaged issue.'
+                  : 'An administrator can add the services workflows may call or post to.'
+              }
+              actions={addButton}
+            />
+          )
+        }
       </QueryState>
       {adding ? <IntegrationDialog onClose={() => setAdding(false)} /> : null}
+    </SectionCard>
+  );
+}
+
+export function IntegrationsPage() {
+  const admin = useIsAdmin();
+  return (
+    <Page title="Integrations" description="What workflows connect to: the accounts that enable the Repository trigger, and the services their steps send to.">
+      {returnHandlers.map(({ kind, Return }) => (
+        <Return key={kind} admin={admin} />
+      ))}
+      <SetupBanner />
+      <Accounts admin={admin} />
+      <Services admin={admin} />
     </Page>
   );
 }

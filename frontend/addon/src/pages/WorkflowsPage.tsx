@@ -5,10 +5,12 @@ import { PlusIcon, WorkflowIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
-import { useIsAdmin, useRepositories, useSetWorkflowEnabled, useWorkflows, type Workflow } from '../api';
+import { type Catalog, useIsAdmin, useRepositories, useSetWorkflowEnabled, useWorkflowCatalog, useWorkflows, type Workflow } from '../api';
 import { ImportProblems } from '../components/import-problems';
 import { NewWorkflowDialog } from '../components/new-workflow-dialog';
 import { SetupBanner } from '../components/setup-banner';
+import { triggerTitle } from '../designer/catalog';
+import { repositoryOf } from '../designer/model';
 import { plural } from '../lib';
 import { modeOf } from '../workflows/mode';
 
@@ -18,6 +20,17 @@ const sortOptions = [
   { id: 'name', label: 'Name', value: (workflow: Workflow) => workflow.name },
   { id: 'changed', label: 'Changed most recently', value: (workflow: Workflow) => workflow.updated_at, desc: true },
 ] as const;
+
+/** Where a workflow listens, in a few words: its repositories, or what starts it when it has none. */
+function whereText(workflow: Workflow, names: string[], catalog: Catalog | undefined): string {
+  const triggers = workflow.definition.triggers ?? [];
+  if (triggers.some((t) => repositoryOf(t))) {
+    if (workflow.repository_ids.length === 0) return 'No repository chosen';
+    return names.length > 0 ? names.join(', ') : plural(workflow.repository_ids.length, 'repository', 'repositories');
+  }
+  if (triggers.length === 0) return 'No trigger yet';
+  return [...new Set(triggers.map((t) => (catalog ? triggerTitle(catalog, t) : (t.event ?? 'Trigger'))))].join(', ');
+}
 
 function EnabledSwitch({ workflow, admin }: { workflow: Workflow; admin: boolean }) {
   const set = useSetWorkflowEnabled();
@@ -36,6 +49,7 @@ function EnabledSwitch({ workflow, admin }: { workflow: Workflow; admin: boolean
 export function WorkflowsPage() {
   const query = useWorkflows();
   const repositories = useRepositories();
+  const catalog = useWorkflowCatalog();
   const admin = useIsAdmin();
   const path = useAddonPath();
   const navigate = useNavigate();
@@ -48,7 +62,7 @@ export function WorkflowsPage() {
   ) : null;
 
   return (
-    <Page title="Workflows" description="What OakAssistant does on a repository: what starts it, and the steps it takes. A workflow can run on several repositories." actions={query.data && query.data.length > 0 ? newButton : null}>
+    <Page title="Workflows" description="What OakAssistant does: what starts a run, and the steps it takes." actions={query.data && query.data.length > 0 ? newButton : null}>
       <SetupBanner />
       <ImportProblems />
       <QueryState query={query} skeleton="list" errorTitle="Could not load the workflows">
@@ -65,7 +79,7 @@ export function WorkflowsPage() {
               <EmptyState
                 icon={<WorkflowIcon />}
                 title="No workflows yet"
-                description={admin ? 'Create one from a built-in template, such as pull request review or issue triage.' : 'An administrator has to create the first workflow.'}
+                description={admin ? 'Start from a template or from a blank one.' : 'An administrator has to create the first workflow.'}
                 actions={newButton}
               />
             }
@@ -85,7 +99,7 @@ export function WorkflowsPage() {
                       <span>Version {workflow.version}</span>
                       {mode ? <span>{mode.text}</span> : null}
                       <span className="oas:min-w-0 oas:truncate" title={names.join(', ')}>
-                        {workflow.repository_ids.length === 0 ? 'No repositories' : names.length > 0 ? names.join(', ') : plural(workflow.repository_ids.length, 'repository', 'repositories')}
+                        {whereText(workflow, names, catalog.data)}
                       </span>
                     </MetaList>
                   </ItemContent>
@@ -101,10 +115,9 @@ export function WorkflowsPage() {
       <NewWorkflowDialog
         open={creating}
         onOpenChange={setCreating}
-        onCreated={(workflow, blank) => {
+        onChoose={(template) => {
           setCreating(false);
-          // A blank workflow is a placeholder to build on, so it opens where it is built.
-          void navigate(blank ? `${path('workflows', workflow.id)}?tab=definition` : path('workflows', workflow.id));
+          void navigate(`${path('workflows', 'new')}?template=${encodeURIComponent(template)}`);
         }}
       />
     </Page>

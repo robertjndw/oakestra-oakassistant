@@ -1,6 +1,6 @@
 {
   "name": "oakassistant",
-  "description": "AI-assisted repository maintenance for Oakestra on GitHub, driven by workflows: built-in ones for pull request review, issue triage, bug enrichment and fix issue, and your own. Polls GitHub, so repositories need no webhook and no public URL; workflows may add webhook, schedule and form triggers, branches and parallel steps, and send to HTTP APIs and Slack, Mattermost or Discord set up under Integrations. Runs every job as a short-lived Oakestra service and uses any OpenAI-compatible endpoint. Job containers reach the server on port 8098.",
+  "description": "A workflow engine on Oakestra that runs assistants, with maintaining code repositories on GitHub as its first use case: built-in workflows for pull request review, issue triage, bug enrichment and fix issue, and your own. A workflow starts from a Repository trigger (polling GitHub, so no webhook and no public URL), a webhook, a schedule or a form, and runs steps such as agents, branches and parallel steps, GitHub actions, HTTP APIs and Slack, Mattermost or Discord messages; accounts and services are set up under Integrations. Runs every job as a short-lived Oakestra service and uses any OpenAI-compatible endpoint. Job containers reach the server on port 8098.",
   "services": [
     {
       "service_name": "oas",

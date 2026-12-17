@@ -177,7 +177,7 @@ func displayPath(path string, q map[string][]string) string {
 // Block is the catalog entry and implementation of http.request.
 func Block() steps.Block {
 	return steps.Block{Impl: Request{}, Type: workflow.StepType{ID: Step, Kind: workflow.KindAction,
-		Title: "HTTP request", Category: workflow.CategoryIntegrations, Icon: "globe",
+		Title: "HTTP request", Category: workflow.CategoryMessages, Icon: "globe",
 		Description: "Sends a request to an HTTP integration an admin set up under Integrations. The address and credential stay " +
 			"with the integration; the workflow only names it. A request other than GET or HEAD whose result is unknown after a " +
 			"crash is never sent twice.",

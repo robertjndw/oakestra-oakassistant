@@ -37,7 +37,11 @@ func withApprovers(logins ...string) func(*workflow.Definition) {
 		}
 	}
 	return func(d *workflow.Definition) {
-		narrow(d.Triggers)
+		for _, t := range d.Triggers {
+			if t.Repository != nil {
+				narrow(t.Repository.Events)
+			}
+		}
 		cases(d.CancelOn)
 		walk(d.Steps)
 	}

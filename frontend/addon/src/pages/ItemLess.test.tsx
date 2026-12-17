@@ -9,9 +9,8 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
-import { adminMe, connection, endpoint, githubPlatform, run, runDetail, runStep, setupFixture, templateDefinition, workflow } from '../../test/fixtures';
+import { adminMe, connection, endpoint, githubPlatform, run, runDetail, runStep, setupFixture, workflow } from '../../test/fixtures';
 import type { Workflow, WorkflowDefinition } from '../api';
-import { NewWorkflowDialog } from '../components/new-workflow-dialog';
 import { RunPage } from './RunPage';
 import { WorkflowPage } from './WorkflowPage';
 
@@ -228,96 +227,3 @@ describe('RunPage without an item', () => {
 });
 
 void run;
-
-describe('New workflow asks for what a template cannot know', () => {
-  const template = {
-    id: 'alert',
-    name: 'Chat alert',
-    description: 'Tells a channel.',
-    definition: {
-      name: 'Chat alert',
-      repositories: [],
-      triggers: [{ id: 'hook', event: 'webhook.received' }],
-      steps: [{ id: 'tell', uses: 'notify.send', with: { integration: 'placeholder', text: 'Hi' } }],
-    },
-  };
-
-  function open(integrations: unknown[]) {
-    const backend = createFakeBackend({
-      'GET /v1/workflow-templates': () => [template],
-      'GET /v1/workflows': () => [],
-      'GET /v1/repositories': () => [],
-      'GET /v1/connections': () => [connection()],
-      'GET /v1/integrations': () => integrations,
-      'POST /v1/workflows': () => json(itemless({ id: 'w10' }), { status: 201 }),
-    });
-    renderInHost(<NewWorkflowDialog open onOpenChange={() => undefined} onCreated={() => undefined} />, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' });
-    return { backend, user: userEvent.setup() };
-  }
-
-  it('blanks the integration, offers only chat ones, refuses to create without one, and lists no repositories', async () => {
-    const { backend, user } = open([
-      { id: 'i1', name: 'ops', kind: 'slack', base_url: '', auth: 'none', username: '', header_name: '', has_secret: true, allow_private_network: false, created_at: 1, updated_at: 1 },
-      { id: 'i2', name: 'api', kind: 'http', base_url: '', auth: 'none', username: '', header_name: '', has_secret: false, allow_private_network: false, created_at: 1, updated_at: 1 },
-    ]);
-    const select = await screen.findByRole('combobox', { name: 'The integration for tell' });
-    expect(select).toHaveTextContent('Choose an integration');
-    expect(screen.queryByText('Repositories')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Create workflow' }));
-    expect(await screen.findByText('Choose an integration.')).toBeInTheDocument();
-    expect(backend.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
-    await user.click(select);
-    expect(screen.queryByRole('option', { name: /api/ })).toBeNull();
-    await user.click(await screen.findByRole('option', { name: 'ops (slack)' }));
-    await user.click(screen.getByRole('button', { name: 'Create workflow' }));
-    await waitFor(() => expect(backend.calls.filter((c) => c.method === 'POST')).toHaveLength(1));
-    const sent = backend.calls.find((c) => c.method === 'POST')?.body as { definition: WorkflowDefinition };
-    expect(sent.definition.steps[0]?.with?.integration).toBe('ops');
-    expect(sent.definition.repositories).toEqual([]);
-  });
-
-  it('points to Integrations when none fits', async () => {
-    open([]);
-    expect(await screen.findByRole('link', { name: 'Add one under Integrations' })).toBeInTheDocument();
-  });
-});
-
-describe('New workflow from the built-in item-less templates', () => {
-  const templates = ['alert-to-issue', 'weekly-docs', 'question-to-chat'].map((id) => {
-    const definition = templateDefinition(id);
-    return { id, name: definition.name, description: definition.description ?? '', yaml: '', definition: { ...definition, repositories: [] } };
-  });
-
-  function open() {
-    const backend = createFakeBackend({
-      'GET /v1/workflow-templates': () => templates,
-      'GET /v1/workflows': () => [],
-      'GET /v1/repositories': () => [{ id: 'r1', connection_id: 'c1', full_name: 'oakestra/docs', owner: 'oakestra', name: 'docs', enabled: true, workflows: [] }],
-      'GET /v1/connections': () => [connection()],
-      'GET /v1/integrations': () => [{ id: 'i1', name: 'team', kind: 'slack', base_url: '', auth: 'none', username: '', header_name: '', has_secret: true, allow_private_network: false, created_at: 1, updated_at: 1 }],
-      'POST /v1/workflows': () => json(itemless({ id: 'w10' }), { status: 201 }),
-    });
-    renderInHost(<NewWorkflowDialog open onOpenChange={() => undefined} onCreated={() => undefined} />, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' });
-    return { backend, user: userEvent.setup() };
-  }
-
-  it('asks for the chat and the repository settings instead of showing the placeholders, and writes the choices', async () => {
-    const { backend, user } = open();
-    // The first template is alert-to-issue: a repository and a chat.
-    expect(await screen.findByRole('combobox', { name: 'Repository for the issues' })).toHaveTextContent('Choose a repository');
-    expect(screen.queryByDisplayValue('team-chat')).toBeNull();
-    expect(screen.queryByDisplayValue('github:your-org/your-repo')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Create workflow' }));
-    expect(await screen.findByText('Choose a repository.')).toBeInTheDocument();
-    expect(backend.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
-    await user.click(screen.getByRole('combobox', { name: 'Repository for the issues' }));
-    await user.click(await screen.findByRole('option', { name: 'oakestra/docs' }));
-    await user.click(screen.getByRole('combobox', { name: 'Chat integration' }));
-    await user.click(await screen.findByRole('option', { name: 'team (slack)' }));
-    await user.click(screen.getByRole('button', { name: 'Create workflow' }));
-    await waitFor(() => expect(backend.calls.filter((c) => c.method === 'POST')).toHaveLength(1));
-    const sent = backend.calls.find((c) => c.method === 'POST')?.body as { definition: WorkflowDefinition };
-    expect(sent.definition.settings).toMatchObject({ repository: { value: 'GitHub App:oakestra/docs' }, chat: { value: 'team' } });
-    expect(sent.definition.repositories).toEqual([]);
-  });
-});

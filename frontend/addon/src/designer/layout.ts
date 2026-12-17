@@ -1,7 +1,7 @@
 import type { Edge, Node } from '@xyflow/react';
 
 import type { WorkflowDefinition, WorkflowStep } from '../api/types';
-import { childLists, stepKind } from './model';
+import { childLists, repositoryOf, stepKind } from './model';
 
 // The flow is a tree (a list of steps, where a step may hold lists), so the layout is one recursive
 // pass over sizes and one over positions, with fixed node sizes: no solver, same input same output.
@@ -55,6 +55,8 @@ export interface LayoutOptions {
 export const SIZE = {
   step: { width: 240, height: 64 },
   trigger: { width: 240, height: 56 },
+  /** A repository trigger shows its repositories and its events on lines of their own. */
+  repositoryTrigger: { width: 240, height: 84 },
   condition: { width: 240, height: 48 },
   slot: { width: 240, height: 40 },
   section: { width: 240, height: 32 },
@@ -220,13 +222,13 @@ export function layoutDefinition(def: WorkflowDefinition, options: LayoutOptions
     sources.push('trigger_slot');
   } else {
     let left = cx - triggersWidth / 2;
-    triggers.forEach((_t, i) => {
-      nodes.push(node(`trigger:${i}`, 'trigger', left + SIZE.trigger.width / 2, y, SIZE.trigger, { path: `triggers[${i}]` }));
+    triggers.forEach((t, i) => {
+      nodes.push(node(`trigger:${i}`, 'trigger', left + SIZE.trigger.width / 2, y, repositoryOf(t) ? SIZE.repositoryTrigger : SIZE.trigger, { path: `triggers[${i}]` }));
       sources.push(`trigger:${i}`);
       left += SIZE.trigger.width + SIZE.gapX;
     });
   }
-  y += SIZE.trigger.height + SIZE.gapY;
+  y += (triggers.some((t) => repositoryOf(t)) ? SIZE.repositoryTrigger.height : SIZE.trigger.height) + SIZE.gapY;
 
   let tail = sources;
   if (def.if) {

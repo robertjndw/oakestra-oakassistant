@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { workflowTemplates } from '../../test/fixtures';
 import { settingValue } from './settings';
-import { linkEnrichment, planTemplates, startsWithoutItem, uniqueName } from './templates';
+import { draftOf, linkEnrichment, listensToRepositories, startsWithoutItem, uniqueName } from './templates';
 
 const all = workflowTemplates().filter((t) => !startsWithoutItem(t.definition));
 const pick = (id: string) => all.find((t) => t.id === id)!;
@@ -24,37 +24,31 @@ describe('the templates', () => {
   });
 });
 
-describe('planTemplates', () => {
-  it('sets the repositories and leaves the template untouched', () => {
+describe('draftOf', () => {
+  it('copies the template under a free name and leaves the template untouched', () => {
     const triage = pick('triage');
     const before = JSON.stringify(triage);
-    const [plan] = planTemplates([triage], [], ['gh:oak/app']);
-    expect(plan?.definition.repositories).toEqual(['gh:oak/app']);
+    const draft = draftOf([triage], ['Issue triage'], 'triage');
+    expect(draft?.name).toBe('Issue triage (2)');
+    expect(draft?.settings).toEqual(triage.definition.settings === undefined ? undefined : expect.any(Object));
     expect(JSON.stringify(triage)).toBe(before);
   });
 
-  it('gives names that are free, counting the batch itself', () => {
-    const plans = planTemplates([pick('triage'), { ...pick('triage'), id: 'again' }], ['Issue triage'], ['gh:oak/app']);
-    expect(plans.map((p) => p.name)).toEqual(['Issue triage (2)', 'Issue triage (3)']);
-  });
-
-  it('plans all four with their own settings', () => {
-    const plans = planTemplates(all, [], ['gh:oak/app']);
-    expect(plans.map((p) => p.name)).toEqual(['Pull request review', 'Issue triage', 'Bug enrichment', 'Fix issue']);
-    expect(plans.map((p) => p.definition.settings)).toEqual(all.map((t) => t.definition.settings));
-    expect(enrichmentOf(plans[1]!.definition)).toBe('Bug enrichment');
-  });
-
-  it('points the triage at the name its enrichment workflow was given', () => {
-    const plans = planTemplates([pick('enrichment'), pick('triage')], ['Bug enrichment'], ['gh:oak/app']);
-    expect(plans[0]?.name).toBe('Bug enrichment (2)');
-    expect(enrichmentOf(plans[1]!.definition)).toBe('Bug enrichment (2)');
-  });
-
   it('keeps the enrichment workflow that is there already, and starts none when there is none', () => {
-    expect(enrichmentOf(planTemplates([pick('triage')], ['bug enrichment'], [])[0]!.definition)).toBe('Bug enrichment');
-    expect(enrichmentOf(planTemplates([pick('triage')], ['Pull request review'], [])[0]!.definition)).toBe('');
-    expect(enrichmentOf(planTemplates([pick('triage')], [], [])[0]!.definition)).toBe('');
+    expect(enrichmentOf(draftOf(all, ['bug enrichment'], 'triage')!)).toBe('Bug enrichment');
+    expect(enrichmentOf(draftOf(all, ['Pull request review'], 'triage')!)).toBe('');
+  });
+
+  it('starts a blank one with no trigger and no steps, and knows no template it was not given', () => {
+    expect(draftOf(all, ['New workflow'], 'blank')).toEqual({ name: 'New workflow (2)', description: '', triggers: [], steps: [] });
+    expect(draftOf(all, [], 'nope')).toBeUndefined();
+  });
+});
+
+describe('listensToRepositories', () => {
+  it('is true only with a Repository trigger', () => {
+    expect(listensToRepositories({ name: 'x', triggers: [{ repository: { repositories: [], events: [] } }], steps: [] })).toBe(true);
+    expect(listensToRepositories({ name: 'x', triggers: [{ id: 'hook', event: 'webhook.received' }], steps: [] })).toBe(false);
   });
 });
 
@@ -68,7 +62,7 @@ describe('linkEnrichment', () => {
   });
 
   it('writes a short form as its value', () => {
-    const def = { name: 'x', repositories: [], triggers: [], steps: [], settings: { enrichment_workflow: 'Bug enrichment' } };
+    const def = { name: 'x', triggers: [], steps: [], settings: { enrichment_workflow: 'Bug enrichment' } };
     linkEnrichment(def, new Map([['Bug enrichment', 'Bug enrichment (2)']]), []);
     expect(def.settings.enrichment_workflow).toBe('Bug enrichment (2)');
   });

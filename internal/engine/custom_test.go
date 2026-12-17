@@ -23,8 +23,11 @@ func TestVisibilityIsCheckedWhenARunStarts(t *testing.T) {
 	d := yamlDef(t, `
 name: Look and tell
 triggers:
-  - command: look
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: look
+          on: issue
 steps:
   - id: look
     uses: agent
@@ -37,7 +40,7 @@ steps:
     with:
       body: "{{ steps.look.output.summary }}"
 `)
-	d.Repositories = []string{"fake:oak/docs"}
+	d.SetRepositories("fake:oak/docs")
 	h.do(func(e *Engine) error {
 		_, err := e.Save(t.Context(), SaveRequest{Definition: d, By: "admin"})
 		return err
@@ -80,8 +83,11 @@ func TestVisibilityWaitsForTheForge(t *testing.T) {
 	d := yamlDef(t, `
 name: Look and tell
 triggers:
-  - command: look
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: look
+          on: issue
 steps:
   - id: look
     uses: agent
@@ -94,7 +100,7 @@ steps:
     with:
       body: "{{ steps.look.output.summary }}"
 `)
-	d.Repositories = []string{"fake:oak/docs"}
+	d.SetRepositories("fake:oak/docs")
 	h.do(func(e *Engine) error {
 		_, err := e.Save(t.Context(), SaveRequest{Definition: d, By: "admin"})
 		return err
@@ -129,8 +135,11 @@ func TestQuestionShowsChangedPathsAndNamesTheModel(t *testing.T) {
 	d := yamlDef(t, `
 name: Docs follow-up
 triggers:
-  - command: docs
-    on: pull
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: docs
+          on: pull
 if:
   ask: Does this change behaviour the docs describe?
 steps:
@@ -279,19 +288,22 @@ func TestDocsFollowUpCrashAtEveryPoint(t *testing.T) {
 }
 
 // An unknown repository is named with its place and what to do: the
-// connections there are, or where to add the repository.
+// accounts there are, or that the account cannot see it.
 func TestUnknownRepositoryWording(t *testing.T) {
 	h := newHarness(t)
 	for _, tt := range []struct{ ref, path, want string }{
 		{"fake:oak/nope", "steps[0].with.repository",
-			"The repository oak/nope of the connection fake has not been added to OakAssistant. Add it under Repositories, or correct the name."},
-		{"github:oak/app", "steps[0].with.repository", `No connection is named "github". Write the name of one of the connections: fake.`},
+			"The account fake cannot see the repository oak/nope. Correct the name, or give the account access to it where it is set up on the forge, then try again."},
+		{"github:oak/app", "steps[0].with.repository", `No account is named "github". Write the name of one of the accounts under Integrations: fake.`},
 	} {
 		d := yamlDef(t, `
 name: Look
 triggers:
-  - command: look
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: look
+          on: issue
 steps:
   - id: look
     uses: agent
@@ -299,7 +311,7 @@ steps:
       repository: `+tt.ref+`
       prompt: Look.
 `)
-		d.Repositories = []string{repoRefA}
+		d.SetRepositories(repoRefA)
 		_, err := h.e.Save(t.Context(), SaveRequest{Definition: d})
 		ps, _ := errors.AsType[workflow.Problems](err)
 		found := false

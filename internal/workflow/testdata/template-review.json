@@ -82,41 +82,47 @@
       "max_length": 4000
     }
   },
-  "repositories": [],
   "triggers": [
     {
-      "event": "pull.review_requested"
-    },
-    {
-      "command": "review",
-      "on": "pull"
-    },
-    {
-      "event": "pull.opened",
-      "if": {
-        "field": "settings.auto_review",
-        "is": true
-      }
-    },
-    {
-      "event": "pull.reopened",
-      "if": {
-        "field": "settings.auto_review",
-        "is": true
-      }
-    },
-    {
-      "event": "pull.ready_for_review",
-      "if": {
-        "field": "settings.auto_review",
-        "is": true
-      }
-    },
-    {
-      "event": "pull.head_changed",
-      "if": {
-        "field": "settings.auto_review",
-        "is": true
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "pull.review_requested"
+          },
+          {
+            "command": "review",
+            "on": "pull"
+          },
+          {
+            "event": "pull.opened",
+            "if": {
+              "field": "settings.auto_review",
+              "is": true
+            }
+          },
+          {
+            "event": "pull.reopened",
+            "if": {
+              "field": "settings.auto_review",
+              "is": true
+            }
+          },
+          {
+            "event": "pull.ready_for_review",
+            "if": {
+              "field": "settings.auto_review",
+              "is": true
+            }
+          },
+          {
+            "event": "pull.head_changed",
+            "if": {
+              "field": "settings.auto_review",
+              "is": true
+            }
+          }
+        ]
       }
     }
   ],

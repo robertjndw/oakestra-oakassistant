@@ -21,8 +21,10 @@
 // steps[2].with.title and a sentence for the admin.
 //
 //	name: Docs follow-up
-//	repositories: [github:oakestra/oakestra]   # connection:owner/name
-//	triggers: [{event: pull.opened}]           # or {command: fix, on: issue}
+//	triggers:
+//	  - repository:
+//	      repositories: [github:oakestra/oakestra] # connection:owner/name
+//	      events: [{event: pull.opened}]           # or {command: fix, on: issue}
 //	once_per: item                             # item, head or event
 //	if_running: skip                           # skip or replace
 //	cancel_on: {stopped: [{command: stop}]}    # case name: matchers
@@ -34,9 +36,28 @@
 //	finally:
 //	  - {uses: forge.comment, if: {field: run.state, is: failed}, with: {body: "{{ run.reason }}"}}
 //
-// A matcher names an event from the catalog or a comment command. In
-// triggers, on narrows a command or comment to issues or pull requests and
-// once_per overrides the workflow's dedupe scope for that trigger (a
+// A trigger is a repository trigger or an event trigger. A repository
+// trigger (repository: {repositories, events}) names the repositories it
+// listens to and its matchers, events with an item and comment commands; it
+// may have an id and an if (settings only) of its own. A workflow may have
+// several, on other repositories or with other events, and each starts runs
+// only on the repositories it names. No repositories is no problem here (a
+// template or a draft has none); the engine refuses it on an enabled
+// workflow. Any other trigger names an event without an item (webhook,
+// schedule, manual) and keeps the matcher's shape (id, event, if, with).
+// Definition.Listeners is the flat view of the repository triggers'
+// matchers with their trigger index and path, ListenedRepositories the
+// union of their repositories.
+//
+// The older form, repositories at the top and matchers with an item
+// directly among the triggers, is still read, since stored versions never
+// change and runs pin them: Decode lifts it into one repository trigger at
+// index 0, with the triggers without an item after it. It is never written.
+//
+// A matcher names an event from the catalog or a comment command. Among a
+// repository trigger's events, on narrows a command or comment to issues or
+// pull requests and once_per overrides the workflow's dedupe scope for that
+// matcher (a
 // command usually runs once per event, an automatic trigger once per
 // item). In cancel_on and wait cases a matcher is about the run's item, or
 // with of about the comment or pull request an earlier step posted or
@@ -148,7 +169,10 @@
 // and the engine records it as skipped with its own sentence. A matcher (a
 // trigger, a cancel_on or wait case entry) may have an if that only looks at
 // settings; when it is false the matcher is not there at all, so a switched
-// off trigger never starts or stores a run. A value holding "{{" is refused
+// off trigger never starts or stores a run. A repository trigger whose if,
+// or the if of every one of its events, is false stays in place switched off
+// (Trigger.Off): it listens nowhere, and the indexes of the triggers stay
+// those written, which the engine stores per repository. A value holding "{{" is refused
 // where it would become a template; only a verbatim input (review.post's
 // layouts) takes it as written.
 //
@@ -228,8 +252,8 @@
 // manual; EventType.HasItem false) makes runs without a repository and
 // without an item. IsItemLess tells such a definition; Decode then defaults
 // once_per to event and if_running to allow (runs go side by side; skip
-// and replace stay available). Validate refuses mixing both kinds of
-// triggers, repositories, cancel_on (also in repeats), once_per item or
+// and replace stay available). Validate refuses mixing them with repository
+// triggers, cancel_on (also in repeats), once_per item or
 // head, item.* references, waits without of, step types that need the
 // item (unless their on input names an item an earlier step produced) and
 // step types that need a repository without their repository input naming
@@ -257,7 +281,12 @@
 // types with typed inputs (required, default, literal, verbatim, enum,
 // bounds, format) and outputs, and the object types templates can look
 // into; events and step types also carry a title, category and lucide icon
-// for a builder, and a step type what a run needs for it (Needs). It is
+// for a builder, and a step type what a run needs for it (Needs). Its
+// triggers are the trigger nodes a builder offers: the repository trigger
+// first (its events are every event with an item a run can start from; it
+// requires a connection), then one per trigger without an item, named after
+// its source. Step categories go from general to coding (StepCategories) and
+// the step types come in that order. It is
 // plain JSON-serialisable data. This package defines the events
 // (Events), object types (ObjectTypes) and the inputs several step types
 // share (InstructionsInput, OnInput, ProtectedPathsInput, ...), but no step
@@ -265,10 +294,11 @@
 // internal/blocks hands them to NewCatalog. Tests of this package that need
 // the full catalog are in package workflow_test for that reason.
 //
-// A trigger may have an id, unique among the triggers, and set its event's
-// inputs under with, checked like a step's with (settings expand in it);
-// an event without inputs takes no with, and neither key exists outside
-// triggers.
+// A trigger may have an id, unique among the triggers, and an event trigger
+// may set its event's inputs under with, checked like a step's with
+// (settings expand in it); an event without inputs takes no with, the
+// events of a repository trigger take neither, and neither key exists
+// outside triggers.
 //
 // Walk, WalkList and Step.Children are the one traversal of a step tree:
 // every caller that visits nested steps (validation, expansion, the

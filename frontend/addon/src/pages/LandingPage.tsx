@@ -1,12 +1,12 @@
 import { BodySkeleton, Page } from '@oakestra/ui';
 
 import { useSetup } from '../api';
-import { RepositoriesPage } from './RepositoriesPage';
 import { SetupPage } from './SetupPage';
+import { WorkflowsPage } from './WorkflowsPage';
 
 /**
- * The first page of the addon: the checklist until setup is complete, the repositories after. If
- * the checklist cannot be read, the repositories page is the safer guess, since it has its own
+ * The first page of the addon: the checklist until setup is complete, the workflows after. If
+ * the checklist cannot be read, the workflows page is the safer guess, since it has its own
  * error handling and a banner that stays quiet.
  */
 export function LandingPage() {
@@ -19,5 +19,5 @@ export function LandingPage() {
     );
   }
   if (setup.data && !setup.data.complete) return <SetupPage />;
-  return <RepositoriesPage />;
+  return <WorkflowsPage />;
 }

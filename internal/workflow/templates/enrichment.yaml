@@ -36,18 +36,20 @@ settings:
     label: Label when the bug was not reproduced
     help: Added after the assistant could not reproduce the bug, when the workflow adds the verdict label.
     group: Labels
-repositories: []
 triggers:
-  - event: issue.opened
-    if: {not: {field: settings.bug_label, is: ""}}
-  - event: issue.reopened
-    if: {not: {field: settings.bug_label, is: ""}}
-  - event: issue.updated
-    if: {not: {field: settings.bug_label, is: ""}}
-  - event: workflow.started
-  - command: enrich
-    on: issue
-    once_per: event
+  - repository:
+      repositories: []
+      events:
+      - event: issue.opened
+        if: {not: {field: settings.bug_label, is: ""}}
+      - event: issue.reopened
+        if: {not: {field: settings.bug_label, is: ""}}
+      - event: issue.updated
+        if: {not: {field: settings.bug_label, is: ""}}
+      - event: workflow.started
+      - command: enrich
+        on: issue
+        once_per: event
 once_per: item
 if_running: replace
 if:

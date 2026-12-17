@@ -91,7 +91,7 @@ func buildFrom(t *testing.T, feature, mode, raw string) *workflow.Definition {
 		t.Fatal(err)
 	}
 	d.Name = "x"
-	d.Repositories = []string{"fake:oak/app"}
+	d.SetRepositories("fake:oak/app")
 	if ps := workflow.Validate(d, blocks.MustCatalog()); len(ps) > 0 {
 		t.Fatalf("%s %s %s: %v", feature, mode, raw, ps)
 	}
@@ -206,7 +206,8 @@ func TestOptionsInDetail(t *testing.T) {
 
 	fix := buildFrom(t, FeatureFix, modeApply, `{"approvers":["@Maintainer"],"plan_expiry_days":3}`)
 	var narrowed, open int
-	for _, m := range expanded(t, fix).Triggers {
+	for _, l := range expanded(t, fix).Listeners() {
+		m := l.Match
 		switch {
 		case m.Command != "" && slices.Equal(m.From, []string{"Maintainer"}):
 			narrowed++
@@ -215,7 +216,7 @@ func TestOptionsInDetail(t *testing.T) {
 		}
 	}
 	if narrowed == 0 || open == 0 {
-		t.Errorf("approvers on the triggers: %+v", expanded(t, fix).Triggers)
+		t.Errorf("approvers on the triggers: %+v", expanded(t, fix).Listeners())
 	}
 	for _, ms := range find(t, fix, "approval").Wait.For {
 		for _, m := range ms {

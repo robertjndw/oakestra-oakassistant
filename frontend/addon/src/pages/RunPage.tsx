@@ -91,10 +91,10 @@ function StepsView({ run }: { run: RunDetail }) {
         </TabsList>
       </Tabs>
       {tab === 'timeline' ? (
-        <RunSteps steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} caseNames={caseNames} />
+        <RunSteps steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} runId={run.id} caseNames={caseNames} />
       ) : (
         <Suspense fallback={<Skeleton className="oas:h-[34rem] oas:w-full" />}>
-          <RunDiagram workflowId={run.workflow_id} version={run.version} steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} />
+          <RunDiagram workflowId={run.workflow_id} version={run.version} steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} runId={run.id} />
         </Suspense>
       )}
     </div>
@@ -156,7 +156,7 @@ function RunBody({ run }: { run: RunDetail }) {
             </Fact>
             <Fact label="Repository">
               {!run.repository_id ? 'None' : repository ? (
-                <Link to={path('repositories', repository.id)} className="oas:underline oas:underline-offset-2">
+                <Link to={path('integrations', 'repositories', repository.id)} className="oas:underline oas:underline-offset-2">
                   {repository.full_name}
                 </Link>
               ) : undefined}

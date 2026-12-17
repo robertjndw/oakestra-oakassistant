@@ -5,6 +5,7 @@ import {
   AlertTitle,
   Button,
   CardGrid,
+  EmptyState,
   CopyButton,
   Fact,
   FactList,
@@ -18,7 +19,7 @@ import { CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, SquareIcon } from 'luc
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { type JobDetail, isActiveJob, useCancelJob, useIsAdmin, useJob, useRepositories } from '../api';
+import { type JobDetail, isActiveJob, type RunStep, useCancelJob, useIsAdmin, useJob, useRepositories, useRun } from '../api';
 import { FailedCalls, JobLog, type LogTab, toolCallsOf } from '../components/job-log';
 import { JobPreview } from '../components/job-preview';
 import { LabelsRepository } from '../components/label-picker';
@@ -54,14 +55,21 @@ function useNow(ticking: boolean): number {
   return now;
 }
 
-// Shares the page's query, so the crumb costs no extra request. Only the number: the title is
-// the page's heading right below and would push the other crumbs out.
-export function JobCrumb({ params }: AddonCrumbProps) {
-  const job = useJob(params.jobId).data;
-  return job ? (job.subject ? `#${job.subject.number}` : 'Job') : 'Job';
+const stepLabel = (step: Pick<RunStep, 'step_id' | 'uses' | 'kind'>) => step.step_id || step.uses || step.kind;
+
+/** The run's row for this job, which carries the step's name. */
+function useStepRow(runId: string | undefined, jobId: string | undefined) {
+  const run = useRun(runId);
+  return { run: run.data, step: run.data?.steps.find((s) => s.job_id === jobId) };
 }
 
-function JobBody({ job }: { job: JobDetail }) {
+// Shares the run page's query, so the crumb costs no extra request.
+export function StepCrumb({ params }: AddonCrumbProps) {
+  const { step } = useStepRow(params.runId, params.jobId);
+  return step ? stepLabel(step) : 'Step';
+}
+
+function StepBody({ job, runId }: { job: JobDetail; runId: string }) {
   const decisions = decisionsOf(job.result);
   const { name: forge } = useRepositoryWording(job.repository_id || undefined);
   const path = useAddonPath();
@@ -89,19 +97,19 @@ function JobBody({ job }: { job: JobDetail }) {
       {stopped ? (
         <Alert variant="destructive">
           <CircleXIcon aria-hidden />
-          <AlertTitle>{job.state === 'failed' ? 'This job failed' : 'This job was cancelled'}</AlertTitle>
+          <AlertTitle>{job.state === 'failed' ? 'This step failed' : 'This step was cancelled'}</AlertTitle>
           <AlertDescription>{job.error || 'No reason was recorded.'}</AlertDescription>
         </Alert>
       ) : job.outcome && job.outcome !== 'completed' ? (
         <Alert variant="info">
-          <AlertTitle>How the run ended</AlertTitle>
+          <AlertTitle>How the step ended</AlertTitle>
           <AlertDescription>The assistant stopped with: {humanize(job.outcome)}.</AlertDescription>
         </Alert>
       ) : null}
 
       <CardGrid>
         {/* One label width for both lists, so their values start on the same line. */}
-        <SectionCard title="Run">
+        <SectionCard title="Step">
           <FactList labelWidth="md">
             <Fact label="Result">{job.preview ? previewSummary(job.preview, job.dry_run, forge) : undefined}</Fact>
             <Fact label="Duration">{jobDuration(job, now)}</Fact>
@@ -113,18 +121,16 @@ function JobBody({ job }: { job: JobDetail }) {
                 <RelativeTime value={latest.at} />
               </Fact>
             ) : null}
-            <Fact label="Workflow run">
-              {job.run_id ? (
-                <Link to={path('runs', job.run_id)} className="oas:underline oas:underline-offset-2">
-                  Open the run
-                </Link>
-              ) : undefined}
+            <Fact label="Run">
+              <Link to={path('runs', runId)} className="oas:underline oas:underline-offset-2">
+                Back to the run
+              </Link>
             </Fact>
             <Fact label="Commit">{job.head_sha ? <InlineCode>{job.head_sha.slice(0, 7)}</InlineCode> : undefined}</Fact>
-            <Fact label="Job ID">
+            <Fact label="ID">
               <span className="oas:inline-flex oas:items-center oas:gap-1">
                 <InlineCode>{job.id}</InlineCode>
-                <CopyButton value={job.id} label="Copy job ID" size="icon-xs" />
+                <CopyButton value={job.id} label="Copy step ID" size="icon-xs" />
               </span>
             </Fact>
           </FactList>
@@ -187,22 +193,28 @@ function JobBody({ job }: { job: JobDetail }) {
 }
 
 /**
- * One job: its subject and state in the header, then how it ran, which models it used, what it
- * posted or would have posted, and its log. A page of its own, so a job can be linked, reloaded
- * and watched while it runs.
+ * The detail of one step of a run, the part that ran an agent: its subject and state in the
+ * header, how it ran, which models it used, what it posted or would have posted, and its log. A
+ * page of its own, so it can be linked, reloaded and watched while it runs.
  */
-export function JobPage() {
-  const { jobId } = useParams();
+export function StepPage() {
+  const { runId = '', jobId } = useParams();
   const path = useAddonPath();
   const admin = useIsAdmin();
   const query = useJob(jobId);
   const repositories = useRepositories();
   const cancel = useCancelJob();
-  const job = query.data;
+  const { run, step } = useStepRow(runId, jobId);
+  // The run is in the address and in the crumb, so a step of another run, or of none, must not borrow
+  // it: nothing of it may reach the header or its actions, which could stop another run's step.
+  const foreign = !!query.data && query.data.run_id !== runId;
+  const job = foreign ? undefined : query.data;
   const { name: forge } = useRepositoryWording(job?.repository_id || undefined);
   const href = safeHref(job?.subject?.url);
   const feature = job ? kitLabel(job.feature) : undefined;
   const repository = repositories.data?.find((r) => r.id === job?.repository_id)?.full_name;
+  const name = step ? stepLabel(step) : (feature ?? 'Step');
+  const back = { href: path('runs', runId), label: 'Back to the run' };
 
   return (
     <Page
@@ -210,13 +222,13 @@ export function JobPage() {
         job ? (
           // One element: the page heading is a flex row, which would drop the space between two.
           <span>
-            <SubjectTitle subject={job.subject} fallback={feature ?? 'Job'} />
+            <SubjectTitle subject={job.subject} fallback={name} />
           </span>
         ) : undefined
       }
-      fallbackTitle={job ? subjectName(job.subject, feature ?? 'Job') : 'Job'}
+      fallbackTitle={job ? subjectName(job.subject, name) : 'Step'}
       pending={query.isPending}
-      description={job ? [feature, repository].filter(Boolean).join(' on ') : undefined}
+      description={job ? [name, run?.workflow_name, repository].filter(Boolean).join(', ') : undefined}
       meta={
         job ? (
           <>
@@ -241,7 +253,7 @@ export function JobPage() {
             ) : null}
             {admin && isActiveJob(job.state) ? (
               <Button type="button" variant="outline" onClick={() => cancel.mutate(job.id)} loading={cancel.isPending}>
-                <SquareIcon aria-hidden /> Cancel job
+                <SquareIcon aria-hidden /> Stop this step
               </Button>
             ) : null}
           </>
@@ -251,14 +263,28 @@ export function JobPage() {
       <QueryState
         query={query}
         skeleton="detail"
-        errorTitle="Could not load the job"
+        errorTitle="Could not load the step"
         notFound={{
-          title: 'Job not found',
-          description: 'There is no job with this id (any more). Jobs of a removed repository are deleted with it.',
-          back: { href: path('jobs'), label: 'Back to jobs' },
+          title: 'Step not found',
+          description: 'There is no detail for this step (any more). It is deleted with its repository.',
+          back,
         }}
       >
-        {(found) => <JobBody job={found} />}
+        {(found) =>
+          foreign ? (
+            <EmptyState
+              title="Step not found"
+              description="This step does not belong to this run."
+              actions={
+                <Button asChild variant="outline">
+                  <Link to={back.href}>{back.label}</Link>
+                </Button>
+              }
+            />
+          ) : (
+            <StepBody job={found} runId={runId} />
+          )
+        }
       </QueryState>
     </Page>
   );

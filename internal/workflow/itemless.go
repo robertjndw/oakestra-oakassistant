@@ -32,7 +32,7 @@ func itemLessIn(d *Definition, c *Catalog) bool {
 	}
 	for _, t := range d.Triggers {
 		et, ok := c.Event(t.Event)
-		if t.Command != "" || !ok || et.HasItem() {
+		if t.Repository != nil || t.Command != "" || !ok || et.HasItem() {
 			return false
 		}
 	}
@@ -45,24 +45,20 @@ func (v *validator) itemLessRules() {
 	d := v.d
 	with, without := 0, 0
 	for _, t := range d.Triggers {
-		if et, ok := v.c.Event(t.Event); ok && t.Command == "" && !et.HasItem() {
+		if et, ok := v.c.Event(t.Event); ok && t.Repository == nil && t.Command == "" && !et.HasItem() {
 			without++
-		} else if t.Command != "" || ok {
+		} else if t.Repository != nil || t.Command != "" || ok {
 			with++
 		}
 	}
 	if with > 0 && without > 0 {
-		v.ps.add("triggers", "A workflow's triggers are either all about an issue or pull request (forge events, commands, "+
-			"workflow.started) or all without one (webhook.received, schedule.due, manual.started), since its steps either have "+
-			"an item to work on or not. Split this workflow in two.")
+		v.ps.add("triggers", "A workflow's triggers are either repository triggers, whose runs are about an issue or pull request, "+
+			"or all without an item (a webhook, a schedule, a form), since its steps either have an item to work on or not. "+
+			"Split this workflow in two.")
 		return
 	}
 	if !v.itemLess {
 		return
-	}
-	if len(d.Repositories) > 0 {
-		v.ps.add("repositories", "A workflow whose triggers have no item listens to no repository; leave repositories out and "+
-			"name the repository on each step that needs one (its repository input).")
 	}
 	if len(d.CancelOn) > 0 {
 		v.ps.add("cancel_on", "cancel_on matches events on the run's item, and runs of this workflow have none; leave it out.")
@@ -80,13 +76,13 @@ func (v *validator) itemLessEvent() vtype {
 	fields := map[string]vtype{"name": {name: TypeString}}
 	for _, t := range v.d.Triggers {
 		et, ok := v.c.Event(t.Event)
-		if !ok {
+		if !ok || t.Repository != nil {
 			continue
 		}
 		for _, f := range et.Fields {
 			ft := vtype{name: f.Type, enum: f.Enum}
 			if f.Type == TypeForm {
-				ft = formType(et, t, fields[f.Name])
+				ft = formType(et, t.Match, fields[f.Name])
 			}
 			fields[f.Name] = ft
 		}

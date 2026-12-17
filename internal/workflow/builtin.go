@@ -42,7 +42,7 @@ func NewCatalogWithEvents(steps []StepType, events []EventType) (*Catalog, error
 		}
 		seen[st.ID] = true
 	}
-	return &Catalog{Events: evs, Steps: slices.Clone(steps), Types: ObjectTypes(), Settings: SettingTypes()}, nil
+	return &Catalog{Triggers: triggerTypes(evs), Events: evs, Steps: slices.Clone(steps), Types: ObjectTypes(), Settings: SettingTypes()}, nil
 }
 
 // Events are the trigger events the engine knows, in the order the catalog
@@ -69,7 +69,7 @@ func Events() []EventType {
 			Description: "A pull request was closed or merged; item.merged tells which. A wait with of also sees it from the pull request's state on each poll, when the event came while the run was busy or the pull request was deleted (then item.merged is false)."},
 		{Name: "comment.created", Title: "Comment", Category: CategoryComments, Icon: "message-square", Source: SourceRepository, ForgeEvent: "comment_created", Item: "any", Sender: true,
 			Description: "Someone other than the assistant commented on an issue or pull request. Use command to match a comment command."},
-		{Name: "workflow.started", Title: "Started by a workflow", Category: CategoryWorkflow, Icon: "workflow", Source: SourceWorkflow, Item: "any",
+		{Name: "workflow.started", Title: "Started by a workflow", Category: CategoryOtherWorkflows, Icon: "workflow", Source: SourceWorkflow, Item: "any",
 			Description: "Another workflow's start_workflow step started this one on its item. Only workflows with this trigger can be started that way."},
 		{Name: "comment.thumbs_up", Title: "Thumbs-up on a comment", Category: CategoryComments, Icon: "thumbs-up", Source: SourceRepository, Item: "any", Sender: true, Watched: true, Target: "comment",
 			Description: "Someone with write access gave a thumbs-up to the comment a step posted, after its current text was written. When the comment is deleted while a wait watches it, the run ends quietly with outcome comment_deleted."},

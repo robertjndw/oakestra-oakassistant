@@ -16,13 +16,16 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
+	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra/oakestratest"
-	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 const llmTestKey = "sk-llm-secret-key-4711"
@@ -45,12 +48,6 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// discardSink accepts every event; the setup tests only look at the
-// repository's poll columns, not at what the poll found.
-type discardSink struct{}
-
-func (discardSink) Handle(context.Context, forge.Repository, forge.Event) error { return nil }
-
 type testRuns struct {
 	done bool
 	err  error
@@ -72,6 +69,7 @@ type fullEnv struct {
 	onPublic func()
 	runs     *testRuns
 	opts     Options
+	eng      *engine.Engine
 }
 
 const publicHost = "oak-root.example:8080"
@@ -141,10 +139,20 @@ func newFullEnv(t *testing.T, c envConfig) *fullEnv {
 		},
 	}}
 
-	p := poller.New(poller.Options{DB: base.db, Repos: base.forges, Forges: base.factory,
-		Sink: discardSink{}})
+	reg, err := blocks.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	trigs, err := blocks.DefaultTriggers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := jobs.New(jobs.Options{DB: base.db, Repos: base.forges, Forges: base.factory})
+	e.eng = engine.New(engine.Options{DB: base.db, Jobs: m, Repos: base.forges, Forges: base.factory, Steps: reg,
+		Triggers: trigs, Box: box})
 	e.opts = Options{
-		DB: base.db, Forges: base.forges, Factory: base.factory, LLM: e.llm, Oakestra: oak, Poller: p,
+		Engine: e.eng, Jobs: m,
+		DB: base.db, Forges: base.forges, Factory: base.factory, LLM: e.llm, Oakestra: oak,
 		PublicURL: c.publicURL, HTTPClient: probe, SetupCacheTTL: time.Minute, Now: e.clock.Now,
 		AuthMode: c.mode, Introspector: c.in,
 	}
@@ -185,11 +193,27 @@ func statuses(s setupJSON) string {
 	return strings.Join(out, ",")
 }
 
-var stepOrder = []string{StepOakestra, StepPublicURL, StepConnection, StepAccess, StepLLMEndpoint, StepDecisionModel, StepRepository, StepTestRun}
+var stepOrder = []string{StepOakestra, StepPublicURL, StepConnection, StepAccess, StepLLMEndpoint, StepDecisionModel, StepWorkflow, StepTestRun}
+
+// addWebhookWorkflow saves a workflow that needs no connection (a webhook
+// trigger), so the workflow step can be done on an install without a forge.
+func (e *fullEnv) addWebhookWorkflow(name string, enabled bool) {
+	e.t.Helper()
+	d, err := workflow.DecodeYAML([]byte(`name: ` + name + `
+triggers: [{id: alerts, event: webhook.received}]
+steps:
+  - {id: sum, uses: agent, with: {workspace: none, prompt: 'Summarize {{ event.body }}', output: {answer: string}}}
+`))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.eng.Save(e.t.Context(), engine.SaveRequest{Definition: d, Enabled: &enabled, By: "admin"}); err != nil {
+		e.t.Fatal(err)
+	}
+}
 
 // readyUntil does what a user would to finish every step before stop, so
-// stop is the first one not done. "done" finishes the repository step too,
-// including its first poll.
+// stop is the first one not done. "done" finishes the workflow step too.
 func (e *fullEnv) readyUntil(stop string) {
 	e.t.Helper()
 	finished := func(step string) bool {
@@ -213,12 +237,8 @@ func (e *fullEnv) readyUntil(stop string) {
 		ep := e.createEndpoint("good")
 		e.call(http.MethodPost, Prefix+"/llm-endpoints/"+ep.ID+"/verify", "", http.StatusOK, nil)
 	}
-	if stop == "done" {
-		conns, _ := e.forges.ListConnections(e.t.Context())
-		r := e.createRepo(conns[0].ID, "o/r")
-		if err := e.opts.Poller.PollRepository(e.t.Context(), r.ID); err != nil {
-			e.t.Fatal(err)
-		}
+	if finished(StepWorkflow) {
+		e.addWebhookWorkflow("Alerts", true)
 	}
 }
 
@@ -235,7 +255,7 @@ func TestSetupFreshInstall(t *testing.T) {
 			t.Errorf("step %s misses title, description or checks: %+v", st.ID, st)
 		}
 	}
-	if got := strings.Join(ids, ","); got != "oakestra,public_url,forge_connection,forge_access,llm_endpoint,decision_model,repository,test_run" {
+	if got := strings.Join(ids, ","); got != "oakestra,public_url,forge_connection,forge_access,llm_endpoint,decision_model,workflow,test_run" {
 		t.Fatalf("steps = %s", got)
 	}
 	if got := statuses(s); got != "todo,blocked,blocked,blocked,blocked,blocked,blocked,blocked" {
@@ -323,30 +343,16 @@ func TestSetupSteps(t *testing.T) {
 			e.createEndpoint("good")
 		}, StepLLMEndpoint, stepDone, "can call tools", ""},
 
-		{"repository none", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepRepository) }, StepRepository, stepTodo, "No repository", "Add repository"},
-		{"repository not polled yet", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil(StepRepository)
-			conns, _ := e.forges.ListConnections(e.t.Context())
-			e.createRepo(conns[0].ID, "o/r")
-		}, StepRepository, stepTodo, "not been checked", "Check again"},
-		{"repository poll failed", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil(StepRepository)
-			conns, _ := e.forges.ListConnections(e.t.Context())
-			r := e.createRepo(conns[0].ID, "o/r")
-			// The first poll only sets the baseline; the second lists issues.
-			_ = e.opts.Poller.PollRepository(e.t.Context(), r.ID)
-			e.fake.FailNext("ListChangedIssues", forge.ErrForbidden)
-			_ = e.opts.Poller.PollRepository(e.t.Context(), r.ID)
-		}, StepRepository, stepFailing, "failed", "read access to contents"},
-		{"repository not readable", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil(StepRepository)
-			conns, _ := e.forges.ListConnections(e.t.Context())
-			e.createRepo(conns[0].ID, "o/r")
-			e.fake.FailCheck(forge.CheckRepoReadable, "o/r cannot be read.", "Give the App Contents: read.")
-		}, StepRepository, stepFailing, "cannot be read", "Contents: read"},
-		{"repository ok", "http://" + publicHost, func(e *fullEnv) {
-			e.readyUntil("done")
-		}, StepRepository, stepDone, "without problems", ""},
+		{"workflow none", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepWorkflow) }, StepWorkflow, stepTodo, "No workflow exists", "New workflow"},
+		{"workflow only disabled", "http://" + publicHost, func(e *fullEnv) {
+			e.readyUntil(StepWorkflow)
+			e.addWebhookWorkflow("Off", false)
+		}, StepWorkflow, stepTodo, "No workflow is switched on", "switch it on"},
+		{"workflow enabled", "http://" + publicHost, func(e *fullEnv) {
+			e.readyUntil(StepWorkflow)
+			e.addWebhookWorkflow("Off", false)
+			e.addWebhookWorkflow("On", true)
+		}, StepWorkflow, stepDone, "switched on", ""},
 
 		{"test run todo", "http://" + publicHost, func(e *fullEnv) { e.readyUntil("done") }, StepTestRun, stepTodo, "No test run", "Dry run"},
 		{"test run done", "http://" + publicHost, func(e *fullEnv) {
@@ -358,18 +364,7 @@ func TestSetupSteps(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newFullEnv(t, envConfig{publicURL: tc.publicURL, wrongOakestraLogin: tc.name == "oakestra wrong password"})
 			tc.prepare(e)
-			var got stepJSON
-			if tc.name == "repository not polled yet" || tc.name == "repository poll failed" {
-				// The verify route would run the poll itself and hide the
-				// state these two describe, so read the checklist.
-				for _, st := range e.setup().Steps {
-					if st.ID == tc.step {
-						got = st
-					}
-				}
-			} else {
-				got = e.verifyStep(tc.step)
-			}
+			got := e.verifyStep(tc.step)
 			if got.Status != tc.want {
 				t.Fatalf("status = %s, want %s: %+v", got.Status, tc.want, got)
 			}
@@ -386,7 +381,7 @@ func TestSetupSteps(t *testing.T) {
 func TestSetupCompleteOnlyWhenAllDone(t *testing.T) {
 	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost})
 	e.readyUntil("done")
-	e.verifyStep(StepRepository) // polls
+	e.verifyStep(StepWorkflow)
 	s := e.setup()
 	if s.Complete || statuses(s) != "done,done,done,done,done,todo,done,todo" {
 		t.Fatalf("complete = %v, statuses = %s", s.Complete, statuses(s))
@@ -397,12 +392,13 @@ func TestSetupCompleteOnlyWhenAllDone(t *testing.T) {
 	if !s.Complete || statuses(s) != "done,done,done,done,done,todo,done,done" {
 		t.Fatalf("complete = %v, statuses = %s", s.Complete, statuses(s))
 	}
-	// A step that breaks again blocks the ones after it and reopens the
+	// The forge steps are optional: an account that breaks again shows as
+	// failing but neither blocks the steps after it nor reopens the
 	// checklist.
 	e.fake.FailCheck(forge.CheckPermissions, "The App lost a permission.", "Open the App.")
 	e.clock.Advance(time.Hour)
 	s = e.setup()
-	if s.Complete || statuses(s) != "done,done,failing,blocked,blocked,blocked,blocked,blocked" {
+	if !s.Complete || statuses(s) != "done,done,failing,todo,done,todo,done,done" {
 		t.Fatalf("complete = %v, statuses = %s", s.Complete, statuses(s))
 	}
 }
@@ -523,7 +519,7 @@ func TestSetupCachesChecksOfCancelledRequests(t *testing.T) {
 	// The detached checks finish on their own; the next load waits for or
 	// reuses them instead of starting new ones.
 	s := e.setup()
-	if statuses(s) != "done,done,todo,blocked,blocked,blocked,blocked,blocked" {
+	if statuses(s) != "done,done,todo,todo,todo,blocked,blocked,blocked" {
 		t.Fatalf("statuses = %s", statuses(s))
 	}
 	if e.publicN != 1 {
@@ -591,7 +587,7 @@ func TestSetupNonAdminGetsOnlyCachedOrStoredResults(t *testing.T) {
 	// in for the steps that have them.
 	e.h = New(e.opts).Handler()
 	s = get(jwt("bob"))
-	for _, id := range []string{StepConnection, StepAccess, StepLLMEndpoint, StepRepository} {
+	for _, id := range []string{StepConnection, StepAccess, StepLLMEndpoint, StepWorkflow} {
 		st := s.Steps[slices.Index(stepOrder, id)]
 		if st.Status == stepBlocked {
 			// Behind the unchecked Oakestra step; ask the stored results directly.
@@ -666,5 +662,43 @@ func TestSetupAuth(t *testing.T) {
 				errCode(t, raw)
 			}
 		})
+	}
+}
+
+// A webhook or schedule workflow needs no forge, so the checklist is
+// complete without any connection once the rest is done.
+func TestSetupCompleteWithoutForge(t *testing.T) {
+	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost})
+	e.oak.AddCluster("c1", "127.0.0.1")
+	if _, err := e.oak.AddNode("c1", oakestratest.NodeSpec{Name: "n1"}); err != nil {
+		t.Fatal(err)
+	}
+	ep := e.createEndpoint("good")
+	e.call(http.MethodPost, Prefix+"/llm-endpoints/"+ep.ID+"/verify", "", http.StatusOK, nil)
+	e.addWebhookWorkflow("Alerts", true)
+	e.runs.done = true
+	e.verifyStep(StepTestRun)
+
+	s := e.setup()
+	if !s.Complete || statuses(s) != "done,done,todo,todo,done,todo,done,done" {
+		t.Fatalf("complete = %v, statuses = %s", s.Complete, statuses(s))
+	}
+	for _, id := range []string{StepConnection, StepAccess} {
+		if st := s.Steps[slices.Index(stepOrder, id)]; !st.Optional || st.Status == stepBlocked {
+			t.Fatalf("%s = %+v", id, st)
+		}
+	}
+}
+
+// An optional forge step that is not done leaves every later step
+// verifiable, where a required one would block them.
+func TestSetupOptionalForgeStepBlocksNothing(t *testing.T) {
+	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost})
+	e.readyUntil(StepConnection)
+	if st := e.verifyStep(StepConnection); st.Status != stepTodo {
+		t.Fatalf("connection = %+v", st)
+	}
+	if st := e.verifyStep(StepLLMEndpoint); st.Status != stepTodo || strings.Contains(st.Message, "first") {
+		t.Fatalf("llm_endpoint behind an undone optional step = %+v", st)
 	}
 }

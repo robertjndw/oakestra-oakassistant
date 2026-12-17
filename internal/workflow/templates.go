@@ -30,8 +30,8 @@ func (t Template) Definition() (*Definition, error) {
 	return d, nil
 }
 
-// Templates returns the built-in templates sorted by id. Their
-// repositories are empty: whoever uses one fills them in.
+// Templates returns the built-in templates sorted by id. The repository
+// trigger of a template names no repository: whoever uses one chooses them.
 func Templates() []Template {
 	entries, err := fs.Glob(templateFS, "templates/*.yaml")
 	if err != nil {

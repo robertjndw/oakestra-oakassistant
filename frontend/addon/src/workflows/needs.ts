@@ -1,6 +1,6 @@
 import type { Connection, Integration, IntegrationKind, Repository, WorkflowDefinition } from '../api';
-import { listSteps, updateStep } from '../designer/model';
-import { setSetting } from './settings';
+import { listSteps, stepAt, updateStep } from '../designer/model';
+import { setSetting, settingValue } from './settings';
 
 /** A value a template cannot know and so leaves to the person creating the workflow. */
 export interface Need {
@@ -62,3 +62,9 @@ export function applyNeeds(definition: WorkflowDefinition, needs: readonly Need[
 }
 
 export const needKey = (n: Need) => (n.setting ? `setting:${n.setting}` : `${n.path}:${n.input}`);
+
+/** What the definition holds for a need now: the setting's value or the step's input. */
+export function needValue(definition: WorkflowDefinition, need: Need): unknown {
+  if (need.setting) return settingValue(definition, need.setting);
+  return stepAt(definition, need.path)?.with?.[need.input];
+}

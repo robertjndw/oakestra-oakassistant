@@ -9,7 +9,6 @@
       "help": "Where the answer goes, as the integration is called under Integrations."
     }
   },
-  "repositories": [],
   "triggers": [
     {
       "id": "ask",

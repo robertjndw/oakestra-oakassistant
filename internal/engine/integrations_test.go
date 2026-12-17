@@ -35,8 +35,11 @@ func (fakeIntegrations) Send(context.Context, string, string) error { return nil
 const notifyFlow = `
 name: Tell
 triggers:
-  - command: tell
-    on: issue
+  - repository:
+      repositories: [fake:oak/app]
+      events:
+        - command: tell
+          on: issue
 steps:
   - id: send
     uses: notify.send
@@ -54,7 +57,7 @@ func (h *harness) trySave(src string) (Saved, error) {
 	h.t.Helper()
 	d := yamlDef(h.t, src)
 	if !strings.Contains(src, "webhook.received") {
-		d.Repositories = []string{repoRefA}
+		d.SetRepositories(repoRefA)
 	}
 	return h.e.Save(h.t.Context(), SaveRequest{Definition: d, By: "admin"})
 }
@@ -131,7 +134,7 @@ func TestStartWorkflowRefusesATargetWithoutItem(t *testing.T) {
 	if _, err := h.trySave("name: Hook\ntriggers:\n  - id: hook\n    event: webhook.received\nsteps:\n  - id: a\n    uses: agent\n    with:\n      workspace: none\n      prompt: Go.\n"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := h.trySave("name: Caller\ntriggers:\n  - command: go\n    on: issue\nsteps:\n  - id: start\n    uses: start_workflow\n    with:\n      workflow: Hook\n")
+	_, err := h.trySave("name: Caller\ntriggers:\n  - repository: {repositories: [fake:oak/app], events: [{command: go, on: issue}]}\nsteps:\n  - id: start\n    uses: start_workflow\n    with:\n      workflow: Hook\n")
 	if got := problemPaths(err); !slices.Equal(got, []string{"steps[0].with.workflow"}) {
 		t.Errorf("save: %v", err)
 	}
@@ -142,7 +145,7 @@ func TestStartWorkflowRefusesATargetWithoutItem(t *testing.T) {
 // issue carrying the same marker does.
 func TestCreatedIssueDoesNotStartItsWorkflowAgain(t *testing.T) {
 	h := newHarness(t)
-	h.save(yamlDef(t, "name: Opened\ntriggers:\n  - event: issue.opened\nsteps:\n  - id: a\n    uses: forge.add_labels\n    with:\n      labels: [x]\n"))
+	h.save(yamlDef(t, "name: Opened\ntriggers:\n  - repository: {repositories: [fake:oak/app], events: [{event: issue.opened}]}\nsteps:\n  - id: a\n    uses: forge.add_labels\n    with:\n      labels: [x]\n"))
 	is := h.issue("alice", "First", "")
 	h.handle(issueEvent(forge.EventIssueOpened, is))
 	h.settle()
@@ -175,7 +178,7 @@ func TestCreatedIssueDoesNotStartItsWorkflowAgain(t *testing.T) {
 func TestWorkflowsCannotStartEachOtherThroughIssues(t *testing.T) {
 	h := newHarness(t)
 	for _, name := range []string{"Ping", "Pong"} {
-		h.save(yamlDef(t, "name: "+name+"\ntriggers:\n  - event: issue.opened\nsteps:\n  - id: a\n    uses: forge.add_labels\n    with:\n      labels: [x]\n"))
+		h.save(yamlDef(t, "name: "+name+"\ntriggers:\n  - repository: {repositories: [fake:oak/app], events: [{event: issue.opened}]}\nsteps:\n  - id: a\n    uses: forge.add_labels\n    with:\n      labels: [x]\n"))
 	}
 	is := h.issue("alice", "First", "")
 	h.handle(issueEvent(forge.EventIssueOpened, is))

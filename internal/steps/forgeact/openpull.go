@@ -307,7 +307,7 @@ func pullValue(p forge.PullRequest, ref string) map[string]any {
 // OpenPullBlock is the catalog entry and implementation of the step type forge.open_pull.
 func OpenPullBlock() steps.Block {
 	return steps.Block{Impl: NewOpenPull(), Type: workflow.StepType{ID: OpenPullStep, Kind: workflow.KindAction,
-		Title: "Open pull request", Category: workflow.CategoryForge, Icon: "git-pull-request-create", Needs: workflow.NeedsRepository, Writes: true,
+		Title: "Open pull request", Category: workflow.CategoryRepository, Icon: "git-pull-request-create", Needs: workflow.NeedsRepository, Writes: true,
 		Description: "Commits changes to a new branch of the assistant's own and opens a pull request against the default branch. Never merges, never forces, never writes a branch it did not create.",
 		Inputs: []workflow.Input{
 			{Name: "repository", Type: workflow.TypeRepository, Literal: true,

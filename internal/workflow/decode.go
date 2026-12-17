@@ -171,7 +171,6 @@ func (d *decoder) definition(t any) *Definition {
 	def := &Definition{
 		Name:                 d.str(m, "name", ""),
 		Description:          d.str(m, "description", ""),
-		Repositories:         d.strings(m, "repositories", ""),
 		OncePer:              d.str(m, "once_per", ""),
 		IfRunning:            d.str(m, "if_running", ""),
 		AllowPrivateToPublic: d.boolean(m, "allow_private_to_public", ""),
@@ -179,12 +178,7 @@ func (d *decoder) definition(t any) *Definition {
 	if v, ok := m["settings"]; ok {
 		def.Settings = d.settings(v, "settings")
 	}
-	if def.Repositories == nil {
-		def.Repositories = []string{}
-	}
-	for i, v := range d.list(m, "triggers", "") {
-		def.Triggers = append(def.Triggers, d.match(v, fmt.Sprintf("triggers[%d]", i), true))
-	}
+	def.Triggers = d.triggers(m)
 	// A run without an item is once per event and runs beside the others:
 	// the item defaults would make every run of the workflow the same item.
 	itemLess := ItemLess(def.Triggers)
@@ -201,12 +195,17 @@ func (d *decoder) definition(t any) *Definition {
 		}
 	}
 	for i := range def.Triggers {
-		if def.Triggers[i].OncePer == def.OncePer {
-			def.Triggers[i].OncePer = ""
+		t := &def.Triggers[i]
+		if t.OncePer == def.OncePer {
+			t.OncePer = ""
 		}
-	}
-	if def.Triggers == nil {
-		def.Triggers = []Match{}
+		if t.Repository != nil {
+			for j := range t.Repository.Events {
+				if t.Repository.Events[j].OncePer == def.OncePer {
+					t.Repository.Events[j].OncePer = ""
+				}
+			}
+		}
 	}
 	def.CancelOn = d.cases(m, "cancel_on", "")
 	if v, ok := m["if"]; ok {
@@ -220,10 +219,100 @@ func (d *decoder) definition(t any) *Definition {
 	return def
 }
 
-func (d *decoder) match(v any, path string, trigger bool) Match {
+// Matcher kinds for decoder.match: an event trigger, an event of a
+// repository trigger, and a case of cancel_on or a wait.
+const (
+	matchTrigger = "trigger"
+	matchEvent   = "event"
+	matchCase    = "case"
+)
+
+// triggers reads the triggers. A definition without a repository trigger
+// that lists repositories at the top or has matchers with an item directly
+// among its triggers is of the older form, which stored versions (and the
+// runs pinned to them) still have: it is lifted into one repository trigger
+// in front, holding those repositories and matchers, with the event
+// triggers after it. The older form is never written.
+func (d *decoder) triggers(m map[string]any) []Trigger {
+	list := d.list(m, "triggers", "")
+	newForm := slices.ContainsFunc(list, func(v any) bool {
+		tm, ok := v.(map[string]any)
+		_, has := tm["repository"]
+		return ok && has
+	})
+	_, topRepos := m["repositories"]
+	out := []Trigger{}
+	if newForm {
+		if topRepos {
+			d.ps.add("repositories", "Repositories belong to the repository trigger: name them under triggers[].repository.repositories.")
+		}
+		for i, v := range list {
+			p := fmt.Sprintf("triggers[%d]", i)
+			if tm, ok := v.(map[string]any); ok {
+				if _, has := tm["repository"]; has {
+					out = append(out, d.repositoryTrigger(tm, p))
+					continue
+				}
+			}
+			out = append(out, Trigger{Match: d.match(v, p, matchTrigger)})
+		}
+		return out
+	}
+	var lifted []Match
+	var rest []Trigger
+	for i, v := range list {
+		mt := d.match(v, fmt.Sprintf("triggers[%d]", i), matchTrigger)
+		if mt.Command != "" || mt.On != "" || len(mt.From) > 0 || itemEvent(mt.Event) {
+			// An id on a matcher with an item named nothing outside the
+			// definition, and events of a repository trigger take none.
+			mt.ID = ""
+			lifted = append(lifted, mt)
+			continue
+		}
+		rest = append(rest, Trigger{Match: mt})
+	}
+	repos := d.strings(m, "repositories", "")
+	if len(lifted) > 0 || len(repos) > 0 {
+		if repos == nil {
+			repos = []string{}
+		}
+		if lifted == nil {
+			lifted = []Match{}
+		}
+		out = append(out, Trigger{Repository: &RepositoryTrigger{Repositories: repos, Events: lifted}})
+	}
+	return append(out, rest...)
+}
+
+func (d *decoder) repositoryTrigger(m map[string]any, path string) Trigger {
+	m = d.object(m, path, "A trigger", "id", "if", "repository")
+	t := Trigger{Match: Match{ID: d.str(m, "id", path)}}
+	if c, ok := m["if"]; ok {
+		t.If = d.condition(c, join(path, "if"), 0)
+	}
+	rp := join(path, "repository")
+	rt := &RepositoryTrigger{Repositories: []string{}, Events: []Match{}}
+	t.Repository = rt
+	rm := d.object(m["repository"], rp, "repository", "repositories", "events")
+	if rm == nil {
+		return t
+	}
+	if repos := d.strings(rm, "repositories", rp); repos != nil {
+		rt.Repositories = repos
+	}
+	for j, v := range d.list(rm, "events", rp) {
+		rt.Events = append(rt.Events, d.match(v, fmt.Sprintf("%s.events[%d]", rp, j), matchEvent))
+	}
+	return t
+}
+
+func (d *decoder) match(v any, path, kind string) Match {
 	keys := []string{"event", "command", "of", "from", "early", "if"}
-	if trigger {
+	switch kind {
+	case matchTrigger:
 		keys = []string{"id", "event", "command", "on", "from", "once_per", "if", "with"}
+	case matchEvent:
+		keys = []string{"event", "command", "on", "from", "once_per", "if"}
 	}
 	m := d.object(v, path, "A matcher", keys...)
 	if m == nil {
@@ -278,7 +367,7 @@ func (d *decoder) cases(m map[string]any, key, path string) Cases {
 		}
 		ms := []Match{}
 		for i, mv := range l {
-			ms = append(ms, d.match(mv, fmt.Sprintf("%s[%d]", cp, i), false))
+			ms = append(ms, d.match(mv, fmt.Sprintf("%s[%d]", cp, i), matchCase))
 		}
 		out[name] = ms
 	}

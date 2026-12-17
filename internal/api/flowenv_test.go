@@ -89,7 +89,12 @@ func newFlowEnvAuth(t *testing.T, mode config.AdminAuthMode, in *auth.Introspect
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng := engine.New(engine.Options{DB: db, Jobs: m, Repos: forges, Forges: factory, Steps: reg, Now: clock})
+	trigs, err := blocks.DefaultTriggers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(engine.Options{DB: db, Jobs: m, Repos: forges, Forges: factory, Steps: reg, Now: clock,
+		Triggers: trigs, Box: box})
 	a := New(Options{DB: db, Forges: forges, Factory: factory, AuthMode: mode, Introspector: in, Jobs: m,
 		Engine: eng, FeatureOutcomes: m, Now: clock})
 	fe.testEnv = &testEnv{t: t, h: a.Handler(), db: db, fake: fake, forges: forges, factory: factory}

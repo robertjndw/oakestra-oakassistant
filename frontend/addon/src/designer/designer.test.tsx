@@ -11,7 +11,6 @@ stubFlowDom();
 
 const small = (): WorkflowDefinition => ({
   name: 'Small',
-  repositories: [],
   triggers: [{ id: 'hook', event: 'webhook.received', with: { secret_name: 'x' } }],
   steps: [
     { id: 'look', uses: 'agent', with: { prompt: 'Look' } },
@@ -65,7 +64,7 @@ describe('Designer', () => {
   it('offers them when a trigger brings an item, and leaves wait, end and parallel out of a lane', async () => {
     const user = userEvent.setup();
     const def = sample();
-    def.triggers = [{ event: 'issue.opened' }];
+    def.triggers = [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }];
     render(<Harness initial={def} />);
     await user.click(await screen.findByRole('button', { name: 'Add a step after Agent lane_a' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a step' });

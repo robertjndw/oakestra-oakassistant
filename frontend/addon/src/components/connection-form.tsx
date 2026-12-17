@@ -29,7 +29,7 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 
 /**
  * The fields of a connection, drawn from the backend's description of its platform. Used by the
- * first-start checklist and the Connections page. A stored secret is never sent back by the
+ * first-start checklist and the Integrations page. A stored secret is never sent back by the
  * backend, so editing leaves the secret field empty and an empty one keeps the stored secret.
  */
 export function ConnectionForm({

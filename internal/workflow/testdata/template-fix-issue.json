@@ -107,17 +107,23 @@
       "max_length": 4000
     }
   },
-  "repositories": [],
   "triggers": [
     {
-      "event": "issue.assigned_to_assistant"
-    },
-    {
-      "command": "fix",
-      "on": "issue",
-      "from": [
-        "{{ settings.approvers }}"
-      ]
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "issue.assigned_to_assistant"
+          },
+          {
+            "command": "fix",
+            "on": "issue",
+            "from": [
+              "{{ settings.approvers }}"
+            ]
+          }
+        ]
+      }
     }
   ],
   "once_per": "event",

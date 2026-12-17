@@ -70,19 +70,21 @@ settings:
     help: 'Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout.'
     group: Templates
     max_length: 4000
-repositories: []
 triggers:
-  - event: pull.review_requested
-  - command: review
-    on: pull
-  - event: pull.opened
-    if: {field: settings.auto_review, is: true}
-  - event: pull.reopened
-    if: {field: settings.auto_review, is: true}
-  - event: pull.ready_for_review
-    if: {field: settings.auto_review, is: true}
-  - event: pull.head_changed
-    if: {field: settings.auto_review, is: true}
+  - repository:
+      repositories: []
+      events:
+      - event: pull.review_requested
+      - command: review
+        on: pull
+      - event: pull.opened
+        if: {field: settings.auto_review, is: true}
+      - event: pull.reopened
+        if: {field: settings.auto_review, is: true}
+      - event: pull.ready_for_review
+        if: {field: settings.auto_review, is: true}
+      - event: pull.head_changed
+        if: {field: settings.auto_review, is: true}
 once_per: head
 if_running: replace
 if:

@@ -2,13 +2,13 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
@@ -32,6 +32,7 @@ type Engine interface {
 	Version(ctx context.Context, id string, n int) (engine.Version, error)
 	RepositoryIDs(ctx context.Context, workflowID string) ([]string, error)
 	WorkflowIDsForRepository(ctx context.Context, repoID string) ([]string, error)
+	DetachRepository(ctx context.Context, repoID, ref, by string, del func(context.Context, *sql.Tx) error) error
 	Catalog() *workflow.Catalog
 
 	Start(ctx context.Context, req engine.StartRequest) (engine.Run, error)
@@ -67,8 +68,6 @@ func (a *API) workflowRoutes(mux *http.ServeMux, write func(string, http.Handler
 	mux.HandleFunc("GET "+Prefix+"/workflows/{id}/versions", a.listVersions)
 	mux.HandleFunc("GET "+Prefix+"/workflows/{id}/versions/{n}", a.getVersion)
 	mux.HandleFunc("GET "+Prefix+"/workflows/{id}/export", a.exportWorkflow)
-	write("POST "+Prefix+"/workflows/{id}/repositories/{repository_id}", a.attachRepository)
-	write("DELETE "+Prefix+"/workflows/{id}/repositories/{repository_id}", a.detachRepository)
 	write("POST "+Prefix+"/workflows/{id}/runs", a.startRun)
 	write("PUT "+Prefix+"/workflows/{id}/triggers/{trigger}/secret", a.setTriggerSecret)
 	// Both backfill routes are admin only: the plan reads the forge with
@@ -142,7 +141,7 @@ func (a *API) workflowView(ctx context.Context, en Engine, wf engine.Workflow) (
 	refs := []string{}
 	desc := ""
 	if wf.Definition != nil {
-		refs = append(refs, wf.Definition.Repositories...)
+		refs = wf.Definition.ListenedRepositories()
 		desc = wf.Definition.Description
 	}
 	return workflowJSON{ID: wf.ID, Name: wf.Name, Description: desc, Enabled: wf.Enabled, Version: wf.Version,
@@ -341,7 +340,7 @@ func (a *API) createWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
 	defer cancel()
-	s, err := en.Save(ctx, engine.SaveRequest{Definition: d, Enabled: b.Enabled, By: userName(r)})
+	s, err := en.Save(ctx, engine.SaveRequest{Definition: d, Enabled: b.Enabled, By: userName(r), Repositories: repositoryAdder{a}})
 	if err != nil {
 		httpx.WriteError(w, r, workflowError(err))
 		return
@@ -371,7 +370,7 @@ func (a *API) updateWorkflow(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
 	defer cancel()
 	s, err := en.Save(ctx, engine.SaveRequest{ID: r.PathValue("id"), Definition: d, Enabled: b.Enabled, By: userName(r),
-		BaseVersion: b.BaseVersion})
+		BaseVersion: b.BaseVersion, Repositories: repositoryAdder{a}})
 	if err != nil {
 		httpx.WriteError(w, r, workflowError(err))
 		return
@@ -621,100 +620,4 @@ func (a *API) repositoryRef(ctx context.Context, repo forge.Repository) (string,
 		return "", err
 	}
 	return c.Name + ":" + repo.Repo.FullName(), nil
-}
-
-// withRepository returns refs with ref added (add) or every
-// reference to the same repository removed, comparing without case as the
-// engine resolves them; changed is false when nothing would change.
-func withRepository(refs []string, ref string, add bool) (out []string, changed bool) {
-	out = []string{}
-	found := false
-	for _, r := range refs {
-		if strings.EqualFold(r, ref) {
-			found = true
-			if !add {
-				changed = true
-				continue
-			}
-		}
-		out = append(out, r)
-	}
-	if add && !found {
-		out = append(out, ref)
-		changed = true
-	}
-	return out, changed
-}
-
-// setRepository saves a new version of workflow id with repo attached or
-// detached; base 0 saves over whatever version is current. It returns the
-// saved workflow, or the current one when nothing had to change.
-func (a *API) setRepository(ctx context.Context, en Engine, id string, repo forge.Repository, add bool, base int, by string) (engine.Saved, error) {
-	wf, err := en.Workflow(ctx, id)
-	if err != nil {
-		return engine.Saved{}, err
-	}
-	if base > 0 && base != wf.Version {
-		return engine.Saved{}, &engine.ConflictError{Current: wf.Version}
-	}
-	ref, err := a.repositoryRef(ctx, repo)
-	if err != nil {
-		return engine.Saved{}, err
-	}
-	refs, changed := withRepository(wf.Definition.Repositories, ref, add)
-	if !changed {
-		return engine.Saved{Workflow: wf}, nil
-	}
-	// The engine may share the definition it returned, so the change goes
-	// into a deep copy, made through the canonical encoding.
-	raw, err := wf.Definition.Encode()
-	if err != nil {
-		return engine.Saved{}, err
-	}
-	d, err := workflow.DecodeJSON(raw)
-	if err != nil {
-		return engine.Saved{}, err
-	}
-	d.Repositories = refs
-	return en.Save(ctx, engine.SaveRequest{ID: wf.ID, Definition: d, By: by, BaseVersion: wf.Version})
-}
-
-func (a *API) attachRepository(w http.ResponseWriter, r *http.Request) {
-	a.changeRepository(w, r, true)
-}
-
-func (a *API) detachRepository(w http.ResponseWriter, r *http.Request) {
-	a.changeRepository(w, r, false)
-}
-
-// changeRepository attaches or detaches a repository as an ordinary new
-// version of the workflow. ?base_version= guards against a lost update
-// like PUT does; left out, it applies to the current version.
-func (a *API) changeRepository(w http.ResponseWriter, r *http.Request, add bool) {
-	en, ok := a.engine(w, r)
-	if !ok {
-		return
-	}
-	base := 0
-	if q := r.URL.Query().Get("base_version"); q != "" {
-		n, err := strconv.Atoi(q)
-		if err != nil || n < 1 {
-			httpx.WriteError(w, r, fieldError("base_version", "must be a version number"))
-			return
-		}
-		base = n
-	}
-	repo, err := a.opts.Forges.GetRepository(r.Context(), r.PathValue("repository_id"))
-	if err != nil {
-		httpx.WriteError(w, r, storeError(err))
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
-	defer cancel()
-	s, err := a.setRepository(ctx, en, r.PathValue("id"), repo, add, base, userName(r))
-	if err != nil {
-		httpx.WriteError(w, r, workflowError(err))
-		return
-	}
-	a.writeSaved(w, r, en, http.StatusOK, s)
 }

@@ -109,16 +109,22 @@ describe('WorkflowPage overview', () => {
     await waitFor(() => expect(calls('POST', '/v1/workflows/w2/disable')).toHaveLength(1));
   });
 
-  it('attaches and detaches a repository with the version it saw', async () => {
-    const { user, calls } = renderWorkflow({
-      'POST /v1/workflows/w2/repositories/r2': () => workflow({ id: 'w2' }),
-      'DELETE /v1/workflows/w2/repositories/r1': () => workflow({ id: 'w2' }),
-    });
-    await user.click(await screen.findByRole('button', { name: 'Attach oakestra/docs' }));
-    await waitFor(() => expect(calls('POST', '/v1/workflows/w2/repositories/r2')).toHaveLength(1));
-    expect(calls('POST', '/v1/workflows/w2/repositories/r2')[0]?.path).toContain('base_version=4');
-    await user.click(screen.getByRole('button', { name: 'Detach oakestra/oakestra' }));
-    await waitFor(() => expect(calls('DELETE', '/v1/workflows/w2/repositories/r1')).toHaveLength(1));
+  it('lists where it listens read-only and points to its Repository trigger', async () => {
+    const { user, calls } = renderWorkflow();
+    const card = await section('Repositories');
+    expect(within(card).getByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r1`);
+    expect(within(card).queryByRole('button', { name: /Attach|Detach/ })).toBeNull();
+    await user.click(within(card).getByRole('button', { name: /Open the trigger/ }));
+    expect(await screen.findByRole('tab', { name: /^Definition/, selected: true })).toBeInTheDocument();
+    expect(calls('POST', '/v1/workflows/w2/repositories/r2')).toHaveLength(0);
+  });
+
+  it('says what is missing to switch on a workflow whose Repository trigger names no repository', async () => {
+    const definition: WorkflowDefinition = { name: 'Draft', triggers: [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }], steps: [{ id: 'a', uses: 'agent' }] };
+    renderWorkflow({ 'GET /v1/workflows/w5': () => workflow({ id: 'w5', name: 'Draft', enabled: false, definition, repositories: [], repository_ids: [] }) }, { id: 'w5' });
+    expect(await screen.findByTestId('workflow-missing')).toHaveTextContent('choose at least one repository');
+    expect(screen.getByRole('switch')).toBeDisabled();
+    expect(within(await section('Repositories')).getByText('No repository chosen')).toBeInTheDocument();
   });
 
   it('asks before deleting and says that live runs are cancelled', async () => {
@@ -138,8 +144,7 @@ describe('WorkflowPage overview', () => {
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Run now/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Attach/ })).toBeNull();
-    expect(screen.getAllByText('Attached').length).toBeGreaterThan(0);
+    expect(screen.getByText('oakestra/oakestra')).toBeInTheDocument();
   });
 });
 
@@ -250,9 +255,9 @@ describe('WorkflowPage settings', () => {
     let current = triage();
     const { user, found } = await open({
       'GET /v1/workflows/w2': () => current,
-      // Another administrator's change arrives through a save the page itself makes next.
-      'POST /v1/workflows/w2/repositories/r2': () => {
-        current = { ...triage(), version: 5 };
+      // Another administrator's save arrives with the refetch the page itself causes next.
+      'POST /v1/workflows/w2/disable': () => {
+        current = { ...triage(), version: 5, enabled: false };
         return current;
       },
     });
@@ -260,7 +265,7 @@ describe('WorkflowPage settings', () => {
     await user.clear(max);
     await user.type(max, '5');
     await openTab(user, 'Overview');
-    await user.click(await screen.findByRole('button', { name: 'Attach oakestra/docs' }));
+    await user.click(await screen.findByRole('switch'));
     expect(await screen.findByText('Version 5')).toBeInTheDocument();
     await openTab(user, 'Settings');
     expect(await screen.findByText('A newer version exists')).toBeInTheDocument();
@@ -331,7 +336,7 @@ describe('WorkflowPage settings of a workflow somebody wrote', () => {
   const written = (): WorkflowDefinition => ({
     name: 'Docs follow-up',
     repositories: ['GitHub App:oakestra/oakestra'],
-    triggers: [{ command: 'docs', on: 'issue' }],
+    triggers: [{ repository: { repositories: [], events: [{ command: 'docs', on: 'issue' }] } }],
     settings: {
       note_prefix: 'docs: ',
       retries: 2,
@@ -443,7 +448,7 @@ describe('WorkflowPage settings of a workflow somebody wrote', () => {
 
   it('says what a workflow without settings can do', async () => {
     renderWorkflow(
-      { 'GET /v1/workflows/w3': () => workflow({ id: 'w3', name: 'Custom', definition: { name: 'Custom', repositories: [], triggers: [{ command: 'run', on: 'issue' }], steps: [{ id: 'write', uses: 'agent' }] } }) },
+      { 'GET /v1/workflows/w3': () => workflow({ id: 'w3', name: 'Custom', definition: { name: 'Custom', triggers: [{ repository: { repositories: [], events: [{ command: 'run', on: 'issue' }] } }], steps: [{ id: 'write', uses: 'agent' }] } }) },
       { id: 'w3', tab: 'settings' },
     );
     expect(await screen.findByText('This workflow has no settings')).toBeInTheDocument();

@@ -61,7 +61,7 @@ func (Send) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.R
 // Block is the catalog entry and implementation of notify.send.
 func Block() steps.Block {
 	return steps.Block{Impl: Send{}, Type: workflow.StepType{ID: Step, Kind: workflow.KindAction,
-		Title: "Send a message", Category: workflow.CategoryIntegrations, Icon: "send",
+		Title: "Send a message", Category: workflow.CategoryMessages, Icon: "send",
 		Description: "Posts a message to a Slack, Mattermost or Discord integration an admin set up under Integrations. Mass " +
 			"mentions (@channel, @here, @everyone) are defused, and a message whose delivery is unknown after a crash is never sent twice.",
 		Inputs: []workflow.Input{

@@ -105,13 +105,15 @@ settings:
     help: The workflow started on an issue the triage finds to be a bug, such as Bug enrichment. Empty starts none.
     group: Triage
     max_length: 100
-repositories: []
 triggers:
-  - event: issue.opened
-  - event: issue.reopened
-  - command: triage
-    on: issue
-    once_per: event
+  - repository:
+      repositories: []
+      events:
+      - event: issue.opened
+      - event: issue.reopened
+      - command: triage
+        on: issue
+        once_per: event
 once_per: item
 if_running: replace
 if:

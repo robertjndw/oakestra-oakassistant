@@ -15,7 +15,6 @@
       "help": "The Slack, Mattermost or Discord integration that hears about each issue, as it is called under Integrations."
     }
   },
-  "repositories": [],
   "triggers": [
     {
       "id": "alert",

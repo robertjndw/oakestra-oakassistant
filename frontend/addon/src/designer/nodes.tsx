@@ -3,11 +3,11 @@ import { CircleAlertIcon, PlusIcon } from 'lucide-react';
 import type { DragEvent, ReactNode } from 'react';
 
 import type { Condition } from '../api/types';
-import { eventOf, switchedOff, titleOf } from './catalog';
+import { eventOf, matchWords, switchedOff, titleOf } from './catalog';
 import { DRAG_TYPE, useDesigner } from './context';
 import { NamedIcon } from './icons';
 import type { FlowData, FlowEdge, FlowNode, Slot } from './layout';
-import { stepAt } from './model';
+import { repositoryOf, stepAt } from './model';
 import { StateMark } from './run-overlay';
 
 // Inline, because base.css sizes handles and the shell's styles must not be fought with !important.
@@ -79,19 +79,43 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
   );
 }
 
+/** `connection:owner/name` as people say it: the name on the forge. */
+export const repositoryName = (ref: string): string => ref.slice(ref.indexOf(':') + 1);
+
 export function TriggerNode({ data }: NodeProps<FlowNode>) {
   const { def, catalog, problems, selected } = useDesigner();
   const path = data.path ?? '';
   const trigger = def.triggers?.[Number(/\[(\d+)\]/.exec(path)?.[1])];
   if (!trigger) return null;
+  const repository = repositoryOf(trigger);
+  if (repository) {
+    const names = repository.repositories.map(repositoryName);
+    const events = repository.events.map((m) => matchWords(catalog, m));
+    return (
+      <>
+        <Handles />
+        <Card selected={selected === path} problems={problems.byNode.get(path)?.length}>
+          <NamedIcon name="folder-git-2" className="oas:size-4 oas:shrink-0 oas:self-start oas:mt-3 oas:text-muted-foreground" />
+          <span className="oas:min-w-0 oas:flex-1">
+            <span className="oas:block oas:truncate oas:text-sm oas:font-medium">Repository</span>
+            <span className={`oas:block oas:truncate oas:text-xs ${names.length === 0 ? 'oas:text-destructive' : ''}`} title={names.join(', ')}>
+              {names.length === 0 ? 'Choose a repository' : names.join(', ')}
+            </span>
+            <span className="oas:block oas:truncate oas:text-xs oas:text-muted-foreground" title={events.join(', ')}>
+              {events.length === 0 ? 'Choose what starts a run' : events.join(', ')}
+            </span>
+          </span>
+        </Card>
+      </>
+    );
+  }
   const event = eventOf(catalog, trigger.event);
-  const title = trigger.event ? (event?.title ?? trigger.event) : `Command /oak ${trigger.command ?? ''}`;
   return (
     <>
       <Handles />
       <Card selected={selected === path} problems={problems.byNode.get(path)?.length}>
         <NamedIcon name={event?.icon ?? 'zap'} className="oas:size-4 oas:shrink-0 oas:text-muted-foreground" />
-        <Label title={title} subtitle={trigger.event ? (event?.source ?? 'Trigger') : trigger.on ? `On ${trigger.on}` : 'Trigger'} />
+        <Label title={event?.title ?? trigger.event ?? 'Trigger'} subtitle={trigger.id ?? (event ? undefined : 'Unknown trigger')} />
       </Card>
     </>
   );

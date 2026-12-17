@@ -1,15 +1,14 @@
 import { useAddonPath, usePreference } from '@oakestra/dashboard-sdk';
-import { Alert, AlertDescription, AlertTitle, Button, cn, focusRingClassName, Inline, InlineCode, QueryErrorAlert, Stack } from '@oakestra/ui';
+import { Alert, AlertDescription, AlertTitle, Button, Inline, InlineCode, QueryErrorAlert, Stack } from '@oakestra/ui';
 import { CircleXIcon, ZapIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { isLiveRun, useLLMEndpoints, useRepositories, useRun } from '../../api';
+import { isLiveRun, useLLMEndpoints, useRun } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { decisionHealth } from '../../components/decision-model-card';
 import { DecisionModelDialog } from '../../components/decision-model-dialog';
 import { LLMEndpointForm } from '../../components/llm-endpoint-form';
-import { AddRepositoryForm } from '../../components/repository-form';
 import { RunSteps } from '../../components/run-steps';
 import { RunWorkflowForm } from '../../components/run-workflow-form';
 import { formatRelative, RUN_STATE_LABELS, RunStateBadge } from '../../lib';
@@ -94,31 +93,29 @@ export function DecisionModelStep({ step, admin, onDone }: StepProps) {
   );
 }
 
-export function RepositoryStep({ step, admin, onDone }: StepProps) {
-  const repositories = useRepositories();
+/** The first workflow: made from a template, switched on, and opened from the Workflows page. */
+export function WorkflowStep({ step, admin, onDone }: StepProps) {
   const { verify, pending, error } = useStepVerifier(step, onDone);
-  const hasRepositories = (repositories.data?.length ?? 0) > 0;
+  const path = useAddonPath();
   return (
     <Stack>
       <StepStatus step={step} checking={pending} />
       <BackendErrorAlert title="Could not run the check" error={error} />
-      {admin ? (
-        <>
-          {hasRepositories ? (
-            <>
-              <CheckAgainButton pending={pending} onClick={() => void verify()} />
-              <details className="oas:rounded-lg oas:border oas:p-3">
-                <summary className={cn('oas:w-fit oas:cursor-pointer oas:rounded-sm oas:text-sm oas:font-medium', focusRingClassName)}>Add another repository</summary>
-                <div className="oas:mt-4">
-                  <AddRepositoryForm idPrefix="repo-step-more" submitLabel="Add and check" onAdded={() => verify()} />
-                </div>
-              </details>
-            </>
-          ) : (
-            <AddRepositoryForm idPrefix="repo-step" submitLabel="Add and check" onAdded={() => verify()} />
-          )}
-        </>
-      ) : null}
+      <p className="oas:text-sm oas:text-muted-foreground">
+        A workflow is a trigger and the steps that follow it. Start from a template, choose what starts it, and switch the workflow on. A template for
+        code review needs an account under Integrations first.
+      </p>
+      <Inline gap="sm">
+        {admin ? (
+          <Button asChild>
+            <Link to={path('workflows', 'new')}>Create a workflow</Link>
+          </Button>
+        ) : null}
+        <Button asChild variant="outline">
+          <Link to={path('workflows')}>Open the workflows</Link>
+        </Button>
+        {admin ? <CheckAgainButton pending={pending} onClick={() => void verify()} /> : null}
+      </Inline>
     </Stack>
   );
 }
@@ -164,7 +161,7 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
                     Open the run
                   </Link>
                 </Inline>
-                {detail.steps.some((s) => s.preview) ? <RunSteps steps={detail.steps} repositoryId={detail.repository_id} dryRun /> : null}
+                {detail.steps.some((s) => s.preview) ? <RunSteps steps={detail.steps} repositoryId={detail.repository_id} dryRun runId={detail.id} /> : null}
                 {detail.state === 'done' && !detail.steps.some((s) => s.preview) ? (
                   <Alert variant="info">
                     <AlertTitle>Nothing was posted</AlertTitle>

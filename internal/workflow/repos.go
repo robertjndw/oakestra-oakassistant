@@ -17,7 +17,8 @@ type Flow struct {
 	Writes []string
 }
 
-// Repositories lists one Flow per repository d listens to, for the checks
+// Repositories lists one Flow per repository d listens to (the union over
+// its repository triggers), for the checks
 // that need outside data (a private repository feeding a public one, a
 // repository that does not exist). Content only flows within one run, so
 // two listened repositories never feed each other unless a step names one
@@ -32,7 +33,7 @@ func Repositories(d *Definition, c *Catalog) []Flow {
 		}
 	}
 	var out []Flow
-	runs := d.Repositories
+	runs := d.ListenedRepositories()
 	if IsItemLess(d, c) {
 		runs = []string{""}
 	}
@@ -70,9 +71,9 @@ func Repositories(d *Definition, c *Catalog) []Flow {
 	return out
 }
 
-// ListensTo reports whether a trigger of d starts runs on event, such as
-// issue.assigned_to_assistant, of which only one enabled workflow per
-// repository may listen.
+// ListensTo reports whether a repository trigger of d starts runs on event,
+// such as issue.assigned_to_assistant, of which only one enabled workflow
+// per repository may listen.
 func (d *Definition) ListensTo(event string) bool {
-	return slices.ContainsFunc(d.Triggers, func(m Match) bool { return m.Event == event })
+	return slices.ContainsFunc(d.Listeners(), func(l Listener) bool { return l.Match.Event == event })
 }

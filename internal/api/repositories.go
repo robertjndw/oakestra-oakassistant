@@ -2,9 +2,9 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -25,9 +25,6 @@ const (
 	maxCommandLen  = 4096
 	maxNotesLen    = 8192
 	maxModelLen    = 200
-	// maxAttach bounds the workflows one create may attach the repository
-	// to; each is a save with its own checks.
-	maxAttach = 50
 )
 
 // placementRe matches Oakestra cluster and node names as the direct
@@ -168,9 +165,6 @@ type createRepositoryBody struct {
 	FullName            string  `json:"full_name"`
 	PollIntervalSeconds *int64  `json:"poll_interval_seconds"`
 	LLMEndpointID       *string `json:"llm_endpoint_id"`
-	// Workflows are workflow ids the new repository is attached to, each
-	// as a new version of the workflow, in the same request.
-	Workflows []string `json:"workflows"`
 	repositoryFields
 }
 
@@ -257,10 +251,6 @@ func (a *API) createRepository(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if err := a.checkAttach(r.Context(), b.Workflows); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	in := forge.Repository{ConnectionID: strings.TrimSpace(b.ConnectionID), Repo: repo, Enabled: true}
 	if p.Enabled != nil {
 		in.Enabled = *p.Enabled
@@ -293,37 +283,53 @@ func (a *API) createRepository(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Forges treat owner and name case-insensitively but the UNIQUE index
-	// does not, and two rows for one repository would poll and act twice.
-	same, err := a.opts.Forges.ListRepositories(r.Context(), forge.RepositoryFilter{ConnectionID: in.ConnectionID})
+	created, err := a.addRepository(r.Context(), in)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	a.writeRepository(w, r, http.StatusCreated, created)
+}
+
+// addRepository stores a new repository after the checks every way of
+// adding one shares: the create route and a workflow save that names a
+// repository its connection can see (repositoryAdder).
+func (a *API) addRepository(ctx context.Context, in forge.Repository) (forge.Repository, error) {
+	// Forges treat owner and name case-insensitively but the UNIQUE index
+	// does not, and two rows for one repository would poll and act twice.
+	same, err := a.opts.Forges.ListRepositories(ctx, forge.RepositoryFilter{ConnectionID: in.ConnectionID})
+	if err != nil {
+		return forge.Repository{}, err
+	}
 	for _, s := range same {
-		if strings.EqualFold(s.Repo.FullName(), repo.FullName()) {
-			httpx.WriteError(w, r, httpx.Conflict("%s is already added on this connection", s.Repo.FullName()))
-			return
+		if strings.EqualFold(s.Repo.FullName(), in.Repo.FullName()) {
+			return forge.Repository{}, httpx.Conflict("%s is already added on this connection", s.Repo.FullName())
 		}
 	}
-
-	created, err := a.opts.Forges.CreateRepository(r.Context(), in)
+	created, err := a.opts.Forges.CreateRepository(ctx, in)
 	switch {
 	case errors.Is(err, forge.ErrConnectionNotFound):
-		httpx.WriteError(w, r, fieldError("connection_id", "names no connection"))
-		return
+		return forge.Repository{}, fieldError("connection_id", "names no connection")
 	case errors.Is(err, forge.ErrDuplicate):
-		httpx.WriteError(w, r, httpx.Conflict("%s is already added on this connection", repo.FullName()))
-		return
+		return forge.Repository{}, httpx.Conflict("%s is already added on this connection", in.Repo.FullName())
 	case err != nil:
-		httpx.WriteError(w, r, storeError(err))
-		return
+		return forge.Repository{}, storeError(err)
 	}
-	if err := a.attachAll(r, created, b.Workflows); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	a.writeRepository(w, r, http.StatusCreated, created)
+	return created, nil
+}
+
+// repositoryAdder lets a workflow save add the repositories its triggers
+// and steps name that their connection can see, with the defaults of the
+// create route, and take them back when the save fails after all.
+type repositoryAdder struct{ a *API }
+
+func (r repositoryAdder) AddRepository(ctx context.Context, connectionID string, repo forge.Repo) (forge.Repository, error) {
+	return r.a.addRepository(ctx, forge.Repository{ConnectionID: connectionID, Repo: repo, Enabled: true})
+}
+
+func (r repositoryAdder) RemoveRepository(ctx context.Context, id string) error {
+	_, err := r.a.opts.Forges.DeleteRepositoryIfUnused(ctx, id)
+	return err
 }
 
 func (a *API) updateRepository(w http.ResponseWriter, r *http.Request) {
@@ -398,20 +404,23 @@ func (a *API) deleteRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.opts.Engine != nil {
-		ids, err := a.opts.Engine.WorkflowIDsForRepository(r.Context(), repo.ID)
+		ref, err := a.repositoryRef(r.Context(), repo)
 		if err != nil {
 			httpx.WriteError(w, r, err)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
 		defer cancel()
-		for _, id := range ids {
-			if _, err := a.setRepository(ctx, a.opts.Engine, id, repo, false, 0, userName(r)); err != nil {
-				a.log.WarnContext(ctx, "cannot detach a repository from a workflow", "workflow", id, "repository", repo.ID, "err", err)
-				httpx.WriteError(w, r, attachError(ctx, a.opts.Engine, id, "", err))
-				return
-			}
+		err = a.opts.Engine.DetachRepository(ctx, repo.ID, ref, userName(r), func(ctx context.Context, tx *sql.Tx) error {
+			return a.opts.Forges.DeleteRepositoryTx(ctx, tx, repo.ID)
+		})
+		if err != nil {
+			a.log.WarnContext(ctx, "cannot take a repository out of its workflows", "repository", repo.ID, "err", err)
+			httpx.WriteError(w, r, detachError(err))
+			return
 		}
+		httpx.NoContent(w)
+		return
 	}
 	if err := a.opts.Forges.DeleteRepository(r.Context(), repo.ID); err != nil {
 		httpx.WriteError(w, r, storeError(err))
@@ -420,77 +429,28 @@ func (a *API) deleteRepository(w http.ResponseWriter, r *http.Request) {
 	httpx.NoContent(w)
 }
 
-// checkAttach refuses a create body whose workflows do not all exist,
-// before anything is written.
-func (a *API) checkAttach(ctx context.Context, ids []string) error {
-	if len(ids) == 0 {
-		return nil
+// detachError says which workflow refused to be saved without a repository
+// that is being deleted, and why; anything but a refused save keeps its own
+// mapping. Nothing was changed: the workflows and the delete commit
+// together.
+func detachError(err error) error {
+	if errors.Is(err, forge.ErrRepositoryNotFound) {
+		return storeError(err)
 	}
-	if a.opts.Engine == nil {
-		return httpx.Unavailable("the workflow engine is not running")
+	de, ok := errors.AsType[*engine.DetachError](err)
+	if !ok {
+		return workflowError(err)
 	}
-	if len(ids) > maxAttach {
-		return fieldError("workflows", "at most %d at a time", maxAttach)
+	if ps, ok := errors.AsType[workflow.Problems](de.Err); ok && len(ps) > 0 {
+		return httpx.InvalidState("The workflow %q cannot be saved without the repository: %s", de.Workflow, ps[0].Message)
 	}
-	for i, id := range ids {
-		if _, err := a.opts.Engine.Workflow(ctx, id); err != nil {
-			if errors.Is(err, engine.ErrNotFound) {
-				return fieldError(fmt.Sprintf("workflows[%d]", i), "names no workflow")
-			}
-			return err
-		}
+	if se, ok := errors.AsType[*engine.StateError](de.Err); ok {
+		return httpx.InvalidState("The workflow %q cannot be saved without the repository: %s", de.Workflow, se.Msg)
 	}
-	return nil
-}
-
-// attachAll attaches a repository that was just created to the named
-// workflows. It is all or nothing: when one save is refused, the versions
-// saved before are taken back by saving them again without the
-// repository, the repository is deleted, and the answer names the
-// workflow and why, so the admin can fix it and add the repository again.
-func (a *API) attachAll(r *http.Request, repo forge.Repository, ids []string) error {
-	if len(ids) == 0 {
-		return nil
+	if _, ok := errors.AsType[*engine.ConflictError](de.Err); ok {
+		return httpx.InvalidState("The workflow %q was saved while the repository was being deleted; try again.", de.Workflow)
 	}
-	en := a.opts.Engine
-	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
-	defer cancel()
-	by := userName(r)
-	var done []string
-	for i, id := range ids {
-		if _, err := a.setRepository(ctx, en, id, repo, true, 0, by); err != nil {
-			undo := context.WithoutCancel(ctx)
-			for _, d := range done {
-				if _, uerr := a.setRepository(undo, en, d, repo, false, 0, by); uerr != nil {
-					a.log.WarnContext(undo, "cannot take back a workflow's repository", "workflow", d, "repository", repo.ID, "err", uerr)
-				}
-			}
-			if derr := a.opts.Forges.DeleteRepository(undo, repo.ID); derr != nil {
-				a.log.WarnContext(undo, "cannot delete a repository after a failed attach", "repository", repo.ID, "err", derr)
-			}
-			return attachError(ctx, en, id, fmt.Sprintf("workflows[%d]", i), err)
-		}
-		done = append(done, id)
-	}
-	return nil
-}
-
-// attachError says which workflow refused the change of its repositories
-// and why: a refused save is a 422 naming the field, anything else keeps
-// its own mapping.
-func attachError(ctx context.Context, en Engine, id, field string, err error) error {
-	name := id
-	if wf, werr := en.Workflow(ctx, id); werr == nil {
-		name = wf.Name
-	}
-	if ps, ok := errors.AsType[workflow.Problems](err); ok && len(ps) > 0 {
-		msg := ps[0].Message
-		if field == "" {
-			return httpx.InvalidState("The workflow %q cannot be saved without the repository: %s", name, msg)
-		}
-		return fieldError(field, "the workflow %q cannot be saved with the repository: %s", name, msg)
-	}
-	return workflowError(err)
+	return workflowError(de.Err)
 }
 
 func (a *API) verifyRepository(w http.ResponseWriter, r *http.Request) {
