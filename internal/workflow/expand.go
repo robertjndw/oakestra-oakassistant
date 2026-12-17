@@ -23,11 +23,10 @@ import (
 //     may only hold {{ where an input takes its text as written (the review
 //     layouts, whose placeholders look like templates): anywhere else it
 //     would be read as one.
-//   - A check of field settings.<name> is decided. A step whose if the
-//     settings make false is switched off (Step.SwitchedOff): it shows as
-//     skipped, and its inputs are not checked. A matcher's if may only look
-//     at settings, and a matcher whose if is false is left out, with a case
-//     that has no matcher left.
+//   - A condition may compare a field with a setting (is: "{{ settings.label }}"),
+//     but a condition on field settings.<name> is a problem
+//     (SettingConditionProblem). So the expanded definition has every step,
+//     trigger and matcher the written one has, in the same places.
 //
 // d itself is not changed; the result shares nothing with it.
 func Expand(d *Definition, c *Catalog) (*Definition, error) {
@@ -72,10 +71,9 @@ func expand(d *Definition, c *Catalog) (*Definition, *pathMap, Problems) {
 	return out, pm, x.ps
 }
 
-// pathMap relates the expanded definition to the written one. Steps are
-// never removed, so their paths are the same in both; what moves is the
-// entries of lists that a setting was spliced into, matchers left out and
-// conditions decided.
+// pathMap relates the expanded definition to the written one. Nothing is
+// removed, so paths are the same in both but for the entries of lists that
+// a list setting was spliced into.
 type pathMap struct {
 	// index maps the expanded path of a list whose entries moved to the
 	// written index of each of its entries.
@@ -142,25 +140,13 @@ type expander struct {
 }
 
 func (x *expander) definition(d *Definition) {
-	d.Triggers = x.triggers(d.Triggers)
-	d.CancelOn = x.cases(d.CancelOn, "cancel_on", "cancel_on")
+	x.triggers(d.Triggers)
+	x.cases(d.CancelOn, "cancel_on")
 	if d.If != nil {
-		d.If = settled(x.cond(d.If, "if", "if", false))
+		x.cond(d.If, "if")
 	}
 	x.steps(d.Steps, "steps")
 	x.steps(d.Finally, "finally")
-}
-
-// settled is the condition to keep: none when it holds whatever the run
-// holds, a constant false when it never does.
-func settled(c *Condition, known, val bool) *Condition {
-	switch {
-	case !known:
-		return c
-	case val:
-		return nil
-	}
-	return &Condition{Const: new(false)}
 }
 
 func (x *expander) steps(list []Step, base string) {
@@ -168,7 +154,7 @@ func (x *expander) steps(list []Step, base string) {
 		s := &list[i]
 		p := fmt.Sprintf("%s[%d]", base, i)
 		if s.If != nil {
-			s.If = settled(x.cond(s.If, p+".if", p+".if", false))
+			x.cond(s.If, p+".if")
 		}
 		if s.Uses != "" && s.With != nil {
 			st, _ := x.c.Step(s.Uses)
@@ -181,33 +167,21 @@ func (x *expander) steps(list []Step, base string) {
 			}
 		}
 		if w := s.Wait; w != nil {
-			w.For = x.cases(w.For, p+".wait.for", p+".wait.for")
+			x.cases(w.For, p+".wait.for")
 			if w.TimeoutTemplate != "" {
 				x.timeout(w, p+".wait.timeout")
 			}
 		}
 		if r := s.Repeat; r != nil {
 			if r.Until != nil {
-				c, known, val := x.cond(r.Until, p+".repeat.until", p+".repeat.until", false)
-				if known {
-					c = &Condition{Const: new(val)}
-				}
-				r.Until = c
+				x.cond(r.Until, p+".repeat.until")
 			}
-			r.CancelOn = x.cases(r.CancelOn, p+".repeat.cancel_on", p+".repeat.cancel_on")
+			x.cases(r.CancelOn, p+".repeat.cancel_on")
 		}
 		if b := s.Branch; b != nil {
 			for j := range b.Cases {
 				if c := b.Cases[j].If; c != nil {
-					cp := fmt.Sprintf("%s.branch.cases[%d].if", p, j)
-					// A case settled by the settings keeps its place as a
-					// constant: the first case that holds wins, so dropping
-					// it would change which arm a run takes.
-					c, known, val := x.cond(c, cp, cp, false)
-					if known {
-						c = &Condition{Const: new(val)}
-					}
-					b.Cases[j].If = c
+					x.cond(c, fmt.Sprintf("%s.branch.cases[%d].if", p, j))
 				}
 			}
 		}
@@ -242,101 +216,42 @@ func (x *expander) timeout(w *Wait, p string) {
 	w.TimeoutTemplate = ""
 }
 
-// matchers expands a list of matchers, leaving out those whose if the
-// settings make false.
-// triggers expands the triggers. An event trigger whose if is false is left
-// out, like any matcher; a repository trigger keeps its place and is
-// switched off (Trigger.Off), so the indexes stored for repository
-// triggers (where each listens) mean the same in the written and the
-// expanded definition. Repository references are never templates.
-func (x *expander) triggers(ts []Trigger) []Trigger {
-	out := []Trigger{}
-	var idx []int
-	dropped := false
+// triggers expands the matchers of the triggers. Repository references are
+// never templates.
+func (x *expander) triggers(ts []Trigger) {
 	for i := range ts {
-		t := ts[i]
-		op, ep := fmt.Sprintf("triggers[%d]", i), fmt.Sprintf("triggers[%d]", len(out))
-		if t.Repository == nil {
-			ms := x.matchers([]Match{t.Match}, "triggers", "triggers", i, len(out))
-			if len(ms) == 0 {
-				dropped = true
-				continue
-			}
-			t.Match = ms[0]
-			out = append(out, t)
-			idx = append(idx, i)
+		p := fmt.Sprintf("triggers[%d]", i)
+		if ts[i].Repository == nil {
+			x.matcher(&ts[i].Match, p)
 			continue
 		}
-		if t.If != nil {
-			_, known, val := x.cond(t.If, op+".if", ep+".if", true)
-			t.If = nil
-			if known && !val {
-				t.Off = true
-			}
+		for j := range ts[i].Repository.Events {
+			x.matcher(&ts[i].Repository.Events[j], fmt.Sprintf("%s.repository.events[%d]", p, j))
 		}
-		written := len(t.Repository.Events)
-		t.Repository.Events = x.matchers(t.Repository.Events, op+".repository.events", ep+".repository.events", 0, 0)
-		if t.Repository.Events == nil {
-			t.Repository.Events = []Match{}
-		}
-		if written > 0 && len(t.Repository.Events) == 0 {
-			t.Off = true
-		}
-		out = append(out, t)
-		idx = append(idx, i)
 	}
-	if dropped {
-		x.pm.index["triggers"] = idx
-	}
-	return out
 }
 
-// matchers expands a list of matchers, leaving out those whose if is
-// false. first and firstOut are the written and expanded index of ms[0]
-// in its list, for a list expanded one entry at a time (the triggers).
-func (x *expander) matchers(ms []Match, op, ep string, first, firstOut int) []Match {
-	var out []Match
-	var idx []int
-	dropped := false
-	for i := range ms {
-		m := ms[i]
-		mop, mep := fmt.Sprintf("%s[%d]", op, first+i), fmt.Sprintf("%s[%d]", ep, firstOut+len(out))
-		if m.If != nil {
-			_, known, val := x.cond(m.If, mop+".if", mep+".if", true)
-			if known && !val {
-				dropped = true
-				continue
-			}
-			m.If = nil
+func (x *expander) matcher(m *Match, p string) {
+	if m.Command != "" {
+		if s, ok := x.str(m.Command, p+".command", p+".command", false).(string); ok {
+			m.Command = s
+		} else {
+			x.ps.add(p+".command", "A command is a name, so a setting placed here must be text.")
 		}
-		if m.Command != "" {
-			if s, ok := x.str(m.Command, mop+".command", mep+".command", false).(string); ok {
-				m.Command = s
-			} else {
-				x.ps.add(mop+".command", "A command is a name, so a setting placed here must be text.")
-			}
-		}
-		if m.From != nil {
-			m.From = x.logins(m.From, mop+".from", mep+".from")
-		}
-		if m.With != nil {
-			et, _ := x.c.Event(m.Event)
-			for _, k := range sortedKeys(m.With) {
-				verbatim := false
-				if in, ok := et.Input(k); ok {
-					verbatim = in.Verbatim
-				}
-				m.With[k] = x.value(m.With[k], mop+".with."+k, mep+".with."+k, verbatim)
-			}
-		}
-		out = append(out, m)
-		idx = append(idx, i)
 	}
-	// The triggers keep their own index map (triggers above).
-	if dropped && op != "triggers" {
-		x.pm.index[ep] = idx
+	if m.From != nil {
+		m.From = x.logins(m.From, p+".from", p+".from")
 	}
-	return out
+	if m.With != nil {
+		et, _ := x.c.Event(m.Event)
+		for _, k := range sortedKeys(m.With) {
+			verbatim := false
+			if in, ok := et.Input(k); ok {
+				verbatim = in.Verbatim
+			}
+			m.With[k] = x.value(m.With[k], p+".with."+k, p+".with."+k, verbatim)
+		}
+	}
 }
 
 func (x *expander) logins(from []string, op, ep string) []string {
@@ -357,25 +272,12 @@ func (x *expander) logins(from []string, op, ep string) []string {
 	return out
 }
 
-func (x *expander) cases(cs Cases, op, ep string) Cases {
-	if cs == nil {
-		return nil
-	}
-	out := Cases{}
+func (x *expander) cases(cs Cases, p string) {
 	for _, name := range sortedCaseNames(cs) {
-		ms := x.matchers(cs[name], op+"."+name, ep+"."+name, 0, 0)
-		if len(ms) == 0 && len(cs[name]) > 0 {
-			continue
+		for j := range cs[name] {
+			x.matcher(&cs[name][j], fmt.Sprintf("%s.%s[%d]", p, name, j))
 		}
-		if ms == nil {
-			ms = []Match{}
-		}
-		out[name] = ms
 	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 // settingRef returns the setting a template path names; ok is false for
@@ -539,88 +441,28 @@ func countPaths(parts []part) int {
 	return n
 }
 
-// cond decides every check of a setting in c. known reports that the
-// settings decide the whole condition, val its value; otherwise the
-// returned condition is what is left to decide at run time. With
-// onlySettings (a matcher's if) anything but a setting is a problem.
-func (x *expander) cond(c *Condition, op, ep string, onlySettings bool) (out *Condition, known, val bool) {
+// cond expands the settings in the values c compares with. A condition on
+// a setting itself is a problem (SettingConditionProblem).
+func (x *expander) cond(c *Condition, p string) {
 	switch {
-	case c.Const != nil:
-		return c, true, *c.Const
 	case c.Ask != "":
-		if onlySettings {
-			x.ps.add(op+".ask", "A matcher's if may only look at settings: it decides whether the matcher exists at all.")
-		}
-		return c, false, false
 	case c.Not != nil:
-		n, k, v := x.cond(c.Not, op+".not", ep+".not", onlySettings)
-		if k {
-			return nil, true, !v
-		}
-		c.Not = n
-		return c, false, false
+		x.cond(c.Not, p+".not")
 	case c.All != nil || c.Any != nil:
-		return x.combination(c, op, ep, onlySettings)
-	}
-	x.condValues(c, op, ep)
-	st, isSetting := x.settingRef(c.Field, op+".field")
-	if !isSetting {
-		if onlySettings && c.Field != "" {
-			x.ps.add(op+".field", "A matcher's if may only look at settings, such as field: settings.auto_review: it decides whether the matcher exists at all.")
+		list, key := c.Any, "any"
+		if c.All != nil {
+			list, key = c.All, "all"
 		}
-		return c, false, false
-	}
-	if st == nil {
-		return c, false, false
-	}
-	v := &validator{c: x.c}
-	v.operator(c, settingVType(st), op)
-	x.ps = append(x.ps, v.ps...)
-	b, err := (&evaluator{data: map[string]any{"settings": map[string]any{st.Name: st.Value}}}).check(c)
-	if err != nil {
-		x.ps.add(op, "%s", sentence(err.Error()))
-		return c, false, false
-	}
-	return nil, true, b
-}
-
-func (x *expander) combination(c *Condition, op, ep string, onlySettings bool) (*Condition, bool, bool) {
-	list, key, isAll := c.Any, "any", false
-	if c.All != nil {
-		list, key, isAll = c.All, "all", true
-	}
-	if len(list) == 0 {
-		return c, false, false // Validate says it needs a condition
-	}
-	var keep []Condition
-	var idx []int
-	decided := false
-	for i := range list {
-		sub, k, v := x.cond(&list[i], fmt.Sprintf("%s.%s[%d]", op, key, i), fmt.Sprintf("%s.%s[%d]", ep, key, len(keep)), onlySettings)
-		if !k {
-			keep, idx = append(keep, *sub), append(idx, i)
-			continue
+		for i := range list {
+			x.cond(&list[i], fmt.Sprintf("%s.%s[%d]", p, key, i))
 		}
-		// all fails on one false, any holds on one true.
-		if v != isAll {
-			decided = true
+	default:
+		if IsSettingField(c.Field) {
+			x.ps.add(p+".field", "%s", SettingConditionProblem)
+			return
 		}
+		x.condValues(c, p, p)
 	}
-	switch {
-	case decided:
-		return nil, true, !isAll
-	case len(keep) == 0:
-		return nil, true, isAll
-	}
-	if len(keep) < len(list) {
-		x.pm.index[ep+"."+key] = idx
-	}
-	if isAll {
-		c.All = keep
-	} else {
-		c.Any = keep
-	}
-	return c, false, false
 }
 
 // condValues expands settings in the values a field is compared with.
@@ -660,29 +502,6 @@ func (x *expander) condValues(c *Condition, op, ep string) {
 		}
 		c.In = kept
 	}
-}
-
-// settingVType is the type a setting has for field checks.
-func settingVType(s *Setting) vtype {
-	switch s.Type {
-	case SettingBoolean:
-		return vtype{name: TypeBoolean}
-	case SettingNumber:
-		return vtype{name: TypeNumber}
-	case SettingInteger:
-		return vtype{name: TypeInteger}
-	case SettingChoice:
-		enum := make([]string, len(s.Options))
-		for i, o := range s.Options {
-			enum[i] = o.Value
-		}
-		return vtype{name: TypeString, enum: enum}
-	case SettingLabels, SettingList, SettingLogins:
-		return vtype{name: "list<string>"}
-	case SettingMap:
-		return vtype{name: "map<string>"}
-	}
-	return vtype{name: TypeString}
 }
 
 func clone(v any) any {
@@ -741,7 +560,6 @@ func cloneMatches(ms []Match) []Match {
 	out := make([]Match, len(ms))
 	for i, m := range ms {
 		m.From = slices.Clone(m.From)
-		m.If = cloneCondition(m.If)
 		if m.With != nil {
 			m.With, _ = clone(m.With).(map[string]any)
 		}

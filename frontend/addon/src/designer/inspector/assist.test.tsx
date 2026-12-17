@@ -122,13 +122,13 @@ describe('the prompt', () => {
   });
 });
 
-describe('settings in inputs and the switched-off notice', () => {
+describe('settings in inputs', () => {
   const withSettings = (): WorkflowDefinition =>
     issues({
-      settings: { apply_changes: { value: false, type: 'boolean', label: 'Make the changes' }, depth: { value: 'fast', type: 'choice', label: 'How deep', options: [{ value: 'fast' }, { value: 'thorough' }] } },
+      settings: { approve: { value: false, type: 'boolean', label: 'Make the changes' }, depth: { value: 'fast', type: 'choice', label: 'How deep', options: [{ value: 'fast' }, { value: 'thorough' }] } },
       steps: [
         { id: 'sort', uses: 'triage', with: { depth: '{{ settings.depth }}' } },
-        { id: 'tell', uses: 'forge.comment', if: { field: 'settings.apply_changes', is: true }, with: { body: 'Hi', marker: 'm' } },
+        { id: 'tell', uses: 'forge.comment', with: { body: 'Hi', marker: 'm' } },
       ],
     });
 
@@ -152,16 +152,6 @@ describe('settings in inputs and the switched-off notice', () => {
     expect(last().steps[2]!.with!.depth).toBe('{{ settings.depth }}');
   });
 
-  it('switches a step back on from the step itself', async () => {
-    const { last, user } = open(withSettings());
-    await user.click(screen.getByRole('button', { name: 'Show 1 switched-off step' }));
-    await pick('Comment tell');
-    expect(screen.getByText(/This step is switched off by/)).toBeInTheDocument();
-    await user.click(screen.getByRole('switch', { name: 'Make the changes' }));
-    expect((last().settings as Record<string, { value: unknown }>).apply_changes!.value).toBe(true);
-    expect(screen.queryByText(/This step is switched off by/)).toBeNull();
-  });
-
   it('keeps shared settings on the workflow and leads to the step of the others', async () => {
     const { user } = open(withSettings());
     const settings = screen.getByRole('group', { name: 'Settings' });
@@ -174,7 +164,7 @@ describe('settings in inputs and the switched-off notice', () => {
 
   it('says when a value is out of bounds while it is typed', async () => {
     const def = issues({ settings: { most: { value: 3, type: 'integer', label: 'Most', max: 10 } } });
-    def.if = { field: 'settings.most', gt: 1 };
+    def.if = { field: 'item.number', gt: '{{ settings.most }}' };
     const { user } = open(def);
     await user.type(screen.getByRole('spinbutton', { name: 'Most' }), '0');
     await user.type(screen.getByRole('spinbutton', { name: 'Most' }), '0');
@@ -206,6 +196,23 @@ describe('condition fields and values', () => {
     expect(screen.queryByRole('combobox', { name: 'Comparison' })).toBeNull();
   });
 
+  it('never offers a setting as the field to look at, but takes one as the value compared with', async () => {
+    const def = issues({ settings: { wanted: { value: 'x', type: 'text', label: 'Wanted state' } } });
+    def.steps[1]!.if = { field: 'item.title', is: 'x' };
+    const { last, user } = open(def);
+    await pick('Comment tell');
+    await user.click(within(row()).getByRole('button', { expanded: false }));
+    await user.click(screen.getByRole('button', { name: /^Field: item\.title/ }));
+    await user.type(await screen.findByRole('textbox', { name: 'Search fields' }), 'wanted');
+    expect(screen.queryByRole('button', { name: 'Use settings.wanted' })).toBeNull();
+    await user.keyboard('{Escape}');
+    const value = screen.getByRole('textbox', { name: 'Value' });
+    await user.clear(value);
+    await user.click(value);
+    await user.paste('{{ settings.wanted }}');
+    expect(last().steps[1]!.if).toEqual({ field: 'item.title', is: '{{ settings.wanted }}' });
+  });
+
   it('keeps a field that is not in the tree, with a warning', async () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.nope', is: 'x' };
@@ -216,15 +223,15 @@ describe('condition fields and values', () => {
   });
 
   it('needs one choice for a boolean and keeps it a boolean', async () => {
-    const def = issues({ settings: { apply: { value: true, type: 'boolean' } } });
-    def.steps[1]!.if = { field: 'settings.apply', is: true };
+    const def = issues();
+    def.steps[1]!.if = { field: 'item.by_assistant', is: true };
     const { last, user } = open(def);
     await pick('Comment tell');
     expect(row()).toHaveTextContent('is true');
     await user.click(within(row()).getByRole('button', { expanded: false }));
     expect(screen.queryByRole('combobox', { name: 'Value' })).toBeNull();
     await choose(user, 'Comparison', 'is false');
-    expect(last().steps[1]!.if).toEqual({ field: 'settings.apply', is: false });
+    expect(last().steps[1]!.if).toEqual({ field: 'item.by_assistant', is: false });
   });
 });
 

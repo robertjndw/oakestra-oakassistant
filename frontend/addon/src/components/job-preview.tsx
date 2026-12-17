@@ -12,7 +12,7 @@ import {
   Stack,
   Subsection,
 } from '@oakestra/ui';
-import { CircleCheckIcon, ExternalLinkIcon, MessageSquareOffIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
+import { CircleCheckIcon, ExternalLinkIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
 
 import type { Decisions, Preview } from '../api';
 import { PREVIEW_TITLES, formatPercent, inlineLinkClassName, isSent, safeHref } from '../lib';
@@ -115,18 +115,6 @@ export function JobPreview({
           <AlertTitle>Nothing was posted</AlertTitle>
           <AlertDescription>
             This is only a preview of what OakAssistant would write. {upperFirst(forge)} was not changed.
-            {preview.no_comment ? " The repository's comment setting would leave the comment out." : null}
-          </AlertDescription>
-        </Alert>
-      ) : preview.no_comment ? (
-        <Alert variant={preview.posted ? 'success' : 'info'}>
-          <MessageSquareOffIcon aria-hidden />
-          <AlertTitle>No comment, on purpose</AlertTitle>
-          <AlertDescription>
-            {preview.posted
-              ? `The repository's comment setting left the comment out. The labels, assignee and issue type below were still set on ${forge}.`
-              : `The repository's comment setting left the comment out, and there was nothing else to change. ${upperFirst(forge)} was not changed.`}{' '}
-            Below is what the comment would have said.
           </AlertDescription>
         </Alert>
       ) : !preview.posted ? (
@@ -164,7 +152,6 @@ export function JobPreview({
             {PREVIEW_TITLES[preview.kind] ?? 'Comment'}
             <MetaList className="oas:font-normal">
               {preview.verdict ? <span>{VERDICTS[preview.verdict] ?? preview.verdict}</span> : null}
-              {preview.no_comment ? <span>Not posted</span> : null}
             </MetaList>
           </Inline>
         }

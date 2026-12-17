@@ -17,7 +17,7 @@ import (
 // round of review feedback and /oak stop on the pull request.
 func TestFlowFixEndToEnd(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue-apply"))
+	f.save(fixFlowDef(t, "fix-issue"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -210,7 +210,7 @@ func (f *flow) prompts(phase string) []string {
 // the run.
 func TestFlowFixByCommandEndsWithMerge(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue-apply"))
+	f.save(fixFlowDef(t, "fix-issue"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "reader", "/oak fix")
 	f.poll()
@@ -256,11 +256,11 @@ func TestFlowFixByCommandEndsWithMerge(t *testing.T) {
 	}
 }
 
-// TestFlowFixSuggestOnlyPlans runs fix-issue.yaml: the plan comment is all it
+// TestFlowFixSuggestOnlyPlans runs plan-fix.yaml: the plan comment is all it
 // writes, and a thumbs-up builds nothing.
 func TestFlowFixSuggestOnlyPlans(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue"))
+	f.save(fixFlowDef(t, "plan-fix"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.fake.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.Assignees = []string{fixHandle} })
 	f.poll()
@@ -294,11 +294,11 @@ func TestFlowFixSuggestOnlyPlans(t *testing.T) {
 	}
 }
 
-// TestFlowFixNoApproval runs fix-issue-no-approval.yaml: the plan says it
-// starts without waiting and the pull request follows right away.
+// TestFlowFixNoApproval runs fix-now.yaml: the plan says it starts without
+// waiting and the pull request follows right away.
 func TestFlowFixNoApproval(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue-no-approval"))
+	f.save(fixFlowDef(t, "fix-now"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -323,13 +323,41 @@ func TestFlowFixNoApproval(t *testing.T) {
 	f.wantRun(f.only(), engine.StateDone)
 }
 
+// TestFlowFixEndAfterThePullRequest: a run that ends after its pull request
+// opened, short of the pull request's end, says nothing more on the plan
+// comment: no "No pull request" line under an open pull request.
+func TestFlowFixEndAfterThePullRequest(t *testing.T) {
+	for _, id := range []string{"fix-issue", "fix-now"} {
+		t.Run(id, func(t *testing.T) {
+			f := newFixFlow(t, flowOpts{})
+			f.save(fixFlowDef(t, id))
+			is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
+			f.assign(is.Number)
+			f.poll()
+			f.settle()
+			if id == "fix-issue" {
+				f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak approve")
+				f.poll()
+				f.settle()
+			}
+			f.endsWith(is.Number, "Opened #2.")
+			if _, err := f.eng.Cancel(t.Context(), f.only().ID, "admin"); err != nil {
+				t.Fatal(err)
+			}
+			f.settle()
+			f.wantRun(f.only(), engine.StateCancelled)
+			f.endsWith(is.Number, "Opened #2.")
+		})
+	}
+}
+
 // TestFlowFixRevision: "/oak fix <change>" while the plan waits revises it
 // with the previous plan and the change in the prompt, the same comment is
 // edited, a thumbs-up given before the revised text was posted is void and one
 // after it approves.
 func TestFlowFixRevision(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue-apply"))
+	f.save(fixFlowDef(t, "fix-issue"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()

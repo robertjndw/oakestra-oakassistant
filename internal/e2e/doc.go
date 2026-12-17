@@ -12,26 +12,20 @@
 // forge.assign and forge.set_issue_type): suggest and apply, the
 // follow-up, reopened issues, the thorough command, dry runs, a crash after
 // each writing action and hostile issue and model text; flow_issue_triggers
-// who and what starts them. The flow_fix files run the fix template with
-// each after_plan (stop, ask, build) through the fix step
+// who and what starts them. The flow_fix files run the fix templates
+// (plan-fix, fix-issue, fix-now) through the fix step
 // types with real commits in the repository the runner clones: approval,
 // revision, expiry, stops in every phase, failures and refusals, taken
 // branch names, feedback rounds (a moved branch, a failed round, the
 // hand-over), merge and close (also during a round and of a deleted pull
-// request), a deleted plan comment, dry runs, who may start and approve, and
+// request), an end after the pull request opened, a deleted plan comment,
+// dry runs, who may start and approve, and
 // a server crash before and after every write. flow_sink_errors covers when
 // the poller delivers an event again.
 //
 // flow_golden compares what the workflows write with golden files in
 // testdata/golden, recorded from the fixed features they replaced before
 // those were removed, so the words on the forge stay the same.
-// flow_import writes what the features left in the database and runs the
-// import (package legacyimport) against the whole system: items the
-// features handled are not handled again, also when the poller delivers
-// their events after the update, and carried-over fix runs go on (a later
-// thumbs-up or /oak approve, feedback rounds, /oak stop, merge and close),
-// while those that were working end with a sentence on the plan comment,
-// even when the forge is down at first.
 //
 // The flow_custom files run workflows written by hand with the generic
 // agent step and the server's decider (package decider) in front of the

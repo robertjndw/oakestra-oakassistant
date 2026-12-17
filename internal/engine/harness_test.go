@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -253,21 +254,38 @@ func (h *harness) save(d *workflow.Definition) Workflow {
 	return s.Workflow
 }
 
-// variants are the built-in templates as the fixed features' modes ran
-// them: the template with the switch that gives it its rights set.
+// variants are the built-in templates as an author extends them: the
+// writing steps the triage and enrichment templates show in their YAML
+// comments added, or settings set.
 var variants = map[string]struct {
 	template string
 	settings map[string]any
+	edit     func(*workflow.Definition)
 }{
-	"review-apply":          {"review", map[string]any{"request_changes": true}},
-	"triage-apply":          {"triage", map[string]any{"apply_changes": true}},
-	"enrichment-apply":      {"enrichment", map[string]any{"apply_changes": true}},
-	"fix-issue-apply":       {"fix-issue", map[string]any{"after_plan": workflow.AfterPlanAsk}},
-	"fix-issue-no-approval": {"fix-issue", map[string]any{"after_plan": workflow.AfterPlanBuild}},
+	"review-apply":     {"review", map[string]any{"request_changes": true}, nil},
+	"triage-apply":     {"triage", nil, withTriageWrites},
+	"enrichment-apply": {"enrichment", nil, withVerdictLabel},
 }
 
-// template is the built-in template id, or a variant of one: the template
-// with its settings set.
+// withTriageWrites adds the steps the triage template's comment shows
+// before its comment step, as an author adds them in the designer: the issue
+// type, the labels and the assignee the triage offers.
+func withTriageWrites(d *workflow.Definition) {
+	i := slices.IndexFunc(d.Steps, func(s workflow.Step) bool { return s.ID == "comment" })
+	d.Steps = slices.Insert(d.Steps, i,
+		workflow.Step{ID: "issue_type", Uses: "forge.set_issue_type", With: map[string]any{"issue_type": "{{ steps.triage.issue_type }}"}},
+		workflow.Step{ID: "labels", Uses: "forge.add_labels", With: map[string]any{"labels": "{{ steps.triage.labels }}"}},
+		workflow.Step{ID: "assign", Uses: "forge.assign", With: map[string]any{"assignees": []any{"{{ steps.triage.assignee }}"}}})
+}
+
+// withVerdictLabel adds the verdict label step the enrichment template's
+// comment shows.
+func withVerdictLabel(d *workflow.Definition) {
+	d.Steps = append(d.Steps, workflow.Step{ID: "verdict", Uses: "forge.add_labels",
+		With: map[string]any{"labels": []any{"{{ steps.enrich.verdict_label }}"}}})
+}
+
+// template is the built-in template id, or a variant of one.
 func template(t *testing.T, id string) *workflow.Definition {
 	t.Helper()
 	v, ok := variants[id]
@@ -286,6 +304,9 @@ func template(t *testing.T, id string) *workflow.Definition {
 		if err := d.SetSetting(k, val); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if v.edit != nil {
+		v.edit(d)
 	}
 	return d
 }
@@ -571,7 +592,7 @@ func (h *harness) command(s forge.Subject, author, body string) forge.Event {
 var defaultResults = map[string]string{
 	"agent":         `{"outputs":{"output":{"answer":"yes"}}}`,
 	"review":        `{"outputs":{"result":{"verdict":"comment"},"verdict":"comment","findings":1}}`,
-	"triage":        `{"outputs":{"result":{"type":"bug"},"type":"bug","confidence":0.9,"labels":["bug"],"assignee":"maint","issue_type":"Bug","comment":"Triage.","post_comment":true}}`,
+	"triage":        `{"outputs":{"result":{"type":"bug"},"type":"bug","confidence":0.9,"labels":["bug"],"assignee":"maint","issue_type":"Bug","draft":{"type":"bug"}}}`,
 	"enrich":        `{"outputs":{"result":{},"comment":"Enriched.","verdict":"reproduced","verdict_label":"reproduced","severity":"low"}}`,
 	"fix.plan":      `{"outcome":"planned","outputs":{"plan":{"summary":"Change main.go."},"summary":"Change main.go."}}`,
 	"fix.implement": `{"outcome":"done","changes":true,"outputs":{"title":"Fix it","body":"Fixed."}}`,
@@ -694,7 +715,7 @@ func (a fakeAction) Run(ctx context.Context, env steps.Env, c *steps.Claim) (ste
 func (a fakeAction) write(ctx context.Context, env steps.Env, again bool) (steps.Result, error) {
 	h := a.h
 	switch a.uses {
-	case "fix.post_plan", "forge.comment":
+	case "fix.post_plan", "forge.comment", "triage.post":
 		body := fmt.Sprintf("%s by %s, iteration %d", a.uses, env.Run.ID, env.Step.Iteration)
 		cm, err := env.Forge.UpsertComment(ctx, env.Repository.Repo, env.Item.Subject, "m-"+a.uses, body)
 		if err != nil {

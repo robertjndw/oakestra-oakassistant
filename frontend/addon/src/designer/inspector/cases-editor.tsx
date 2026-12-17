@@ -6,17 +6,16 @@ import type { Cases, Catalog, Match, WorkflowDefinition } from '../../api/types'
 import { eventOf, ITEMLESS_SOURCES } from '../catalog';
 import { settingsGroup } from '../data';
 import { listSteps, stepsBefore } from '../model';
-import { ConditionEditor } from './condition-editor';
 import { FieldRow, ListRows, UnknownKeys } from './controls';
 
-/** A matcher's if may only look at settings: it decides whether the matcher exists at all. */
+/** The settings as the one group of values a trigger input may take. */
 export const settingsData = (def: WorkflowDefinition) => {
   const g = settingsGroup(def);
   return g ? [g] : [];
 };
 
 const CASE_NAME = /^[a-z][a-z0-9_]*$/;
-const KNOWN = ['event', 'command', 'of', 'from', 'early', 'if'];
+const KNOWN = ['event', 'command', 'of', 'from', 'early'];
 
 function withKey<T extends object>(obj: T, key: string, value: unknown): T {
   if (value === undefined) return Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key)) as T;
@@ -115,7 +114,6 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; m
           </label>
         </div>
       ) : null}
-      <ConditionEditor label="Only when (settings)" value={match.if} readOnly={readOnly} data={settingsData(def)} onChange={(c) => onChange(withKey(match, 'if', c))} />
       <UnknownKeys keys={unknown} />
     </div>
   );

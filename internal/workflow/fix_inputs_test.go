@@ -8,11 +8,8 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
-// TestFixStepInputs holds the bounds of fix_issue's old option check
-// (TestValidateOptions of the fixissue feature) to the inputs that carry
-// those options now: max_feedback_rounds is fix.hand_over's max_rounds,
-// plan_expiry_days the expired status's days, pr_labels, draft and
-// request_review forge.open_pull's.
+// TestFixStepInputs checks the bounds of the fix step types' inputs: a value
+// out of range would let a run wait, build or answer feedback without end.
 func TestFixStepInputs(t *testing.T) {
 	// Only the input under test is judged: the others are references a
 	// one-step workflow cannot give.

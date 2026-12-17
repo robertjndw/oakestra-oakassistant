@@ -13,11 +13,11 @@
 //   - A comment goes through safetext.SafeText (no notifying mention, no
 //     marker) unless the engine says where the text came from
 //     (steps.Env.Provenance): the definition author's own words, or the
-//     exact output of a step type that renders vetted text (the triage and
-//     enrich comments). That is decided from the definition and the catalog
+//     exact output of a step type that renders vetted text (the enrich
+//     comment). That is decided from the definition and the catalog
 //     (workflow.Output.Rendered), never from what the text says. The comment
-//     is one per marker (input marker, prefixed "oakassistant:" so a triage
-//     workflow's comment is the one the old feature wrote) and is edited in
+//     is one per marker (input marker, prefixed "oakassistant:" so an
+//     enrichment workflow keeps editing the comment earlier versions wrote) and is edited in
 //     place; without a marker it is the run's own comment for the step, so a
 //     retry edits instead of posting twice.
 //   - Each step saves a claim before its write (steps.Claim), so a crash

@@ -14,7 +14,8 @@ const base = (): WorkflowDefinition => ({
   steps: [
     { id: 'look', uses: 'agent', ui: { x: 1 }, with: { prompt: 'Look', paths: ['a'], output: { urgent: 'boolean' }, env: { A: '1' } } },
     { id: 'tell', uses: 'notify.send', with: { text: 'Hi' } },
-    { id: 'sort', uses: 'triage', with: { label_allowlist: ['a'], label_instructions: { A: '1' } } },
+    { id: 'sort', uses: 'triage', with: { label_allowlist: ['a'], label_instructions: { A: '1' }, needs_info_label: 'needs-info' } },
+    { id: 'who', uses: 'forge.assign', with: { assignees: ['alice'] } },
   ],
 });
 
@@ -69,23 +70,37 @@ describe('forms from the catalog', () => {
 
   it('writes a boolean as true and false', async () => {
     const { last, user } = open();
-    await pick('Triage issue sort');
-    await user.click(screen.getByRole('switch', { name: /^Assign/ }));
+    await pick('Assign who');
+    await user.click(screen.getByRole('switch', { name: /^Only if unassigned/ }));
     // The catalog's default is on, so the first click writes the opposite.
-    expect(last().steps[2]!.with!.assign).toBe(false);
-    await user.click(screen.getByRole('switch', { name: /^Assign/ }));
-    expect(last().steps[2]!.with!.assign).toBe(true);
+    expect(last().steps[3]!.with!.only_if_unassigned).toBe(false);
+    await user.click(screen.getByRole('switch', { name: /^Only if unassigned/ }));
+    expect(last().steps[3]!.with!.only_if_unassigned).toBe(true);
   });
 
   it('edits a list of text', async () => {
     const { last, user } = open();
-    await pick('Triage issue sort');
-    const group = screen.getByRole('group', { name: 'Label allowlist' });
+    await pick('Assign who');
+    const group = screen.getByRole('group', { name: 'Assignees' });
     await user.click(within(group).getByRole('button', { name: 'Add' }));
-    await user.type(within(group).getByRole('textbox', { name: 'Label allowlist 2' }), 'src');
-    expect(last().steps[2]!.with!.label_allowlist).toEqual(['a', 'src']);
-    await user.click(within(group).getByRole('button', { name: 'Remove Label allowlist 1' }));
-    expect(last().steps[2]!.with!.label_allowlist).toEqual(['src']);
+    await user.type(within(group).getByRole('textbox', { name: 'Assignees 2' }), 'bob');
+    expect(last().steps[3]!.with!.assignees).toEqual(['alice', 'bob']);
+    await user.click(within(group).getByRole('button', { name: 'Remove Assignees 1' }));
+    expect(last().steps[3]!.with!.assignees).toEqual(['bob']);
+  });
+
+  it('picks labels for the inputs that take them, one or several, instead of asking for text', async () => {
+    const { last, user } = open();
+    await pick('Triage issue sort');
+    const several = screen.getByRole('group', { name: 'Label allowlist' });
+    expect(within(several).getByText('a')).toBeInTheDocument();
+    expect(within(several).getByRole('button', { name: 'Add or remove' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /^Label allowlist/ })).toBeNull();
+    await user.click(within(several).getByRole('button', { name: 'Remove a' }));
+    expect(last().steps[2]!.with).not.toHaveProperty('label_allowlist');
+    // One label is a select showing the chosen one; there is no free text box for it.
+    expect(screen.getByRole('button', { name: /Needs info label/ })).toHaveTextContent('needs-info');
+    expect(screen.queryByRole('textbox', { name: /Needs info label/ })).toBeNull();
   });
 
   it('edits a map and the fields of the agent result, keeping their order', async () => {
@@ -108,7 +123,8 @@ describe('forms from the catalog', () => {
 
   it('keeps an input that holds a template editable as text, whatever its type', async () => {
     const def = base();
-    def.steps[2]!.with = { max_labels: '{{ steps.tell.n }}', assign: '{{ event.body.w }}', label_allowlist: '{{ item.labels }}' };
+    def.steps[2]!.with = { max_labels: '{{ steps.tell.n }}', label_allowlist: '{{ item.labels }}', needs_info_label: '{{ event.body.l }}' };
+    def.steps[3]!.with = { only_if_unassigned: '{{ event.body.w }}' };
     def.steps[0]!.with = { prompt: 'x', workspace: '{{ event.body.ws }}' };
     const { last, user } = open(def);
     await pick('Triage issue sort');
@@ -117,8 +133,11 @@ describe('forms from the catalog', () => {
     expect(n).toHaveValue('{{ steps.tell.n }}');
     await user.type(n, ' ');
     expect(last().steps[2]!.with!.max_labels).toBe('{{ steps.tell.n }} ');
-    expect(screen.getByRole('textbox', { name: /^Assign/ })).toHaveValue('{{ event.body.w }}');
     expect(screen.getByRole('textbox', { name: /^Label allowlist/ })).toHaveValue('{{ item.labels }}');
+    expect(screen.getByRole('textbox', { name: /^Needs info label/ })).toHaveValue('{{ event.body.l }}');
+    await pick('Assign who');
+    expect(screen.getByRole('textbox', { name: /^Only if unassigned/ })).toHaveValue('{{ event.body.w }}');
+    await pick('Triage issue sort');
     await pick('Agent look');
     expect(screen.getByRole('textbox', { name: /^Workspace/ })).toHaveValue('{{ event.body.ws }}');
   });

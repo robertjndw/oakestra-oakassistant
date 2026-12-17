@@ -87,44 +87,50 @@ func TestListenersAndListenedRepositories(t *testing.T) {
 	}
 }
 
-func TestRepositoryTriggerSwitchedOff(t *testing.T) {
-	const src = `name: S
-settings:
-  on: false
-triggers:
-  - repository:
-      repositories: [github:o/r]
-      events: [{event: issue.opened}]
-    if: {field: settings.on, is: true}
-  - repository:
-      repositories: [github:o/s]
-      events: [{command: go, on: issue}]
-` + commentStep
-	d := mustDecode(t, src)
-	c := blocks.MustCatalog()
-	if ps := workflow.Validate(d, c); len(ps) > 0 {
-		t.Fatalf("validate: %v", ps)
+// TestSwitchesAreProblems: an if on a trigger or a matcher, and a condition
+// on a setting itself, are problems at their paths that say to delete the step or the event instead; a
+// setting compared with a field stays fine.
+func TestSwitchesAreProblems(t *testing.T) {
+	const head = "name: S\nsettings:\n  on: false\n  label: bug\n"
+	const trig = "triggers:\n  - repository:\n      repositories: [github:o/r]\n      events: [{event: issue.opened}]\n"
+	for _, tc := range []struct {
+		name, src, path, msg string
+	}{
+		{"if on a repository trigger", head + trig + "    if: {field: settings.on, is: true}\n" + commentStep,
+			"triggers[0].if", "Delete the event or the matcher instead"},
+		{"if on an event", head + "triggers:\n  - repository:\n      repositories: [github:o/r]\n      events:\n        - {event: issue.opened, if: {field: settings.on, is: true}}\n" + commentStep,
+			"triggers[0].repository.events[0].if", "cannot have an if"},
+		{"if on an event trigger", head + "triggers:\n  - {event: manual.started, if: {field: settings.on, is: true}}\n" +
+			"steps:\n  - {uses: agent, with: {prompt: x, workspace: none}}\n", "triggers[0].if", "cannot have an if"},
+		{"if on a cancel case", head + trig + "cancel_on:\n  stopped:\n    - {command: stop, if: {field: settings.on, is: true}}\n" + commentStep,
+			"cancel_on.stopped[0].if", "cannot have an if"},
+		{"if on a wait case", head + trig + "steps:\n  - id: w\n    wait:\n      for:\n        ok:\n          - {command: go, if: {field: settings.on, is: true}}\n      timeout: 1d\n",
+			"steps[0].wait.for.ok[0].if", "cannot have an if"},
+		{"step on a setting", head + trig + "steps:\n  - {uses: forge.comment, if: {field: settings.on, is: true}, with: {body: x}}\n",
+			"steps[0].if.field", "Delete the step or the event instead"},
+		{"nested in all", head + trig + "steps:\n  - uses: forge.comment\n    if: {all: [{field: item.state, is: open}, {not: {field: settings.on, is: true}}]}\n    with: {body: x}\n",
+			"steps[0].if.all[1].not.field", "cannot look at a setting"},
+		{"workflow condition", head + trig + "if: {field: settings, exists: true}\n" + commentStep, "if.field", "cannot look at a setting"},
+		{"repeat until", head + trig + "steps:\n  - id: r\n    repeat:\n      max: 2\n      until: {field: settings.on, is: true}\n      steps:\n        - {uses: forge.comment, with: {body: x}}\n",
+			"steps[0].repeat.until.field", "cannot look at a setting"},
+		{"branch case", head + trig + "steps:\n  - id: b\n    branch:\n      cases:\n        - {name: a, if: {field: settings.on, is: true}, steps: [{uses: forge.comment, with: {body: x}}]}\n",
+			"steps[0].branch.cases[0].if.field", "cannot look at a setting"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantProblem(t, settingProblems(t, tc.src), tc.path, tc.msg)
+		})
 	}
-	x, err := workflow.Expand(d, c)
-	if err != nil {
-		t.Fatal(err)
+	// A condition built in code is refused by the expansion just the same.
+	d := mustDecode(t, head+trig+commentStep)
+	d.Steps[0].If = &workflow.Condition{Field: "settings.on", Is: &workflow.Value{V: true}}
+	if _, err := workflow.Expand(d, blocks.MustCatalog()); err == nil || !strings.Contains(err.Error(), "cannot look at a setting") {
+		t.Errorf("expand: %v", err)
 	}
-	if len(x.Triggers) != 2 || !x.Triggers[0].Off || x.Triggers[1].Off {
-		t.Fatalf("triggers after expand: %+v", x.Triggers)
+	// A setting is still a value a field is compared with.
+	ok := head + trig + "if: {field: item.labels, contains: \"{{ settings.label }}\"}\n" + commentStep
+	if ps := settingProblems(t, ok); len(ps) > 0 {
+		t.Errorf("a setting as a value: %v", ps)
 	}
-	ls := x.Listeners()
-	if len(ls) != 1 || ls[0].Trigger != 1 || ls[0].Path != "triggers[1].repository.events[0]" {
-		t.Errorf("listeners keep the index of what is left: %+v", ls)
-	}
-	if got := x.ListenedRepositories(); !reflect.DeepEqual(got, []string{"github:o/s"}) {
-		t.Errorf("listened = %v", got)
-	}
-
-	// Every trigger off leaves nothing that starts the workflow.
-	all := strings.Replace(src, "  - repository:\n      repositories: [github:o/s]\n      events: [{command: go, on: issue}]\n",
-		"  - repository:\n      repositories: [github:o/s]\n      events: [{command: go, on: issue}]\n    if: {field: settings.on, is: true}\n", 1)
-	ps := settingProblems(t, all)
-	wantProblem(t, ps, "triggers", "switch every trigger off")
 }
 
 func TestSetAndRemoveRepository(t *testing.T) {

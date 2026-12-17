@@ -13,10 +13,10 @@ const withSettings = (settings: Record<string, unknown>): WorkflowDefinition => 
 
 describe('readSettings', () => {
   it('reads the settings of a template in the order of the block', () => {
-    const settings = readSettings(templateDefinition('triage'));
-    expect(settings.map((s) => s.name).slice(0, 4)).toEqual(['apply_changes', 'label_allowlist', 'label_denylist', 'label_instructions']);
+    const settings = readSettings(templateDefinition('fix-now'));
+    expect(settings.map((s) => s.name)).toEqual(['approvers', 'max_changed_files', 'protected_paths', 'instructions']);
     expect(settings.every((s) => s.editable)).toBe(true);
-    expect(settings.find((s) => s.name === 'max_labels')).toMatchObject({ type: 'integer', min: 0, max: 10, group: 'Labels', label: 'Most labels per issue' });
+    expect(settings.find((s) => s.name === 'max_changed_files')).toMatchObject({ type: 'integer', min: 1, max: 100, group: 'Limits', label: 'Most changed files' });
   });
 
   it('infers the type of a short form and turns the name into words without a label', () => {
@@ -49,8 +49,8 @@ describe('wordsOf', () => {
 });
 
 describe('the form values', () => {
-  const triage = readSettings(templateDefinition('triage'));
-  const find = (name: string) => triage.find((s) => s.name === name)!;
+  const fix = readSettings(templateDefinition('fix-now'));
+  const find = (name: string) => fix.find((s) => s.name === name)!;
 
   it('reads lists as lines and maps as rows', () => {
     const list = readSettings(withSettings({ paths: ['a/', 'b/'], who: { value: ['x'], type: 'logins' }, rules: { value: { bug: 'text' }, type: 'map' } }));
@@ -59,20 +59,22 @@ describe('the form values', () => {
   });
 
   it('checks a number against its bounds and whole numbers', () => {
-    const schema = fieldSchema(find('max_labels'));
-    expect(schema.safeParse(11).error?.issues[0]?.message).toBe('At most 10.');
-    expect(schema.safeParse(-1).error?.issues[0]?.message).toBe('At least 0.');
+    const schema = fieldSchema(find('max_changed_files'));
+    expect(schema.safeParse(101).error?.issues[0]?.message).toBe('At most 100.');
+    expect(schema.safeParse(0).error?.issues[0]?.message).toBe('At least 1.');
     expect(schema.safeParse(1.5).error?.issues[0]?.message).toBe('Enter a whole number.');
     expect(schema.safeParse(null).error?.issues[0]?.message).toBe('Enter a number.');
-    expect(fieldSchema(find('min_confidence')).safeParse(0.25).success).toBe(true);
+    const [ratio] = readSettings(withSettings({ ratio: { value: 0.5, type: 'number', min: 0, max: 1 } }));
+    expect(fieldSchema(ratio!).safeParse(0.25).success).toBe(true);
   });
 
   it('checks the limits of text, lists and maps', () => {
-    expect(fieldSchema(find('enrichment_workflow')).safeParse('x'.repeat(101)).success).toBe(false);
+    expect(fieldSchema(find('instructions')).safeParse('x'.repeat(4001)).success).toBe(false);
     const [few] = readSettings(withSettings({ paths: { value: [], type: 'list', max_items: 2, max_length: 3 } }));
     expect(fieldSchema(few!).safeParse('a\nb\nc').error?.issues[0]?.message).toBe('At most 2 lines.');
     expect(fieldSchema(few!).safeParse('abcd').error?.issues[0]?.message).toBe('Each line at most 3 characters.');
-    const rows = fieldSchema(find('label_instructions'));
+    const [map] = readSettings(withSettings({ rules: { value: { a: 'b' }, type: 'map' } }));
+    const rows = fieldSchema(map!);
     expect(rows.safeParse([{ name: 'a', text: 'x'.repeat(16001) }]).success).toBe(false);
     expect(rows.safeParse([{ name: 'a', text: '1' }, { name: 'a', text: '2' }]).error?.issues[0]?.message).toBe('Each name only once.');
     expect(rows.safeParse([{ name: '', text: 'orphan' }]).error?.issues[0]?.message).toBe('Give this row a name or remove it.');

@@ -99,7 +99,7 @@ func strList(in []string) []any {
 // AddLabelsBlock is the catalog entry and implementation of the step type forge.add_labels.
 func AddLabelsBlock() steps.Block {
 	return steps.Block{Impl: NewAddLabels(), Type: workflow.StepType{ID: AddLabelsStep, Kind: workflow.KindAction,
-		Title: "Add labels", Category: workflow.CategoryRepository, Icon: "tag", Needs: workflow.NeedsItem, Writes: true,
+		Title: "Add labels", Category: workflow.CategoryRepository, Icon: "tag", Needs: workflow.NeedsItem, Writes: true, Changes: true,
 		Description: "Adds labels the repository has; unknown ones are dropped and named in the preview. Never removes a label.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),

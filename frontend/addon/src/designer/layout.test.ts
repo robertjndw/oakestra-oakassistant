@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { sample } from '../../test/designer';
 import type { WorkflowDefinition } from '../api/types';
-import { type FlowNode, hiddenSteps, layoutDefinition, SIZE, visibleNeighbour } from './layout';
+import { type FlowNode, layoutDefinition, SIZE } from './layout';
 import { listSteps } from './model';
 
 const STEP_KINDS = new Set(['step', 'repeat', 'branch', 'parallel']);
@@ -24,8 +24,8 @@ function inside(inner: FlowNode, frame: FlowNode): boolean {
   return i.x >= f.x && i.y >= f.y && i.x + i.w <= f.x + f.w && i.y + i.h <= f.y + f.h;
 }
 
-function check(def: WorkflowDefinition, hidden: ReadonlySet<string> = new Set()) {
-  const out = layoutDefinition(def, { hidden });
+function check(def: WorkflowDefinition) {
+  const out = layoutDefinition(def);
   const solid = out.nodes.filter((n) => n.data.kind !== 'frame');
 
   // No two nodes overlap, frames aside, which hold their children on purpose.
@@ -35,8 +35,7 @@ function check(def: WorkflowDefinition, hidden: ReadonlySet<string> = new Set())
 
   // Every step is drawn once, and an edge only joins nodes that exist.
   const drawn = solid.filter((n) => STEP_KINDS.has(n.data.kind)).map((n) => n.data.path);
-  const isHidden = (path: string) => [...hidden].some((h) => path === h || path.startsWith(`${h}.`));
-  expect(drawn.sort()).toEqual(listSteps(def).map((e) => e.path).filter((p) => !isHidden(p)).sort());
+  expect(drawn.sort()).toEqual(listSteps(def).map((e) => e.path).sort());
   const ids = new Set(out.nodes.map((n) => n.id));
   for (const e of out.edges) {
     expect(ids.has(e.source), e.id).toBe(true);
@@ -46,7 +45,7 @@ function check(def: WorkflowDefinition, hidden: ReadonlySet<string> = new Set())
   // A repeat's frame holds its head and everything inside, and no frame holds a stranger.
   for (const frame of out.nodes.filter((n) => n.data.kind === 'frame')) {
     const path = frame.data.path!;
-    const own = listSteps(def).filter((e) => e.path.startsWith(`${path}.`) && !isHidden(e.path)).map((e) => e.path);
+    const own = listSteps(def).filter((e) => e.path.startsWith(`${path}.`)).map((e) => e.path);
     for (const n of solid) {
       const owned = n.data.path === path || own.includes(n.data.path ?? '') || n.id === `join:${path}` || n.id.startsWith(`slot:${path}.`);
       expect(inside(n, frame), `${n.id} in ${frame.id}`).toBe(owned);
@@ -161,80 +160,27 @@ describe('layoutDefinition', () => {
   });
 });
 
-describe('switched-off steps', () => {
-  const off = { if: { field: 'settings.extra', is: true } };
-  const withOff = (): WorkflowDefinition => ({
-    name: 'Off',
-    settings: { extra: false },
+describe('where a step added in a gap goes', () => {
+  const def: WorkflowDefinition = {
+    name: 'Slots',
     triggers: [{ event: 'manual.started' }],
     steps: [
       { id: 'a', uses: 'agent' },
-      { id: 'b', uses: 'agent', ...off },
-      { id: 'c', uses: 'agent', ...off },
-      { id: 'd', uses: 'agent' },
-      {
-        id: 'br',
-        branch: {
-          cases: [{ name: 'x', steps: [{ id: 'x1', uses: 'agent', ...off }, { id: 'x2', uses: 'agent' }] }],
-          else: [{ id: 'e1', uses: 'agent', ...off }],
-        },
-      },
-      { id: 'par', parallel: { lanes: [{ name: 'l', steps: [{ id: 'l1', uses: 'agent' }, { id: 'l2', uses: 'agent', ...off }] }] } },
-      { id: 'rep', repeat: { max: 2, steps: [{ id: 'r1', uses: 'agent', ...off }, { id: 'r2', uses: 'agent' }] } },
-      { id: 'box', ...off, repeat: { max: 2, steps: [{ id: 'in', uses: 'agent' }] } },
-      { id: 'z', uses: 'agent', ...off },
+      { id: 'br', branch: { cases: [{ name: 'x', steps: [{ id: 'x1', uses: 'agent' }] }], else: [] } },
+      { id: 'par', parallel: { lanes: [{ name: 'l', steps: [{ id: 'l1', uses: 'agent' }] }] } },
+      { id: 'rep', repeat: { max: 2, steps: [{ id: 'r1', uses: 'agent' }, { id: 'r2', uses: 'agent' }] } },
     ],
-  });
+  };
 
-  it('hides the outermost switched-off steps, but never one with a problem or the selection inside', () => {
-    const def = withOff();
-    expect([...hiddenSteps(def)]).toEqual([
-      'steps[1]',
-      'steps[2]',
-      'steps[4].branch.cases[0].steps[0]',
-      'steps[4].branch.else[0]',
-      'steps[5].parallel.lanes[0].steps[1]',
-      'steps[6].repeat.steps[0]',
-      'steps[7]',
-      'steps[8]',
-    ]);
-    const problems = new Map([['steps[7].repeat.steps[0]', []]]);
-    expect(hiddenSteps(def, { problems }).has('steps[7]')).toBe(false);
-    expect(hiddenSteps(def, { selected: 'steps[2]' }).has('steps[2]')).toBe(false);
-    expect(hiddenSteps(def, { selected: 'steps[2]' }).has('steps[1]')).toBe(true);
-    // A step whose settings let it run is never hidden.
-    expect(hiddenSteps({ ...def, settings: { extra: true } }).size).toBe(0);
-  });
-
-  it('adds next to a hidden step at its index in the definition, in every kind of list', () => {
-    const def = withOff();
-    const out = check(def, hiddenSteps(def));
+  it('is the index in the definition, in every kind of list', () => {
+    const out = check(def);
     const slotOf = (source: string, target: string) => out.edges.find((e) => e.id === `${source}->${target}`)?.data?.slot;
-    // After a, before the hidden b and c: right after a.
-    expect(slotOf('step:steps[0]', 'step:steps[3]')).toEqual({ list: 'steps', index: 1 });
-    expect(slotOf('step:steps[4]', 'step:steps[4].branch.cases[0].steps[1]')).toEqual({ list: 'steps[4].branch.cases[0].steps', index: 0 });
-    expect(slotOf('step:steps[4].branch.cases[0].steps[1]', 'join:steps[4]')).toEqual({ list: 'steps[4].branch.cases[0].steps', index: 2 });
-    expect(slotOf('step:steps[5].parallel.lanes[0].steps[0]', 'join:steps[5]')).toEqual({ list: 'steps[5].parallel.lanes[0].steps', index: 1 });
-    expect(slotOf('step:steps[6]', 'step:steps[6].repeat.steps[1]')).toEqual({ list: 'steps[6].repeat.steps', index: 0 });
-    expect(slotOf('step:steps[6].repeat.steps[1]', 'join:steps[6]')).toEqual({ list: 'steps[6].repeat.steps', index: 2 });
-    // The flow ends after rep, before the hidden box and z.
-    expect(slotOf('join:steps[6]', 'end:steps')).toEqual({ list: 'steps', index: 7 });
-    // A list whose steps are all hidden shows its placeholder, which adds at the start.
-    expect(out.nodes.find((n) => n.id === 'slot:steps[4].branch.else')?.data.slot).toEqual({ list: 'steps[4].branch.else', index: 0 });
-  });
-
-  it('shows a placeholder for a flow whose steps are all hidden', () => {
-    const def: WorkflowDefinition = { name: 'All off', settings: { extra: false }, triggers: [{ event: 'manual.started' }], steps: [{ id: 'only', uses: 'agent', ...off }] };
-    const out = check(def, hiddenSteps(def));
-    expect(out.nodes.find((n) => n.id === 'slot:steps')?.data.slot).toEqual({ list: 'steps', index: 0 });
-    expect(out.edges.find((e) => e.target === 'end:steps')?.data?.slot).toEqual({ list: 'steps', index: 0 });
-  });
-
-  it('finds the next drawn neighbour past hidden ones', () => {
-    const hidden = hiddenSteps(withOff());
-    expect(visibleNeighbour('steps', 9, 3, -1, hidden)).toBe(0);
-    expect(visibleNeighbour('steps', 9, 0, 1, hidden)).toBe(3);
-    expect(visibleNeighbour('steps', 9, 0, -1, hidden)).toBeUndefined();
-    expect(visibleNeighbour('steps', 9, 6, 1, hidden)).toBeUndefined();
+    expect(slotOf('step:steps[0]', 'step:steps[1]')).toEqual({ list: 'steps', index: 1 });
+    expect(slotOf('step:steps[1].branch.cases[0].steps[0]', 'join:steps[1]')).toEqual({ list: 'steps[1].branch.cases[0].steps', index: 1 });
+    expect(slotOf('step:steps[2].parallel.lanes[0].steps[0]', 'join:steps[2]')).toEqual({ list: 'steps[2].parallel.lanes[0].steps', index: 1 });
+    expect(slotOf('step:steps[3].repeat.steps[0]', 'step:steps[3].repeat.steps[1]')).toEqual({ list: 'steps[3].repeat.steps', index: 1 });
+    expect(slotOf('join:steps[3]', 'end:steps')).toEqual({ list: 'steps', index: 4 });
+    // An empty list is one placeholder that adds at the start.
+    expect(out.nodes.find((n) => n.id === 'slot:steps[1].branch.else')?.data.slot).toEqual({ list: 'steps[1].branch.else', index: 0 });
   });
 });

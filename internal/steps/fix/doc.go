@@ -2,11 +2,12 @@
 // fix.plan, fix.implement and fix.feedback, and the actions fix.post_plan,
 // fix.push_and_reply, fix.hand_over and fix.post_status. Together with
 // forge.open_pull and forge.unassign_assistant (package forgeact) they run the
-// built-in template fix-issue.yaml, whose after_plan setting stops at the plan
-// (suggest), asks for approval or builds right away, in the words of the
-// fix_issue feature they replace. There is no fix_runs table any more: what
-// the feature kept there is the run's rows (outputs, claims, waits) and the
-// plan comment on the forge.
+// built-in templates plan-fix.yaml (the plan only), fix-issue.yaml (built once
+// approved) and fix-now.yaml (built right away). What follows the plan is the
+// template's steps; fix.plan's prompt is the same for all three, and
+// fix.post_plan's next input only words the comment's last line. A fix keeps
+// its state in the run's rows (outputs, claims, waits) and the plan comment on
+// the forge.
 //
 // fix.plan, fix.implement and fix.feedback each have a prompt input whose
 // default is their phase's built-in task (featurekit.FixPlanPrompt,
@@ -42,7 +43,17 @@
 // fix.post_plan upserts the one comment under fixplan.Marker and has the
 // watcher look for a thumbs-up given after its current text. fix.post_status
 // and fix.hand_over only replace its last line, so the plan stays as
-// posted. Once the plan step of the run ran (input posted), a comment that
+// posted. fix.post_status has four statuses: approved and opened while the
+// run goes on; pull_ended, merged or closed as the pull request itself says
+// (a gone one counts as closed); and run_ended, the one status of finally,
+// which works the line out from run.* without knowing any step's id: a
+// stop says who stopped it, a timeout without a pull request that the plan
+// expired, a run that ended at fix.plan or fix.post_plan that no (new) plan
+// came, any other failure or end short of a pull request (blocked, not
+// approved, the build or the pull request failing) that no pull request
+// came. A done run, one with a pull request, one that ended quietly (issue
+// closed, plan comment deleted, replaced, workflow deleted) and a wait that
+// failed or was cancelled add nothing. Once the plan step of the run ran (input posted), a comment that
 // is gone was deleted by someone and no status posts it again; while the
 // run waits for approval the engine ends it quietly (outcome
 // comment_deleted). A status that only says where a live run stands
@@ -61,41 +72,9 @@
 // after max_rounds, after which the templates only wait for the pull
 // request to end.
 //
-// # Waiting runs for an importer
-//
-// Package legacyimport turns the fix_issue feature's live fix_runs rows
-// into waiting runs. A run needs, per state of the feature:
-//
-//   - awaiting_approval: done rows of plan (outputs plan, summary; outcome
-//     planned) and post (outputs comment {id, url, body, author}, url;
-//     watch {comment_id: plan_comment_id, since: plan_posted_at} in the
-//     run's repository), and an open approval wait whose deadline is
-//     plan_posted_at plus plan_expiry_days. A revision count is not needed:
-//     loop.index only bounds the repeat.
-//   - pr_open: the planning repeat done (until), done rows of approved,
-//     code (outcome done; outputs title and body, no changes, which are
-//     released), pr (outputs pull with number, head_ref = branch and
-//     repository, url, number, branch; claim {branch, commit, made, pull,
-//     url, labeled, reviewed} set, so a retry never commits or opens
-//     again; watch {pull: pr_number}; a run_targets row for the pull
-//     request) and opened, then the feedback repeat with an open review
-//     wait. Answered items and published rounds belong to
-//     done push rows: one per round with outputs answered (fix_runs
-//     answered) and rounds (feedback_rounds), outcome nothing, so the
-//     next round skips those items and the hand-over count is kept;
-//     run_events rows of use seen for every answered item, so the watcher
-//     does not count them again.
-//   - handed_over: as pr_open, with a done hand_over row (output handed
-//     true) ending the repeat by until, and an open handed wait.
-//
 // PlanBlock, PostPlanBlock, ImplementBlock, FeedbackBlock, PushBlock,
 // HandOverBlock and PostStatusBlock return the seven step types as
 // steps.Block values: each catalog entry (inputs, outputs, title, category,
 // icon, what a run needs) beside its implementation; internal/blocks lists
 // them.
-//
-// Waiting runs are not automatic for the flood caps. The templates run
-// once per event, so a carried-over run takes the key of the trigger that
-// started the feature's run (the event scope), and while it waits
-// if_running keeps a second run off the issue.
 package fix

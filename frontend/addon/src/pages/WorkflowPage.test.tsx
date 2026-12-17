@@ -7,6 +7,7 @@ import { NavLink } from 'react-router';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
+import { catalogFixture } from '../../test/designer';
 import {
   adminMe,
   backfillPlan,
@@ -50,6 +51,7 @@ function renderWorkflow(routes: FakeRoutes = {}, { tab, admin = true, id = 'w2' 
       { version: 4, definition: triage().definition, created_by: 'admin', created_at: Date.now() - 3_600_000 },
       { version: 3, definition: triage().definition, created_by: 'alice', created_at: Date.now() - 86_400_000 },
     ],
+    'GET /v1/workflow-catalog': catalogFixture,
     'GET /v1/runs': () => [],
     ...routes,
   });
@@ -80,13 +82,21 @@ describe('WorkflowPage overview', () => {
     expect(screen.getByText('Version 4')).toBeInTheDocument();
   });
 
-  it('says whether the workflow changes things or only comments, for a template, and nothing for a workflow of its own', async () => {
+  it('says whether the workflow changes things or only comments, from its steps', async () => {
     renderWorkflow();
     expect(await screen.findByTestId('workflow-mode')).toHaveTextContent('Only comments.');
   });
 
-  it('leaves the sentence out when the switches do not say what the workflow does', async () => {
-    renderWorkflow({ 'GET /v1/workflows/w3': () => workflow({ id: 'w3', name: 'Own' }) }, { id: 'w3' });
+  it('names what a workflow with steps that change things changes', async () => {
+    const own = templateDefinition('triage');
+    own.steps.splice(1, 0, { id: 'labels', uses: 'forge.add_labels' });
+    renderWorkflow({ 'GET /v1/workflows/w2': () => workflow({ id: 'w2', name: 'Issue triage', definition: own }) });
+    expect(await screen.findByTestId('workflow-mode')).toHaveTextContent('Changes things: Add labels.');
+  });
+
+  it('leaves the sentence out when the steps do not say what the workflow does', async () => {
+    const agentOnly: WorkflowDefinition = { name: 'Own', triggers: [], steps: [{ id: 'a', uses: 'agent' }] };
+    renderWorkflow({ 'GET /v1/workflows/w3': () => workflow({ id: 'w3', name: 'Own', definition: agentOnly }) }, { id: 'w3' });
     await screen.findByRole('heading', { level: 1, name: 'Own' });
     expect(screen.queryByTestId('workflow-mode')).toBeNull();
   });

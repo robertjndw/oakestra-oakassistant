@@ -2,8 +2,7 @@
 // (an inline comment, or a section of the body), how a finding and the body
 // are rendered from the admins' templates, which verdict is posted, and
 // how the handle's review request is taken off afterwards, for the step
-// type review.post (internal/steps/review); legacyimport checks stored
-// pr_review layout options with it.
+// type review.post (internal/steps/review).
 //
 // Build turns a validated featurekit.ReviewResult into a Plan: it fetches
 // the diff once (only on a forge with inline reviews), caps and places the

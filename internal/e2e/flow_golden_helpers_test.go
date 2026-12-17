@@ -387,8 +387,8 @@ func checkGolden(t *testing.T, path, got string) {
 // checker so both sides run the same thing.
 var (
 	goldenModes = []struct{ name, review, triage, enrichment, fix string }{
-		{"suggest", "review", "triage", "enrichment", "fix-issue"},
-		{"apply", "review-apply", "triage-apply", "enrichment-apply", "fix-issue-apply"},
+		{"suggest", "review", "triage", "enrichment", "plan-fix"},
+		{"apply", "review-apply", "triage-apply", "enrichment-apply", "fix-issue"},
 	}
 	// fixStages is how many stages of fixScenario each mode goes through:
 	// suggest plans, revises and ignores a thumbs-up.

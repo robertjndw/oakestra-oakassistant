@@ -6,7 +6,7 @@
 #
 # First the parts that need no forge or model: health and readiness, the listener split (no
 # admin API on the public port, the job API refuses unknown tokens), the removed feature routes,
-# the seven built-in workflow templates and the catalog, the setup checklist states, runtime
+# the eleven built-in workflow templates and the catalog, the setup checklist states, runtime
 # settings (validation is all-or-nothing), a GitHub connection and LLM endpoints whose
 # self-checks fail and must say why in plain words without echoing a secret (they point at the
 # fake Oakestra, which answers like a server that is neither GitHub nor a model), workflows
@@ -17,24 +17,30 @@
 # Then a full run against oas-fakeforge (a fake GitHub with git over HTTP and a scripted model
 # server), with every job run by a real oas-runner process that the fake Oakestra starts. The
 # workflows are made from GET /workflow-templates, with the repository chosen in their repository
-# trigger and settings changed where a run needs more than the defaults: the connection and the LLM endpoint pass all their checks, the setup
-# checklist is walked to the test run, a dry run of the review workflow renders a preview and
-# posts nothing, a pull request gets exactly one review per head with an inline comment, a "/oak review" from a user without write access starts no run, an issue gets
-# a Fast triage by the decision model (no agent run) and the bug enrichment follow-up (a run
-# that its parent started; the default triage run shows its writing steps as switched off), and
-# the triage workflow, saved again with apply_changes on, sets the label and one assignee through
-# the language model after the fake decision model was switched off (the fallback). The fix issue
-# workflow then runs with after_plan ask: assigning the connection's handle gets a plan, a
-# thumbs-up by a user without write access does nothing and one by a writer gets a pull request from a real commit on oakassistant/issue-N, an inline
-# comment and a review get a feedback commit, a thumbs-up and a reply, and "/oak stop" ends the
-# run; a second run by "/oak fix" and "/oak approve" ends when its pull request is merged. A
-# second enabled workflow on the assignment trigger is refused. The docs follow-up of the README
-# is checked by the server (validated and saved disabled): the fake forge serves one repository,
-# so it cannot run here.
+# trigger. Every template is validated as shipped, as YAML, and in the variants an author makes
+# by adding steps or events (triage with the steps that set its type, labels and assignee, review
+# with the four automatic pull request events, enrichment with the verdict label), which jq
+# helpers build from the shipped definition. The connection and the LLM endpoint pass all their
+# checks, the setup checklist is walked to the test run, a dry run of the review workflow renders
+# a preview and posts nothing, a pull request gets exactly one review per head with an inline
+# comment, a "/oak review" from a user without write access starts no run, an issue gets a Fast
+# triage by the decision model (no agent run; its comment claims no label or assignee, since the
+# template only comments) and the bug enrichment follow-up (a run that its parent started), and
+# the triage workflow, saved again with the writing steps before its comment, sets the type, the
+# label and one assignee through the language model after the fake decision model was switched
+# off (the fallback), and its comment then lists the label as set. The fix with approval
+# workflow (template fix-issue) then runs: assigning the connection's handle gets a plan, a
+# thumbs-up by a user without write access does nothing and one by a writer gets a pull request
+# from a real commit on oakassistant/issue-N, an inline comment and a review get a feedback
+# commit, a thumbs-up and a reply, and "/oak stop" ends the run; a second run by "/oak fix" and
+# "/oak approve" ends when its pull request is merged. A second enabled workflow on the
+# assignment trigger (fix-now, plan-fix) is refused. The docs follow-up of the README is checked
+# by the server (validated and saved disabled): the fake forge serves one repository, so it
+# cannot run here.
 #
 # Before any item workflow exists, the triggers without an item are exercised, with the fake
 # forge's recorder standing in for outside services (an HTTP integration and a Mattermost one, on
-# the private network): the three templates without an item are refused at their placeholder
+# the private network): the four templates without an item are refused at their placeholder
 # settings; a webhook workflow (an agent with workspace none, whose result the scripted model
 # fills, a branch on it, forge.create_issue, a parallel of http.request and notify.send, the other
 # arm skipped) answers 404 without a secret, 401 for a wrong bearer token or signature, 202 for a
@@ -44,8 +50,8 @@
 # the job output; an integration in use cannot be deleted (409); the admin API is not on the public
 # port and /hooks not on the admin one. A form with a required field is a 422 without it and a run
 # with it; a schedule shows next_due_at, refuses a cron under 5 minutes apart and loses its time
-# while disabled. A workflow's YAML export is saved again under another name and decodes to the same definition,
-# and GET /import says the import is done. At the end no job service may be left on the fake
+# while disabled. A workflow's YAML export is saved again under another name and decodes to the same definition.
+# At the end no job service may be left on the fake
 # Oakestra, and neither the App's private key, the model key, a job token nor an installation
 # token may appear in the server's log, in the job processes' output (the fake Oakestra's log)
 # or in any run.
@@ -204,7 +210,7 @@ expect 404 "POST /jobs (jobs are started through POST /workflows/{id}/runs)"
 acall GET /workflow-templates
 expect 200 "GET /workflow-templates"
 printf '%s' "$body" >"$tmp/templates.json"
-[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","enrichment","fix-issue","issue-assistant","question-to-chat","review","scheduled-report","triage","weekly-docs"]' ] ||
+[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","enrichment","fix-issue","fix-now","issue-assistant","plan-fix","question-to-chat","review","scheduled-report","triage","weekly-docs"]' ] ||
   fail "unexpected workflow templates: $(jq -c '[.[].id]' "$tmp/templates.json")"
 jq -e 'all(.[]; (.name | length > 0) and (.description | length > 0) and (.yaml | length > 0) and (.definition.steps | length > 0))' "$tmp/templates.json" >/dev/null ||
   fail "a template lacks a name, description, YAML or steps: $body"
@@ -216,11 +222,7 @@ jq -e '([.steps[].id] | index("agent") != null and index("review.post") != null 
 jq -e '[.triggers[].id] == ["repository", "webhook", "schedule", "manual"]
   and (.triggers[0] | .requires == "connection" and (.events | index("issue.opened") != null and index("webhook.received") == null))' <<<"$body" >/dev/null ||
   fail "the catalog's trigger nodes are not repository, webhook, schedule and manual: $(jq -c .triggers <<<"$body")"
-acall GET /import
-expect 200 "GET /import"
-jq -e '.done == true and (.report | type == "object") and (.report.problems | type == "array")' <<<"$body" >/dev/null ||
-  fail "the import of the old features is not done: $body"
-step "templates: seven, each with YAML and a definition; the catalog lists the trigger nodes and step types; the import is done"
+step "templates: eleven, each with YAML and a definition; the catalog lists the trigger nodes and step types"
 
 acall GET /settings
 expect 200 "GET /settings"
@@ -347,6 +349,29 @@ tdef() {
 with_setting() {
   jq -c --arg k "$1" --argjson v "$2" \
     'if (.settings[$k] | type) == "object" then .settings[$k].value = $v else .settings[$k] = $v end'
+}
+# The variants an author makes of a template by adding steps or events. They read a definition on
+# stdin and write one, so each is tested on the shipped templates by itself.
+#
+# with_triage_writes adds the three steps that write what the triage offers, before its comment
+# step. The comment lists a label as set only when one of them set it.
+with_triage_writes() {
+  jq -c '(.steps | map(.id) | index("comment")) as $i
+    | .steps = .steps[:$i] + [
+        {id: "issue_type", uses: "forge.set_issue_type", with: {issue_type: "{{ steps.triage.issue_type }}"}},
+        {id: "labels", uses: "forge.add_labels", with: {labels: "{{ steps.triage.labels }}"}},
+        {id: "assign", uses: "forge.assign", with: {assignees: ["{{ steps.triage.assignee }}"]}}
+      ] + .steps[$i:]'
+}
+# with_pull_events adds the four events that review every pull request without being asked
+# (the template reviews on a review request and "/oak review" only).
+with_pull_events() {
+  jq -c '(.triggers[] | select(has("repository")) | .repository.events) +=
+    [{event: "pull.opened"}, {event: "pull.reopened"}, {event: "pull.ready_for_review"}, {event: "pull.head_changed"}]'
+}
+# with_verdict_label adds the label for the reproduction verdict after the enrichment's comment.
+with_verdict_label() {
+  jq -c '.steps += [{id: "verdict", uses: "forge.add_labels", with: {labels: ["{{ steps.enrich.verdict_label }}"]}}]'
 }
 # save_workflow DEFINITION: creates the workflow; sets workflow and the answer.
 save_workflow() {
@@ -580,7 +605,8 @@ fref="smoke-forge:$full_name"
 
 # Every template is a definition the server accepts, as its definition and as its YAML, before
 # any workflow listens to the repository (two fix workflows on one repository are refused later).
-for id in enrichment fix-issue review triage; do
+# The ones without an item are checked below, with the placeholders they need.
+for id in enrichment fix-issue fix-now issue-assistant plan-fix review triage; do
   acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef "$id" "$fref")" '{definition: $d}')"
   expect 200 "validating template $id"
   [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template $id has problems: $body"
@@ -588,18 +614,23 @@ for id in enrichment fix-issue review triage; do
   expect 200 "validating the YAML of template $id"
   [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "the YAML of template $id has problems: $body"
 done
-# Each switch is a setting, and the definition with it on is accepted too.
-for sw in review:request_changes review:auto_review triage:apply_changes enrichment:apply_changes; do
-  acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef "${sw%%:*}" "$fref" | with_setting "${sw##*:}" true)" '{definition: $d}')"
-  expect 200 "validating template ${sw%%:*} with ${sw##*:} on"
-  [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template ${sw%%:*} with ${sw##*:} on has problems: $body"
+# What an author adds to a template is accepted too: the steps that write what the triage offers,
+# the pull request events that review without being asked, the verdict label, and the one setting
+# a template has for a value its steps share.
+for variant in triage:with_triage_writes review:with_pull_events enrichment:with_verdict_label; do
+  acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef "${variant%%:*}" "$fref" | "${variant##*:}")" '{definition: $d}')"
+  expect 200 "validating template ${variant%%:*} with ${variant##*:}"
+  [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template ${variant%%:*} with ${variant##*:} has problems: $body"
 done
-for after in ask build; do
-  acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef fix-issue "$fref" | with_setting after_plan "\"$after\"")" '{definition: $d}')"
-  expect 200 "validating template fix-issue with after_plan $after"
-  [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template fix-issue with after_plan $after has problems: $body"
-done
-step "workflows: the four templates for issues and pull requests validate as definitions and as YAML, and with their switches on"
+acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef review "$fref" | with_setting request_changes true)" '{definition: $d}')"
+expect 200 "validating template review with request_changes on"
+[ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template review with request_changes on has problems: $body"
+# A condition on a setting is refused.
+acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef review "$fref" | jq -c '.steps[1].if = {field: "settings.request_changes", is: true}')" '{definition: $d}')"
+expect 200 "validating a condition on a setting"
+jq -e '.problems | any(.message | contains("cannot look at a setting"))' <<<"$body" >/dev/null ||
+  fail "a condition on a setting should be refused: $body"
+step "workflows: every template validates as a definition and as YAML, and so do the variants with added steps and events; a condition on a setting is refused"
 
 # The README's docs follow-up (two repositories in the README, one here: the fake forge serves
 # one) is a definition the server accepts. The fake model cannot answer the agent step, so the
@@ -701,7 +732,7 @@ for id in alert-to-issue weekly-docs question-to-chat scheduled-report; do
   expect 200 "validating template $id with its settings filled"
   [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template $id with its settings filled has problems: $body"
 done
-step "templates: the three without an item are refused at their placeholders and accepted once filled"
+step "templates: the four without an item are refused at their placeholders and accepted once filled"
 
 # Webhook: an alert becomes an issue, then the team's API and chat are told in two lanes.
 cat >"$tmp/alert.yaml" <<YAML
@@ -962,8 +993,8 @@ save_workflow "$(tdef triage "$fref")"
 triage_wf=$workflow
 [ "$(jq -c .warnings <<<"$body")" = "[]" ] || fail "triage should find the Bug enrichment workflow: $body"
 # The review workflow reviews every pull request when it is opened or gets a new head, drafts only
-# on a request (auto_review on, review_drafts off).
-save_workflow "$(tdef review "$fref" | with_setting auto_review true)"
+# on a request (the four pull request events added to the review request and the command).
+save_workflow "$(tdef review "$fref" | with_pull_events)"
 review_wf=$workflow
 jq -e --arg r "$fref" '.repositories == [$r]' <<<"$body" >/dev/null || fail "the review workflow does not listen to the repository: $body"
 review_version=$(jq -r .version <<<"$body")
@@ -1073,6 +1104,10 @@ issue=$(jq -r .number <<<"$body")
 wait_for "the triage comment on issue #$issue" marked "$issue" issue_triage
 jq -e '.comments[] | select(.body | contains("<!-- oakassistant:issue_triage")) | .body | contains("/oak triage thorough")' <<<"$body" >/dev/null ||
   fail "the triage comment of a Fast triage does not offer a thorough one: $body"
+# The template only comments and words the comment from the issue as it is, so it claims no label
+# or assignee.
+jq -e '.comments[] | select(.body | contains("<!-- oakassistant:issue_triage")) | .body | (contains("**Labels:**") or contains("Assigned ")) | not' <<<"$body" >/dev/null ||
+  fail "the comment of the default triage claims a label or an assignee that was never set: $(jq -c '[.comments[].body]' <<<"$body")"
 # triage_job N: the last body is the detail of issue N's triage job.
 triage_job() {
   acall GET "/jobs?repository_id=$frepo"
@@ -1095,11 +1130,10 @@ acall GET "/runs?workflow_id=$triage_wf&kind=issue&number=$issue"
 expect 200 "GET /runs of the triage workflow on #$issue"
 jq -e 'length == 1 and .[0].state == "done"' <<<"$body" >/dev/null || fail "expected one finished triage run on #$issue: $body"
 triage_run=$(jq -r '.[0].id' <<<"$body")
-# With the default settings the steps that change the issue are switched off, not run.
+# The template has no step that changes the issue: just triage, its comment and the enrichment start.
 acall GET "/runs/$triage_run"
-jq -e '[.steps[] | select(.step_id | IN("issue_type", "labels", "assign"))] as $w
-  | ($w | length) == 3 and all($w[]; .state == "skipped" and .error == "It is switched off in the workflow'"'"'s settings.")' <<<"$body" >/dev/null ||
-  fail "the default triage run should show issue_type, labels and assign as switched off: $(jq -c '[.steps[] | {step_id, state, error}]' <<<"$body")"
+jq -e '([.steps[].step_id] == ["triage", "comment", "enrich"]) and all(.steps[]; .state != "skipped")' <<<"$body" >/dev/null ||
+  fail "the default triage run should have a triage, a comment and an enrich step, none skipped: $(jq -c '[.steps[] | {step_id, state, error}]' <<<"$body")"
 acall GET "/runs?workflow_id=$enrich_wf&kind=issue&number=$issue"
 jq -e --arg p "$triage_run" 'length == 1 and .[0].state == "done" and .[0].parent_run_id == $p' <<<"$body" >/dev/null ||
   fail "the enrichment run should be one finished run started by the triage run: $body"
@@ -1116,11 +1150,11 @@ jq -e --argjson n "$issue" '.max_batch == 100 and (.items | any(.number == $n an
   fail "the backfill list should show issue #$issue as done: $body"
 step "triage workflow: outcomes and the backfill list answer, issue #$issue is done"
 
-# Switching apply_changes on is a new version of the definition; runs started from now on pin it.
+# Adding the writing steps makes a new version; runs started from here on pin it.
 acall GET "/workflows/$triage_wf"
 triage_version=$(jq -r .version <<<"$body")
-acall PUT "/workflows/$triage_wf" "$(jq -nc --argjson v "$triage_version" --argjson d "$(tdef triage "$fref" | with_setting apply_changes true)" '{base_version: $v, definition: $d}')"
-expect 200 "saving the triage workflow with apply_changes on"
+acall PUT "/workflows/$triage_wf" "$(jq -nc --argjson v "$triage_version" --argjson d "$(tdef triage "$fref" | with_triage_writes)" '{base_version: $v, definition: $d}')"
+expect 200 "saving the triage workflow with its writing steps"
 [ "$(jq -r .version <<<"$body")" = $((triage_version + 1)) ] || fail "saving should make a new version: $body"
 # labelled N: issue N has a label and its triage comment.
 labelled() {
@@ -1137,8 +1171,11 @@ wait_for "labels on issue #$issue2" labelled "$issue2"
 wait_for "the jobs and runs of $full_name to settle" settled
 fcall GET "/issues/$issue2"
 jq -e '(.labels | index("bug")) != null and (.assignees | length) <= 1 and .type == "Bug"' <<<"$body" >/dev/null ||
-  fail "apply_changes: unexpected labels, assignees or issue type: $(jq -c '{labels, assignees, type}' <<<"$body")"
-step "issue #$issue2 with apply_changes: labels $(jq -c .labels <<<"$body"), assignees $(jq -c .assignees <<<"$body"), type $(jq -c .type <<<"$body")"
+  fail "triage with its writing steps: unexpected labels, assignees or issue type: $(jq -c '{labels, assignees, type}' <<<"$body")"
+# The comment reads the issue when it posts, so it lists the label as set.
+jq -e '.comments[] | select(.body | contains("<!-- oakassistant:issue_triage")) | .body | contains("**Labels:**")' <<<"$body" >/dev/null ||
+  fail "the triage comment on #$issue2 does not list the label the workflow set: $(jq -c '[.comments[].body]' <<<"$body")"
+step "issue #$issue2 with the writing steps: labels $(jq -c .labels <<<"$body"), assignees $(jq -c .assignees <<<"$body"), type $(jq -c .type <<<"$body")"
 triage_job "$issue2"
 jq -e '(.result.decisions == null) and any(.events[]; .message | contains("The decision model did not answer"))
   and any(.events[]; .message | startswith("runner: Agent started"))' <<<"$body" >/dev/null ||
@@ -1152,7 +1189,7 @@ acall GET "/runs?workflow_id=$triage_wf&kind=issue&number=$issue"
 jq -e 'all(.[]; .version == 1)' <<<"$body" >/dev/null || fail "the first run lost its version: $body"
 step "issue #$issue2: the decision model did not answer, the language model triaged instead; its run pinned the new version"
 
-# ---- Fix issue: plan, approval, pull request, review feedback, stop; a merge ends a second run ----
+# ---- Fix with approval (fix-issue): plan, approval, pull request, review feedback, stop; a merge ends a second run ----
 
 handle=$(jq -r .handle <<<"$app")
 acall PATCH "/connections/$fconn" "$(jq -nc --arg h "$handle" '{handle: $h}')"
@@ -1163,13 +1200,16 @@ for id in "$triage_wf" "$enrich_wf"; do
   acall POST "/workflows/$id/disable"
   expect 200 "disabling workflow $id"
 done
-save_workflow "$(tdef fix-issue "$fref" | with_setting after_plan '"ask"')"
+save_workflow "$(tdef fix-issue "$fref")"
 fix_wf=$workflow
-# Only one enabled workflow per repository may listen to the assignment of the assistant.
-acall POST /workflows "$(jq -nc --argjson d "$(tdef fix-issue "$fref" | with_setting after_plan '"build"' | jq -c '.name = "Fix issue too"')" '{definition: $d}')"
-expect 422 "a second workflow on issue.assigned_to_assistant"
-jq -e '.error.message | contains("issue.assigned_to_assistant")' <<<"$body" >/dev/null || fail "the 422 does not name the trigger: $body"
-step "fix issue: workflow with after_plan ask saved for handle $handle, a second one on the assignment is refused"
+# Only one enabled workflow per repository may listen to the assignment of the assistant, whichever
+# of the fix templates it is made from.
+for other in fix-now plan-fix; do
+  acall POST /workflows "$(jq -nc --argjson d "$(tdef "$other" "$fref" | jq -c '.name += " too"')" '{definition: $d}')"
+  expect 422 "a second workflow ($other) on issue.assigned_to_assistant"
+  jq -e '.error.message | contains("issue.assigned_to_assistant")' <<<"$body" >/dev/null || fail "the 422 for $other does not name the trigger: $body"
+done
+step "fix with approval: workflow made from fix-issue saved for handle $handle, a second one on the assignment (fix-now, plan-fix) is refused"
 
 # plan_body N: the last body is issue N and plan is its fix issue comment ("" without one).
 plan_body() {

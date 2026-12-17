@@ -351,8 +351,6 @@ export interface Preview {
   posted: boolean;
   already_posted?: boolean;
   url?: string;
-  /** The body was rendered but left out on purpose by the repository's options; other changes were still made. */
-  no_comment?: boolean;
   notes?: string[];
   /** Pull request and feedback: what the change touches. */
   files?: PreviewFile[];
@@ -514,8 +512,7 @@ export interface Match {
   once_per?: string;
   /** What an event type with inputs needs (cron, secret, form fields). */
   with?: Record<string, Json>;
-  if?: Condition;
-  [key: string]: Json | Condition | undefined;
+  [key: string]: Json | undefined;
 }
 
 export type Cases = Record<string, Match[]>;
@@ -534,7 +531,6 @@ export interface RepositoryTrigger {
  */
 export interface Trigger {
   id?: string;
-  if?: Condition;
   repository?: RepositoryTrigger;
   event?: string;
   /** What an event type with inputs needs (cron, secret, form fields). */
@@ -711,6 +707,8 @@ export interface CatalogStep {
   kit?: string;
   reads?: boolean;
   writes?: boolean;
+  /** Does more on the forge than write comments: adds labels, assigns, opens pull requests. */
+  changes?: boolean;
   inputs: CatalogInput[];
   outputs?: CatalogOutput[];
   outcomes?: string[];
@@ -829,7 +827,6 @@ export interface Run {
   automatic: boolean;
   author?: string;
   dry_run: boolean;
-  imported?: boolean;
   parent_run_id?: string;
   created_at: number;
   updated_at: number;
@@ -944,7 +941,6 @@ export interface OutcomeWindow {
   step_id: string;
   uses: string;
   checked: number;
-  before_workflows: number;
   pending: number;
   /** The step type's aggregate; null when nothing counts. For triage it is a TriageOutcomeSummary. */
   summary: unknown;
@@ -956,29 +952,6 @@ export interface WorkflowOutcomes {
   days: number;
   delay_days: number;
   windows: OutcomeWindow[];
-}
-
-export interface ImportProblem {
-  repository_id: string;
-  repository: string;
-  feature: string;
-  issue?: number;
-  message: string;
-}
-
-export interface ImportReport {
-  at: number;
-  workflows: { id: string; name: string; feature: string; mode: string; repositories: string[] }[];
-  waiting_runs: number;
-  ended_runs: number;
-  handled_items: number;
-  cancelled_jobs: number;
-  problems: ImportProblem[];
-}
-
-export interface ImportState {
-  done: boolean;
-  report: ImportReport | null;
 }
 
 export type IntegrationKind = 'http' | 'slack' | 'mattermost' | 'discord';

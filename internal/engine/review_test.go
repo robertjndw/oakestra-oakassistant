@@ -162,7 +162,7 @@ func TestDryRunTargetForgeIsReadOnly(t *testing.T) {
 // taken by the wait, not left beside it.
 func TestEarlyCommandKeptWhileTheWaitOpens(t *testing.T) {
 	h := newHarness(t)
-	h.save(template(t, "fix-issue-apply"))
+	h.save(template(t, "fix-issue"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix"))
 	var once sync.Once
@@ -199,7 +199,7 @@ func TestEarlyCommandKeptWhileTheWaitOpens(t *testing.T) {
 func TestRetryRefusals(t *testing.T) {
 	t.Run("another live run", func(t *testing.T) {
 		h := newHarness(t)
-		is, old := h.startFix("fix-issue-apply")
+		is, old := h.startFix("fix-issue")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak stop"))
 		h.settle()
 		h.wantRun(old.ID, StateCancelled, "stopped")
@@ -216,7 +216,7 @@ func TestRetryRefusals(t *testing.T) {
 	})
 	t.Run("deleted workflow", func(t *testing.T) {
 		h := newHarness(t)
-		_, r := h.startFix("fix-issue-apply")
+		_, r := h.startFix("fix-issue")
 		h.do(func(e *Engine) error { return e.Delete(t.Context(), r.WorkflowID, "admin") })
 		h.settle()
 		h.wantRun(r.ID, StateCancelled, "")
@@ -298,7 +298,7 @@ func (h *harness) startAgentJob() (Run, jobs.Job) {
 func TestJobCleanupIndependentOfTheRow(t *testing.T) {
 	t.Run("retry before the release", func(t *testing.T) {
 		h := newHarness(t)
-		_, r := h.startFix("fix-issue-apply")
+		_, r := h.startFix("fix-issue")
 		h.behave["forge.open_pull"] = failAction
 		post := h.wantStep(r.ID, "post", StateDone, "")
 		id, _ := post.Outputs["comment"].(map[string]any)["id"].(int64)
@@ -368,7 +368,7 @@ func TestJobCleanupIndependentOfTheRow(t *testing.T) {
 	})
 	t.Run("cancel after a crash before the job id", func(t *testing.T) {
 		h := newHarness(t)
-		h.save(template(t, "fix-issue-apply"))
+		h.save(template(t, "fix-issue"))
 		is := h.issue("alice", "Crash", "It crashes.")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix"))
 		var once sync.Once

@@ -52,7 +52,7 @@ func Footer(trigger string, next Next, caps forge.Capabilities) string {
 	revise := Command(trigger, CommandFix+" <change>") + " to revise"
 	switch next {
 	case NextSuggest:
-		return "This is a plan only: change \"After the plan\" in the workflow's settings and OakAssistant can build it · " + revise
+		return "This is a plan only, for people to build · " + revise
 	case NextBuild:
 		return "Starting on this without waiting for approval · " + Command(trigger, CommandStop) + " to cancel"
 	case NextApprove:

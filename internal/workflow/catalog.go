@@ -116,8 +116,14 @@ type StepType struct {
 	Kit string `json:"kit,omitempty"`
 	// Reads and Writes say whether the step reads repository content and
 	// writes to the forge; Repositories uses them.
-	Reads    bool     `json:"reads,omitempty"`
-	Writes   bool     `json:"writes,omitempty"`
+	Reads  bool `json:"reads,omitempty"`
+	Writes bool `json:"writes,omitempty"`
+	// Changes marks a step type that does more on the forge than write a
+	// comment or a review: labels, assignees, an issue type, an issue, a
+	// commit or a pull request. A builder shows it so an author sees which
+	// steps change the repository. Taking the
+	// assistant's own account off an issue is not such a change.
+	Changes  bool     `json:"changes,omitempty"`
 	Inputs   []Input  `json:"inputs"`
 	Outputs  []Output `json:"outputs"`
 	Outcomes []string `json:"outcomes,omitempty"`

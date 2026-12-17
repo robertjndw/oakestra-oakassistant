@@ -132,6 +132,6 @@ describe('the Repository trigger', () => {
 describe('optionsSummary', () => {
   it('is empty without options and short with them', () => {
     expect(optionsSummary({ event: 'issue.opened' })).toBe('');
-    expect(optionsSummary({ command: 'x', on: 'pull', once_per: 'head', if: { field: 'settings.a', is: true } })).toBe('pull requests only; one run per new commit; only when a condition holds');
+    expect(optionsSummary({ command: 'x', on: 'pull', once_per: 'head' })).toBe('pull requests only; one run per new commit');
   });
 });

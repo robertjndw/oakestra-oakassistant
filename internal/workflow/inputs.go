@@ -26,9 +26,7 @@ var (
 // change files, so the step has a changes output.
 func AgentEdits(tools string) bool { return tools == AgentToolsEdit || tools == AgentToolsEditRun }
 
-// Bounds shared by several step types. Inputs that replace an option of the
-// removed fixed features keep its name, default and bounds, so the import
-// of a repository's options (internal/legacyimport) fills them one to one.
+// Bounds shared by several step types.
 const (
 	MaxInstructions   = 4000
 	MaxLabelLength    = 100
@@ -52,20 +50,6 @@ func InstructionsInput(what string) Input {
 // OnInput is the optional item an action writes to.
 func OnInput() Input {
 	return Input{Name: "on", Type: "item", Description: "The issue or pull request to act on; the run's item when left out."}
-}
-
-// AfterPlan values: what a fix workflow does once its plan is posted.
-const (
-	AfterPlanStop  = "stop"
-	AfterPlanAsk   = "ask"
-	AfterPlanBuild = "build"
-)
-
-// AfterPlanInput is the after_plan input of the fix step types, described
-// as desc.
-func AfterPlanInput(desc string) Input {
-	return Input{Name: "after_plan", Type: TypeString, Literal: true, Default: AfterPlanStop,
-		Enum: []string{AfterPlanStop, AfterPlanAsk, AfterPlanBuild}, Description: desc}
 }
 
 // ProtectedPathsInput is the path prefixes a step never commits to.

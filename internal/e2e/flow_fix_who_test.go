@@ -70,7 +70,7 @@ func TestFlowFixWhoStarts(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
-			d := fixFlowDef(t, "fix-issue-apply")
+			d := fixFlowDef(t, "fix-issue")
 			if tt.approvers != nil {
 				withApprovers(tt.approvers...)(d)
 			}
@@ -95,7 +95,7 @@ func TestFlowFixWhoStarts(t *testing.T) {
 // on a closed one, and none while a run of the issue is live.
 func TestFlowFixAssignment(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue-apply"))
+	f.save(fixFlowDef(t, "fix-issue"))
 	assigned := func(n int) forge.Event {
 		is := f.fake.UpdateIssue(repoA, n, func(i *forge.Issue) { i.Assignees = []string{fixHandle} })
 		return forge.Event{Kind: forge.EventIssueAssigned, Subject: forge.IssueSubject(n), Issue: &is}
@@ -140,7 +140,7 @@ func TestFlowFixWhoApproves(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
-			d := fixFlowDef(t, "fix-issue-apply")
+			d := fixFlowDef(t, "fix-issue")
 			if tt.approvers != nil {
 				withApprovers(tt.approvers...)(d)
 			}
@@ -167,7 +167,7 @@ func TestFlowFixWhoApproves(t *testing.T) {
 // writes more than its plan comment.
 func TestFlowFixWatchIsQuiet(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue"))
+	f.save(fixFlowDef(t, "plan-fix"))
 	f.fake.AddIssue(repoA, "erin", "Nothing to do", "")
 	f.poll()
 	f.settle()

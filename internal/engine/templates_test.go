@@ -1,15 +1,17 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
-// The built-in templates with their switches, each driven with fake steps to every
+// The built-in templates, each driven with fake steps to every
 // ending it can reach.
 
 func (h *harness) pull(author string) forge.PullRequest {
@@ -37,6 +39,32 @@ func (h *harness) wantFinally(runID string, want map[string]string) {
 			h.t.Errorf("%s is %q, want skipped", p, st)
 		}
 	}
+}
+
+// wantEnded checks that the fix templates' one finally status ran, with
+// the unassign step only after a stop, and that it saw how the run ended:
+// its outcome and the type of the step it ended at, which is all the step
+// works the status line out from.
+func (h *harness) wantEnded(runID, outcome, uses string) {
+	h.t.Helper()
+	want := map[string]string{"finally[0]": StateDone}
+	if outcome == "stopped" {
+		want["finally[1]"] = StateDone
+	}
+	h.wantFinally(runID, want)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, env := range slices.Backward(h.ran) {
+		if env.Run.ID != runID || env.Inputs["status"] != "run_ended" {
+			continue
+		}
+		run, _ := env.Data["run"].(map[string]any)
+		if run["outcome"] != outcome || (run["uses"] != nil || uses != "") && run["uses"] != uses {
+			h.t.Errorf("the run_ended status saw run %v, want outcome %q at a step of type %q", run, outcome, uses)
+		}
+		return
+	}
+	h.t.Errorf("no run_ended status ran for run %s", runID)
 }
 
 func (h *harness) wantStep(runID, stepID, state, outcome string) RunStep {
@@ -200,15 +228,15 @@ func TestTemplateTriage(t *testing.T) {
 			h := newHarness(t)
 			h.save(template(t, id))
 			h.results["triage"] = func(int) string {
-				return `{"outputs":{"result":{},"type":"feature","confidence":0.9,"labels":[],"comment":"Triage.","post_comment":false}}`
+				return `{"outputs":{"result":{},"type":"feature","confidence":0.9,"labels":[],"draft":{"type":"feature"}}}`
 			}
 			is := h.issue("alice", "Idea", "Add a thing.")
 			h.handle(issueEvent(forge.EventIssueOpened, is))
 			h.settle()
 			r := h.wantRun(h.only().ID, StateDone, StateDone)
 			h.wantStep(r.ID, "enrich", StateSkipped, "")
+			h.wantStep(r.ID, "comment", StateDone, "")
 			if id == "triage-apply" {
-				h.wantStep(r.ID, "comment", StateSkipped, "")
 				h.wantStep(r.ID, "assign", StateSkipped, "")
 				h.wantStep(r.ID, "issue_type", StateSkipped, "")
 			}
@@ -297,10 +325,10 @@ func (h *harness) startFix(id string) (forge.Issue, Run) {
 	return is, h.only()
 }
 
-func TestTemplateFixIssueSuggest(t *testing.T) {
+func TestTemplatePlanFix(t *testing.T) {
 	t.Run("revise then expire", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue")
+		is, r := h.startFix("plan-fix")
 		h.wantRun(r.ID, StateWaiting, "")
 		if got := h.reactions(forge.IssueSubject(is.Number)); len(got) != 1 || got[0] != forge.ReactionThumbsUp {
 			t.Errorf("assignment got %v, want thumbs-up", got)
@@ -315,14 +343,14 @@ func TestTemplateFixIssueSuggest(t *testing.T) {
 		h.settle()
 		h.wantRun(r.ID, StateDone, StateDone)
 		h.wantStep(r.ID, "planning", StateDone, "until")
-		h.wantFinally(r.ID, map[string]string{})
+		h.wantEnded(r.ID, StateDone, "")
 	})
 	t.Run("cannot plan", func(t *testing.T) {
 		h := newHarness(t)
 		h.results["fix.plan"] = func(int) string {
 			return `{"outcome":"cannot_plan","outputs":{"plan":{},"reason":"The issue says nothing."}}`
 		}
-		_, r := h.startFix("fix-issue")
+		_, r := h.startFix("plan-fix")
 		r = h.wantRun(r.ID, StateDone, "cannot_plan")
 		if r.Reason != "The issue says nothing." {
 			t.Errorf("reason %q", r.Reason)
@@ -330,27 +358,27 @@ func TestTemplateFixIssueSuggest(t *testing.T) {
 	})
 	t.Run("stopped", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue")
+		is, r := h.startFix("plan-fix")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak stop"))
 		h.settle()
 		h.wantRun(r.ID, StateCancelled, "stopped")
-		h.wantFinally(r.ID, map[string]string{"finally[0]": StateDone, "finally[1]": StateDone})
+		h.wantEnded(r.ID, "stopped", "")
 	})
 	t.Run("issue closed", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue")
+		is, r := h.startFix("plan-fix")
 		is = h.forge.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
 		h.handle(issueEvent(forge.EventIssueClosed, is))
 		h.settle()
 		h.wantRun(r.ID, StateCancelled, "issue_closed")
-		h.wantFinally(r.ID, map[string]string{})
+		h.wantEnded(r.ID, "issue_closed", "")
 	})
 	t.Run("plan failed", func(t *testing.T) {
 		h := newHarness(t)
 		h.results["fix.plan"] = func(int) string { return failJob }
-		_, r := h.startFix("fix-issue")
+		_, r := h.startFix("plan-fix")
 		h.wantRun(r.ID, StateFailed, StateFailed)
-		h.wantFinally(r.ID, map[string]string{"finally[2]": StateDone})
+		h.wantEnded(r.ID, StateFailed, "fix.plan")
 	})
 }
 
@@ -382,10 +410,10 @@ func (h *harness) closePull(p forge.PullRequest, merged bool) {
 	h.settle()
 }
 
-func TestTemplateFixIssueApply(t *testing.T) {
+func TestTemplateFixIssue(t *testing.T) {
 	t.Run("approved, feedback, merged", func(t *testing.T) {
 		h := newHarness(t)
-		_, r := h.startFix("fix-issue-apply")
+		_, r := h.startFix("fix-issue")
 		h.wantRun(r.ID, StateWaiting, "")
 		h.approve(r.ID, "maint")
 		h.wantStep(r.ID, "approval", StateDone, "approved")
@@ -407,13 +435,13 @@ func TestTemplateFixIssueApply(t *testing.T) {
 		}
 		h.closePull(p, true)
 		h.wantRun(r.ID, StateDone, StateDone)
-		h.wantStep(r.ID, "merged", StateDone, "")
-		h.wantStep(r.ID, "closed", StateSkipped, "")
+		h.wantStep(r.ID, "ended", StateDone, "")
+		h.wantEnded(r.ID, StateDone, "")
 		h.wantEffectsOnce()
 	})
 	t.Run("approved by command, closed, hand over after five rounds", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue-apply")
+		is, r := h.startFix("fix-issue")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 		h.settle()
 		p := h.openedPull(r.ID)
@@ -448,11 +476,11 @@ func TestTemplateFixIssueApply(t *testing.T) {
 		}
 		h.closePull(p, false)
 		h.wantRun(r.ID, StateDone, StateDone)
-		h.wantStep(r.ID, "closed", StateDone, "")
+		h.wantStep(r.ID, "ended", StateDone, "")
 	})
 	t.Run("revised until the rounds are used up, never approved", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue-apply")
+		is, r := h.startFix("fix-issue")
 		for range 20 {
 			h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix differently"))
 			h.settle()
@@ -468,37 +496,37 @@ func TestTemplateFixIssueApply(t *testing.T) {
 		if got.Reason == "" || got.EndStep != "not_approved" {
 			t.Errorf("reason %q at %q", got.Reason, got.EndStep)
 		}
-		h.wantFinally(r.ID, map[string]string{"finally[4]": StateDone})
+		h.wantEnded(r.ID, "not_approved", "")
 	})
 	t.Run("blocked", func(t *testing.T) {
 		h := newHarness(t)
 		h.results["fix.implement"] = func(int) string {
 			return `{"outcome":"blocked","outputs":{"reason":"The code is generated."}}`
 		}
-		is, r := h.startFix("fix-issue-apply")
+		is, r := h.startFix("fix-issue")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 		h.settle()
 		h.wantRun(r.ID, StateFailed, "blocked")
-		h.wantFinally(r.ID, map[string]string{"finally[4]": StateDone})
+		h.wantEnded(r.ID, "blocked", "")
 	})
 	t.Run("expired", func(t *testing.T) {
 		h := newHarness(t)
-		_, r := h.startFix("fix-issue-apply")
+		_, r := h.startFix("fix-issue")
 		h.clock.Advance(15 * 24 * time.Hour)
 		h.settle()
 		h.wantRun(r.ID, StateCancelled, "timeout")
-		h.wantFinally(r.ID, map[string]string{"finally[3]": StateDone})
+		h.wantEnded(r.ID, "timeout", "")
 	})
 	t.Run("stopped on the pull request", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue-apply")
+		is, r := h.startFix("fix-issue")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 		h.settle()
 		p := h.openedPull(r.ID)
 		h.handle(h.command(forge.PullSubject(p.Number), "maint", "/oak stop"))
 		h.settle()
 		r = h.wantRun(r.ID, StateCancelled, "stopped")
-		h.wantFinally(r.ID, map[string]string{"finally[0]": StateDone, "finally[1]": StateDone})
+		h.wantEnded(r.ID, "stopped", "")
 		if got := h.reactions(forge.PullSubject(p.Number)); len(got) != 1 || got[0] != forge.ReactionThumbsUp {
 			t.Errorf("stop got %v, want thumbs-up", got)
 		}
@@ -506,24 +534,57 @@ func TestTemplateFixIssueApply(t *testing.T) {
 	t.Run("pull request failed to open", func(t *testing.T) {
 		h := newHarness(t)
 		h.behave["forge.open_pull"] = failAction
-		is, r := h.startFix("fix-issue-apply")
+		is, r := h.startFix("fix-issue")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 		h.settle()
 		h.wantRun(r.ID, StateFailed, StateFailed)
-		h.wantFinally(r.ID, map[string]string{"finally[4]": StateDone})
+		h.wantEnded(r.ID, StateFailed, "forge.open_pull")
 	})
 }
 
-func TestTemplateFixIssueNoApproval(t *testing.T) {
-	h := newHarness(t)
-	_, r := h.startFix("fix-issue-no-approval")
-	p := h.openedPull(r.ID)
-	h.wantRun(r.ID, StateWaiting, "")
-	if !r.Automatic {
-		t.Error("an assignment's run is manual")
-	}
-	h.closePull(p, false)
-	h.wantRun(r.ID, StateDone, StateDone)
+func TestTemplateFixNow(t *testing.T) {
+	t.Run("built without an approval", func(t *testing.T) {
+		h := newHarness(t)
+		is, r := h.startFix("fix-now")
+		p := h.openedPull(r.ID)
+		h.wantRun(r.ID, StateWaiting, "")
+		if !r.Automatic {
+			t.Error("an assignment's run is manual")
+		}
+		h.wantStep(r.ID, "planning", StateDone, workflow.OutcomeMax)
+		// Closing the issue once the pull request is open leaves the run be:
+		// people often close it by hand before they merge.
+		is = h.forge.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
+		h.handle(issueEvent(forge.EventIssueClosed, is))
+		h.settle()
+		h.wantRun(r.ID, StateWaiting, "")
+		h.closePull(p, false)
+		h.wantRun(r.ID, StateDone, StateDone)
+		h.wantStep(r.ID, "ended", StateDone, "")
+		h.wantEnded(r.ID, StateDone, "")
+	})
+	t.Run("issue closed while it plans", func(t *testing.T) {
+		h := newHarness(t)
+		h.save(template(t, "fix-now"))
+		is := h.issue("alice", "Crash", "It crashes.")
+		is = h.forge.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.Assignees = []string{"oak-bot[bot]"} })
+		h.handle(issueEvent(forge.EventIssueAssigned, is))
+		// One tick queues the plan's job; it is still running when the
+		// issue is closed.
+		h.do(func(e *Engine) error { return e.Tick(t.Context()) })
+		r := h.only()
+		if rows := h.stepRows(r.ID, "plan"); len(rows) != 1 || rows[0].JobID == "" {
+			t.Fatalf("plan rows = %+v", rows)
+		}
+		is = h.forge.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
+		h.handle(issueEvent(forge.EventIssueClosed, is))
+		h.settle()
+		h.wantRun(r.ID, StateCancelled, "issue_closed")
+		h.wantEnded(r.ID, "issue_closed", "fix.plan")
+		if h.calls["forge.open_pull"] != 0 {
+			t.Error("a cancelled run opened a pull request")
+		}
+	})
 }
 
 var _ = forgetest.Kind
@@ -544,7 +605,7 @@ func TestChangesOnThePinnedCommit(t *testing.T) {
 		t.Run(tt.pin, func(t *testing.T) {
 			h := newHarness(t)
 			h.checkout = tt.pin
-			_, r := h.startFix("fix-issue-apply")
+			_, r := h.startFix("fix-issue")
 			h.approve(r.ID, "maint")
 			code := h.stepRows(r.ID, "code")
 			if len(code) != 1 || code[0].State != tt.state {

@@ -57,13 +57,15 @@ export const workflow = (over: Partial<Workflow> = {}): Workflow => ({
   ...over,
 });
 
-/** The four built-in templates as the backend serves them, read from the Go package's own files. */
+/** The built-in templates as the backend serves them, read from the Go package's own files. */
 export const workflowTemplates = (): WorkflowTemplate[] =>
   [
     ['review', 'review'],
     ['triage', 'triage'],
     ['enrichment', 'enrichment'],
+    ['plan-fix', 'plan-fix'],
     ['fix-issue', 'fix-issue'],
+    ['fix-now', 'fix-now'],
     ['alert-to-issue', 'alert-to-issue'],
     ['weekly-docs', 'weekly-docs'],
     ['question-to-chat', 'question-to-chat'],
@@ -121,7 +123,7 @@ export const workflowOutcomes = (over: Partial<WorkflowOutcomes> = {}): Workflow
   repository_id: 'r1',
   days: 30,
   delay_days: 7,
-  windows: [{ step_id: 'triage', uses: 'triage', checked: 12, before_workflows: 0, pending: 0, summary: triageOutcomes().summary }],
+  windows: [{ step_id: 'triage', uses: 'triage', checked: 12, pending: 0, summary: triageOutcomes().summary }],
   ...over,
 });
 

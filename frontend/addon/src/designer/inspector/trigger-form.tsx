@@ -7,13 +7,12 @@ import { useDesigner } from '../context';
 import { removeTrigger, updateTrigger } from '../model';
 import { fieldProblem } from '../problems';
 import { settingsData } from './cases-editor';
-import { ConditionEditor } from './condition-editor';
 import { FieldRow, UnknownKeys } from './controls';
 import { FieldsEditor } from './fields-editor';
 import { InputControl } from './input-control';
 import { ScheduleForm } from './schedule-form';
 
-const KNOWN = ['id', 'event', 'with', 'if'];
+const KNOWN = ['id', 'event', 'with'];
 
 /** Sets or drops one key and keeps the others where they were, so the YAML view does not reorder them. */
 export function withKey<T extends Record<string, unknown>>(m: T, key: string, value: unknown): T {
@@ -99,7 +98,6 @@ export function TriggerInspector({ index }: { index: number }) {
       >
         <Input id="trigger-id" value={trigger.id ?? ''} readOnly={readOnly} onChange={(e) => set((m) => withKey(m, 'id', e.target.value === '' ? undefined : e.target.value), `id:${key}`)} />
       </FieldRow>
-      <ConditionEditor label="Only when (settings)" value={trigger.if} readOnly={readOnly} data={settingsData(def)} onChange={(c) => set((m) => withKey(m, 'if', c))} />
       <UnknownKeys keys={unknown} />
       {readOnly ? null : (
         <Button

@@ -1,62 +1,60 @@
-import type { WorkflowDefinition } from '../api/types';
+import type { Catalog, CatalogStep, WorkflowDefinition } from '../api/types';
+import { isIntegrationInput } from '../designer/inspector/integration-input';
+import { listSteps } from '../designer/model';
 import { readSettings } from './settings';
 
 export interface Mode {
-  /** Whether the workflow, as its switch stands, does more than write comments. */
+  /** Whether the workflow does more on the forge than write comments. */
   changes: boolean;
   text: string;
 }
 
-/**
- * The step types each built-in workflow is made of. A workflow is only described when all of its
- * steps are among those of exactly one of them: with another step added, its switch no longer says
- * what the workflow does.
- */
-const FAMILIES = [
-  { agent: 'review', uses: ['review', 'review.post'], switch: 'request_changes' },
-  { agent: 'triage', uses: ['triage', 'forge.add_labels', 'forge.assign', 'forge.comment', 'forge.set_issue_type', 'start_workflow'], switch: 'apply_changes' },
-  { agent: 'enrich', uses: ['enrich', 'forge.add_labels', 'forge.comment'], switch: 'apply_changes' },
-  {
-    agent: 'fix.plan',
-    uses: ['fix.feedback', 'fix.hand_over', 'fix.implement', 'fix.plan', 'fix.post_plan', 'fix.post_status', 'fix.push_and_reply', 'forge.open_pull', 'forge.unassign_assistant'],
-    switch: 'after_plan',
-  },
-] as const;
+/** review.post puts a request for changes on a pull request only when its input says so. */
+const REQUEST_CHANGES = { step: 'review.post', input: 'request_changes', title: 'Request changes' } as const;
 
-function stepTypes(node: unknown, found = new Set<string>()): Set<string> {
-  if (Array.isArray(node)) for (const n of node) stepTypes(n, found);
-  else if (typeof node === 'object' && node !== null) {
-    const { uses } = node as { uses?: unknown };
-    if (typeof uses === 'string') found.add(uses);
-    for (const [key, value] of Object.entries(node)) if (key === 'steps' || key === 'repeat' || key === 'finally') stepTypes(value, found);
-  }
-  return found;
+const SETTING = /^\{\{\s*settings\.([A-Za-z0-9_]+)\s*\}\}$/;
+
+/** An input's value as a boolean, also when it is written as a setting; undefined when it cannot be told. */
+function booleanOf(def: WorkflowDefinition, value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  const name = typeof value === 'string' ? SETTING.exec(value.trim())?.[1] : undefined;
+  if (name === undefined) return undefined;
+  const found = readSettings(def).find((s) => s.name === name);
+  return typeof found?.value === 'boolean' ? found.value : undefined;
 }
 
-/**
- * Whether a workflow changes things or only comments, when its one switch says so: the switch of the
- * built-in review, triage, enrichment or fix workflow, on a workflow that has no other kind of step.
- * Anything else is not described.
- */
-export function modeOf(definition: WorkflowDefinition): Mode | undefined {
-  const used = stepTypes({ steps: definition.steps, finally: definition.finally });
-  const matches = FAMILIES.filter((f) => used.has(f.agent) && [...used].every((u) => (f.uses as readonly string[]).includes(u)));
-  const [family] = matches;
-  if (matches.length !== 1 || !family) return undefined;
-  const found = readSettings(definition).filter((s) => s.name === family.switch);
-  const setting = found[0];
-  if (found.length !== 1 || !setting) return undefined;
+/** A step type that calls a service outside the forge: it takes the name of an integration. */
+const sendsOutside = (type: CatalogStep): boolean => type.inputs.some(isIntegrationInput);
 
-  if (family.switch === 'after_plan') {
-    if (setting.type !== 'choice' || typeof setting.value !== 'string') return undefined;
-    if (setting.value === 'stop') return { changes: false, text: 'Only comments: posts a plan and stops.' };
-    if (setting.value === 'ask') return { changes: true, text: 'Changes things: opens a pull request once a person approves the plan.' };
-    if (setting.value === 'build') return { changes: true, text: 'Changes things: opens a pull request without asking.' };
-    return undefined;
+const unique = (items: string[]): string[] => [...new Set(items)];
+
+/**
+ * What a workflow does beyond writing comments, read from its steps and the catalog: every step type
+ * the catalog marks as changing things, review.post when it requests changes, and the steps that send
+ * to a service outside the forge. Undefined when a step is not in the catalog (the server cannot be
+ * told what it does) or when the workflow has nothing to describe.
+ */
+export function modeOf(definition: WorkflowDefinition, catalog: Catalog | undefined): Mode | undefined {
+  if (!catalog) return undefined;
+  const changing: string[] = [];
+  const sending: string[] = [];
+  let writes = false;
+  for (const { step } of listSteps(definition)) {
+    if (!step.uses) continue;
+    const type = catalog.steps.find((t) => t.id === step.uses);
+    if (!type) return undefined;
+    const title = type.title ?? type.id;
+    if (type.writes) writes = true;
+    if (sendsOutside(type)) sending.push(title);
+    if (type.changes) changing.push(title);
+    else if (type.id === REQUEST_CHANGES.step && booleanOf(definition, step.with?.[REQUEST_CHANGES.input]) === true) changing.push(REQUEST_CHANGES.title);
   }
-  if (setting.type !== 'boolean' || typeof setting.value !== 'boolean') return undefined;
-  if (!setting.value) return { changes: false, text: 'Only comments.' };
-  if (family.agent === 'review') return { changes: true, text: 'Can request changes on a pull request.' };
-  if (family.agent === 'triage') return { changes: true, text: 'Changes things: sets the issue type, labels and assignee.' };
-  return { changes: true, text: 'Changes things: adds a label with its verdict.' };
+  const changes = unique(changing);
+  const sends = unique(sending);
+  const parts = [
+    changes.length > 0 ? `Changes things: ${changes.join(', ')}.` : undefined,
+    sends.length > 0 ? `${changes.length > 0 || !writes ? 'Sends' : 'Comments and sends'} outside the forge: ${sends.join(', ')}.` : undefined,
+  ].filter((p): p is string => p !== undefined);
+  if (parts.length > 0) return { changes: changes.length > 0, text: parts.join(' ') };
+  return writes ? { changes: false, text: 'Only comments.' } : undefined;
 }

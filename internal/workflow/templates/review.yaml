@@ -1,14 +1,24 @@
 # Pull request review: a review when someone asks for one, through a review
 # request for the assistant's handle or "/oak review" on a pull request, at
-# most once per head commit, and with auto_review on also when a pull request
-# opens, reopens, becomes ready or gets a new head. Only open pull requests
-# are reviewed. It never approves; with request_changes off (the default) it
-# never requests changes either.
+# most once per head commit. Only open pull requests are reviewed. It never
+# approves; with request_changes off (the default) it never requests changes
+# either.
 #
-# With auto_review on and review_drafts off, a draft is only reviewed when
-# somebody asked: a review request, the command or a manual run. The
-# review step's request_changes is set as review.post's, so the model is
-# told what its verdict does.
+# To review every pull request without being asked, add these events to the
+# repository trigger:
+#
+#   - event: pull.opened
+#   - event: pull.reopened
+#   - event: pull.ready_for_review
+#   - event: pull.head_changed
+#
+# A draft is then only reviewed when somebody asked (a review request, the
+# command or a manual run). That is the any part of the condition; it has no
+# effect while only those events start the workflow. Delete it to review
+# drafts automatically too.
+#
+# request_changes is a setting because the review step and review.post share
+# it: the model is told what its verdict does.
 name: Pull request review
 description: Reviews a pull request at its head commit when someone asks, with inline comments. Never approves.
 settings:
@@ -18,58 +28,6 @@ settings:
     label: Allow "Request changes"
     help: Lets the assistant mark a review as "Request changes" when it finds problems. Switched off, it only comments.
     group: Review
-  auto_review:
-    value: false
-    type: boolean
-    label: Review every pull request automatically
-    help: 'Reviews a pull request when it is opened, reopened, marked ready or gets new commits. Switched off, a review only starts when someone asks: by requesting the assistant account as reviewer, with a "/oak review" comment, or with a manual run.'
-    group: Review
-  review_drafts:
-    value: false
-    type: boolean
-    label: Review draft pull requests automatically
-    help: With automatic reviews on, also review pull requests that are still marked as draft. A review someone asks for runs on a draft either way.
-    group: Review
-  inline_min_severity:
-    value: minor
-    type: choice
-    label: Inline comments from severity
-    help: Findings below this severity are listed in a collapsed section of the review summary instead of on the line.
-    group: Review
-    options:
-      - {value: critical, label: Critical}
-      - {value: major, label: Major}
-      - {value: minor, label: Minor}
-      - {value: nit, label: Nit}
-  max_inline_comments:
-    value: 15
-    type: integer
-    label: Maximum inline comments
-    help: Further findings, least severe first, move to the collapsed section.
-    group: Review
-    min: 0
-    max: 25
-  instructions:
-    value: ""
-    type: longtext
-    label: Review instructions
-    help: 'Given to the model for every review: what to focus on or skip, tone, or the language to write in.'
-    group: Review
-    max_length: 4000
-  comment_template:
-    value: ""
-    type: longtext
-    label: Finding template
-    help: 'Layout of each finding. Placeholders: {{severity}}, {{title}}, {{body}}, {{suggestion}}, {{path}}, {{lines}}. {{suggestion}} must be on a line of its own. Empty uses the built-in layout.'
-    group: Templates
-    max_length: 2000
-  summary_template:
-    value: ""
-    type: longtext
-    label: Review summary template
-    help: 'Layout of the review summary. Placeholders: {{sha}}, {{summary}}, {{verdict_note}}, {{stats}}, {{findings}}. {{findings}} must be on a line of its own. Empty uses the built-in layout.'
-    group: Templates
-    max_length: 4000
 triggers:
   - repository:
       repositories: []
@@ -77,14 +35,6 @@ triggers:
       - event: pull.review_requested
       - command: review
         on: pull
-      - event: pull.opened
-        if: {field: settings.auto_review, is: true}
-      - event: pull.reopened
-        if: {field: settings.auto_review, is: true}
-      - event: pull.ready_for_review
-        if: {field: settings.auto_review, is: true}
-      - event: pull.head_changed
-        if: {field: settings.auto_review, is: true}
 once_per: head
 if_running: replace
 if:
@@ -94,10 +44,6 @@ if:
     - field: item.state
       is: open
     - any:
-        - field: settings.auto_review
-          is: false
-        - field: settings.review_drafts
-          is: true
         - field: event.name
           in: [pull.review_requested, comment.created, manual]
         - field: item.draft
@@ -106,14 +52,9 @@ steps:
   - id: review
     uses: review
     with:
-      instructions: "{{ settings.instructions }}"
       request_changes: "{{ settings.request_changes }}"
   - id: post
     uses: review.post
     with:
       review: "{{ steps.review.result }}"
       request_changes: "{{ settings.request_changes }}"
-      inline_min_severity: "{{ settings.inline_min_severity }}"
-      max_inline_comments: "{{ settings.max_inline_comments }}"
-      comment_template: "{{ settings.comment_template }}"
-      summary_template: "{{ settings.summary_template }}"

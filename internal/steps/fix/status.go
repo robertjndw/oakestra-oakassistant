@@ -2,6 +2,8 @@ package fix
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
@@ -13,7 +15,7 @@ import (
 )
 
 // PostStatus is the action step type fix.post_status: it replaces the last
-// line of the plan comment with where the run stands, in today's words.
+// line of the plan comment with where the run stands.
 type PostStatus struct{ Trigger string }
 
 var _ steps.ActionStep = (*PostStatus)(nil)
@@ -27,39 +29,103 @@ type statusClaim struct {
 // and are cut to their first sentence.
 const blockedPrefix = "The plan could not be implemented as written: "
 
+// Values of fix.post_status's status input.
+const (
+	StatusApproved  = "approved"
+	StatusOpened    = "opened"
+	StatusPullEnded = "pull_ended"
+	StatusRunEnded  = "run_ended"
+)
+
+// quietOutcomes end a run without a status: the issue was closed, the plan
+// comment was deleted while the run waited on it, or the run was replaced
+// or its workflow deleted. The comment keeps the line it has.
+var quietOutcomes = []string{"issue_closed", "comment_deleted", "replaced", "deleted"}
+
+// quiet is a status that has nothing to say, with the note saying why: the
+// comment keeps its line.
+type quiet string
+
+func (q quiet) Error() string { return string(q) }
+
 // line is the status line for the step's inputs; planned says whether the
 // comment shows a plan now.
-func (s *PostStatus) line(env steps.Env, planned bool) (string, error) {
+func (s *PostStatus) line(ctx context.Context, env steps.Env, planned bool) (string, error) {
 	pull := 0
 	if m, ok := env.Inputs["pull"].(map[string]any); ok {
 		pull = intIn(m, "number", 0)
 	}
-	by := strIn(env.Inputs, "by")
-	reason := strings.TrimSpace(strIn(env.Inputs, "reason"))
+	switch status := strIn(env.Inputs, "status"); status {
+	case StatusApproved:
+		return fixplan.StatusApproved(strIn(env.Inputs, "by")), nil
+	case StatusOpened:
+		return fixplan.StatusOpened(pull), nil
+	case StatusPullEnded:
+		return s.pullEnded(ctx, env, pull)
+	case StatusRunEnded:
+		return s.runEnded(env, pull, planned)
+	default:
+		return "", steps.Fail("The status to write is not one fix_issue knows.", nil)
+	}
+}
+
+// pullEnded reads how the pull request ended from the pull request itself,
+// so the line is right whichever event or wait noticed it. A pull request
+// that is gone counts as closed.
+func (s *PostStatus) pullEnded(ctx context.Context, env steps.Env, pull int) (string, error) {
+	if pull <= 0 {
+		return "", steps.Fail("The pull request whose end to write is missing.", nil)
+	}
+	pr, err := env.Forge.GetPull(ctx, env.Repository.Repo, pull)
+	switch {
+	case errors.Is(err, forge.ErrNotFound):
+		return fixplan.StatusClosed(s.Trigger, pull), nil
+	case err != nil:
+		return "", err
+	case pr.Merged:
+		return fixplan.StatusMerged(pull), nil
+	case pr.State == forge.StateOpen:
+		return "", quiet("The pull request is still open, so the status was left as it is.")
+	}
+	return fixplan.StatusClosed(s.Trigger, pull), nil
+}
+
+// runEnded works out the line of a run that ended from how it ended (run
+// in finally) and what exists: whether it has a pull request, and the step
+// type, never the id, of the step it ended at. A run that ended at the plan
+// or its comment has no plan; one that ended after that, short of a pull
+// request, has no pull request; a wait that failed or was cancelled leaves
+// the comment's line, as do a done run and one with a pull request, whose
+// own statuses said how it went.
+func (s *PostStatus) runEnded(env steps.Env, pull int, planned bool) (string, error) {
+	run, ok := env.Data["run"].(map[string]any)
+	if !ok {
+		return "", steps.Fail("The run_ended status only works in finally, once the run has ended.", nil)
+	}
+	state, outcome, uses := strIn(run, "state"), strIn(run, "outcome"), strIn(run, "uses")
+	if outcome == "stopped" {
+		by := ""
+		if ev, ok := run["event"].(map[string]any); ok {
+			by = strIn(ev, "author")
+		}
+		return fixplan.StatusStopped(s.Trigger, by, pull), nil
+	}
+	reason := strings.TrimSpace(strIn(run, "reason"))
 	why := fixplan.EndReason(reason)
 	if strings.HasPrefix(reason, blockedPrefix) {
 		why = safetext.SafeText(safetext.OneLine(reason))
 	}
-	switch status := strIn(env.Inputs, "status"); status {
-	case "approved":
-		return fixplan.StatusApproved(by), nil
-	case "opened":
-		return fixplan.StatusOpened(pull), nil
-	case "merged":
-		return fixplan.StatusMerged(pull), nil
-	case "closed":
-		return fixplan.StatusClosed(s.Trigger, pull), nil
-	case "stopped":
-		return fixplan.StatusStopped(s.Trigger, by, pull), nil
-	case "expired":
+	switch {
+	case state == "done" || pull > 0 || slices.Contains(quietOutcomes, outcome):
+		return "", quiet("The run ended without anything for the plan comment to add.")
+	case outcome == "timeout":
 		return fixplan.StatusExpired(s.Trigger, intIn(env.Inputs, "days", 14)), nil
-	case "no_plan":
+	case uses == PlanStep || uses == PostPlanStep:
 		return fixplan.StatusNoPlan(s.Trigger, why, planned), nil
-	case "no_pull":
-		return fixplan.StatusFailed(s.Trigger, why), nil
-	default:
-		return "", steps.Fail("The status to write is not one fix_issue knows.", nil)
+	case uses == "" && (outcome == "failed" || outcome == "cancelled"):
+		return "", quiet("The run ended while it waited, so the plan comment keeps its line.")
 	}
+	return fixplan.StatusFailed(s.Trigger, why), nil
 }
 
 // Run implements steps.ActionStep. The plan comment is the run's record
@@ -71,7 +137,7 @@ func (s *PostStatus) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 	if env.Item.Subject.Pull {
 		return steps.Result{}, steps.Skip(skipNotIssue)
 	}
-	return setStatus(ctx, env, claim, strIn(env.Inputs, "posted") != "", func(planned bool) (string, error) { return s.line(env, planned) })
+	return setStatus(ctx, env, claim, strIn(env.Inputs, "posted") != "", func(planned bool) (string, error) { return s.line(ctx, env, planned) })
 }
 
 // setStatus writes the line render gives into the plan comment of the
@@ -88,6 +154,9 @@ func setStatus(ctx context.Context, env steps.Env, claim *steps.Claim, posted bo
 		_, planned = fixplan.WithStatus(c.Body, "")
 	}
 	line, err := render(planned)
+	if q, ok := errors.AsType[quiet](err); ok {
+		return steps.Result{Note: string(q)}, nil
+	}
 	if err != nil {
 		return steps.Result{}, err
 	}
@@ -134,12 +203,13 @@ func PostStatusBlock(trigger string) steps.Block {
 		Description: "Replaces the last line of the plan comment with where the run stands.",
 		Inputs: []workflow.Input{
 			{Name: "status", Type: workflow.TypeString, Literal: true, Required: true,
-				Enum:        []string{"approved", "opened", "merged", "closed", "stopped", "expired", "no_plan", "no_pull"},
-				Description: "Which status line to write."},
-			{Name: "by", Type: workflow.TypeLogin, Description: "Who approved or stopped."},
+				Enum: []string{StatusApproved, StatusOpened, StatusPullEnded, StatusRunEnded},
+				Description: "Which status line to write: approved and opened while the run goes on; pull_ended once the pull request " +
+					"was merged or closed, read from the pull request; run_ended in finally, worked out from how the run ended " +
+					"(stopped, no plan, no pull request, expired, or nothing to add)."},
+			{Name: "by", Type: workflow.TypeLogin, Description: "Who approved, for approved."},
 			{Name: "pull", Type: workflow.OnPull, Description: "The run's pull request, when it has one."},
-			{Name: "reason", Type: workflow.TypeString, MaxLength: 1000, Description: "A plain sentence saying why, for no_plan and no_pull."},
-			{Name: "days", Type: workflow.TypeInteger, Literal: true, Min: workflow.Bound(1), Max: workflow.Bound(90), Default: int64(14), Description: "How long the plan waited, for expired."},
+			{Name: "days", Type: workflow.TypeInteger, Literal: true, Min: workflow.Bound(1), Max: workflow.Bound(90), Default: int64(14), Description: "How long the plan waited for an approval, for an expired run."},
 			{Name: "posted", Type: workflow.TypeString, Description: "The state of the step that posts the plan comment (steps.<id>.state). Once it ran, a status only edits that comment and never posts it again, so a comment somebody deleted stays deleted."},
 		},
 		Outputs: []workflow.Output{}}}

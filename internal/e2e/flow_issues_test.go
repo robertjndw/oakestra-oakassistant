@@ -17,17 +17,17 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
-// variants are the built-in templates as the fixed features' modes ran
-// them: the template with the switch that gives it its rights set.
+// variants are the built-in templates as an author extends them: the
+// writing steps the triage and enrichment templates show in their YAML
+// comments added, or settings set.
 var variants = map[string]struct {
 	template string
 	settings map[string]any
+	edit     func(*workflow.Definition)
 }{
-	"review-apply":          {"review", map[string]any{"request_changes": true}},
-	"triage-apply":          {"triage", map[string]any{"apply_changes": true}},
-	"enrichment-apply":      {"enrichment", map[string]any{"apply_changes": true}},
-	"fix-issue-apply":       {"fix-issue", map[string]any{"after_plan": workflow.AfterPlanAsk}},
-	"fix-issue-no-approval": {"fix-issue", map[string]any{"after_plan": workflow.AfterPlanBuild}},
+	"review-apply":     {"review", map[string]any{"request_changes": true}, nil},
+	"triage-apply":     {"triage", nil, withTriageWrites},
+	"enrichment-apply": {"enrichment", nil, withVerdictLabel},
 }
 
 // templateDef is the built-in template id, or a variant of one, as a
@@ -50,10 +50,43 @@ func templateDef(t *testing.T, id, repo string, edit ...func(*workflow.Definitio
 	for k, val := range v.settings {
 		withSetting(k, val)(d)
 	}
+	if v.edit != nil {
+		v.edit(d)
+	}
 	for _, e := range edit {
 		e(d)
 	}
 	return d
+}
+
+// withTriageWrites adds the steps the triage template's comment shows
+// before its comment step, as an author adds them in the designer: the issue
+// type, the labels and the assignee the triage offers.
+func withTriageWrites(d *workflow.Definition) {
+	i := slices.IndexFunc(d.Steps, func(s workflow.Step) bool { return s.ID == "comment" })
+	d.Steps = slices.Insert(d.Steps, i,
+		workflow.Step{ID: "issue_type", Uses: "forge.set_issue_type", With: map[string]any{"issue_type": "{{ steps.triage.issue_type }}"}},
+		workflow.Step{ID: "labels", Uses: "forge.add_labels", With: map[string]any{"labels": "{{ steps.triage.labels }}"}},
+		workflow.Step{ID: "assign", Uses: "forge.assign", With: map[string]any{"assignees": []any{"{{ steps.triage.assignee }}"}}})
+}
+
+// withVerdictLabel adds the verdict label step the enrichment template's
+// comment shows.
+func withVerdictLabel(d *workflow.Definition) {
+	d.Steps = append(d.Steps, workflow.Step{ID: "verdict", Uses: "forge.add_labels",
+		With: map[string]any{"labels": []any{"{{ steps.enrich.verdict_label }}"}}})
+}
+
+// withoutStep deletes the step with the given id, as an author does with a
+// step the workflow should not have.
+func withoutStep(id string) func(*workflow.Definition) {
+	return func(d *workflow.Definition) {
+		n := len(d.Steps)
+		d.Steps = slices.DeleteFunc(d.Steps, func(s workflow.Step) bool { return s.ID == id })
+		if len(d.Steps) == n {
+			panic("no step " + id)
+		}
+	}
 }
 
 // issueFlow is a built-in template as a definition on the test repository.
@@ -75,13 +108,14 @@ func withSetting(name string, value any) func(*workflow.Definition) {
 // withInput sets an input of the step with the given id.
 func withInput(stepID, name string, value any) func(*workflow.Definition) {
 	return func(d *workflow.Definition) {
-		for i := range d.Steps {
-			if d.Steps[i].ID == stepID {
-				d.Steps[i].With[name] = value
-				return
-			}
+		s := d.StepByID(stepID)
+		if s == nil {
+			panic("no step " + stepID)
 		}
-		panic("no step " + stepID)
+		if s.With == nil {
+			s.With = map[string]any{}
+		}
+		s.With[name] = value
 	}
 }
 
@@ -279,14 +313,14 @@ func TestWorkflowTriageDryRun(t *testing.T) {
 	f.settle()
 	f.wantRun(run, engine.StateDone)
 
-	tri := f.step(run, "triage")
 	var p steps.Preview
-	if err := json.Unmarshal(tri.Preview, &p); err != nil {
+	if err := json.Unmarshal(f.step(run, "comment").Preview, &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.Posted || !slices.Equal(p.Labels, []string{"bug"}) || !slices.Equal(p.Assignees, []string{"alice"}) ||
-		!strings.Contains(p.Body, "OakAssistant triage") {
-		t.Errorf("triage preview = %+v", p)
+	// The steps before it wrote nothing, so the comment does not say they did.
+	if p.Posted || !strings.Contains(p.Body, "OakAssistant triage") || !strings.Contains(p.Body, "**Suggested labels:** `bug`") ||
+		strings.Contains(p.Body, "Assigned") || !strings.Contains(strings.Join(p.Notes, " "), "Dry run") {
+		t.Errorf("comment preview = %+v", p)
 	}
 	for _, id := range []string{"comment", "labels", "assign", "issue_type"} {
 		row := f.step(run, id)
@@ -318,12 +352,12 @@ func TestWorkflowTriageDryRun(t *testing.T) {
 	}
 }
 
-// With the comment option never the labels and the assignee are set without a
+// Without the comment step the labels and the assignee are set without a
 // comment, the enrichment still follows, the triage step is armed for its
 // outcome check, and reopening the issue yields no second automatic triage.
 func TestWorkflowTriageWithoutComment(t *testing.T) {
 	f := newFlow(t, issueScript(agenttest.FinishTurn(triageResult), agenttest.FinishTurn(enrichResult)), flowOpts{})
-	tw := f.save(issueFlow(t, "triage-apply", withSetting("comment", "never")))
+	tw := f.save(issueFlow(t, "triage-apply", withoutStep("comment")))
 	ew := f.save(issueFlow(t, "enrichment"))
 	f.fake.SetLabels(repoA, forge.Label{Name: "bug"})
 	f.fake.SetAssignable(repoA, "alice")
@@ -336,9 +370,6 @@ func TestWorkflowTriageWithoutComment(t *testing.T) {
 		t.Fatalf("runs: triage %d, enrichment %d", len(tr), len(er))
 	}
 	f.wantRun(tr[0], engine.StateDone)
-	if c := f.step(tr[0], "comment"); c.State != engine.StateSkipped {
-		t.Errorf("comment step is %s, want skipped by post_comment", c.State)
-	}
 	got := f.issue(is.Number)
 	if !slices.Equal(got.Labels, []string{"bug"}) || !slices.Equal(got.Assignees, []string{"alice"}) {
 		t.Errorf("issue labels %v assignees %v", got.Labels, got.Assignees)

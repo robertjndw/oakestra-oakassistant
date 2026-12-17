@@ -9,49 +9,18 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
-// A step the settings switched off shows as skipped with a sentence that
-// says so, apart from a step whose condition on the run's data did not hold.
-func TestSwitchedOffStepShowsSkipped(t *testing.T) {
+// A definition built in code with a
+// condition on a setting is refused at the condition's field, like a
+// decoded one, and nothing is saved.
+func TestSaveRefusesASwitch(t *testing.T) {
 	h := newHarness(t)
-	h.save(template(t, "triage"))
-	h.results["triage"] = func(int) string {
-		return `{"outputs":{"result":{},"type":"feature","confidence":0.9,"labels":[],"comment":"Triage.","post_comment":true}}`
+	d := yamlDef(t, "settings:\n  on: false\n"+noteFlow)
+	d.Steps[0].If = &workflow.Condition{Field: "settings.on", Is: &workflow.Value{V: true}}
+	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: d}); !hasProblem(err, "steps[0].if.field") || !hasProblem(err, "cannot look at a setting") {
+		t.Errorf("save: %v", err)
 	}
-	is := h.issue("alice", "Idea", "Add a thing.")
-	h.handle(issueEvent(forge.EventIssueOpened, is))
-	h.settle()
-	r := h.wantRun(h.only().ID, StateDone, StateDone)
-	for _, id := range []string{"issue_type", "labels", "assign", "comment_refused"} {
-		if s := h.wantStep(r.ID, id, StateSkipped, ""); s.Error != SkipSwitchedOff {
-			t.Errorf("%s: %q, want %q", id, s.Error, SkipSwitchedOff)
-		}
-	}
-	if s := h.wantStep(r.ID, "enrich", StateSkipped, ""); s.Error != SkipCondition {
-		t.Errorf("enrich: %q, want %q", s.Error, SkipCondition)
-	}
-	h.wantStep(r.ID, "comment", StateDone, "")
-}
-
-// An automatic trigger whose if is false is not there at all: the event
-// stores no run, not even a skipped one; switched on, it starts one.
-func TestSwitchedOffTriggerStoresNoRun(t *testing.T) {
-	for _, auto := range []bool{false, true} {
-		h := newHarness(t)
-		d := template(t, "review")
-		if err := d.SetSetting("auto_review", auto); err != nil {
-			t.Fatal(err)
-		}
-		h.save(d)
-		p := h.pull("alice")
-		h.handle(pullEvent(forge.EventPullOpened, p))
-		h.settle()
-		want := 0
-		if auto {
-			want = 1
-		}
-		if got := len(h.runs()); got != want {
-			t.Errorf("auto_review %v: %d runs, want %d", auto, got, want)
-		}
+	if ws, err := h.e.Workflows(t.Context()); err != nil || len(ws) != 0 {
+		t.Errorf("%d workflows saved (%v)", len(ws), err)
 	}
 }
 
@@ -60,7 +29,7 @@ func TestSwitchedOffTriggerStoresNoRun(t *testing.T) {
 // started after the change uses the new value.
 func TestRunKeepsItsVersionSettings(t *testing.T) {
 	h := newHarness(t)
-	_, r := h.startFix("fix-issue-apply")
+	_, r := h.startFix("fix-issue")
 	h.wantRun(r.ID, StateWaiting, "")
 	w, err := h.e.Workflow(t.Context(), r.WorkflowID)
 	if err != nil {

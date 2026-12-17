@@ -160,7 +160,7 @@ func mustYAML(src string) *workflow.Definition {
 func TestAssignmentListenerIsPerRepository(t *testing.T) {
 	h := newHarness(t)
 	h.addDocs()
-	fix := template(t, "fix-issue")
+	fix := template(t, "plan-fix")
 	fix.SetRepositories(repoRefA)
 	h.saveAs(fix)
 
@@ -375,9 +375,9 @@ func TestSaveAddsRepositoriesItNames(t *testing.T) {
 			h.save(d)
 		}, func(*testing.T) *workflow.Definition { return onDocs("Look", "") }, "named"},
 		{"assignment conflict", func(h *harness) {
-			h.save(template(h.t, "fix-issue"))
+			h.save(template(h.t, "plan-fix"))
 		}, func(t *testing.T) *workflow.Definition {
-			d := template(t, "fix-issue")
+			d := template(t, "plan-fix")
 			d.Name = "Fix two"
 			d.SetRepositories(repoRefA, repoRefDocs)
 			return d

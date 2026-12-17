@@ -11,10 +11,7 @@
 // (whose Sink receives the poller's events), and the two listeners. The
 // admin API under /admin/v1 is mounted on the admin listener only.
 //
-// Before anything that acts on a repository starts, legacyimport.Run
-// carries the fixed features of an older installation over to workflows
-// (once; later starts find it done). Then the listeners, the poller, the
-// job loop and the engine run on one context: whichever stops first stops
-// the others, and each finishes its bounded shutdown before the database
-// closes.
+// The listeners, the poller, the job loop and the engine run on one
+// context: whichever stops first stops the others, and each finishes its
+// bounded shutdown before the database closes.
 package main

@@ -440,14 +440,9 @@ func fixPlanUser(ctx context.Context, spec jobapi.Spec, ws Workspace, in FixInpu
 	writeContext(ctx, &u, spec, ws)
 	writeFixInstructions(&u, in.Instructions, "plan")
 
-	u.WriteString("\n## Result\n\nCall finish once with phase \"plan\" and the plan block. ")
-	if spec.Mode == "apply" {
-		u.WriteString("Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, " +
-			"so each step must be clear without this conversation.\n")
-	} else {
-		u.WriteString("The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step " +
-			"must be clear without this conversation.\n")
-	}
+	u.WriteString("\n## Result\n\nCall finish once with phase \"plan\" and the plan block. The plan is posted for the " +
+		"maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must " +
+		"be clear without this conversation.\n")
 	return u.String()
 }
 

@@ -2,7 +2,7 @@ import { Alert, AlertDescription, Input, OptionSelect, Switch } from '@oakestra/
 import { useState } from 'react';
 
 import type { WorkflowStep } from '../../api/types';
-import { isFilter, stepType, switchedOff, switchedOffBy, titleOf } from '../catalog';
+import { isFilter, stepType, titleOf } from '../catalog';
 import { useDesigner } from '../context';
 import { dataAt } from '../data';
 import { ID_PATTERN, renameStep, stepAt, stepKind, updateStep } from '../model';
@@ -13,8 +13,6 @@ import { ConditionEditor } from './condition-editor';
 import { FieldRow, ReadOnlyValue, UnknownKeys } from './controls';
 import { InputsForm } from './inputs-form';
 import { InputControl } from './input-control';
-import { readSettings } from '../../workflows/settings';
-import { SettingField } from './setting-field';
 
 const KNOWN: Record<string, string[]> = {
   step: ['id', 'if', 'on_failure', 'uses', 'with'],
@@ -84,7 +82,6 @@ export function StepInspector({ path }: { path: string }) {
   return (
     <div key={path} className="oas:flex oas:flex-col oas:gap-4">
       {type ? <p className="oas:text-sm oas:text-muted-foreground">{type.description}</p> : null}
-      {switchedOff(def, step) ? <SwitchedOff by={switchedOffBy(def, step).map((s) => s.name)} /> : null}
       {step.uses && !type ? (
         <Alert variant="warning">
           <AlertDescription>This server has no step type {step.uses}. It is kept as it is.</AlertDescription>
@@ -228,23 +225,6 @@ export function StepInspector({ path }: { path: string }) {
       <UnknownKeys keys={unknown} />
       <span className="oas:sr-only">{t.title}</span>
     </div>
-  );
-}
-
-/** The settings that switch a step off, so it can be switched on from here. */
-function SwitchedOff({ by }: { by: string[] }) {
-  const { def } = useDesigner();
-  return (
-    <Alert variant="info">
-      <AlertDescription className="oas:flex oas:flex-col oas:gap-3">
-        <span>This step is switched off by {by.length === 1 ? 'this setting' : 'these settings'}:</span>
-        {readSettings(def)
-          .filter((s) => by.includes(s.name))
-          .map((s) => (
-            <SettingField key={s.name} setting={s} id={`off-${s.name}`} />
-          ))}
-      </AlertDescription>
-    </Alert>
   );
 }
 

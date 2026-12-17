@@ -22,7 +22,6 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/integrations"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
-	"github.com/robertjndw/oakestra-oakassistant/internal/legacyimport"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
 	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
@@ -113,12 +112,6 @@ func run() error {
 	sched := schedule.NewRunner(eng.TriggerHost(), logger)
 	eng.SetTriggerWaker(sched.Wake)
 	hooks := webhook.NewHandler(eng.TriggerHost(), nil, logger)
-	// The import of the fixed features' settings runs before anything that
-	// could act on a repository: the poller, the engine and the job loop
-	// start only after it committed (or found it done).
-	if _, err := legacyimport.Run(ctx, legacyimport.Options{DB: db, Repos: forges, Engine: eng, Logger: logger}); err != nil {
-		return err
-	}
 	// The poller's events go to the engine.
 	p := poller.New(poller.Options{DB: db, Repos: forges, Forges: factory,
 		Sink: eng.Sink(), Logger: logger})
@@ -127,7 +120,7 @@ func run() error {
 		LLM: endpoints, Integrations: integrationStore, IntegrationClient: integrationClient,
 		IntegrationUsers: eng.IntegrationUsers,
 		Oakestra:         oak, PublicURL: cfg.PublicURL, WebhookURL: cfg.WebhookURL,
-		Engine: eng, Jobs: jobMgr, FeatureOutcomes: jobMgr, TestRuns: testRuns{eng, jobMgr},
+		Engine: eng, Jobs: jobMgr, TestRuns: testRuns{eng, jobMgr},
 		AuthMode: cfg.AdminAuth, Introspector: introspector, Logger: logger,
 	})
 

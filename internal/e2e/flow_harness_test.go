@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -223,17 +224,32 @@ func registerIssueSteps(reg *steps.Registry, wrap func(id string, real steps.Act
 }
 
 // reviewFlow is a template of the built-in review workflows, with the
-// triggers of the auto_review option when auto is set (structure, not an
-// input: see workflow/templates/review.yaml), and its draft condition.
+// automatic events its YAML comment shows added when auto is set, as an
+// author adds them.
 func reviewFlow(t *testing.T, template string, auto bool) *workflow.Definition {
 	t.Helper()
 	return reviewFlowOf(t, template, auto, false)
 }
 
-// reviewFlowOf is reviewFlow with review_drafts: drafts too, whoever asked.
+// reviewFlowOf is reviewFlow that reviews drafts too, whoever asked, when
+// drafts is set: the condition's part that holds drafts back is deleted.
 func reviewFlowOf(t *testing.T, template string, auto, drafts bool) *workflow.Definition {
 	t.Helper()
-	return templateDef(t, template, repoRef, withSetting("auto_review", auto), withSetting("review_drafts", drafts))
+	d := templateDef(t, template, repoRef)
+	if auto {
+		rt := d.Triggers[0].Repository
+		for _, ev := range []string{"pull.opened", "pull.reopened", "pull.ready_for_review", "pull.head_changed"} {
+			rt.Events = append(rt.Events, workflow.Match{Event: ev})
+		}
+	}
+	if drafts {
+		n := len(d.If.All)
+		d.If.All = slices.DeleteFunc(d.If.All, func(c workflow.Condition) bool { return len(c.Any) > 0 })
+		if len(d.If.All) == n {
+			t.Fatal("the review template has no draft condition")
+		}
+	}
+	return d
 }
 
 func (f *flow) save(d *workflow.Definition) engine.Workflow {

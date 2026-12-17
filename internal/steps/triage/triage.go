@@ -16,7 +16,6 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
-	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/triageplan"
 )
@@ -28,9 +27,8 @@ const StepType = "triage"
 // type, labels, duplicates and assignee candidates in a job, and Finalize
 // checks all of it against the forge as it is now (labels the repository
 // has and the lists allow, assignable users, real duplicates, the
-// confidence) and renders the comment. What is written is up to the steps
-// that take its outputs (forge.comment, forge.add_labels, forge.assign,
-// forge.set_issue_type).
+// confidence). What is written is up to the steps that take its outputs
+// (triage.post, forge.add_labels, forge.assign, forge.set_issue_type).
 type Triage struct {
 	// Trigger starts comment commands, for the footer of a fast triage.
 	Trigger string
@@ -67,14 +65,8 @@ func options(in map[string]any) triageplan.Options {
 	if n, ok := intOf(in["max_labels"]); ok {
 		o.MaxLabels = &n
 	}
-	if b, ok := in["assign"].(bool); ok {
-		o.Assign = &b
-	}
 	if f, ok := floatOf(in["min_confidence"]); ok {
 		o.MinConfidence = &f
-	}
-	if b, ok := in["issue_type"].(bool); ok {
-		o.IssueType = &b
 	}
 	o.Depth, _ = in["depth"].(string)
 	if m, ok := in["label_instructions"].(map[string]any); ok {
@@ -86,13 +78,7 @@ func options(in map[string]any) triageplan.Options {
 		}
 	}
 	o.NeedsInfoLabel, _ = in["needs_info_label"].(string)
-	o.Comment, _ = in["comment"].(string)
 	return o
-}
-
-func applying(in map[string]any) bool {
-	b, _ := in["apply"].(bool)
-	return b
 }
 
 // thorough reports whether the run was started by "/oak triage thorough".
@@ -134,17 +120,15 @@ func (*Triage) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
-	mode := "suggest"
-	if applying(env.Inputs) {
-		mode = "apply"
-	}
-	return jobs.Prepared{Mode: mode, Subject: ic.Subject(), Comments: ic.Comments, Refs: ic.Refs(), Inputs: inputs,
+	return jobs.Prepared{Subject: ic.Subject(), Comments: ic.Comments, Refs: ic.Refs(), Inputs: inputs,
 		ToolSet: jobapi.ToolSetReadOnly, Checkout: jobs.CheckoutDefaultHead, Needs: featurekit.TaskNeeds(in.Prompt)}, nil
 }
 
 // Finalize implements steps.AgentStep. The outputs are what the model's
 // result comes to once the forge has been asked again; whatever was dropped
-// is named in the step's preview.
+// is named in the step's preview. It writes nothing and renders no comment:
+// triage.post words the comment from the draft output and the issue as it is
+// when it posts, after whatever writing steps the workflow has.
 func (t *Triage) Finalize(ctx context.Context, env steps.Env, res steps.AgentResult) (steps.Result, error) {
 	r, err := issuekit.DecodeResult[featurekit.TriageResult](res.Result, "the triage result")
 	if err != nil {
@@ -153,44 +137,27 @@ func (t *Triage) Finalize(ctx context.Context, env steps.Env, res steps.AgentRes
 	if env.Item.Subject.Pull {
 		return steps.Result{}, steps.Fail("Issue triage runs on issues only.", nil)
 	}
-	apply := applying(env.Inputs)
-	p, err := triageplan.Build(ctx, env.Forge, env.Repository.Repo, env.Item.Subject.Number, options(env.Inputs), apply, r)
+	p, err := triageplan.Build(ctx, env.Forge, env.Repository.Repo, env.Item.Subject.Number, options(env.Inputs), r)
 	if err != nil {
 		return steps.Result{}, err
 	}
 	p.Trigger = t.Trigger
-	caps := env.Forge.Capabilities()
-	body := safetext.CapComment(triageplan.Render(p), caps)
-	skip := p.SkipComment()
-	// The variant for a forge that refuses the issue type. The type is set
-	// before the comment (as the issue_triage feature did), so the comment never
-	// says "issue type set" for a type that was refused; the template picks the
-	// variant by the refused output of forge.set_issue_type.
-	rp := p.WithoutIssueType()
-	refusedBody := safetext.CapComment(triageplan.Render(rp), caps)
-	refusedSkip := rp.SkipComment()
-	notes := p.Notes
-	if skip != "" {
-		notes = append(slices.Clone(notes), skip)
-	}
 	labels := p.SetLabels
 	if labels == nil {
 		labels = []string{}
 	}
 	out := map[string]any{
-		"result":               r,
-		"type":                 r.Type,
-		"confidence":           r.Confidence,
-		"labels":               labels,
-		"comment":              body,
-		"post_comment":         skip == "",
-		"comment_refused":      refusedBody,
-		"post_comment_refused": refusedSkip == "",
+		"result":     r,
+		"type":       r.Type,
+		"confidence": r.Confidence,
+		"labels":     labels,
+		"draft":      p.Draft(),
 	}
-	pv := steps.Preview{Kind: "comment", Body: body, Notes: notes, Labels: p.SetLabels, IssueType: p.IssueType, NoComment: skip != ""}
+	// What it offers shows on the previews of the steps that write it; the
+	// triage's own preview only explains what it dropped.
+	pv := steps.Preview{Kind: "agent", Notes: p.Notes}
 	if p.Assign != "" {
 		out["assignee"] = p.Assign
-		pv.Assignees = []string{p.Assign}
 	}
 	if p.IssueType != "" {
 		out["issue_type"] = p.IssueType
@@ -286,7 +253,7 @@ func floatOf(v any) (float64, bool) {
 func Block(trigger string) steps.Block {
 	return steps.Block{Impl: New(trigger), Type: workflow.StepType{ID: StepType, Kind: workflow.KindAgent,
 		Title: "Triage issue", Category: workflow.CategoryIssues, Icon: "tags", Needs: workflow.NeedsItem, Kit: "issue_triage", Reads: true,
-		Description: "Works out an issue's type, labels from the repository's own, likely duplicates and an assignee, and renders the triage comment.",
+		Description: "Works out an issue's type, labels from the repository's own, likely duplicates and an assignee. Writes nothing: the steps after it do.",
 		Inputs: []workflow.Input{
 			steps.PromptInput(featurekit.TriagePrompt),
 			{Name: "label_allowlist", Type: "list<string>", Literal: true, Default: []any{}, MaxItems: workflow.MaxListedLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
@@ -294,33 +261,22 @@ func Block(trigger string) steps.Block {
 			{Name: "label_denylist", Type: "list<string>", Literal: true, Default: []any{}, MaxItems: workflow.MaxListedLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
 				Description: "Labels that are never chosen."},
 			{Name: "max_labels", Type: workflow.TypeInteger, Default: int64(3), Min: workflow.Bound(0), Max: workflow.Bound(10), Description: "The most labels per issue."},
-			{Name: "assign", Type: workflow.TypeBoolean, Default: true,
-				Description: "Offers the top candidate as the assignee output when the issue has none."},
 			{Name: "min_confidence", Type: workflow.TypeNumber, Default: 0.7, Min: workflow.Bound(0), Max: workflow.Bound(1),
-				Description: "The confidence the triage needs before labels and the assignee become outputs."},
-			{Name: "issue_type", Type: workflow.TypeBoolean, Default: true,
-				Description: "Offers the forge's issue type that fits the triage type as the issue_type output."},
+				Description: "The confidence the triage needs before it offers labels, an assignee and an issue type."},
 			{Name: "depth", Type: workflow.TypeString, Literal: true, Default: "fast", Enum: []string{"fast", "thorough"},
 				Description: "fast lets the decision model triage alone when there is one and the prompt is the built-in one; thorough always reads the code."},
 			{Name: "label_instructions", Type: "map<string>", Literal: true, Verbatim: true, Default: map[string]any{}, MaxItems: workflow.MaxListedLabels, MaxLength: 500, Format: workflow.FormatInstruction,
 				Description: "The admins' rule for when a label applies, by label name."},
 			{Name: "needs_info_label", Type: workflow.TypeString, Literal: true, Default: "", MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
-				Description: "A label for bugs whose report lacks information; empty for none."},
-			{Name: "comment", Type: workflow.TypeString, Default: "always", Enum: []string{"always", "when_needed", "never"},
-				Description: "When the post_comment output is true."},
-			{Name: "apply", Type: workflow.TypeBoolean, Default: false,
-				Description: "Word the comment as if the labels, assignee and type are set; turn it on when the workflow sets them."},
+				Description: "A label offered for bugs whose report lacks information; empty for none."},
 		},
 		Outputs: []workflow.Output{
-			{Name: "result", Type: "triage", Description: "The vetted triage."},
+			{Name: "result", Type: "triage", Description: "The model's triage."},
 			{Name: "type", Type: workflow.TypeString, Enum: []string{"bug", "feature", "question", "docs", "chore", "other"}, Description: "The issue's type."},
 			{Name: "confidence", Type: workflow.TypeNumber, Description: "How sure the triage is, 0 to 1."},
-			{Name: "labels", Type: "list<string>", Description: "Labels to set: repository labels only, at most max_labels, given the confidence. Empty unless apply is on."},
-			{Name: "assignee", Type: workflow.TypeLogin, Description: "An assignable user, missing when none fits, assign is off, the issue has an assignee or apply is off."},
-			{Name: "issue_type", Type: workflow.TypeString, Description: "The forge's issue type, missing when none fits, the issue has one, issue_type is off or apply is off."},
-			{Name: "comment", Type: workflow.TypeString, Rendered: true, Description: "The rendered triage comment."},
-			{Name: "post_comment", Type: workflow.TypeBoolean, Description: "Whether the comment option asks for the comment."},
-			{Name: "comment_refused", Type: workflow.TypeString, Rendered: true, Description: "The comment for the case that the forge refuses the issue_type: it does not say the type was set."},
-			{Name: "post_comment_refused", Type: workflow.TypeBoolean, Description: "post_comment for that case: a triage whose only change was the refused type has nothing else to show, so when_needed still posts the comment."},
+			{Name: "labels", Type: "list<string>", Description: "Labels to add: repository labels the issue lacks, at most max_labels, given the confidence, and needs_info_label when the report lacks information."},
+			{Name: "assignee", Type: workflow.TypeLogin, Description: "An assignable user to assign, missing when none fits, the issue has an assignee or the confidence is too low."},
+			{Name: "issue_type", Type: workflow.TypeString, Description: "The forge's issue type to set, missing when none fits, the issue has one or the confidence is too low."},
+			{Name: "draft", Type: DraftType, Description: "What triage.post words the triage comment from."},
 		}}}
 }

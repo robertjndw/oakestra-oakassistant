@@ -5,8 +5,7 @@ import { type RunStep, useWorkflowCatalog, useWorkflowVersion } from '../api';
 import type { Catalog, WorkflowDefinition } from '../api/types';
 import Canvas from '../designer/canvas';
 import { DesignerProvider, type DesignerActions } from '../designer/context';
-import { SwitchedOffToggle } from '../designer/switched-off';
-import { hiddenSteps, layoutDefinition } from '../designer/layout';
+import { layoutDefinition } from '../designer/layout';
 import { formatPath, listSteps, parsePath } from '../designer/model';
 import { mapProblems } from '../designer/problems';
 import type { RunOverlay } from '../designer/run-overlay';
@@ -44,10 +43,8 @@ const rowKey = (path: string, iteration: string) => `${path}|${iteration}`;
 export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRun, runId }: { definition: WorkflowDefinition; catalog: Catalog; steps: RunStep[]; repositoryId: string | null; dryRun: boolean; runId?: string }) {
   const [selected, setSelected] = useState<string>();
   const [chosen, setChosen] = useState<Record<string, number>>({});
-  const [showOff, setShowOff] = useState(false);
   const problems = useMemo(() => mapProblems(definition, []), [definition]);
-  const offCount = useMemo(() => hiddenSteps(definition).size, [definition]);
-  const layout = useMemo(() => layoutDefinition(definition, { hidden: showOff ? new Set() : hiddenSteps(definition, { selected }) }), [definition, showOff, selected]);
+  const layout = useMemo(() => layoutDefinition(definition), [definition]);
   const samples = useMemo(() => ({ label: 'run shown', values: stepValues(steps) }), [steps]);
   const rows = useMemo(() => new Map(steps.map((s) => [rowKey(s.path, s.iteration ?? ''), s])), [steps]);
 
@@ -96,11 +93,6 @@ export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRu
     <DesignerProvider value={{ def: definition, catalog, problems, selected, readOnly: true, actions, run, samples }}>
       <div className="oas:grid oas:gap-4 oas:lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="oas:flex oas:min-w-0 oas:flex-col oas:gap-2">
-          {offCount > 0 ? (
-            <div role="toolbar" aria-label="Diagram" className="oas:flex">
-              <SwitchedOffToggle count={offCount} shown={showOff} onChange={setShowOff} />
-            </div>
-          ) : null}
           <div role="region" aria-label="Run diagram" className="oas:h-[34rem] oas:min-w-0 oas:rounded-lg oas:border">
             <Canvas layout={layout} />
           </div>

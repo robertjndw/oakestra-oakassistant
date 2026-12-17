@@ -24,7 +24,7 @@ type integrationUse struct {
 // as written in the expanded definition.
 func (e *Engine) integrationUses(d *workflow.Definition) []integrationUse {
 	var out []integrationUse
-	eachLiveStep(d, func(s *workflow.Step, path string) {
+	eachStep(d, func(s *workflow.Step, path string) {
 		st, ok := e.catalog.Step(s.Uses)
 		if !ok {
 			return
@@ -182,7 +182,7 @@ func (v *visibilityCache) private(ref string) (priv, known bool) {
 func (e *Engine) checkStartTargets(ctx context.Context, d *workflow.Definition) (workflow.Problems, error) {
 	var ps workflow.Problems
 	var err error
-	eachLiveStep(d, func(s *workflow.Step, path string) {
+	eachStep(d, func(s *workflow.Step, path string) {
 		if s.Uses != startWorkflowStep || err != nil {
 			return
 		}

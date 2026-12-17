@@ -302,9 +302,6 @@ func (v *validator) definition() {
 			ids[t.ID] = p
 		}
 	}
-	if len(d.Triggers) > 0 && !slices.ContainsFunc(d.Triggers, func(t Trigger) bool { return !t.Off }) {
-		v.ps.add("triggers", "The settings switch every trigger off, so nothing would start this workflow.")
-	}
 	if repos > maxRepositories {
 		v.ps.add("triggers", "A workflow's repository triggers may name at most %d repositories together.", maxRepositories)
 	}
@@ -338,7 +335,7 @@ func (v *validator) repositoryTrigger(t Trigger, path string) {
 		}
 		seen[strings.ToLower(r)] = true
 	}
-	if len(t.Repository.Events) == 0 && !t.Off {
+	if len(t.Repository.Events) == 0 {
 		v.ps.add(rp+".events", "Add at least one event or comment command the trigger starts runs on.")
 	}
 	for j, m := range t.Repository.Events {
@@ -653,7 +650,7 @@ func (v *validator) step(s *Step, path string, finally bool) {
 	}
 	switch {
 	case s.Uses != "":
-		if si.typ != nil && v.itemLess && !s.SwitchedOff() {
+		if si.typ != nil && v.itemLess {
 			v.needs(si, path)
 		}
 		if si.typ == nil {
@@ -838,9 +835,6 @@ func (v *validator) end(e *End, path string, sc scope) {
 }
 
 func (v *validator) condition(c *Condition, path string, sc scope, depth int) {
-	if c.Const != nil {
-		return
-	}
 	kinds := 0
 	for _, set := range []bool{c.All != nil, c.Any != nil, c.Not != nil, c.Field != "", c.Ask != ""} {
 		if set {
@@ -1073,6 +1067,7 @@ func (v *validator) path(p, at string, sc scope) (vtype, bool) {
 			"outcome": {name: TypeString},
 			"reason":  {name: TypeString},
 			"step":    {name: TypeString},
+			"uses":    {name: TypeString},
 			"event":   {name: "event"},
 		}}
 	default:
@@ -1189,13 +1184,6 @@ func schemaType(v any) vtype {
 
 func (v *validator) with(si *stepInfo, path string, sc scope) {
 	st, s := si.typ, si.step
-	// A step the settings switched off never runs, so what it would get
-	// does not matter: an empty setting may switch a step off whose input
-	// needs a value.
-	if s.SwitchedOff() {
-		v.unknownInputs(st.ID, st.Inputs, s.With, path)
-		return
-	}
 	v.inputs(st.ID, st.Inputs, s.With, path, sc)
 	switch st.ID {
 	case "agent":

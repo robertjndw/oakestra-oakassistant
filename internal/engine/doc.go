@@ -61,11 +61,9 @@
 // cached per version, which is immutable), so a run keeps the settings of
 // its version. Save checks step types, repositories, visibility and the
 // assignment listener on the expansion and translates their problems back
-// to the setting that caused them; a setting nothing uses is a warning. A
-// step the settings switched off is never prepared, started or recognised
-// as a command and shows as skipped with SkipSwitchedOff, apart from a
-// data condition's SkipCondition; a trigger the settings switched off is
-// not there, so its event stores no run.
+// to the setting that caused them; a setting nothing uses is a warning.
+// No setting decides whether a step or trigger exists, so a step whose if is
+// false shows as skipped with SkipCondition.
 //
 // # Tables (owner engine, migration 00016)
 //
@@ -332,7 +330,7 @@
 // start_workflow does not supersede a failed or cancelled run under its key.
 //
 // Outcome checks: when a step that wrote for real finishes, the producers
-// whose outputs it used (the triage behind a comment, labels, assignee and
+// whose outputs it used (the triage behind triage.post, labels, assignee and
 // type) get their clock, once; OutcomeDelay later, a few per tick, the step
 // type reads the forge with the writes in Done.Writes. A check that fails is
 // tried at most five times with a backoff, one that meets a rate limit uses
@@ -350,10 +348,5 @@
 // bytes, cleared when the step is retried, and shown as RunStep.Note; a skip
 // or a failure keeps its sentence in the row's error.
 //
-// ImportTx writes, inside the caller's transaction, workflows and runs as
-// they stand (rows, run_events, run_targets), for package legacyimport,
-// which carries the fixed features over once. Such runs are marked
-// imported (runs.imported, migration 00018): they have no rows of what came
-// before them, so Retry refuses them; a waiting one goes on like any run.
 // cmd/oas-server runs the engine beside the poller and the job loop.
 package engine

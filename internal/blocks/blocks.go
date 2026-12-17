@@ -41,6 +41,7 @@ func Steps() []steps.Block {
 		reviewstep.Block(),
 		reviewstep.PostBlock(),
 		triagestep.Block(""),
+		triagestep.PostBlock(),
 		enrichstep.Block(),
 		fixstep.PlanBlock(),
 		fixstep.PostPlanBlock(""),

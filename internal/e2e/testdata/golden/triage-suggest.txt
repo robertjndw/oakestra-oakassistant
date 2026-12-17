@@ -19,7 +19,7 @@ main.go panics on start; @​alice knows it.
 **Missing information.** It would help if the reporter added:
 - [ ] The Go version
 
-<sub>Suggestions only: OakAssistant changed nothing on this issue.</sub>
+<sub>Suggestions only: nothing named here is set on the issue.</sub>
 
 --- end
 === labels: 0

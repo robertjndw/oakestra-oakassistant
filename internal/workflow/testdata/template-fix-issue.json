@@ -1,28 +1,7 @@
 {
-  "name": "Fix issue",
-  "description": "Posts a plan for fixing an issue; once a maintainer approves it, or right away, opens a pull request and answers review feedback.",
+  "name": "Fix with approval",
+  "description": "Posts a plan for fixing an issue; once a maintainer approves it, opens a pull request and answers review feedback.",
   "settings": {
-    "after_plan": {
-      "value": "stop",
-      "type": "choice",
-      "label": "After the plan",
-      "help": "What happens once the plan is posted. Stop leaves it as a suggestion; ask waits for an approver before it writes the change; build writes the change right away.",
-      "group": "Approval",
-      "options": [
-        {
-          "value": "stop",
-          "label": "Stop at the plan"
-        },
-        {
-          "value": "ask",
-          "label": "Ask for approval"
-        },
-        {
-          "value": "build",
-          "label": "Build it right away"
-        }
-      ]
-    },
     "approvers": {
       "value": [],
       "type": "logins",
@@ -39,36 +18,6 @@
       "min": 1,
       "max": 90
     },
-    "draft": {
-      "value": true,
-      "type": "boolean",
-      "label": "Open as draft",
-      "help": "The pull request starts as a draft until someone marks it ready.",
-      "group": "Pull request"
-    },
-    "request_review": {
-      "value": true,
-      "type": "boolean",
-      "label": "Ask for a review",
-      "help": "Requests a review from the person who approved the plan.",
-      "group": "Pull request"
-    },
-    "pr_labels": {
-      "value": [],
-      "type": "labels",
-      "label": "Labels for the pull request",
-      "help": "Repository labels put on every pull request it opens.",
-      "group": "Pull request",
-      "max_items": 20
-    },
-    "branch_prefix": {
-      "value": "oakassistant/",
-      "type": "text",
-      "label": "Branch prefix",
-      "help": "Its branches start with this text, such as oakassistant/.",
-      "group": "Pull request",
-      "max_length": 50
-    },
     "max_changed_files": {
       "value": 20,
       "type": "integer",
@@ -77,15 +26,6 @@
       "group": "Limits",
       "min": 1,
       "max": 100
-    },
-    "max_feedback_rounds": {
-      "value": 5,
-      "type": "integer",
-      "label": "Most feedback rounds",
-      "help": "How often it answers review feedback on one pull request. 0 means never.",
-      "group": "Limits",
-      "min": 0,
-      "max": 20
     },
     "protected_paths": {
       "value": [
@@ -141,13 +81,7 @@
         "of": "pr",
         "from": [
           "{{ settings.approvers }}"
-        ],
-        "if": {
-          "not": {
-            "field": "settings.after_plan",
-            "is": "stop"
-          }
-        }
+        ]
       }
     ]
   },
@@ -180,27 +114,10 @@
       "repeat": {
         "max": 20,
         "until": {
-          "any": [
-            {
-              "field": "settings.after_plan",
-              "is": "build"
-            },
-            {
-              "field": "steps.approval.outcome",
-              "is": "timeout"
-            },
-            {
-              "all": [
-                {
-                  "field": "settings.after_plan",
-                  "is": "ask"
-                },
-                {
-                  "field": "steps.approval.outcome",
-                  "is": "approved"
-                }
-              ]
-            }
+          "field": "steps.approval.outcome",
+          "in": [
+            "approved",
+            "timeout"
           ]
         },
         "cancel_on": {
@@ -215,7 +132,6 @@
             "id": "plan",
             "uses": "fix.plan",
             "with": {
-              "after_plan": "{{ settings.after_plan }}",
               "change_request": "{{ loop.previous.approval.event.command.note }}",
               "change_request_author": "{{ loop.previous.approval.event.author }}",
               "instructions": "{{ settings.instructions }}",
@@ -242,7 +158,7 @@
             "id": "post",
             "uses": "fix.post_plan",
             "with": {
-              "after_plan": "{{ settings.after_plan }}",
+              "next": "ask",
               "plan": "{{ steps.plan.plan }}"
             }
           },
@@ -260,12 +176,6 @@
           },
           {
             "id": "approval",
-            "if": {
-              "not": {
-                "field": "settings.after_plan",
-                "is": "build"
-              }
-            },
             "wait": {
               "for": {
                 "approved": [
@@ -274,21 +184,13 @@
                     "of": "post",
                     "from": [
                       "{{ settings.approvers }}"
-                    ],
-                    "if": {
-                      "field": "settings.after_plan",
-                      "is": "ask"
-                    }
+                    ]
                   },
                   {
                     "command": "approve",
                     "from": [
                       "{{ settings.approvers }}"
-                    ],
-                    "if": {
-                      "field": "settings.after_plan",
-                      "is": "ask"
-                    }
+                    ]
                   }
                 ],
                 "revise": [
@@ -309,29 +211,10 @@
       }
     },
     {
-      "id": "suggested",
-      "if": {
-        "field": "settings.after_plan",
-        "is": "stop"
-      },
-      "end": {
-        "state": "done",
-        "outcome": "done"
-      }
-    },
-    {
       "id": "expired",
       "if": {
-        "all": [
-          {
-            "field": "settings.after_plan",
-            "is": "ask"
-          },
-          {
-            "field": "steps.approval.outcome",
-            "is": "timeout"
-          }
-        ]
+        "field": "steps.approval.outcome",
+        "is": "timeout"
       },
       "end": {
         "state": "cancelled",
@@ -342,18 +225,10 @@
     {
       "id": "not_approved",
       "if": {
-        "all": [
-          {
-            "field": "settings.after_plan",
-            "is": "ask"
-          },
-          {
-            "not": {
-              "field": "steps.approval.outcome",
-              "is": "approved"
-            }
-          }
-        ]
+        "not": {
+          "field": "steps.approval.outcome",
+          "is": "approved"
+        }
       },
       "end": {
         "state": "cancelled",
@@ -410,14 +285,10 @@
       "uses": "forge.open_pull",
       "with": {
         "body": "{{ steps.code.body }}",
-        "branch_prefix": "{{ settings.branch_prefix }}",
         "changes": "{{ steps.code.changes }}",
-        "draft": "{{ settings.draft }}",
         "issue": "{{ item }}",
         "max_changed_files": "{{ settings.max_changed_files }}",
-        "pr_labels": "{{ settings.pr_labels }}",
         "protected_paths": "{{ settings.protected_paths }}",
-        "request_review": "{{ settings.request_review }}",
         "reviewer": "{{ steps.approval.event.author }}",
         "title": "{{ steps.code.title }}"
       }
@@ -496,7 +367,6 @@
             "uses": "fix.hand_over",
             "with": {
               "branch": "{{ steps.pr.branch }}",
-              "max_rounds": "{{ settings.max_feedback_rounds }}",
               "pull": "{{ steps.pr.pull }}",
               "rounds": "{{ loop.previous.push.rounds }}"
             },
@@ -574,32 +444,16 @@
       }
     },
     {
-      "id": "merged",
+      "id": "ended",
       "if": {
         "any": [
           {
-            "all": [
-              {
-                "field": "steps.review.outcome",
-                "is": "closed"
-              },
-              {
-                "field": "steps.review.event.item.merged",
-                "is": true
-              }
-            ]
+            "field": "steps.review.outcome",
+            "is": "closed"
           },
           {
-            "all": [
-              {
-                "field": "steps.handed.outcome",
-                "is": "closed"
-              },
-              {
-                "field": "steps.handed.event.item.merged",
-                "is": true
-              }
-            ]
+            "field": "steps.handed.outcome",
+            "is": "closed"
           }
         ]
       },
@@ -607,65 +461,19 @@
       "with": {
         "posted": "{{ steps.post.state }}",
         "pull": "{{ steps.pr.pull }}",
-        "status": "merged"
-      },
-      "on_failure": "continue"
-    },
-    {
-      "id": "closed",
-      "if": {
-        "any": [
-          {
-            "all": [
-              {
-                "field": "steps.review.outcome",
-                "is": "closed"
-              },
-              {
-                "not": {
-                  "field": "steps.review.event.item.merged",
-                  "is": true
-                }
-              }
-            ]
-          },
-          {
-            "all": [
-              {
-                "field": "steps.handed.outcome",
-                "is": "closed"
-              },
-              {
-                "not": {
-                  "field": "steps.handed.event.item.merged",
-                  "is": true
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "uses": "fix.post_status",
-      "with": {
-        "posted": "{{ steps.post.state }}",
-        "pull": "{{ steps.pr.pull }}",
-        "status": "closed"
+        "status": "pull_ended"
       },
       "on_failure": "continue"
     }
   ],
   "finally": [
     {
-      "if": {
-        "field": "run.outcome",
-        "is": "stopped"
-      },
       "uses": "fix.post_status",
       "with": {
-        "by": "{{ run.event.author }}",
+        "days": "{{ settings.plan_expiry_days }}",
         "posted": "{{ steps.post.state }}",
         "pull": "{{ steps.pr.pull }}",
-        "status": "stopped"
+        "status": "run_ended"
       }
     },
     {
@@ -674,90 +482,6 @@
         "is": "stopped"
       },
       "uses": "forge.unassign_assistant"
-    },
-    {
-      "if": {
-        "all": [
-          {
-            "field": "run.outcome",
-            "in": [
-              "failed",
-              "cancelled"
-            ]
-          },
-          {
-            "field": "run.step",
-            "in": [
-              "plan",
-              "post"
-            ]
-          }
-        ]
-      },
-      "uses": "fix.post_status",
-      "with": {
-        "posted": "{{ steps.post.state }}",
-        "reason": "{{ run.reason }}",
-        "status": "no_plan"
-      }
-    },
-    {
-      "if": {
-        "all": [
-          {
-            "field": "run.outcome",
-            "is": "timeout"
-          },
-          {
-            "field": "run.step",
-            "is": "expired"
-          }
-        ]
-      },
-      "uses": "fix.post_status",
-      "with": {
-        "days": "{{ settings.plan_expiry_days }}",
-        "posted": "{{ steps.post.state }}",
-        "status": "expired"
-      }
-    },
-    {
-      "if": {
-        "any": [
-          {
-            "field": "run.outcome",
-            "in": [
-              "blocked",
-              "not_approved"
-            ]
-          },
-          {
-            "all": [
-              {
-                "field": "run.outcome",
-                "in": [
-                  "failed",
-                  "cancelled"
-                ]
-              },
-              {
-                "field": "run.step",
-                "in": [
-                  "approved",
-                  "code",
-                  "pr"
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "uses": "fix.post_status",
-      "with": {
-        "posted": "{{ steps.post.state }}",
-        "reason": "{{ run.reason }}",
-        "status": "no_pull"
-      }
     }
   ]
 }

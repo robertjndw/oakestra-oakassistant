@@ -40,7 +40,9 @@ func TemplateCategories() []string {
 // definition itself; a test fails for a template with no entry.
 var templateCategories = map[string]string{
 	"review":           TemplateCode,
+	"plan-fix":         TemplateCode,
 	"fix-issue":        TemplateCode,
+	"fix-now":          TemplateCode,
 	"weekly-docs":      TemplateCode,
 	"triage":           TemplateIssues,
 	"enrichment":       TemplateIssues,

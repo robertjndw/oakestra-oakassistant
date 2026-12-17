@@ -43,12 +43,12 @@
 // A trigger is a repository trigger or an event trigger. A repository
 // trigger (repository: {repositories, events}) names the repositories it
 // listens to and its matchers, events with an item and comment commands; it
-// may have an id and an if (settings only) of its own. A workflow may have
+// may have an id of its own. A workflow may have
 // several, on other repositories or with other events, and each starts runs
 // only on the repositories it names. No repositories is no problem here (a
 // template or a draft has none); the engine refuses it on an enabled
 // workflow. Any other trigger names an event without an item (webhook,
-// schedule, manual) and keeps the matcher's shape (id, event, if, with).
+// schedule, manual) and keeps the matcher's shape (id, event, with).
 // Definition.Listeners is the flat view of the repository triggers'
 // matchers with their trigger index and path, ListenedRepositories the
 // union of their repositories.
@@ -97,7 +97,7 @@
 // connection:owner/name, an ask without a question shows one.
 //
 // An output marked Rendered in the catalog is text a step type composed
-// itself (the triage and enrichment comments): a step that posts it may take
+// itself (the enrichment comment, a fix's pull request text): a step that posts it may take
 // it as written, while any other text is defused first. Whether an input is
 // that text is decided by where the value comes from, never by its content.
 //
@@ -143,8 +143,9 @@
 // failing finally step does not change the run's state. In finally run
 // holds state, outcome (done, failed, cancelled for a step that cancelled
 // itself, timeout, a cancel_on case name or an end step's outcome),
-// reason, step (the id of the step that ended the run or was running) and
-// event (what cancelled it).
+// reason, step (the id of the step that ended the run or was running), uses
+// (that step's type, missing for a wait, an end or a repeat) and event
+// (what cancelled it).
 //
 // # Settings
 //
@@ -166,17 +167,15 @@
 // text its text (scalars only), and a list setting placed as an element of
 // a list is spliced into it. References work in any step input (a literal
 // one too: the expansion is the literal), in from (logins or text), in a
-// wait's timeout ("{{ settings.days }}d"), in a condition's is, in and
-// contains, and a condition may test field: settings.<name>. A condition
-// that only looks at settings is decided by the expansion (Condition.Const):
-// a step it switches off stays in the definition, marked (Step.SwitchedOff),
-// and the engine records it as skipped with its own sentence. A matcher (a
-// trigger, a cancel_on or wait case entry) may have an if that only looks at
-// settings; when it is false the matcher is not there at all, so a switched
-// off trigger never starts or stores a run. A repository trigger whose if,
-// or the if of every one of its events, is false stays in place switched off
-// (Trigger.Off): it listens nowhere, and the indexes of the triggers stay
-// those written, which the engine stores per repository. A value holding "{{" is refused
+// wait's timeout ("{{ settings.days }}d") and in a condition's is, in and
+// contains. A condition on field
+// settings.<name> is a problem at its field, and so is an if on a trigger
+// or a matcher (a cancel_on or wait case entry); both say to delete the
+// step or the event instead (SettingConditionProblem). Decode refuses them,
+// and Expand refuses a condition on a setting built in code. So the
+// expanded definition holds every step, trigger and matcher the written one
+// does, in the same places, and the indexes of the repository triggers the
+// engine stores per repository mean the same in both. A value holding "{{" is refused
 // where it would become a template; only a verbatim input (review.post's
 // layouts) takes it as written.
 //
@@ -313,9 +312,18 @@
 // through them, so a new kind of container is added to Children alone.
 // StepAt finds a step by the path the engine stores for it.
 //
-// Templates returnsTemplates returns the built-in definitions
-// (templates/*.yaml): review, triage, enrichment and fix-issue. Their options
-// are settings with a label and help. With the defaults they only comment; one
-// setting lets each do more (review: request_changes, triage and enrichment:
-// apply_changes, fix issue: after_plan stop, ask or build).
+// Templates returns the built-in definitions (templates/*.yaml): review,
+// triage, enrichment, the three fix templates and the general ones. What a
+// template does is set by its steps and events, not by a setting: the triage and
+// enrichment templates have no settings, and their YAML comments show the
+// writing steps an author adds (the issue type, labels and assignee before
+// the triage comment, the verdict label after the enrichment comment), as
+// the review template's shows the events that review without being asked.
+// Fixing an issue is three templates, each holding only what can run in
+// it: plan-fix posts a plan and revises it, fix-issue waits for an approval
+// before it builds, fix-now builds right away. A setting holds a value
+// several places share or the author must fill in: review's
+// request_changes, the fix templates' approvers, instructions,
+// protected_paths, max_changed_files and plan_expiry_days; everything else
+// is a step input, left out where it equals the default.
 package workflow

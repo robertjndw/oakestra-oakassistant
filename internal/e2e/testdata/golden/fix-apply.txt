@@ -100,7 +100,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -164,7 +164,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -281,7 +281,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -345,7 +345,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -436,7 +436,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -524,7 +524,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -674,7 +674,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -738,7 +738,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -829,7 +829,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -917,7 +917,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -1618,7 +1618,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -1682,7 +1682,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -1773,7 +1773,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -1861,7 +1861,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -3117,7 +3117,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -3181,7 +3181,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -3272,7 +3272,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -3360,7 +3360,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -5105,7 +5105,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -5169,7 +5169,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -5260,7 +5260,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -5348,7 +5348,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. Once a maintainer approves the plan, you implement it in a later job with this plan as your only brief, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main

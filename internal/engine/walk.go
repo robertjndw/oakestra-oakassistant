@@ -81,7 +81,7 @@ func (w *walker) data(loop *loopCtx) map[string]any {
 		d["loop"] = map[string]any{"index": int64(loop.index), "previous": maps.Clone(loop.previous)}
 	}
 	if w.finally {
-		d["run"] = runMap(w.st.run)
+		d["run"] = runMap(w.st.run, w.st.def)
 	}
 	return d
 }
@@ -256,10 +256,7 @@ func (w *walker) start(s *workflow.Step, p, iter string, loop *loopCtx) move {
 			w.e.log.Warn("engine: a step's condition could not be checked", "run", st.run.ID, "step", label, "err", err)
 			return w.failMove(s, p, iter, fmt.Sprintf("The condition of the step %s could not be checked.", label))
 		}
-		switch {
-		case s.SwitchedOff():
-			return w.skipMove(s, p, iter, SkipSwitchedOff)
-		case !ok:
+		if !ok {
 			return w.skipMove(s, p, iter, SkipCondition)
 		}
 	}
@@ -312,12 +309,8 @@ func (w *walker) start(s *workflow.Step, p, iter string, loop *loopCtx) move {
 	return w.failMove(s, p, iter, fmt.Sprintf("The step %s has nothing to do.", label))
 }
 
-// Why a step whose if is false was skipped: the settings switched it off
-// for every run, or the run's data did not meet its condition this time.
-const (
-	SkipSwitchedOff = "It is switched off in the workflow's settings."
-	SkipCondition   = "Its condition did not hold."
-)
+// SkipCondition is why a step whose if is false was skipped.
+const SkipCondition = "Its condition did not hold."
 
 func (w *walker) skipMove(s *workflow.Step, p, iter, reason string) move {
 	st, finally := w.st, w.finally

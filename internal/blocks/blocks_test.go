@@ -100,6 +100,31 @@ func checkInputs(t *testing.T, owner string, ins []workflow.Input) {
 	}
 }
 
+// TestChangesFlag pins which writing step types are marked as changing the
+// repository: every step type that writes is either marked or listed here
+// as one that only writes a comment or a review, so a new one has to
+// decide.
+func TestChangesFlag(t *testing.T) {
+	notChanges := []string{
+		"forge.comment", "review.post", "triage.post", "fix.post_plan", "fix.post_status", "fix.hand_over",
+		// Takes only the assistant's own account off an issue.
+		"forge.unassign_assistant",
+	}
+	changes := []string{"forge.add_labels", "forge.assign", "forge.set_issue_type", "forge.open_pull", "forge.create_issue", "fix.push_and_reply"}
+	for _, st := range MustCatalog().Steps {
+		switch {
+		case st.Changes && !st.Writes:
+			t.Errorf("%s changes the repository but does not write", st.ID)
+		case st.Changes != slices.Contains(changes, st.ID):
+			t.Errorf("%s: changes = %v", st.ID, st.Changes)
+		case st.Writes && !st.Changes && !slices.Contains(notChanges, st.ID):
+			t.Errorf("%s writes: mark it Changes, or list it here as writing only a comment or a review", st.ID)
+		case !st.Writes && slices.Contains(notChanges, st.ID):
+			t.Errorf("%s is listed as writing a comment but does not write", st.ID)
+		}
+	}
+}
+
 // TestCatalogOrder pins the order the admin API serves and Validate's
 // messages name the step types in.
 func TestCatalogOrder(t *testing.T) {
@@ -109,7 +134,7 @@ func TestCatalogOrder(t *testing.T) {
 	}
 	want := []string{"agent", "http.request", "notify.send", "start_workflow", "forge.comment", "forge.add_labels", "forge.assign",
 		"forge.unassign_assistant", "forge.set_issue_type", "forge.create_issue", "forge.open_pull", "review", "review.post", "triage",
-		"enrich", "fix.plan", "fix.post_plan", "fix.implement", "fix.feedback", "fix.push_and_reply", "fix.hand_over", "fix.post_status"}
+		"triage.post", "enrich", "fix.plan", "fix.post_plan", "fix.implement", "fix.feedback", "fix.push_and_reply", "fix.hand_over", "fix.post_status"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("catalog order = %v, want %v", ids, want)
 	}

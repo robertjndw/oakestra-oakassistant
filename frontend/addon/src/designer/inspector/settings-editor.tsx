@@ -204,7 +204,7 @@ function Declaration({ setting, raw, readOnly, onBlock }: { setting: Setting; ra
 }
 
 /**
- * The workflow's settings. Shared ones and those that switch steps on and off are edited here. A
+ * The workflow's settings, values that several steps share or that the author must fill in. A
  * setting used by a single step is edited in that step, so here it is only a link to it.
  */
 export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefinition; readOnly: boolean; onChange: (block: Block | undefined) => void }) {
@@ -219,7 +219,7 @@ export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefin
     <div className="oas:flex oas:flex-col oas:gap-3" role="group" aria-label="Settings">
       <div>
         <p className="oas:text-sm oas:font-medium">Settings</p>
-        <p className="oas:text-xs oas:text-muted-foreground">Values that several steps use, or that switch steps on and off.</p>
+        <p className="oas:text-xs oas:text-muted-foreground">Values that several steps use.</p>
       </div>
       {shared.map(({ setting }) => (
         <div key={setting.name} className="oas:flex oas:flex-col oas:gap-2 oas:border-b oas:pb-3">

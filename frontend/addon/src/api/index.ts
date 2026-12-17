@@ -18,7 +18,6 @@ import type {
   Connection,
   ConnectionInput,
   DecisionVerifyResult,
-  ImportState,
   Job,
   JobDetail,
   LLMEndpoint,
@@ -147,7 +146,6 @@ export function createClient(json: AddonClient) {
     repositoryLabels: (repositoryId: string, signal?: AbortSignal) =>
       get<{ labels: RepositoryLabel[] }>(`/v1/repositories/${enc(repositoryId)}/labels`, signal).then((r) => r.labels),
 
-    importState: (signal?: AbortSignal) => get<ImportState>('/v1/import', signal),
     workflowTemplates: (signal?: AbortSignal) => get<WorkflowTemplate[]>('/v1/workflow-templates', signal),
     workflowCatalog: (signal?: AbortSignal) => get<Catalog>('/v1/workflow-catalog', signal),
     workflows: (signal?: AbortSignal) => get<Workflow[]>('/v1/workflows', signal),
@@ -385,11 +383,6 @@ export const useWorkflowExport = (id: string | undefined, version?: number, enab
     refetchOnWindowFocus: false,
     staleTime: 0,
   });
-};
-
-export const useImportState = () => {
-  const client = useClient();
-  return useQuery({ queryKey: key('import'), queryFn: ({ signal }) => client.importState(signal), staleTime: 5 * 60_000 });
 };
 
 /**

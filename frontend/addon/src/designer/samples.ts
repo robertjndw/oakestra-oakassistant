@@ -3,7 +3,7 @@ import type { Samples } from './data';
 
 /** The run whose values the designer shows next to the fields: the newest that finished well and has rows of its own. */
 export function newestDoneRun(runs: readonly Run[] | undefined): Run | undefined {
-  const done = (runs ?? []).filter((r) => r.state === 'done' && !r.imported);
+  const done = (runs ?? []).filter((r) => r.state === 'done');
   return done.reduce<Run | undefined>((best, r) => (!best || (r.ended_at ?? r.updated_at) > (best.ended_at ?? best.updated_at) ? r : best), undefined);
 }
 

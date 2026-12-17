@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { catalogFixture, sample } from '../../test/designer';
 import { templateDefinition } from '../../test/fixtures';
 import type { WorkflowDefinition } from '../api/types';
-import { accepts, assignable, dataAt, type DataNode, findData, flatten, outputsOf, settingsGroup, textual } from './data';
+import { accepts, assignable, dataAt, type DataNode, findData, flatten, outputsOf, settingsGroup, textual, typeWords } from './data';
 import { listSteps } from './model';
 
 const catalog = catalogFixture();
@@ -70,7 +70,7 @@ describe('what a step can read', () => {
     expect(here).toEqual(expect.arrayContaining(['event.name', 'item', 'item.title', 'item.labels', 'steps.look.state', 'steps.check.state', 'loop.previous.check.state', 'loop.previous.next.state', 'loop.index']));
     expect(here).not.toContain('steps.next.state');
     expect(paths(d, 'steps[0]').some((p) => p.startsWith('loop.'))).toBe(false);
-    expect(paths(d, 'finally[0]')).toEqual(expect.arrayContaining(['run.state', 'run.outcome', 'run.reason', 'run.step']));
+    expect(paths(d, 'finally[0]')).toEqual(expect.arrayContaining(['run.state', 'run.outcome', 'run.reason', 'run.step', 'run.uses']));
   });
 
   it('lists the nearest step first and the settings last', () => {
@@ -99,6 +99,16 @@ describe('what a step can read', () => {
     // A setting is one value: nothing is read below it, a map included.
     expect(nodes[3]!.open).toBeUndefined();
     expect(settingsGroup({ name: 'n', triggers: [], steps: [] })).toBeUndefined();
+  });
+
+  it('offers the triage draft as the output the triage comment step takes, and names its type', () => {
+    const d: WorkflowDefinition = { name: 'n', triggers: [], steps: [{ id: 'triage', uses: 'triage' }, { id: 'comment', uses: 'triage.post' }] };
+    const draft = outputsOf(catalog, d.steps[0]!).find((n) => n.name === 'draft');
+    expect(draft?.type).toBe('triage_draft');
+    expect(typeWords('triage_draft')).toBe('triage comment draft');
+    const post = catalog.steps.find((t) => t.id === 'triage.post')!;
+    const input = post.inputs.find((i) => i.name === 'draft')!;
+    expect(accepts(input, draft!, 'whole')).toBe(true);
   });
 
   it('gives an agent only the output fields the server types, and changes only when it edits', () => {

@@ -36,8 +36,9 @@ func triageResult(t *testing.T, labels []string, dups int, fast bool) map[string
 	return out
 }
 
-// writes are the steps that took the triage's outputs: a comment unless
-// noComment, and one step per thing set.
+// writes are the steps that took the triage's outputs: triage.post unless
+// noComment, and one step per thing set. The outcome's mode is apply when
+// any of them set something.
 func writes(labels, assignees []string, issueType string, noComment bool, at time.Time) []steps.Write {
 	var out []steps.Write
 	add := func(uses string, p steps.Preview) {
@@ -45,7 +46,7 @@ func writes(labels, assignees []string, issueType string, noComment bool, at tim
 		out = append(out, steps.Write{StepID: uses, Uses: uses, Preview: &p, FinishedAt: at})
 	}
 	if !noComment {
-		add("forge.comment", steps.Preview{Kind: "comment"})
+		add(PostStep, steps.Preview{Kind: "comment"})
 	}
 	if len(labels) > 0 {
 		add("forge.add_labels", steps.Preview{Kind: "labels", Labels: labels})
@@ -67,7 +68,6 @@ func TestCheckOutcome(t *testing.T) {
 	}
 	tests := []struct {
 		name    string
-		apply   bool
 		options string
 		labels  []string
 		dups    int
@@ -79,7 +79,7 @@ func TestCheckOutcome(t *testing.T) {
 		want          triageplan.Outcome
 	}{
 		{
-			name: "apply: kept, removed, missed, kept fields, closed as duplicate", apply: true,
+			name:   "apply: kept, removed, missed, kept fields, closed as duplicate",
 			labels: []string{"bug", "area/jobs"}, dups: 2,
 			w: w{labels: []string{"bug", "Area/Jobs"}, assignees: []string{"alice"}, issueType: "Bug"},
 			before: func(f *forgetest.Fake, n int) {
@@ -101,7 +101,7 @@ func TestCheckOutcome(t *testing.T) {
 				Assignee: triageplan.FieldKept, IssueType: triageplan.FieldKept, Duplicates: 2, ClosedAsDuplicate: true},
 		},
 		{
-			name: "suggest: adopted, ignored, already on, unknown label", apply: false,
+			name:   "suggest: adopted, ignored, already on, unknown label",
 			labels: []string{"BUG", "wontfix", "docs", "Area/Jobs", "nope"}, fast: true,
 			before: func(f *forgetest.Fake, n int) {
 				f.AddLabelAs(repoA, n, "alice", "Area/Jobs")
@@ -117,7 +117,7 @@ func TestCheckOutcome(t *testing.T) {
 				Missed: []string{}},
 		},
 		{
-			name: "fields changed, bot and unknown actors do not count", apply: true,
+			name:   "fields changed, bot and unknown actors do not count",
 			labels: []string{"bug"},
 			w:      w{labels: []string{"bug"}, assignees: []string{"alice"}, issueType: "Bug"},
 			before: func(f *forgetest.Fake, n int) {
@@ -139,7 +139,7 @@ func TestCheckOutcome(t *testing.T) {
 		{
 			// The marked comment is an earlier triage's: this run left
 			// its comment out, so its thumbs are not this run's.
-			name: "no comment: an earlier comment's reactions do not count", apply: true,
+			name:   "no comment: an earlier comment's reactions do not count",
 			labels: []string{"bug"},
 			w:      w{labels: []string{"bug"}, noComment: true},
 			before: func(f *forgetest.Fake, n int) {
@@ -151,7 +151,7 @@ func TestCheckOutcome(t *testing.T) {
 				Missed: []string{}},
 		},
 		{
-			name: "a label triage may not choose is not missed", apply: false,
+			name:    "a label triage may not choose is not missed",
 			options: `{"label_denylist":["wontfix"]}`,
 			after: func(f *forgetest.Fake, n int) {
 				f.AddLabelAs(repoA, n, "writer", "wontfix")
@@ -184,7 +184,7 @@ func TestCheckOutcome(t *testing.T) {
 			r := run{t: t, f: f, repo: repo, number: is.Number}
 			done := steps.Done{Outputs: map[string]any{"result": triageResult(t, tt.labels, tt.dups, tt.fast)},
 				FinishedAt: published.Add(-time.Second), Writes: writes(tt.w.labels, tt.w.assignees, tt.w.issueType, tt.w.noComment, published)}
-			raw, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, tt.options, tt.apply)), done)
+			raw, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, tt.options)), done)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -206,18 +206,18 @@ func TestCheckOutcomeGone(t *testing.T) {
 	f, repo := setup(t)
 	r := run{t: t, f: f, repo: repo, number: 42}
 	done := steps.Done{Outputs: map[string]any{"result": triageResult(t, nil, 0, false)}}
-	_, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, ``, true)), done)
+	_, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, ``)), done)
 	if !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("err = %v, want not found", err)
 	}
 	f.FailNext("IssueLabelEvents", forge.ErrForbidden)
 	is := f.AddIssue(repoA, "alice", "Crash", "boom")
 	r.number = is.Number
-	if _, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, ``, true)), done); !errors.Is(err, forge.ErrForbidden) {
+	if _, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, ``)), done); !errors.Is(err, forge.ErrForbidden) {
 		t.Fatalf("err = %v, want the forge's error", err)
 	}
 	// A pull request is gone as far as triage is concerned.
-	env := r.env(inputs(t, ``, true))
+	env := r.env(inputs(t, ``))
 	env.Item.Subject = forge.PullSubject(is.Number)
 	if _, err := New("").CheckOutcome(t.Context(), env, done); !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("a pull request: %v", err)

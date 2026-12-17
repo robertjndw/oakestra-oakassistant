@@ -1,8 +1,6 @@
 {
   "name": "Pull request review",
   "settings": {
-    "auto_review": true,
-    "review_drafts": false,
     "request_changes": true,
     "severity": "major",
     "instructions": "Focus on correctness and on the Oakestra API traps in AGENTS.md.\n",
@@ -24,32 +22,16 @@
             "on": "pull"
           },
           {
-            "event": "pull.opened",
-            "if": {
-              "field": "settings.auto_review",
-              "is": true
-            }
+            "event": "pull.opened"
           },
           {
-            "event": "pull.reopened",
-            "if": {
-              "field": "settings.auto_review",
-              "is": true
-            }
+            "event": "pull.reopened"
           },
           {
-            "event": "pull.ready_for_review",
-            "if": {
-              "field": "settings.auto_review",
-              "is": true
-            }
+            "event": "pull.ready_for_review"
           },
           {
-            "event": "pull.head_changed",
-            "if": {
-              "field": "settings.auto_review",
-              "is": true
-            }
+            "event": "pull.head_changed"
           }
         ]
       }
@@ -69,10 +51,6 @@
       },
       {
         "any": [
-          {
-            "field": "settings.review_drafts",
-            "is": true
-          },
           {
             "field": "event.name",
             "in": [

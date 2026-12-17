@@ -25,7 +25,7 @@ func TestPreparePrompt(t *testing.T) {
 		{`{}`, false},
 		{`{"prompt":"Label only security reports."}`, true},
 	} {
-		p, err := New("").Prepare(t.Context(), r.env(inputs(t, tt.opts, false)))
+		p, err := New("").Prepare(t.Context(), r.env(inputs(t, tt.opts)))
 		if err != nil {
 			t.Fatal(err)
 		}

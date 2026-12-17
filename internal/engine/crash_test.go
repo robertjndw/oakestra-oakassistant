@@ -13,11 +13,10 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
-// crashScenario is the longest flow: fix issue in apply mode with a
-// revision, an approval by thumbs-up, a pull request, a feedback round and
+// crashScenario is the longest flow: fix with approval with a revision, an approval by thumbs-up, a pull request, a feedback round and
 // the merge, next to triage starting enrichment.
 func crashScenario(h *harness) (fixRun string) {
-	h.save(template(h.t, "fix-issue-apply"))
+	h.save(template(h.t, "fix-issue"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	is = h.forge.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.Assignees = []string{"oak-bot[bot]"} })
 	h.handle(issueEvent(forge.EventIssueAssigned, is))
@@ -37,7 +36,7 @@ func crashScenario(h *harness) (fixRun string) {
 func (h *harness) wantScenarioDone(runID string) {
 	h.t.Helper()
 	h.wantRun(runID, StateDone, StateDone)
-	h.wantStep(runID, "merged", StateDone, "")
+	h.wantStep(runID, "ended", StateDone, "")
 	if n := h.doneRows(runID, "plan"); n != 2 {
 		h.t.Errorf("%d plan rows, want 2", n)
 	}
@@ -156,7 +155,7 @@ func (h *harness) doneRows(runID, stepID string) int {
 // a retried action, an end step and a failed step.
 func crashScenarioB(h *harness) (runs []string) {
 	h.decider.answers = map[string]Answer{"Is this a real bug report?": {Yes: true, Probability: 0.9}}
-	d := template(h.t, "fix-issue")
+	d := template(h.t, "plan-fix")
 	d.If = &workflow.Condition{All: []workflow.Condition{*d.If, {Ask: "Is this a real bug report?", Threshold: 0.7}}}
 	h.save(d)
 	tries := 0
@@ -219,10 +218,10 @@ func (h *harness) wantScenarioBDone(runs []string) {
 		h.t.Errorf("%d plans in the first run, want 2 (the early command revises once)", n)
 	}
 	h.wantRun(runs[1], StateCancelled, "stopped")
-	h.wantFinally(runs[1], map[string]string{"finally[0]": StateDone, "finally[1]": StateDone})
+	h.wantEnded(runs[1], "stopped", "")
 	h.wantRun(runs[2], StateDone, "cannot_plan")
 	h.wantRun(runs[3], StateFailed, StateFailed)
-	h.wantFinally(runs[3], map[string]string{"finally[2]": StateDone})
+	h.wantEnded(runs[3], StateFailed, "fix.post_plan")
 	h.wantEffectsOnce()
 	var early int
 	if err := h.db.QueryRowContext(h.t.Context(), `SELECT COUNT(*) FROM run_events WHERE use = 'early' AND used_at IS NOT NULL`).Scan(&early); err != nil {

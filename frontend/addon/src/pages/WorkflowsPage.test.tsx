@@ -8,7 +8,9 @@ import { NavLink, useLocation } from 'react-router';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
+import { catalogFixture } from '../../test/designer';
 import { adminMe, connection, githubPlatform, memberMe, repository, setupFixture, templateDefinition, workflow, workflowTemplates } from '../../test/fixtures';
+import type { WorkflowDefinition } from '../api';
 import { WorkflowsPage } from './WorkflowsPage';
 
 function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
@@ -34,7 +36,7 @@ const render = (routes: FakeRoutes = {}, { admin = true, preferences = createMem
     'GET /v1/setup': () => setupFixture({ oakestra: 'done' }),
     'GET /v1/repositories': () => [repository(), repository({ id: 'r2', full_name: 'oakestra/docs' })],
     'GET /v1/workflow-templates': workflowTemplates,
-    'GET /v1/import': () => ({ done: true, report: null }),
+    'GET /v1/workflow-catalog': catalogFixture,
     ...routes,
   });
   const host = renderInHost(
@@ -123,52 +125,20 @@ describe('WorkflowsPage', () => {
 
   it('says in plain words whether a workflow changes things or only comments, where it can tell', async () => {
     const triage = templateDefinition('triage');
-    (triage.settings as Record<string, { value: unknown }>).apply_changes!.value = true;
+    triage.steps.splice(1, 0, { id: 'labels', uses: 'forge.add_labels' }, { id: 'type', uses: 'forge.set_issue_type' });
+    const agentOnly: WorkflowDefinition = { name: 'Own', triggers: [], steps: [{ id: 'a', uses: 'agent' }] };
     render({
       'GET /v1/workflows': () => [
         workflow({ id: 'w1', name: 'Review', definition: templateDefinition('review') }),
         workflow({ id: 'w2', name: 'Triage', definition: triage }),
-        workflow({ id: 'w3', name: 'Own' }),
+        workflow({ id: 'w3', name: 'Own', definition: agentOnly }),
       ],
     });
     await screen.findByRole('link', { name: 'Review' });
     expect(screen.getAllByText('Only comments.')).toHaveLength(1);
-    expect(screen.getByText('Changes things: sets the issue type, labels and assignee.')).toBeInTheDocument();
+    expect(screen.getByText('Changes things: Add labels, Set issue type.')).toBeInTheDocument();
     expect(screen.queryByText(/Only comments\.$/, { selector: 'li' })).toBeNull();
   });
 
 });
 
-describe('import problems', () => {
-  const report = {
-    at: 1_700_000_000_000,
-    workflows: [],
-    waiting_runs: 0,
-    ended_runs: 0,
-    handled_items: 0,
-    cancelled_jobs: 0,
-    problems: [{ repository_id: 'r1', repository: 'oakestra/oakestra', feature: 'issue_triage', message: 'The option label_allowlist could not be used with the deny list.' }],
-  };
-
-  it('lists what could not be carried over, with the repository, until it is dismissed in this browser', async () => {
-    const preferences = createMemoryPreferenceStore();
-    const { user, unmount } = render({ 'GET /v1/workflows': () => [workflow()], 'GET /v1/import': () => ({ done: true, report }) }, { preferences });
-    const list = await screen.findByRole('list', { name: 'Import problems' });
-    expect(within(list).getByText('oakestra/oakestra')).toBeInTheDocument();
-    expect(within(list).getByText(/label_allowlist could not be used/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Dismiss this notice' }));
-    expect(screen.queryByRole('list', { name: 'Import problems' })).toBeNull();
-    unmount();
-
-    // The dismissal is remembered by the browser, not by the server.
-    render({ 'GET /v1/workflows': () => [workflow()], 'GET /v1/import': () => ({ done: true, report }) }, { preferences });
-    await screen.findByRole('link', { name: 'Pull request review' });
-    expect(screen.queryByRole('list', { name: 'Import problems' })).toBeNull();
-  });
-
-  it('shows nothing when the import had no problems', async () => {
-    render({ 'GET /v1/workflows': () => [workflow()], 'GET /v1/import': () => ({ done: true, report: { ...report, problems: [] } }) });
-    await screen.findByRole('link', { name: 'Pull request review' });
-    expect(screen.queryByText(/could not be carried over/)).toBeNull();
-  });
-});

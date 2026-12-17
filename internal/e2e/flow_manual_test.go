@@ -23,7 +23,7 @@ func TestWorkflowManualRunIsSomeoneAsking(t *testing.T) {
 		{"review of a draft", reviewFlowOf(t, "review", true, false), true},
 		{"enrichment without the bug label", template("enrichment"), false},
 		{"enrichment that applies", template("enrichment-apply"), false},
-		{"fix", template("fix-issue"), false},
+		{"fix", template("plan-fix"), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFlow(t, func(string, string) []agenttest.Turn { return nil }, flowOpts{})

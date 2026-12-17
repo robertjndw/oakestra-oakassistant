@@ -1,0 +1,288 @@
+# Fix right away: assigning the assistant to an open issue, or "/oak fix
+# [note]" on it, starts a run that plans the fix, posts the plan, builds it
+# without waiting for an approval and opens a pull request from
+# oakassistant/issue-<n> (branch_prefix on the pr step). An assignment
+# starts an automatic run, under the caps for automatic runs. An assignment
+# on an issue the assistant opened starts nothing; a command on one does.
+# While a pull request is open or being built, "/oak fix" on the issue
+# starts nothing (if_running: skip).
+#
+# The planning repeat runs once. It is there for its cancel_on: closing the
+# issue while the plan is written cancels the run, while closing it once
+# the pull request is being built or open does not, since people may close
+# the issue by hand before they merge.
+#
+# Each round of review feedback by an approver, or "/oak fix <change>" on
+# the pull request, gets answered with a commit and replies; "/oak fix
+# <change>" on the pull request while a round runs is kept (early) for the
+# next one. A failed round, a failed reply or hand-over, or a status line
+# that cannot be written leaves the pull request open and watched
+# (on_failure: continue), and the feedback a failed round left unanswered
+# goes into the next one. Only published rounds count: feedback after
+# max_rounds of them (on the hand_over step) makes the assistant hand over,
+# once, and from then on it only waits for the pull request to end. Merging
+# or closing the pull request ends the run with a status line, also when it
+# happens while a round runs or the pull request is deleted. "/oak stop" on
+# the issue or the pull request stops it, at any point. The status step in
+# finally says on the plan comment how the run ended.
+#
+# approvers narrow every command and feedback; the assignment trigger stays
+# open to whoever may assign.
+name: Fix right away
+description: Plans a fix for an issue, builds it right away, opens a pull request and answers review feedback.
+settings:
+  approvers:
+    value: []
+    type: logins
+    label: Who can ask
+    help: Logins that may start a fix, ask for changes and stop it. Empty means everyone with write access.
+    group: Approval
+  max_changed_files:
+    value: 20
+    type: integer
+    label: Most changed files
+    help: A change touching more files is not opened as a pull request.
+    group: Limits
+    min: 1
+    max: 100
+  protected_paths:
+    value: [.github/]
+    type: list
+    label: Paths it never writes
+    help: One path prefix per line. A change that touches one of them is refused.
+    group: Limits
+    max_items: 50
+    max_length: 200
+  instructions:
+    value: ""
+    type: longtext
+    label: Fix instructions
+    help: 'Given to the model for every plan and change: coding rules, what to avoid, or the language to write in.'
+    group: Instructions
+    max_length: 4000
+triggers:
+  - repository:
+      repositories: []
+      events:
+      - event: issue.assigned_to_assistant
+      - command: fix
+        on: issue
+        from: ["{{ settings.approvers }}"]
+once_per: event
+if_running: skip
+cancel_on:
+  stopped:
+    - command: stop
+      from: ["{{ settings.approvers }}"]
+    - command: stop
+      of: pr
+      from: ["{{ settings.approvers }}"]
+# An assignment on an issue the assistant opened starts nothing; a
+# command on one does.
+if:
+  all:
+    - field: item.state
+      is: open
+    - any:
+        - field: event.name
+          in: [comment.created, manual]
+        - field: item.by_assistant
+          is: false
+steps:
+  - id: planning
+    repeat:
+      max: 1
+      cancel_on:
+        issue_closed:
+          - event: issue.closed
+      steps:
+        - id: plan
+          uses: fix.plan
+          with:
+            instructions: "{{ settings.instructions }}"
+            note: "{{ event.command.note }}"
+            note_author: "{{ event.author }}"
+            protected_paths: "{{ settings.protected_paths }}"
+            max_changed_files: "{{ settings.max_changed_files }}"
+        # The plan step skips only when the issue was closed before its
+        # job started; an issue.closed event that came before this repeat
+        # began cannot cancel it, so this ends the run as the event would.
+        - id: gone
+          if:
+            field: steps.plan.state
+            is: skipped
+          end:
+            state: cancelled
+            outcome: issue_closed
+            reason: The issue was closed before the plan was written.
+        - id: post
+          uses: fix.post_plan
+          with:
+            plan: "{{ steps.plan.plan }}"
+            next: build
+        - id: cannot_plan
+          if:
+            field: steps.plan.outcome
+            is: cannot_plan
+          end:
+            state: done
+            outcome: cannot_plan
+            reason: "{{ steps.plan.reason }}"
+  - id: approved
+    uses: fix.post_status
+    on_failure: continue
+    with:
+      status: approved
+      posted: "{{ steps.post.state }}"
+  - id: code
+    uses: fix.implement
+    with:
+      plan: "{{ steps.plan.plan }}"
+      instructions: "{{ settings.instructions }}"
+      protected_paths: "{{ settings.protected_paths }}"
+      max_changed_files: "{{ settings.max_changed_files }}"
+  # The implement step skips when the issue was closed before its job
+  # started (or the plan is gone): nothing is built and nothing waits.
+  - id: not_built
+    if:
+      field: steps.code.state
+      is: skipped
+    end:
+      state: cancelled
+      outcome: issue_closed
+      reason: The issue was closed before the plan was built.
+  - id: blocked
+    if:
+      field: steps.code.outcome
+      is: blocked
+    end:
+      state: failed
+      outcome: blocked
+      reason: "{{ steps.code.reason }}"
+  - id: pr
+    uses: forge.open_pull
+    with:
+      changes: "{{ steps.code.changes }}"
+      title: "{{ steps.code.title }}"
+      body: "{{ steps.code.body }}"
+      issue: "{{ item }}"
+      protected_paths: "{{ settings.protected_paths }}"
+      max_changed_files: "{{ settings.max_changed_files }}"
+  - id: opened
+    uses: fix.post_status
+    on_failure: continue
+    with:
+      status: opened
+      pull: "{{ steps.pr.pull }}"
+      posted: "{{ steps.post.state }}"
+  - id: feedback
+    repeat:
+      max: 100
+      until:
+        any:
+          - field: steps.review.outcome
+            is: closed
+          - field: steps.hand_over.handed
+            is: true
+      steps:
+        # A round whose commit found the branch moved is answered again on
+        # the new head right away, without waiting for anyone to write.
+        - id: review
+          if:
+            not:
+              field: loop.previous.push.outcome
+              is: moved
+          wait:
+            for:
+              feedback:
+                - event: pull.feedback
+                  of: pr
+                  from: ["{{ settings.approvers }}"]
+                - command: fix
+                  of: pr
+                  early: true
+                  from: ["{{ settings.approvers }}"]
+              closed:
+                - event: pull.closed
+                  of: pr
+            timeout: 365d
+        - id: hand_over
+          if:
+            field: steps.review.outcome
+            is: feedback
+          uses: fix.hand_over
+          on_failure: continue
+          with:
+            pull: "{{ steps.pr.pull }}"
+            branch: "{{ steps.pr.branch }}"
+            rounds: "{{ loop.previous.push.rounds }}"
+        - id: revise
+          if:
+            all:
+              - any:
+                  - field: steps.review.outcome
+                    is: feedback
+                  - field: loop.previous.push.outcome
+                    is: moved
+              - not:
+                  field: steps.hand_over.handed
+                  is: true
+          uses: fix.feedback
+          on_failure: continue
+          with:
+            pull: "{{ steps.pr.pull }}"
+            plan: "{{ steps.plan.plan }}"
+            request: "{{ steps.review.event }}"
+            answered: "{{ loop.previous.push.answered }}"
+            instructions: "{{ settings.instructions }}"
+            protected_paths: "{{ settings.protected_paths }}"
+            max_changed_files: "{{ settings.max_changed_files }}"
+        - id: push
+          uses: fix.push_and_reply
+          on_failure: continue
+          with:
+            pull: "{{ steps.pr.pull }}"
+            branch: "{{ steps.pr.branch }}"
+            changes: "{{ steps.revise.changes }}"
+            replies: "{{ steps.revise.replies }}"
+            protected_paths: "{{ settings.protected_paths }}"
+            max_changed_files: "{{ settings.max_changed_files }}"
+  # Once handed over, the run only waits for the pull request to end, so
+  # later comments neither start rounds nor use up the loop above.
+  - id: handed
+    if:
+      field: steps.hand_over.handed
+      is: true
+    wait:
+      for:
+        closed:
+          - event: pull.closed
+            of: pr
+      timeout: 365d
+  # Merged or closed, read from the pull request itself.
+  - id: ended
+    if:
+      any:
+        - field: steps.review.outcome
+          is: closed
+        - field: steps.handed.outcome
+          is: closed
+    uses: fix.post_status
+    on_failure: continue
+    with:
+      status: pull_ended
+      pull: "{{ steps.pr.pull }}"
+      posted: "{{ steps.post.state }}"
+# The status works out from how the run ended what the plan comment's last
+# line says: stopped, no plan, no pull request, or nothing. Being stopped
+# also takes the assistant off the assignees.
+finally:
+  - uses: fix.post_status
+    with:
+      status: run_ended
+      pull: "{{ steps.pr.pull }}"
+      posted: "{{ steps.post.state }}"
+  - uses: forge.unassign_assistant
+    if:
+      field: run.outcome
+      is: stopped

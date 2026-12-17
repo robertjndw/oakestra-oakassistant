@@ -80,11 +80,7 @@ internal/featurekit   runner-safe half of each agent step type: prompt and resul
 internal/jobapi       job API wire types (Spec, ResultEnvelope, ChangeSet, decide request and answers), env names, runner client
 internal/jobs         container executor: queue, state machine, Oakestra services, job API handlers (incl. changes),
                       LLM and decide proxy, tool set grants; each job belongs to an Owner named on its row
-                      (Prepare, ResultSchema, JobEnded; optional ChangeKeeper, Wording); EndOwnerTx and
-                      FeatureOutcomes for the rows of the removed features (owner "features")
-internal/legacyimport the one-off import of the fixed features at startup: repo_features, fix_runs and the
-                      features' jobs become workflows, waiting or ended runs and records of handled items, in
-                      one transaction marked by the setting legacy_import (its report, GET /admin/v1/import)
+                      (Prepare, ResultSchema, JobEnded; optional ChangeKeeper, Wording)
 internal/workflow     workflow definitions: decode (YAML, JSON; the older form is lifted into one repository
                       trigger, never written), triggers (a Repository trigger with its repositories and events,
                       or one event without an item; Listeners, ListenedRepositories), the catalog's shape
@@ -92,10 +88,11 @@ internal/workflow     workflow definitions: decode (YAML, JSON; the older form i
                       picker's tabs show, a step type's presets), its events and
                       object types and the inputs step types share (no step type itself), settings and their
                       expansion (Expand), Validate, templates and conditions, the one step-tree walker (Walk,
-                      WalkList, Step.Children, StepAt; branch and parallel steps), the built-in templates (one per
-                      feature, its options as settings, with a Repository trigger naming no repository, plus
-                      issue-assistant, alert-to-issue, weekly-docs, question-to-chat and scheduled-report; each has a
-                      category in templates.go)
+                      WalkList, Step.Children, StepAt; branch and parallel steps), the built-in templates (review,
+                      triage, enrichment, plan-fix, fix-issue and fix-now, each holding only steps and events that can
+                      run in it and a Repository trigger naming no repository, plus issue-assistant, alert-to-issue,
+                      weekly-docs, question-to-chat and scheduled-report; a setting only where a value is shared or
+                      must be filled in; each has a category in templates.go)
 internal/steps        the contract step types implement for the engine (Block, AgentStep, ActionStep, Env, Claim,
                       Skip/Fail/Retry, optional OutcomeChecker, TriggerObserver, Phased, Wording, InputChecker),
                       their Registry and start_workflow's catalog entry (the engine implements it); Integrations
@@ -113,10 +110,12 @@ internal/triggers/schedule schedule.due: cron (robfig/cron/v3 parser) in a time 
 internal/triggers/manual   manual.started: a form (fields input) an admin fills on POST /workflows/{id}/runs
 internal/steps/review  the step types review (agent) and review.post (action); review.post claims the head
                       before it posts
-internal/steps/triage  the step type triage (agent, with start and outcome checks)
+internal/steps/triage  the step types triage (agent: decides, writes nothing, hands on a draft) and triage.post (action:
+                      the one triage comment, worded from the issue as it is when it posts), with start and outcome checks
 internal/steps/enrich  the step type enrich (agent): bug analysis and reproduction
 internal/steps/fix     the fix step types: fix.plan, fix.implement, fix.feedback (agents), fix.post_plan,
-                      fix.push_and_reply, fix.hand_over, fix.post_status (actions); a fix's state is kept in
+                      fix.push_and_reply, fix.hand_over, fix.post_status (actions; its run_ended status works from
+                      run.* alone) for the templates plan-fix, fix-issue and fix-now; a fix's state is kept in
                       run rows, claims and the plan comment
 internal/steps/httpreq  http.request (action): one call to an HTTP integration, never resent when it may have gone out
 internal/steps/notify  notify.send (action): one message to a chat integration, never sent twice
@@ -131,7 +130,8 @@ internal/steps/forgeact  forge.comment, forge.add_labels, forge.assign, forge.se
                       open_pull validates the change set again and commits only to a branch it claimed, only
                       in the repository the change set's job checked out)
 internal/issuekit     what the issue step types share: ReadIssue, label helpers, HasBotComment
-internal/triageplan   triage's plan, comment, prompt inputs, label history, outcome and options
+internal/triageplan   triage's plan and draft, the comment rendered from a draft and the issue's current state, prompt
+                      inputs, label history, outcome and options
 internal/enrichplan   enrichment's analysis, comment and options
 internal/fixplan      the fix steps' plan comment and status lines, pull request text, commit messages, tested
                       line, change set checks, branch names, approvers and pending feedback, answers
@@ -141,8 +141,7 @@ internal/safetext     SafeText, NoMarkers, Code, CodeBlock, Clip, CapComment: th
                       helpers
 internal/engine       workflow runtime: workflows and versions (Save with server-side checks, lost-update guard),
                       trigger matching, durable runs, waits, repeats, decisions (Decider), dry runs,
-                      start_workflow, the jobs.Owner "engine", Sink and PollObserver for the poller, the watcher,
-                      ImportTx for legacyimport
+                      start_workflow, the jobs.Owner "engine", Sink and PollObserver for the poller, the watcher
 internal/decider      the engine.Decider of a server: ask conditions to the decision model, else the language
                       model at temperature 0 with a strict {answer, reason}; neither answering is an error
 internal/runner       runner logic: decision model first, checkout without persisting the token, agent loop,
@@ -165,7 +164,7 @@ internal/api          admin API under /admin/v1 (admin listener only); platforms
                       number or from a trigger with inputs, trigger secrets, backfill,
                       outcomes; a save adds the repositories its triggers name; no attach routes),
                       workflow-templates, workflow-catalog (trigger nodes, events, steps), runs (list, get, retry,
-                      cancel), import
+                      cancel)
 frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template. Sidebar:
                       Workflows, Runs, Integrations, Models, Setup, Settings. Workflows: a designer (`src/designer`)
                       whose Repository node holds repositories and events; `src/designer/data.ts` is the one model
@@ -194,24 +193,20 @@ Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00
 (repositories.poll_state and last_* columns), `jobs` (jobs incl. jobs.phase, jobs.owner,
 jobs.checkout_repository_id, the outcome columns, job_events, job_changes), `llm` (llm_endpoints), `integrations` (integrations, `00020_integrations.sql`; the admin routes under
 `/admin/v1/integrations` list, read, create, update, delete and test them, see `internal/api/doc.go`),
-`engine` (workflows, workflow_versions, workflow_repositories incl. its `triggers` column, runs incl. runs.imported, run_steps, run_jobs,
+`engine` (workflows, workflow_versions, workflow_repositories incl. its `triggers` column, runs incl. the unused runs.imported, run_steps, run_jobs,
 run_events, run_targets, workflow_triggers; `00016_engine.sql`, `00018_runs_imported.sql`,
 `00019_runs_without_repository.sql`, which also makes runs.repository_id and jobs.repository_id nullable, and
-`00021_trigger_repositories.sql`, which adds `workflow_repositories.triggers`). repo_features and fix_runs belonged to
-the removed features; nothing writes them any more, and only `legacyimport` reads them. `legacyimport` writes
-workflows and runs only through `engine.ImportTx`, jobs only through `jobs.EndOwnerTx`, and its marker through
-`store.PutSetting`. The frontend lives in `frontend/addon`.
+`00021_trigger_repositories.sql`, which adds `workflow_repositories.triggers`). The tables repo_features and fix_runs and the column runs.imported
+remain in the applied migrations, but nothing reads or writes them. The frontend lives in `frontend/addon`.
 
-Import direction: `cmd/oas-server -> api -> {jobs, engine, legacyimport, poller, auth} -> {forge, llm,
-oakestra, store, httpx, config}`; `legacyimport -> {engine, jobs, workflow, steps, forge, store, featurekit,
-reviewfmt, safetext, triageplan, enrichplan, fixplan}`, imported only by `cmd`, `api` (its report) and tests;
-`jobs -> {featurekit, jobapi, agent}` plus the lower layer (it runs containers for any owner);
-`engine -> {workflow, steps, triggers, jobs, jobapi, forge, store}` and never `legacyimport` and never `llm` (the
+Import direction: `cmd/oas-server -> api -> {jobs, engine, poller, auth} -> {forge, llm,
+oakestra, store, httpx, config}`; `jobs -> {featurekit, jobapi, agent}` plus the lower layer (it runs containers for any owner);
+`engine -> {workflow, steps, triggers, jobs, jobapi, forge, store}` and never `llm` (the
 decider is handed in); `triggers -> workflow` only, `triggers/<name> -> {triggers, workflow}` only (never `engine`,
 `store`, `forge` or `jobs`: they ask the engine through `triggers.Host`), imported by `blocks`, `cmd` and tests; `decider -> {engine, llm, agent}`, imported only by `cmd` and tests; `steps -> {workflow, jobs, jobapi,
 forge}`, never `engine` (step types see the contract, not engine internals); the step types themselves live in
 `steps/<name>` and import `steps -> {workflow, featurekit, jobs, jobapi, forge, reviewfmt, safetext, issuekit,
-triageplan, enrichplan, fixplan}` but never `engine`, `legacyimport`, `integrations` or `forge/github`; each exports its
+triageplan, enrichplan, fixplan}` but never `engine`, `integrations` or `forge/github`; each exports its
 `steps.Block` (catalog entry and implementation together), and `blocks -> {steps, steps/<name>, triggers, triggers/<name>, workflow, integrations}` lists
 them, imported only by `cmd` and tests (everything else gets the catalog from the engine or its registry); `reviewfmt -> {featurekit, forge, safetext}`, `issuekit`, `triageplan`, `enrichplan` and
 `fixplan -> {featurekit, forge, safetext, jobapi}` (never `steps` or `engine`) and `safetext -> forge`, so a
@@ -387,17 +382,18 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   and never writes a branch its run did not create (`oakassistant/issue-<n>`, or the first free
   `-2` to `-9` when that name is taken; the name is claimed in the step's claim before the commit,
   and a branch that moved is a conflict, not an overwrite).
-- A fix job that ends failed or cancelled ends its run; the template's finally steps put why on the
-  plan comment in one sentence, with how to retry.
-- The fix template acts only on people with write access, narrowed by `from` (where the import put
-  fix_issue's `approvers`). Approval is the `approve` command or a thumbs-up by an approver on the
-  plan comment given after the current plan text was posted (a revision makes older reactions
-  void), and only with `after_plan: ask`; with `build` nobody approves, with `stop` (the default)
-  the run ends after the plan. Feedback goes to at most `max_rounds` published rounds, then the bot hands over once. The engine's watcher runs
-  after each poll, never moves a cursor, and takes each watched event once.
+- A fix job that ends failed or cancelled ends its run; the templates' finally status step
+  (`fix.post_status`, `run_ended`) puts why on the plan comment in one sentence, with how to retry.
+- The fix templates act only on people with write access, narrowed by `from` (the templates' `approvers`
+  setting). Approval is the `approve` command or a thumbs-up by an approver on the plan comment given after
+  the current plan text was posted (a revision makes older reactions void), and only in `fix-issue`, which
+  waits for it; `fix-now` has no approval and builds right away, `plan-fix` ends after the plan and has no
+  writing step. Which one a workflow is follows from its steps; no setting turns the build on. Feedback goes to
+  at most `max_rounds` (an input of `fix.hand_over`) published rounds, then the bot hands over once. The
+  engine's watcher runs after each poll, never moves a cursor, and takes each watched event once.
 - A pull request is reviewed only when someone asks (a review request, a comment command, a
-  manual run) unless its review workflow has the automatic pull triggers (the import adds them
-  where `auto_review` was on). A review request works on
+  manual run) unless its review workflow has the automatic pull events (`pull.opened`, `pull.reopened`,
+  `pull.ready_for_review`, `pull.head_changed`), which the review template does not have: an author adds them. A review request works on
   drafts and may rerun a failed review of the same head, but stays under the caps for automatic
   jobs, because its event does not say who asked.
 - A connection's config and driver state (`connections.config`, `connections.driver_state`) are
@@ -431,46 +427,37 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   suggestion block only on an inline comment whose range the diff accepts and when it was not
   shortened. Review templates (`comment_template`, `summary_template`) are admin text but may
   not carry the marker opener, only place server-rendered values, keep `{{suggestion}}` and
-  `{{findings}}` on lines of their own and cannot drop either. With their switches at the defaults
-  (`apply_changes` and `request_changes` off, `after_plan: stop`) the templates write only the
-  bot's one upserted comment (for a fix the plan, and on a forge that cannot commit that is all it
-  ever writes), plus reactions on a command, an assignment or a review request (the last two only
-  once the run started, `steps.TriggerObserver`); triage with `apply_changes` may leave triage's
-  comment out (its `comment` setting) but never edits or deletes an earlier one; labels and assignees are only added,
-  never removed (`/oak stop` on a fix removes only the bot's own account from an issue).
+  `{{findings}}` on lines of their own and cannot drop either. As shipped (the `request_changes`
+  setting off) review, triage, enrichment and plan-fix write only the bot's one upserted comment
+  (for a fix the plan), plus reactions on a command, an assignment or a review request (the last two
+  only once the run started, `steps.TriggerObserver`); they hold no step that does more. A workflow that leaves triage's comment out has no `triage.post`;
+  none edits or deletes an earlier comment; labels and assignees are only added, never removed
+  (`/oak stop` on a fix removes only the bot's own account from an issue). `fix-issue` and `fix-now`
+  also commit to the bot's own branch and open a pull request.
 - A job's limits (steps, token and request ceilings, context size, output cap) are computed once at launch
   and stored in `jobs.limits`; a settings change never reaches a running job, an automatic retry keeps
   them and a manual retry recomputes them.
-- The import of the fixed features (`legacyimport.Run`) runs once, before the poller, the engine and
-  the job loop start, in one transaction marked by the setting `legacy_import`, so a crash leaves
-  nothing and the next start repeats it. No workflow it makes can do more than the mode it
-  replaces: off makes none, suggest sets the template's switches off (`apply_changes` and
-  `request_changes` false, `after_plan: stop`) whatever the options say, so no writing step can
-  run, and a fix run with a pull request is carried over only in apply mode. An item or head the
-  features handled is recorded as an imported run under the replacing workflow's dedupe key, so no
-  trigger handles it again; imported runs cannot be retried. Options it corrects or cannot use are
-  reported (log and `GET /admin/v1/import`), never dropped silently, and never stop the server. It
-  only reads repo_features and fix_runs. The outcomes the features collected stay on their jobs
-  (only read, `jobs.FeatureOutcomes`) and count in the statistics of the workflow that replaced
-  issue_triage on that repository.
 - A manual run is checked against the workflow's condition like any other, with `event.name` `manual`: a
   condition that lets a person's command pass where an automatic trigger may not (drafts, the bug label)
-  names it too. The review template keeps its draft condition behind the `auto_review` and
-  `review_drafts` settings, so there is one copy of it.
+  names it too. The review template's draft condition lists `pull.review_requested`, `comment.created` and
+  `manual` beside `item.draft is false`, so there is one copy of it whatever events an author adds.
 - Workflow settings are constants: `workflow.Expand` replaces every `{{ settings.x }}` once, before
   anything else reads the definition, and never reads a value as a template (a value with `{{` is
   refused unless the input is verbatim). Validate and the engine's checks (step types, repositories,
   visibility, the assignment listener) judge the expansion, so a setting cannot carry what a literal
   input would refuse; problems point at the setting. Storage, export and the API keep the definition
-  as written. A step or matcher switched off by settings never runs: the step shows skipped with
-  `engine.SkipSwitchedOff`, the matcher is absent, so its event stores no run.
+  as written. A setting holds what two or more places share or what
+  the author must fill in, and never switches a step: a condition may compare a field with one (`is`, `in`, `contains`), but a
+  condition on `settings.x` itself, and an `if` on a trigger, an event or a matcher (which could only look
+  at settings), are problems (`workflow.SettingConditionProblem`) that say to delete the step or the event.
+  So the expansion holds every step, trigger and matcher the written definition does, and no step shows
+  skipped because of a setting.
 - Where a workflow listens is its repository triggers (`repository: {repositories, events}`), nothing else:
   there is no top-level `repositories` and no attach or detach (`POST /repositories` takes no `workflows`). A
   trigger starts runs only on its own repositories: Save resolves each reference to an id and stores per repository
   the indexes of the repository triggers naming it (`workflow_repositories.triggers`), and an event on a repository
   is matched only against those triggers' matchers, never by reference text at run time (connections can be
-  renamed); `start_workflow` (`workflow.started`), a manual run and a backfill need such a row too. A trigger
-  switched off by settings (`Trigger.Off`) listens nowhere but keeps its index. The older stored form (top-level
+  renamed); `start_workflow` (`workflow.started`), a manual run and a backfill need such a row too. The older stored form (top-level
   `repositories`, item matchers directly in `triggers`) is only read: `Decode` lifts it into one repository trigger
   at index 0, since versions are immutable and runs pin them; it is never written, and a definition that has a
   repository trigger and a top-level `repositories` is a decode problem. Outside a repository trigger a trigger
@@ -564,7 +551,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   claim before it writes, so a retry finds the issue instead of opening another; an automatic trigger never
   starts the workflow of the run that opened an issue (by the assistant, with that marker) again. Commands
   are read only from comments, never from an issue's text.
-- Workflow text comes in two kinds: output the catalog marks `Rendered` (the triage and enrichment comments)
+- Workflow text comes in two kinds: output the catalog marks `Rendered` (the enrichment comment, the title and body `fix.implement` renders; the triage comment is not an output, `triage.post` posts it itself)
   and everything else. `steps.Env.Provenance` says which each input of a step is, by provenance (the input is
   one exact reference to a rendered output, or text the workflow's author wrote), never by looking at the
   content. `forge.comment` runs anything else through `SafeText`; every comment goes through `CapComment`
@@ -576,10 +563,20 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   `if_running: replace` in the triage and enrichment templates lets a command replace the live automatic run
   of the item; an automatic trigger and a follow-up never replace or double a run a person started.
   One enrichment follows a bug label and a triage that found a bug, in either order (one dedupe key).
-- A triage comment never claims an issue type the forge refused: with `apply_changes` the type is written first
-  (`forge.set_issue_type` reports `refused`), and the comment is the variant of `triage` (`comment` or
-  `comment_refused`, both rendered from one `triageplan.Plan`, the second without its type) that matches.
-  A step's `Result.Note` is stored on its `run_steps` row (`note`, 500 bytes, cleared on retry).
+- A step never states what other steps do. `triage` decides and writes nothing; it hands on a vetted draft
+  (`triage_draft`), and `triage.post` words the comment from that draft and the issue as it is when it
+  posts: a label is listed as set only when the issue has it (otherwise under suggested labels), "Assigned"
+  and the issue type only when the issue has them, the needs-info sentence only when its label is on. So
+  the comment is true whichever of `forge.add_labels`, `forge.assign` and `forge.set_issue_type` the
+  workflow has before it, and whatever the forge refused or a person changed (`forge.set_issue_type` has no
+  `refused` output). The same holds for `fix.post_status`: its `run_ended` status works from `run.outcome`,
+  `run.reason` and `run.uses` (the type of the step the run ended at), never from step ids, so a changed
+  workflow still gets a true status line. A step's `Result.Note` is stored on its `run_steps` row (`note`,
+  500 bytes, cleared on retry).
+- Every step type that writes to the forge decides about `workflow.StepType.Changes`: true when it does more
+  than comment or review (labels, assignees, an issue type, an issue, a commit, a pull request), which a
+  builder shows so an author sees which steps change the repository; `TestChangesFlag` fails for a writing
+  step type that is neither marked nor listed there as one that only writes a comment or a review.
 - Engine outcome checks: the producer of a write is armed by the first write that used it (not by its own
   finish), checked once `engine.OutcomeDelay` later, at most five tries with backoff, a rate limit
   uses no try, a gone item stores `{"gone":true}`, nothing older than 60 days. They only read the forge;
@@ -603,10 +600,10 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   poll while it waits (merged or closed while the run was busy, or gone), and a wait on `comment.thumbs_up`
   whose comment is gone ends the run (`engine.OutcomeCommentDeleted`) without a status. A comment command
   that names a command of a listening workflow but finds nothing to act on gets the confused reaction.
-- The fix template keeps fix_issue's words: statuses only replace the plan comment's last line, a line of
+- The fix templates keep fix_issue's words: statuses only replace the plan comment's last line, a line of
   a live run (approved, opened) never replaces one that ended it (`fixplan.Final`), and once the plan was
   posted a deleted comment is never posted again. Only published rounds count toward
-  `max_feedback_rounds`; the hand-over happens once, after which the run only waits for the pull request
+  `max_rounds` of `fix.hand_over`; the hand-over happens once, after which the run only waits for the pull request
   to end.
 - The agent step type's prompt input is the only instruction its job gets: every templated value and every
   context item (item, item.diff, item.comments, earlier outputs placed by templates) reaches the runner apart

@@ -121,36 +121,6 @@ export function buildTimeline(steps: RunStep[]): { main: Node[]; after: Node[] }
   return { main: top.filter((n) => !n.step.path.startsWith('finally')), after: top.filter((n) => n.step.path.startsWith('finally')) };
 }
 
-/** What the backend writes on a step that settings switched off. */
-export const SWITCHED_OFF = "It is switched off in the workflow's settings.";
-
-const isSwitchedOff = (node: Node) => node.step.state === 'skipped' && node.step.error === SWITCHED_OFF && node.rounds.length === 0 && node.arms.length === 0;
-
-export type Entry = Node | { switchedOff: Node[] };
-
-/**
- * The nodes in order, with each run of two or more steps that settings switched off folded into one
- * entry, so a template with many optional steps does not fill the timeline with lines saying nothing.
- */
-export function foldSwitchedOff(nodes: readonly Node[]): Entry[] {
-  const out: Entry[] = [];
-  let run: Node[] = [];
-  const flush = () => {
-    if (run.length === 1 && run[0]) out.push(run[0]);
-    else if (run.length > 1) out.push({ switchedOff: run });
-    run = [];
-  };
-  for (const node of nodes) {
-    if (isSwitchedOff(node)) run.push(node);
-    else {
-      flush();
-      out.push(node);
-    }
-  }
-  flush();
-  return out;
-}
-
 /** The names of each branch's cases, by the branch step's path, read from the version the run pinned. */
 export type CaseNames = Readonly<Record<string, readonly string[]>>;
 
@@ -203,15 +173,9 @@ function StepUsage({ jobId }: { jobId: string }) {
 function StepList({ nodes, repositoryId, dryRun, runId, ...props }: { nodes: readonly Node[]; repositoryId: string | null; dryRun: boolean; runId?: string } & React.ComponentProps<'ol'>) {
   return (
     <ol {...props}>
-      {foldSwitchedOff(nodes).map((entry) =>
-        'switchedOff' in entry ? (
-          <li key={entry.switchedOff.map((n) => n.step.path).join('|')} className="oas:py-2 oas:text-sm oas:text-muted-foreground">
-            {entry.switchedOff.length} steps are switched off in the workflow&apos;s settings: {entry.switchedOff.map((n) => label(n.step)).join(', ')}.
-          </li>
-        ) : (
-          <StepLine key={`${entry.step.path}|${entry.step.iteration ?? ''}`} node={entry} repositoryId={repositoryId} dryRun={dryRun} runId={runId} />
-        ),
-      )}
+      {nodes.map((node) => (
+        <StepLine key={`${node.step.path}|${node.step.iteration ?? ''}`} node={node} repositoryId={repositoryId} dryRun={dryRun} runId={runId} />
+      ))}
     </ol>
   );
 }

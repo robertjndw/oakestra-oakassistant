@@ -309,11 +309,7 @@ func (issueTriageKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace
 
 	u.WriteString("\n## Result\n\nCall finish once. The summary is shown to the maintainers in a comment; keep it short " +
 		"and factual. missing_information lists what the reporter should add, as short requests; leave it empty when " +
-		"the report is complete. Lists may be empty.")
-	if spec.Mode == "apply" {
-		u.WriteString(" With enough confidence the labels are set and the first candidate is assigned.")
-	}
-	u.WriteString("\n")
+		"the report is complete. Lists may be empty.\n")
 	writeValues(&u, values)
 	return Prompt{System: sys.String(), User: u.String()}, nil
 }

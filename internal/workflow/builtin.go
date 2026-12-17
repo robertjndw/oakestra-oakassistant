@@ -133,6 +133,7 @@ func ObjectTypes() []ObjectType {
 		{Name: "changes", Description: "Files an editing agent changed, uploaded by the runner and checked again before any commit."},
 		{Name: "review", Description: "A vetted review result: verdict, summary, findings and head_sha, the commit it was written for."},
 		{Name: "triage", Description: "A vetted triage result."},
+		{Name: "triage_draft", Description: "What a triage comment is worded from: the vetted triage and what it offered. The comment says what is set from the issue itself."},
 		{Name: "enrichment", Description: "A vetted bug enrichment result."},
 		{Name: "fix_plan", Description: "A fix plan."},
 		{Name: "fix_replies", Description: "Answers to review feedback, one per item."},

@@ -18,6 +18,13 @@ type PostPlan struct{ Trigger string }
 
 var _ steps.ActionStep = (*PostPlan)(nil)
 
+// Values of fix.post_plan's next input.
+const (
+	NextStop  = "stop"
+	NextAsk   = "ask"
+	NextBuild = "build"
+)
+
 type postClaim struct {
 	Posting bool `json:"posting"`
 }
@@ -34,10 +41,10 @@ func (s *PostPlan) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (
 	}
 	caps := env.Forge.Capabilities()
 	next := fixplan.NextSuggest
-	switch strIn(env.Inputs, "after_plan") {
-	case workflow.AfterPlanAsk:
+	switch strIn(env.Inputs, "next") {
+	case NextAsk:
 		next = fixplan.NextApprove
-	case workflow.AfterPlanBuild:
+	case NextBuild:
 		next = fixplan.NextBuild
 	}
 	// Where the forge cannot take a commit, nothing may follow the plan,
@@ -86,7 +93,8 @@ func PostPlanBlock(trigger string) steps.Block {
 		Description: "Upserts the plan comment, the one comment the assistant keeps on the issue; for outcome cannot_plan it says why.",
 		Inputs: []workflow.Input{
 			{Name: "plan", Type: "fix_plan", Required: true, Description: "The plan step's plan."},
-			workflow.AfterPlanInput("What follows the plan, which its last line says: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now."),
+			{Name: "next", Type: workflow.TypeString, Literal: true, Default: NextStop, Enum: []string{NextStop, NextAsk, NextBuild},
+				Description: "What the comment's last line says follows the plan: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now. It is only wording: the workflow's steps decide what happens."},
 		},
 		Outputs: []workflow.Output{
 			{Name: "comment", Type: "comment", Description: "The plan comment."},

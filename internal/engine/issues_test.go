@@ -11,6 +11,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // triageProbe is the fake triage agent with the optional contracts the real
@@ -220,7 +221,7 @@ func TestTriageFollowUp(t *testing.T) {
 		h.save(template(t, "triage-apply"))
 		h.save(template(t, "enrichment"))
 		h.results["triage"] = func(int) string {
-			return `{"outputs":{"result":{},"type":"bug","confidence":0.9,"labels":[],"comment":"Triage.","post_comment":false}}`
+			return `{"outputs":{"result":{},"type":"bug","confidence":0.9,"labels":[],"draft":{"type":"bug"}}}`
 		}
 		is := h.issue("alice", "Crash", "It crashes.")
 		h.handle(issueEvent(forge.EventIssueOpened, is))
@@ -322,7 +323,7 @@ func TestOutcomeCheckOfAProducer(t *testing.T) {
 	for _, w := range seen {
 		uses = append(uses, w.Uses)
 	}
-	for _, want := range []string{"forge.comment", "forge.add_labels", "forge.assign", "forge.set_issue_type"} {
+	for _, want := range []string{"triage.post", "forge.add_labels", "forge.assign", "forge.set_issue_type"} {
 		if !slices.Contains(uses, want) {
 			t.Errorf("writes %v lack %s", uses, want)
 		}
@@ -593,7 +594,8 @@ func TestBackfillLimitsAndRetries(t *testing.T) {
 }
 
 // The provenance of an input: rendered only when the whole value is one
-// reference to an output the catalog marks as rendered.
+// reference to an output the catalog marks as rendered (the enrichment
+// comment), never for another output of the same step or text around it.
 func TestProvenance(t *testing.T) {
 	h := newHarness(t)
 	var got []steps.Env
@@ -601,22 +603,31 @@ func TestProvenance(t *testing.T) {
 		got = append(got, env)
 		return steps.Result{Outputs: map[string]any{}, Preview: &steps.Preview{Kind: "comment"}}, nil
 	}
-	h.save(template(t, "triage"))
-	is := h.issue("alice", "Crash", "It crashes.")
+	d := template(t, "enrichment")
+	d.Steps = append(d.Steps,
+		workflow.Step{ID: "severity", Uses: "forge.comment", With: map[string]any{"body": "{{ steps.enrich.severity }}"}},
+		workflow.Step{ID: "around", Uses: "forge.comment", With: map[string]any{"body": "Note: {{ steps.enrich.comment }}"}})
+	h.save(d)
+	is := h.issue("alice", "Crash", "It crashes.", "bug")
 	h.handle(issueEvent(forge.EventIssueOpened, is))
 	h.settle()
-	if len(got) != 1 || got[0].Provenance["body"] != steps.ProvRendered {
+	if len(got) != 3 || got[0].Provenance["body"] != steps.ProvRendered {
 		t.Fatalf("provenance of the comment body: %+v", got)
 	}
 	if got[0].Provenance["marker"] != steps.ProvAuthored {
 		t.Errorf("provenance of the marker: %v", got[0].Provenance["marker"])
+	}
+	for _, e := range got[1:] {
+		if p := e.Provenance["body"]; p == steps.ProvRendered || p == steps.ProvAuthored {
+			t.Errorf("step %s: provenance %q", e.Step.ID, p)
+		}
 	}
 }
 
 // A step's note reaches the row: stored, bounded and shown.
 func TestStepNoteIsStored(t *testing.T) {
 	h := newHarness(t)
-	h.behave["forge.comment"] = func(_ context.Context, _ steps.Env, _ *steps.Claim) (steps.Result, error) {
+	h.behave["triage.post"] = func(_ context.Context, _ steps.Env, _ *steps.Claim) (steps.Result, error) {
 		return steps.Result{Outputs: map[string]any{}, Note: strings.Repeat("n", 2000), Preview: &steps.Preview{Kind: "comment"}}, nil
 	}
 	h.save(template(t, "triage-apply"))
@@ -642,7 +653,7 @@ func TestStepNoteIsStored(t *testing.T) {
 func TestRetryClearsTheNote(t *testing.T) {
 	h := newHarness(t)
 	h.save(template(t, "triage-apply"))
-	h.behave["forge.comment"] = failAction
+	h.behave["triage.post"] = failAction
 	is := h.issue("alice", "Crash", "It crashes.")
 	h.handle(issueEvent(forge.EventIssueOpened, is))
 	h.settle()
@@ -651,7 +662,7 @@ func TestRetryClearsTheNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wantRun(r.ID, StateFailed, "")
-	delete(h.behave, "forge.comment")
+	delete(h.behave, "triage.post")
 	if _, err := h.e.Retry(t.Context(), r.ID); err != nil {
 		t.Fatal(err)
 	}

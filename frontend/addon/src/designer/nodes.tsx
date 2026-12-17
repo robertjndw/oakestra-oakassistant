@@ -3,7 +3,7 @@ import { CircleAlertIcon, PlusIcon } from 'lucide-react';
 import type { DragEvent, ReactNode } from 'react';
 
 import type { Condition, Trigger, WorkflowStep } from '../api/types';
-import { conditionWords, eventOf, isFilter, matchWords, switchedOff, titleOf, triggerTitle } from './catalog';
+import { conditionWords, eventOf, isFilter, matchWords, titleOf, triggerTitle } from './catalog';
 import { DRAG_TYPE, useDesigner } from './context';
 import { EdgeData } from './edge-data';
 import { NamedIcon } from './icons';
@@ -26,7 +26,6 @@ function Handles() {
 /** The card every trigger, condition and step is drawn as: one size, two rows. */
 function Card({
   selected,
-  dimmed,
   problems,
   icon,
   title,
@@ -38,7 +37,6 @@ function Card({
   ...rest
 }: {
   selected: boolean;
-  dimmed?: boolean;
   problems?: number;
   icon?: string;
   title: string;
@@ -56,7 +54,7 @@ function Card({
         selected ? 'oas:ring-2 oas:ring-ring' : ''
       } ${problems ? 'oas:border-destructive' : ''}`}
     >
-      <div className={`oas:flex oas:min-w-0 oas:items-end oas:gap-2 oas:px-3 ${dimmed ? 'oas:opacity-55' : ''}`}>
+      <div className={`oas:flex oas:min-w-0 oas:items-end oas:gap-2 oas:px-3`}>
         <span className="oas:flex oas:size-6 oas:shrink-0 oas:items-center oas:justify-center oas:rounded-md oas:bg-muted oas:text-muted-foreground">
           <NamedIcon name={icon} className="oas:size-3.5" />
         </span>
@@ -66,7 +64,7 @@ function Card({
         {aside ? <span className="oas:flex oas:shrink-0 oas:items-center oas:gap-1.5 oas:pb-1">{aside}</span> : null}
       </div>
       <span
-        className={`oas:block oas:min-w-0 oas:truncate oas:pr-3 oas:pl-11 oas:text-xs oas:leading-5 ${subtitleTone === 'destructive' ? 'oas:text-destructive' : 'oas:text-muted-foreground'} ${dimmed ? 'oas:opacity-55' : ''}`}
+        className={`oas:block oas:min-w-0 oas:truncate oas:pr-3 oas:pl-11 oas:text-xs oas:leading-5 ${subtitleTone === 'destructive' ? 'oas:text-destructive' : 'oas:text-muted-foreground'}`}
         title={subtitleTitle ?? (typeof subtitle === 'string' ? subtitle : undefined)}
       >
         {subtitle}
@@ -106,7 +104,6 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
   const t = titleOf(catalog, step);
   const placed = problems.byNode.get(path);
   const draggable = !readOnly;
-  const off = switchedOff(def, step);
   const detail = isFilter(step) ? t.subtitle : detailOf(step, t.subtitle);
   const subtitle = [step.id, detail].filter(Boolean).join(' · ');
   return (
@@ -114,18 +111,12 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
       <Handles />
       <Card
         selected={selected === path}
-        dimmed={off}
         problems={placed?.length}
         icon={t.icon}
         title={t.title}
         subtitle={subtitle}
         aside={
           <>
-            {off ? (
-              <span className="oas:rounded-sm oas:border oas:px-1 oas:text-xs oas:leading-4 oas:text-muted-foreground" title="The workflow's settings switch this step off, so it never runs.">
-                Off
-              </span>
-            ) : null}
             {run ? <StateMark state={run.rowOf(path)?.state} extra={step.repeat && run.roundsOf(path) > 0 ? `${run.roundsOf(path)}x` : undefined} /> : null}
           </>
         }

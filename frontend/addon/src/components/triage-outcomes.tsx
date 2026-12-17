@@ -290,9 +290,6 @@ export function TriageOutcomesSection({
                 <Stack key={w.step_id}>
                   {windows.length > 1 ? <p className="oas:text-sm oas:font-medium">Step {w.step_id}</p> : null}
                   <Body data={{ days: data.days, delay_days: data.delay_days, pending: w.pending, summary: w.summary as TriageOutcomeSummary | null }} days={days} />
-                  {w.before_workflows > 0 ? (
-                    <p className={captionClassName}>{plural(w.before_workflows, 'of the checked triage', 'of the checked triages')} ran before workflows replaced the fixed features.</p>
-                  ) : null}
                 </Stack>
               ))}
             </Stack>

@@ -133,7 +133,7 @@ func clip(s string, n int) string { return safetext.ClipText(s, n) }
 // Block is the catalog entry and implementation of forge.create_issue.
 func Block() steps.Block {
 	return steps.Block{Impl: CreateIssue{}, Type: workflow.StepType{ID: Step, Kind: workflow.KindAction,
-		Title: "Open an issue", Category: workflow.CategoryRepository, Icon: "circle-plus", Needs: workflow.NeedsRepository, Writes: true,
+		Title: "Open an issue", Category: workflow.CategoryRepository, Icon: "circle-plus", Needs: workflow.NeedsRepository, Writes: true, Changes: true,
 		Description: "Opens an issue. Mentions in the text never notify anyone, labels the repository does not have are left out, " +
 			"and a retry after a crash finds the issue it opened instead of opening another. An issue a run opened never starts " +
 			"that run's workflow again.",

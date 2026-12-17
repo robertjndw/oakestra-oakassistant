@@ -9,8 +9,6 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
-	"github.com/robertjndw/oakestra-oakassistant/internal/legacyimport"
-	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 func TestRunRoutes(t *testing.T) {
@@ -152,31 +150,5 @@ func TestRunRoutes(t *testing.T) {
 			}
 			errCode(t, raw)
 		})
-	}
-}
-
-func TestImportReport(t *testing.T) {
-	e := newFlowEnv(t)
-	var got importJSON
-	code, raw := e.example("Import report before the import", http.MethodGet, Prefix+"/import", "")
-	mustDecode(t, raw, &got)
-	if code != http.StatusOK || got.Done || got.Report != nil || !strings.Contains(string(raw), `"report":null`) {
-		t.Fatalf("before = %d %s", code, raw)
-	}
-	rep := legacyimport.Report{At: 1780315200000,
-		Workflows: []legacyimport.ReportWorkflow{{ID: "w_1", Name: "Issue triage", Feature: "issue_triage", Mode: "apply",
-			Repositories: []string{e.repo.ID}}},
-		HandledItems: 3,
-		Problems: []legacyimport.Problem{{RepositoryID: e.repo.ID, Repository: "oak/app", Feature: "pr_review",
-			Message: "The review template could not be kept: it drops {{findings}}."}}}
-	if err := store.PutSetting(t.Context(), e.db, store.SettingLegacyImport, rep); err != nil {
-		t.Fatal(err)
-	}
-	code, raw = e.example("Import report", http.MethodGet, Prefix+"/import", "")
-	got = importJSON{}
-	mustDecode(t, raw, &got)
-	if code != http.StatusOK || !got.Done || got.Report == nil || got.Report.HandledItems != 3 ||
-		len(got.Report.Workflows) != 1 || len(got.Report.Problems) != 1 {
-		t.Fatalf("after = %d %s", code, raw)
 	}
 }

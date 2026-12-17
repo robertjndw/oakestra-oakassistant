@@ -22,12 +22,13 @@ const ArgThorough = "thorough"
 
 // Candidate is an assignee candidate after the publisher's checks.
 type Candidate struct {
-	Login  string
-	Reason string
-	Detail string
+	Login  string `json:"login"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
 }
 
-// Plan is what a triage renders and, in apply mode, writes.
+// Plan is what a triage comes to once the forge was asked again: the
+// vetted lists the comment names and what the steps after it may write.
 type Plan struct {
 	Res        featurekit.TriageResult
 	Labels     []string
@@ -39,75 +40,32 @@ type Plan struct {
 	Missing    []string
 	Notes      []string
 
-	Apply     bool
 	Confident bool
+	// SetLabels are the labels to add: chosen labels the issue lacks that
+	// the confidence (or the decision model) allows, and the needs_info
+	// label when it applies.
 	SetLabels []string
-	// heldLabels counts labels apply mode left off the issue because the
-	// confidence was below the threshold.
-	HeldLabels int
-	// needsInfo is the needs_info_label in the repository's spelling when
-	// the issue carries it already or apply mode adds it (setLabels then
-	// holds it too).
+	// NeedsInfo is the needs_info_label in the repository's spelling when
+	// the report lacks information and the label should be on (SetLabels
+	// holds it too unless the issue carries it already).
 	NeedsInfo string
 	Assign    string
 	IssueType string
 	Threshold float64
-	// comment is the comment option in force.
-	Comment string
 	// trigger starts comment commands, for the fast triage's footer.
 	Trigger string
-}
-
-// Changes reports whether apply mode writes anything besides the comment.
-// The issue type counts only once the forge took it: Publish clears a
-// refused one before this is asked.
-func (p Plan) Changes() bool {
-	return len(p.SetLabels) > 0 || p.Assign != "" || p.IssueType != ""
-}
-
-// WithoutIssueType is the plan for the case that the forge refuses the issue
-// type: the same plan with no type set, so the comment does not claim one
-// and the comment option and the follow-up judge what is left. It is the
-// one place the rule lives; callers render and judge the copy exactly as
-// they do the original.
-func (p Plan) WithoutIssueType() Plan {
-	p.IssueType = ""
-	return p
-}
-
-// SkipComment returns the note that explains a comment the comment option
-// leaves out, "" when the comment is posted. Suggest mode always posts:
-// the comment is all it writes. when_needed posts whatever the changes
-// cannot say on their own (duplicates, missing information, labels held
-// back for low confidence), and also when nothing changes, so a triage
-// never vanishes without a trace.
-func (p Plan) SkipComment() string {
-	if !p.Apply {
-		return ""
-	}
-	switch p.Comment {
-	case CommentNever:
-		return "The repository's comment option is never; no comment was posted."
-	case CommentWhenNeeded:
-		if len(p.Duplicates) > 0 || len(p.Missing) > 0 || p.HeldLabels > 0 || !p.Changes() {
-			return ""
-		}
-		return "The repository's comment option is when_needed and the comment had nothing the changes do not show " +
-			"(no possible duplicates, no missing information, no labels held back); no comment was posted."
-	default:
-		return ""
-	}
 }
 
 // Build checks every part of the model's result against what the forge says
 // now: labels must exist (and pass the allow or deny list), duplicates must
 // be issues of the repository other than the subject, candidates must be
 // assignable. Whatever is dropped is noted, so the preview explains the
-// comment. With apply it also decides what to set: labels the confidence
-// (or the decision model) allows, an assignee when the issue has none, the
-// forge's issue type that fits.
-func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opts Options, apply bool, res featurekit.TriageResult) (Plan, error) {
-	p := Plan{Res: res, Apply: apply, Threshold: opts.Threshold(), Comment: opts.CommentMode()}
+// comment. It also works out what the steps after it may write, whether or
+// not the workflow has such steps: labels the confidence (or the decision
+// model) allows, an assignee when the issue has none, the forge's issue type
+// that fits when it has none.
+func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opts Options, res featurekit.TriageResult) (Plan, error) {
+	p := Plan{Res: res, Threshold: opts.Threshold()}
 	p.Confident = res.Confidence >= p.Threshold
 
 	is, err := fg.GetIssue(ctx, repo, number)
@@ -175,9 +133,6 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opt
 		}
 	}
 
-	if !p.Apply {
-		return p, nil
-	}
 	// Each decided label already passed the threshold on its own. The
 	// result's confidence is only the type's probability and says nothing
 	// about a label.
@@ -187,35 +142,31 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opt
 		case issuekit.HasLabel(is.Labels, l):
 		case p.Confident || decided[strings.ToLower(l)]:
 			p.SetLabels = append(p.SetLabels, l)
-		default:
-			p.HeldLabels++
 		}
 	}
 	p.planNeedsInfo(is, labels, opts.NeedsInfoLabel)
 	if !p.Confident {
-		what := "nothing was set"
+		what := "no labels, assignee or issue type"
 		if len(p.SetLabels) > 0 {
-			what = "only the labels the decision model rated at least that likely were set, and nobody was assigned"
+			what = "only the labels the decision model rated at least that likely, and no assignee or issue type"
 		}
-		p.Notes = append(p.Notes, fmt.Sprintf("Confidence %s is below the threshold of %s; %s.",
+		p.Notes = append(p.Notes, fmt.Sprintf("Confidence %s is below the threshold of %s, so the triage offers %s.",
 			issuekit.Percent(res.Confidence), issuekit.Percent(p.Threshold), what))
 		return p, nil
 	}
 	switch {
-	case !opts.AssignOn() || len(p.Candidates) == 0:
+	case len(p.Candidates) == 0:
 	case len(is.Assignees) > 0:
 		// People decided already; the bot never overrides that.
-		p.Notes = append(p.Notes, "The issue is assigned already, so nobody else was assigned.")
+		p.Notes = append(p.Notes, "The issue is assigned already, so no assignee is offered.")
 	default:
 		p.Assign = p.Candidates[0].Login
 	}
-	if opts.TypeOn() {
-		types, err := fg.ListIssueTypes(ctx, repo)
-		if err != nil {
-			return p, err
-		}
-		p.planIssueType(is, res.Type, types)
+	types, err := fg.ListIssueTypes(ctx, repo)
+	if err != nil {
+		return p, err
 	}
+	p.planIssueType(is, res.Type, types)
 	return p, nil
 }
 
@@ -262,7 +213,7 @@ func (p *Plan) checkDuplicates(ctx context.Context, fg forge.Forge, repo forge.R
 	return nil
 }
 
-// planNeedsInfo adds the needs_info_label to a bug report that lacks
+// planNeedsInfo offers the needs_info_label for a bug report that lacks
 // information. The missing items count when the result is confident or
 // when the decision model rated one of them at or above the threshold on
 // its own, as with labels. The label bypasses the allow or deny list and
@@ -276,7 +227,7 @@ func (p *Plan) planNeedsInfo(is forge.Issue, labels []forge.Label, name string) 
 	canon := issuekit.LabelSet(labels)[strings.ToLower(name)]
 	switch {
 	case canon == "":
-		p.Notes = append(p.Notes, fmt.Sprintf("The needs_info_label %q is not a label of the repository, so it was not set.",
+		p.Notes = append(p.Notes, fmt.Sprintf("The needs_info_label %q is not a label of the repository, so it is not offered.",
 			safetext.ClipText(name, featurekit.MaxLabelLen)))
 	case issuekit.HasLabel(is.Labels, canon):
 		p.NeedsInfo = canon
@@ -326,7 +277,7 @@ func PickIssueType(typ string, types []forge.IssueType) string {
 	return ""
 }
 
-// planIssueType picks the issue type to set. An issue that has one keeps
+// planIssueType picks the issue type to offer. An issue that has one keeps
 // it: like an assignee, a type someone chose is never overridden.
 func (p *Plan) planIssueType(is forge.Issue, typ string, types []forge.IssueType) {
 	if len(types) == 0 {
@@ -335,7 +286,7 @@ func (p *Plan) planIssueType(is forge.Issue, typ string, types []forge.IssueType
 	name := PickIssueType(typ, types)
 	switch {
 	case name == "":
-		p.Notes = append(p.Notes, fmt.Sprintf("No issue type of this repository fits the triage type %q, so none was set.", typ))
+		p.Notes = append(p.Notes, fmt.Sprintf("No issue type of this repository fits the triage type %q, so none is offered.", typ))
 	case is.Type == "":
 		p.IssueType = name
 	case !strings.EqualFold(is.Type, name):
@@ -416,115 +367,6 @@ func Rank(cands []featurekit.AssigneeCandidate, areas []string, co forge.Codeown
 		ranked = ranked[:featurekit.MaxCandidates]
 	}
 	return ranked, dropped
-}
-
-var reasonText = map[string]string{
-	featurekit.ReasonCodeowner:    "code owner",
-	featurekit.ReasonRecentAuthor: "recent author",
-	featurekit.ReasonAreaExpert:   "knows the area",
-	featurekit.ReasonOther:        "other",
-}
-
-var typeText = map[string]string{
-	featurekit.TypeBug:      "Bug",
-	featurekit.TypeFeature:  "Feature request",
-	featurekit.TypeQuestion: "Question",
-	featurekit.TypeDocs:     "Documentation",
-	featurekit.TypeChore:    "Chore",
-	featurekit.TypeOther:    "Other",
-}
-
-// Render writes the comment. Model text goes through SafeText, and
-// logins and labels are code spans: a code span never notifies anyone,
-// and in apply mode the assignment notifies the assignee by itself.
-func Render(p Plan) string {
-	var b strings.Builder
-	b.WriteString("**OakAssistant triage**\n\n")
-	t := typeText[p.Res.Type]
-	if t == "" {
-		t = "Other"
-	}
-	fmt.Fprintf(&b, "**Type:** %s (confidence %s)", t, issuekit.Percent(p.Res.Confidence))
-	if p.IssueType != "" {
-		fmt.Fprintf(&b, ", issue type set to %s", safetext.Code(p.IssueType))
-	}
-	b.WriteString("\n")
-	// A Fast summary only recaps the type, labels and duplicates listed
-	// right here, so the comment leaves it out.
-	if d := p.Res.Decisions; d == nil || d.Depth != featurekit.DepthFast {
-		summary, _ := safetext.Clip(strings.TrimSpace(p.Res.Summary), featurekit.MaxTriageSummary)
-		b.WriteString("\n" + safetext.SafeText(summary) + "\n")
-	}
-
-	if len(p.Labels) > 0 {
-		head := "Suggested labels"
-		if p.Apply && p.HeldLabels == 0 {
-			head = "Labels"
-		}
-		fmt.Fprintf(&b, "\n**%s:** %s\n", head, codes(p.Labels))
-	}
-	if len(p.Duplicates) > 0 {
-		b.WriteString("\n**Possible duplicates:**\n")
-		for _, d := range p.Duplicates {
-			state := ""
-			if p.Closed[d.Number] {
-				state = " (closed)"
-			}
-			fmt.Fprintf(&b, "- #%d%s: %s\n", d.Number, state, safetext.Line(d.Reason, featurekit.MaxReasonLen))
-		}
-	}
-	if len(p.Areas) > 0 {
-		fmt.Fprintf(&b, "\n**Suspected area:** %s\n", codes(p.Areas))
-	}
-	if len(p.Candidates) > 0 {
-		head := "Who could look at it"
-		if p.Assign != "" {
-			head = "Assigned " + safetext.Code(p.Assign) + ". Candidates"
-		}
-		fmt.Fprintf(&b, "\n**%s:**\n", head)
-		for _, c := range p.Candidates {
-			why := reasonText[c.Reason]
-			if why == "" {
-				why = "other"
-			}
-			if d := safetext.Line(c.Detail, featurekit.MaxReasonLen); d != "" {
-				why += ": " + d
-			}
-			fmt.Fprintf(&b, "- %s (%s)\n", safetext.Code(c.Login), why)
-		}
-	}
-	if len(p.Missing) > 0 {
-		b.WriteString("\n**Missing information.** It would help if the reporter added:\n")
-		for _, m := range p.Missing {
-			fmt.Fprintf(&b, "- [ ] %s\n", safetext.Line(m, featurekit.MaxReasonLen))
-		}
-		if p.NeedsInfo != "" {
-			fmt.Fprintf(&b, "\nLabeled %s until the report is complete.\n", safetext.Code(p.NeedsInfo))
-		}
-	}
-	if d := p.Res.Decisions; d != nil && d.Depth == featurekit.DepthFast {
-		fmt.Fprintf(&b, "\n<sub>Quick triage by a decision model. Comment %s for a look at the code.</sub>\n",
-			safetext.Code(p.Trigger+" "+CommandName+" "+ArgThorough))
-	}
-	switch {
-	case p.Apply && !p.Confident && len(p.SetLabels) > 0:
-		fmt.Fprintf(&b, "\n<sub>The confidence is below this repository's threshold of %s, so OakAssistant set only the labels "+
-			"the decision model rated at least that likely and assigned nobody.</sub>\n", issuekit.Percent(p.Threshold))
-	case p.Apply && !p.Confident:
-		fmt.Fprintf(&b, "\n<sub>The confidence is below this repository's threshold of %s, so OakAssistant set no labels "+
-			"and assigned nobody.</sub>\n", issuekit.Percent(p.Threshold))
-	case !p.Apply:
-		b.WriteString("\n<sub>Suggestions only: OakAssistant changed nothing on this issue.</sub>\n")
-	}
-	return b.String()
-}
-
-func codes(items []string) string {
-	out := make([]string, len(items))
-	for i, s := range items {
-		out[i] = safetext.Code(s)
-	}
-	return strings.Join(out, ", ")
 }
 
 // recentIssueHints is how many of the newest open issues Prepare shows as

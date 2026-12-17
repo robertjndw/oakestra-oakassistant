@@ -36,7 +36,7 @@ describe('NewWorkflowDialog', () => {
   });
 
   it('keeps the choice across tabs and names it in the footer', async () => {
-    const { user, onChoose } = open(withCategories(['Code', 'Issues', 'Issues', 'Code', 'Messages and alerts', 'Code', 'Messages and alerts']));
+    const { user, onChoose } = open(withCategories(['Code', 'Issues', 'Issues', 'Code', 'Code', 'Code', 'Messages and alerts', 'Code', 'Messages and alerts']));
     const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
     expect(await within(dialog).findByRole('radio', { name: /^Blank workflow/ })).toBeInTheDocument();
     expect(within(dialog).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Code', 'Issues', 'Messages and alerts']);

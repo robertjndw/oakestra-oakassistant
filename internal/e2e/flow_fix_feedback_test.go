@@ -167,12 +167,12 @@ func TestFlowFixFailedRound(t *testing.T) {
 	}
 }
 
-// TestFlowFixHandOver hands over after max_feedback_rounds published
+// TestFlowFixHandOver hands over after max_rounds published
 // rounds, once: later feedback and commands start nothing, and merging
 // still ends the run with its status.
 func TestFlowFixHandOver(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue-apply", withSetting("max_feedback_rounds", 1)))
+	f.save(fixFlowDef(t, "fix-issue", withInput("hand_over", "max_rounds", int64(1))))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -258,7 +258,7 @@ func TestFlowFixPullGone(t *testing.T) {
 // waits for approval: the run ends quietly and nothing posts it again.
 func TestFlowFixDeletedPlanComment(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	is := planned(t, f, "fix-issue-apply")
+	is := planned(t, f, "fix-issue")
 	f.fake.DeleteComment(repoA, f.planComment(is.Number).ID)
 	f.poll()
 	f.settle()
@@ -275,7 +275,7 @@ func TestFlowFixDeletedPlanComment(t *testing.T) {
 // new request plans afresh.
 func TestFlowFixNewRequestAfterStop(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	is := planned(t, f, "fix-issue-apply")
+	is := planned(t, f, "fix-issue")
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak stop")
 	f.poll()
 	f.settle()
@@ -298,7 +298,7 @@ func TestFlowFixNewRequestAfterStop(t *testing.T) {
 // plan is shown, nothing reaches the forge, and the wait ends the run.
 func TestFlowFixDryRun(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	w := f.save(fixFlowDef(t, "fix-issue-apply"))
+	w := f.save(fixFlowDef(t, "fix-issue"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	run, err := f.eng.Start(t.Context(), engine.StartRequest{WorkflowID: w.ID, RepositoryID: f.repo.ID,
 		Subject: forge.IssueSubject(is.Number), DryRun: true, By: "admin"})
@@ -326,7 +326,7 @@ func TestFlowFixDryRun(t *testing.T) {
 // nor gives feedback a round answers; the approver does.
 func TestFlowFixApprovers(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue-apply", withSetting("approvers", []string{"maintainer"})))
+	f.save(fixFlowDef(t, "fix-issue", withSetting("approvers", []string{"maintainer"})))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()

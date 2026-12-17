@@ -201,7 +201,7 @@ func (e *Engine) namesCommand(ctx context.Context, repo forge.Repository, wfs []
 			}
 		}
 		addCases(def.CancelOn)
-		eachLiveStep(def, func(s *workflow.Step, _ string) {
+		eachStep(def, func(s *workflow.Step, _ string) {
 			if s.Repeat != nil {
 				addCases(s.Repeat.CancelOn)
 			}
@@ -536,7 +536,7 @@ func (e *Engine) offerOnce(ctx context.Context, fg forge.Forge, repo forge.Repos
 	refused := false
 	var hit bool
 	var err2 error
-	eachLiveStep(st.def, func(s *workflow.Step, path string) {
+	eachStep(st.def, func(s *workflow.Step, path string) {
 		if hit || err2 != nil || s.Wait == nil {
 			return
 		}
@@ -1079,7 +1079,7 @@ func (e *Engine) startCheck(ctx context.Context, fg forge.Forge, repo forge.Repo
 	var refusal string
 	var failure error
 	done := map[string]bool{}
-	eachLiveStep(def, func(s *workflow.Step, _ string) {
+	eachStep(def, func(s *workflow.Step, _ string) {
 		if done[s.Uses] || refusal != "" || failure != nil {
 			return
 		}

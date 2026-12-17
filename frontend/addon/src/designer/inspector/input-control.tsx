@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { useConnections, useRepositories } from '../../api';
 
 import type { CatalogInput, Json } from '../../api/types';
+import { LabelMultiSelect, LabelSelect, useLabelSource } from '../../components/label-picker';
 import { wordsOf } from '../../workflows/settings';
 import { useDesigner } from '../context';
 import type { DataGroup } from '../data';
@@ -44,7 +45,7 @@ function RepositoryOptions() {
 
 export const isTemplate = (v: unknown): v is string => typeof v === 'string' && v.includes('{{');
 
-type Mode = 'json' | 'integration' | 'text' | 'number' | 'boolean' | 'enum' | 'list' | 'map' | 'schema' | 'readonly';
+type Mode = 'json' | 'integration' | 'label' | 'labels' | 'text' | 'number' | 'boolean' | 'enum' | 'list' | 'map' | 'schema' | 'readonly';
 
 /**
  * How an input is shown. A string with a template in it is always text, whatever the type says,
@@ -56,11 +57,15 @@ export function modeFor(input: CatalogInput, value: Json | undefined): Mode {
   const type = input.type;
   if (isIntegrationInput(input) && type === 'string' && (value === undefined || typeof value === 'string')) return 'integration';
   if (type === 'schema') return value === undefined || (typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every((v) => typeof v === 'string')) ? 'schema' : 'readonly';
-  if (type.startsWith('list<')) return value === undefined || (Array.isArray(value) && value.every((v) => typeof v === 'string')) ? 'list' : 'readonly';
+  if (type.startsWith('list<')) {
+    if (value !== undefined && !(Array.isArray(value) && value.every((v) => typeof v === 'string'))) return 'readonly';
+    return input.format === 'label' && (value ?? []).every((v) => !isTemplate(v)) ? 'labels' : 'list';
+  }
   if (type.startsWith('map<')) return value === undefined || (typeof value === 'object' && value !== null && !Array.isArray(value)) ? 'map' : 'readonly';
   if (type === 'boolean') return value === undefined || typeof value === 'boolean' ? 'boolean' : 'readonly';
   if (type === 'integer' || type === 'number') return value === undefined || typeof value === 'number' ? 'number' : 'readonly';
   if (value !== undefined && typeof value !== 'string') return 'readonly';
+  if (input.format === 'label' && type === 'string') return 'label';
   return input.enum && (value === undefined || input.enum.includes(value)) ? 'enum' : 'text';
 }
 
@@ -149,9 +154,12 @@ export function InputControl({
   uses?: string;
 }) {
   const { samples } = useDesigner();
+  const source = useLabelSource();
   const id = `${idPrefix}-${input.name}`;
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-  const mode = modeFor(input, value);
+  const picked = modeFor(input, value);
+  // Without a repository to ask (a read-only view) a label is shown as plain text, a list of them as rows.
+  const mode: Mode = readOnly && picked === 'label' ? 'text' : readOnly && picked === 'labels' ? 'list' : picked;
   const words = inputLabel(input);
   const label = input.required ? words : `${words} (optional)`;
   const description = inputDescription(input);
@@ -218,6 +226,14 @@ export function InputControl({
           if (n === undefined || !Number.isNaN(n)) onChange(n);
         }}
       />,
+    );
+  }
+  if (mode === 'label') return row(<LabelSelect id={id} value={typeof value === 'string' ? value : ''} onChange={(name) => onChange(name === '' ? undefined : name)} source={source} />);
+  if (mode === 'labels') {
+    return row(
+      <div role="group" aria-label={words}>
+        <LabelMultiSelect value={(value as string[] | undefined) ?? []} onChange={(names) => onChange(names.length === 0 ? undefined : names)} source={source} max={input.max_items} />
+      </div>,
     );
   }
   if (mode === 'list') return row(<ListRows label={words} value={(value as string[] | undefined) ?? []} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(next.length === 0 ? undefined : next)} />);

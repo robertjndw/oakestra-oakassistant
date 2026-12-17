@@ -90,7 +90,7 @@ The checkout is main at SHA. Find the code the issue is about with grep, list_di
 
 ## Result
 
-Call finish once. The summary is shown to the maintainers in a comment; keep it short and factual. missing_information lists what the reporter should add, as short requests; leave it empty when the report is complete. Lists may be empty. With enough confidence the labels are set and the first candidate is assigned.
+Call finish once. The summary is shown to the maintainers in a comment; keep it short and factual. missing_information lists what the reporter should add, as short requests; leave it empty when the report is complete. Lists may be empty.
 
 
 --- end
@@ -144,7 +144,7 @@ The checkout is main at SHA. Find the code the issue is about with grep, list_di
 
 ## Result
 
-Call finish once. The summary is shown to the maintainers in a comment; keep it short and factual. missing_information lists what the reporter should add, as short requests; leave it empty when the report is complete. Lists may be empty. With enough confidence the labels are set and the first candidate is assigned.
+Call finish once. The summary is shown to the maintainers in a comment; keep it short and factual. missing_information lists what the reporter should add, as short requests; leave it empty when the report is complete. Lists may be empty.
 
 assistant: 
 tool: 1	package main

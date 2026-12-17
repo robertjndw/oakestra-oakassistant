@@ -1,7 +1,6 @@
 package enrichplan
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -19,27 +18,19 @@ const Marker = "oakassistant:" + featurekit.BugEnrichmentID
 
 // Option defaults.
 const (
-	DefaultBugLabel             = "bug"
 	DefaultReproducedLabel      = "reproduced"
 	DefaultCannotReproduceLabel = "cannot-reproduce"
 )
 
-// Options are the feature options of a repository. Pointers tell an
-// absent key (default) from an explicit "" (off).
+// Options are the enrich step's label inputs. Pointers tell an absent input
+// (default) from an explicit "" (off).
 type Options struct {
-	// BugLabel starts an enrichment when an issue has it on
-	// issue_opened, issue_reopened or issue_updated; "" turns that
-	// trigger off.
-	BugLabel *string `json:"bug_label,omitempty"`
-	// ReproducedLabel and CannotReproduceLabel are set in apply mode after
+	// ReproducedLabel and CannotReproduceLabel are the verdict label after
 	// a reproduction attempt, if the repository has them; "" turns either
 	// off.
-	ReproducedLabel      *string `json:"reproduced_label,omitempty"`
-	CannotReproduceLabel *string `json:"cannot_reproduce_label,omitempty"`
+	ReproducedLabel      *string
+	CannotReproduceLabel *string
 }
-
-// DefaultOptions is Options with every key at its default.
-const DefaultOptions = `{"bug_label":"bug","reproduced_label":"reproduced","cannot_reproduce_label":"cannot-reproduce"}`
 
 func orDefault(p *string, def string) string {
 	if p == nil {
@@ -47,9 +38,6 @@ func orDefault(p *string, def string) string {
 	}
 	return strings.TrimSpace(*p)
 }
-
-// BugLabelName is the label that marks a bug report.
-func (o Options) BugLabelName() string { return orDefault(o.BugLabel, DefaultBugLabel) }
 
 // ReproducedLabelName is the label for a reproduced bug.
 func (o Options) ReproducedLabelName() string {
@@ -134,39 +122,6 @@ func VerdictLabelName(o Options, verdict string) string {
 		return o.CannotReproduceLabelName()
 	}
 	return ""
-}
-
-// VerdictLabels picks the label a verdict earns in apply mode: only one
-// the repository already has (labels are never invented) and that the
-// issue does not carry yet. Labels are only ever added: whatever is on the
-// issue, a person may have set it, so nothing is removed.
-func VerdictLabels(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, o Options, verdict string, notes []string) (labels, notesOut []string, err error) {
-	want := ""
-	switch verdict {
-	case featurekit.VerdictReproduced:
-		want = o.ReproducedLabelName()
-	case featurekit.VerdictNotReproduced:
-		want = o.CannotReproduceLabelName()
-	}
-	if want == "" {
-		return nil, notes, nil
-	}
-	ls, err := fg.ListLabels(ctx, repo)
-	if err != nil {
-		return nil, notes, err
-	}
-	name, ok := issuekit.LabelSet(ls)[strings.ToLower(want)]
-	if !ok {
-		return nil, append(notes, fmt.Sprintf("Did not set the label %q: the repository has no such label.", want)), nil
-	}
-	is, err := fg.GetIssue(ctx, repo, number)
-	if err != nil {
-		return nil, notes, err
-	}
-	if issuekit.HasLabel(is.Labels, name) {
-		return nil, notes, nil
-	}
-	return []string{name}, notes, nil
 }
 
 var severityText = map[string]string{

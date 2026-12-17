@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // The data templates read is a plain tree of maps, lists and scalars,
@@ -174,14 +175,19 @@ func (e *Engine) fetchItem(ctx context.Context, fg forge.Forge, repo forge.Repos
 	return issueData(is, ref, me), nil
 }
 
-// runMap is run.* in finally.
-func runMap(r Run) map[string]any {
+// runMap is run.* in finally. uses is the step type of the step the run
+// ended at, so a finally step can tell where the run stood without knowing
+// the ids an author gave the steps.
+func runMap(r Run, def *workflow.Definition) map[string]any {
 	m := map[string]any{"state": r.State, "outcome": r.Outcome}
 	if r.Reason != "" {
 		m["reason"] = r.Reason
 	}
 	if r.EndStep != "" {
 		m["step"] = r.EndStep
+		if s := stepByID(def, r.EndStep); s != nil && s.Uses != "" {
+			m["uses"] = s.Uses
+		}
 	}
 	if len(r.EndEvent) > 0 {
 		m["event"] = r.EndEvent
@@ -205,4 +211,11 @@ func record(row *stepRow) map[string]any {
 		rec["event"] = row.Event
 	}
 	return rec
+}
+
+func stepByID(def *workflow.Definition, id string) *workflow.Step {
+	if def == nil {
+		return nil
+	}
+	return def.StepByID(id)
 }

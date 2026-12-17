@@ -6,7 +6,6 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { type Catalog, useIsAdmin, useRepositories, useSetWorkflowEnabled, useWorkflowCatalog, useWorkflows, type Workflow } from '../api';
-import { ImportProblems } from '../components/import-problems';
 import { NewWorkflowDialog } from '../components/new-workflow-dialog';
 import { SetupBanner } from '../components/setup-banner';
 import { triggerTitle } from '../designer/catalog';
@@ -64,7 +63,6 @@ export function WorkflowsPage() {
   return (
     <Page title="Workflows" description="What OakAssistant does: what starts a run, and the steps it takes." actions={query.data && query.data.length > 0 ? newButton : null}>
       <SetupBanner />
-      <ImportProblems />
       <QueryState query={query} skeleton="list" errorTitle="Could not load the workflows">
         {(rows) => (
           <DataList
@@ -84,7 +82,7 @@ export function WorkflowsPage() {
               />
             }
             renderItem={(workflow) => {
-              const mode = modeOf(workflow.definition);
+              const mode = modeOf(workflow.definition, catalog.data);
               const names = workflow.repository_ids.map((id) => repositories.data?.find((r) => r.id === id)?.full_name ?? '').filter(Boolean);
               return (
                 <Item>

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -67,48 +68,132 @@ func planBody(f *forgetest.Fake, issue int) string {
 	return ""
 }
 
-// TestPostStatus: each status writes today's line in place of the last one, a
+// ended is run.* in finally for a run that ended in state with outcome at
+// a step of type uses ("" for a wait or an end).
+func ended(state, outcome, uses, reason string) map[string]any {
+	run := map[string]any{"state": state, "outcome": outcome}
+	if uses != "" {
+		run["uses"] = uses
+	}
+	if reason != "" {
+		run["reason"] = reason
+	}
+	return run
+}
+
+// TestPostStatus: each status writes its line in place of the last one, a
 // line of a live run never replaces one that ended it, an unchanged line
 // writes nothing, and a comment someone deleted is not posted again once the
 // plan was posted.
 func TestPostStatus(t *testing.T) {
-	post := func(t *testing.T, f *forgetest.Fake, env steps.Env, in map[string]any) (steps.Result, error) {
+	post := func(t *testing.T, env steps.Env, in, run map[string]any) (steps.Result, error) {
 		t.Helper()
 		env.Inputs = in
+		if run != nil {
+			env.Data = map[string]any{"run": run}
+		}
 		return (&PostStatus{}).Run(t.Context(), env, (&memClaim{}).claim())
 	}
+	pull7 := map[string]any{"number": int64(7)}
+	stopped := ended("cancelled", "stopped", "fix.implement", "")
+	stopped["event"] = map[string]any{"author": "maint"}
 	t.Run("lines", func(t *testing.T) {
 		for _, tt := range []struct {
+			name string
 			in   map[string]any
+			run  map[string]any
+			pr   func(*forge.PullRequest)
 			want string
 		}{
-			{map[string]any{"status": "approved", "by": "maint"}, "Approved by `maint`, working on it."},
-			{map[string]any{"status": "opened", "pull": map[string]any{"number": int64(7)}}, "Opened #7."},
-			{map[string]any{"status": "stopped", "by": "maint"}, "Stopped by `maint`. `/oak fix` starts over."},
-			{map[string]any{"status": "stopped", "by": "maint", "pull": map[string]any{"number": int64(7)}}, "Stopped by `maint`. #7 stays open for people to finish."},
-			{map[string]any{"status": "expired", "days": int64(3)}, "Expired: nobody approved this plan in 3 days. `/oak fix` starts over."},
-			{map[string]any{"status": "no_plan", "reason": "The job did not finish within the job timeout of 30m0s. Raise it."},
+			{"approved", map[string]any{"status": "approved", "by": "maint"}, nil, nil, "Approved by `maint`, working on it."},
+			{"opened", map[string]any{"status": "opened", "pull": pull7}, nil, nil, "Opened #7."},
+			{"stopped", map[string]any{"status": "run_ended"}, stopped, nil, "Stopped by `maint`. `/oak fix` starts over."},
+			{"stopped with a pull request", map[string]any{"status": "run_ended", "pull": pull7}, stopped, nil,
+				"Stopped by `maint`. #7 stays open for people to finish."},
+			{"expired", map[string]any{"status": "run_ended", "days": int64(3)}, ended("cancelled", "timeout", "", "Nobody approved the plan in time."), nil,
+				"Expired: nobody approved this plan in 3 days. `/oak fix` starts over."},
+			{"plan failed", map[string]any{"status": "run_ended"}, ended("failed", "failed", "fix.plan", "The job did not finish within the job timeout of 30m0s. Raise it."), nil,
 				"No new plan: The job did not finish within the job timeout of 30m0s. `/oak fix <change>` to try again."},
-			{map[string]any{"status": "no_pull", "reason": "The job was not finished after 40 steps. Raise the steps. Ask @alice."},
+			{"plan comment failed", map[string]any{"status": "run_ended"}, ended("failed", "failed", "fix.post_plan", "The forge refused the comment."), nil,
+				"No new plan: The forge refused the comment. `/oak fix <change>` to try again."},
+			{"build failed", map[string]any{"status": "run_ended"}, ended("failed", "failed", "fix.implement", "The job was not finished after 40 steps. Raise the steps. Ask @alice."), nil,
 				"No pull request: The job was not finished after 40 steps. `/oak fix <change>` to try again."},
-			{map[string]any{"status": "no_pull", "reason": fixplan.ReasonBlocked("a.go is gone. Really.")},
+			{"pull request failed", map[string]any{"status": "run_ended"}, ended("cancelled", "cancelled", "forge.open_pull", "The run was cancelled."), nil,
+				"No pull request: The run was cancelled. `/oak fix <change>` to try again."},
+			{"blocked", map[string]any{"status": "run_ended"}, ended("failed", "blocked", "", fixplan.ReasonBlocked("a.go is gone. Really.")), nil,
 				"No pull request: The plan could not be implemented as written: a.go is gone. Really. `/oak fix <change>` to try again."},
-			{map[string]any{"status": "merged", "pull": map[string]any{"number": int64(7)}}, "Merged in #7."},
-			{map[string]any{"status": "closed", "pull": map[string]any{"number": int64(7)}}, "#7 was closed without merging. `/oak fix` starts over."},
+			{"not approved", map[string]any{"status": "run_ended"}, ended("cancelled", "not_approved", "", "The plan was revised as often as one run allows and never approved."), nil,
+				"No pull request: The plan was revised as often as one run allows and never approved. `/oak fix <change>` to try again."},
+			{"merged", map[string]any{"status": "pull_ended", "pull": pull7}, nil, func(p *forge.PullRequest) { p.State, p.Merged = forge.StateClosed, true }, "Merged in #7."},
+			{"closed", map[string]any{"status": "pull_ended", "pull": pull7}, nil, func(p *forge.PullRequest) { p.State = forge.StateClosed },
+				"#7 was closed without merging. `/oak fix` starts over."},
+			{"gone", map[string]any{"status": "pull_ended", "pull": pull7}, nil, nil, "#7 was closed without merging. `/oak fix` starts over."},
 		} {
-			f, env, is := setup(t)
-			f.AddComment(repoA, forge.IssueSubject(is.Number), bot, forge.WithMarker(fixplan.Marker, fixplan.PlanComment(demoPlan, "footer")))
-			if _, err := post(t, f, env, tt.in); err != nil {
-				t.Fatal(err)
-			}
-			if body := planBody(f, is.Number); !strings.HasSuffix(body, "\n\n"+tt.want+"\n") || !strings.Contains(body, "1. `a.go`") {
-				t.Errorf("%v: comment =\n%s", tt.in, body)
-			}
+			t.Run(tt.name, func(t *testing.T) {
+				f, env, is := setup(t)
+				f.AddComment(repoA, forge.IssueSubject(is.Number), bot, forge.WithMarker(fixplan.Marker, fixplan.PlanComment(demoPlan, "footer")))
+				if tt.pr != nil {
+					pr := f.AddPull(repoA, forge.PullRequest{Title: "fix", Author: forge.User{Login: bot}})
+					tt.in = maps.Clone(tt.in)
+					tt.in["pull"] = map[string]any{"number": int64(pr.Number)}
+					tt.want = strings.ReplaceAll(tt.want, "#7", "#"+strconv.Itoa(pr.Number))
+					f.UpdatePull(repoA, pr.Number, tt.pr)
+				}
+				if _, err := post(t, env, tt.in, tt.run); err != nil {
+					t.Fatal(err)
+				}
+				if body := planBody(f, is.Number); !strings.HasSuffix(body, "\n\n"+tt.want+"\n") || !strings.Contains(body, "1. `a.go`") {
+					t.Errorf("comment =\n%s", body)
+				}
+			})
+		}
+	})
+	// Nothing to add: the comment keeps its line, and the step says why.
+	t.Run("quiet", func(t *testing.T) {
+		withPull := map[string]any{"status": "run_ended", "pull": pull7}
+		runEnded := map[string]any{"status": "run_ended"}
+		for _, tt := range []struct {
+			name string
+			in   map[string]any
+			run  map[string]any
+			open bool
+		}{
+			{"done", runEnded, ended("done", "", "", ""), false},
+			{"cannot plan", runEnded, ended("done", "cannot_plan", "", "Too big."), false},
+			{"failure after the pull request opened", withPull, ended("failed", "failed", "fix.post_status", "The forge refused."), false},
+			{"timeout with a pull request", withPull, ended("cancelled", "timeout", "", ""), false},
+			{"issue closed", runEnded, ended("cancelled", "issue_closed", "fix.plan", ""), false},
+			{"plan comment deleted", runEnded, ended("cancelled", "comment_deleted", "", ""), false},
+			{"replaced", runEnded, ended("cancelled", "replaced", "fix.plan", ""), false},
+			{"workflow deleted", runEnded, ended("cancelled", "deleted", "fix.implement", ""), false},
+			{"wait failed", runEnded, ended("failed", "failed", "", "The forge kept failing."), false},
+			{"cancelled while waiting", runEnded, ended("cancelled", "cancelled", "", "The run was cancelled."), false},
+			{"pull request still open", map[string]any{"status": "pull_ended", "pull": pull7}, nil, true},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				f, env, is := setup(t)
+				f.AddComment(repoA, forge.IssueSubject(is.Number), bot, forge.WithMarker(fixplan.Marker, fixplan.PlanComment(demoPlan, "footer")))
+				in := maps.Clone(tt.in)
+				if tt.open {
+					pr := f.AddPull(repoA, forge.PullRequest{Title: "fix", Author: forge.User{Login: bot}})
+					in["pull"] = map[string]any{"number": int64(pr.Number)}
+				}
+				res, err := post(t, env, in, tt.run)
+				if err != nil || res.Note == "" || f.Calls("UpsertComment") != 0 || fixplan.LastLine(planBody(f, is.Number)) != "footer" {
+					t.Errorf("err %v, note %q, comment\n%s", err, res.Note, planBody(f, is.Number))
+				}
+			})
+		}
+	})
+	t.Run("run_ended outside finally", func(t *testing.T) {
+		_, env, _ := setup(t)
+		if _, err := post(t, env, map[string]any{"status": "run_ended"}, nil); !strings.Contains(failReason(err), "finally") {
+			t.Errorf("err = %v", err)
 		}
 	})
 	t.Run("no plan on a first plan", func(t *testing.T) {
 		f, env, is := setup(t)
-		if _, err := post(t, f, env, map[string]any{"status": "no_plan", "reason": "The model did not finish."}); err != nil {
+		if _, err := post(t, env, map[string]any{"status": "run_ended"}, ended("failed", "failed", "fix.plan", "The model did not finish.")); err != nil {
 			t.Fatal(err)
 		}
 		want := forge.WithMarker(fixplan.Marker, fixplan.StatusComment(nil, "No plan: The model did not finish. `/oak fix` to try again."))
@@ -118,7 +203,8 @@ func TestPostStatus(t *testing.T) {
 	})
 	t.Run("long and unsafe reason", func(t *testing.T) {
 		f, env, is := setup(t)
-		if _, err := post(t, f, env, map[string]any{"status": "no_pull", "reason": "Ask @alice <!-- oakassistant:x --> " + strings.Repeat("word ", 100)}); err != nil {
+		run := ended("failed", "failed", "fix.implement", "Ask @alice <!-- oakassistant:x --> "+strings.Repeat("word ", 100))
+		if _, err := post(t, env, map[string]any{"status": "run_ended"}, run); err != nil {
 			t.Fatal(err)
 		}
 		st := fixplan.LastLine(planBody(f, is.Number))
@@ -130,7 +216,7 @@ func TestPostStatus(t *testing.T) {
 		f, env, is := setup(t)
 		f.AddComment(repoA, forge.IssueSubject(is.Number), bot, forge.WithMarker(fixplan.Marker, fixplan.PlanComment(demoPlan, "Stopped by `maint`. `/oak fix` starts over.")))
 		before := planBody(f, is.Number)
-		if _, err := post(t, f, env, map[string]any{"status": "opened", "pull": map[string]any{"number": int64(7)}}); err != nil {
+		if _, err := post(t, env, map[string]any{"status": "opened", "pull": pull7}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if planBody(f, is.Number) != before || f.Calls("UpsertComment") != 0 {
@@ -140,7 +226,7 @@ func TestPostStatus(t *testing.T) {
 	t.Run("unchanged", func(t *testing.T) {
 		f, env, is := setup(t)
 		f.AddComment(repoA, forge.IssueSubject(is.Number), bot, forge.WithMarker(fixplan.Marker, fixplan.PlanComment(demoPlan, "Opened #7.")))
-		if _, err := post(t, f, env, map[string]any{"status": "opened", "pull": map[string]any{"number": int64(7)}}); err != nil {
+		if _, err := post(t, env, map[string]any{"status": "opened", "pull": pull7}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if n := f.Calls("UpsertComment"); n != 0 {
@@ -149,14 +235,14 @@ func TestPostStatus(t *testing.T) {
 	})
 	t.Run("deleted after posting", func(t *testing.T) {
 		f, env, is := setup(t)
-		res, err := post(t, f, env, map[string]any{"status": "stopped", "by": "maint", "posted": "done"})
+		res, err := post(t, env, map[string]any{"status": "run_ended", "posted": "done"}, stopped)
 		if err != nil || planBody(f, is.Number) != "" || res.Note == "" {
 			t.Errorf("err %v, comment %q, note %q", err, planBody(f, is.Number), res.Note)
 		}
 	})
 	t.Run("stopped before any plan", func(t *testing.T) {
 		f, env, is := setup(t)
-		if _, err := post(t, f, env, map[string]any{"status": "stopped", "by": "maint"}); err != nil {
+		if _, err := post(t, env, map[string]any{"status": "run_ended"}, stopped); err != nil {
 			t.Fatal(err)
 		}
 		if want := forge.WithMarker(fixplan.Marker, fixplan.StatusComment(nil, "Stopped by `maint`. `/oak fix` starts over.")); planBody(f, is.Number) != want {
@@ -166,7 +252,7 @@ func TestPostStatus(t *testing.T) {
 	t.Run("dry run", func(t *testing.T) {
 		f, env, _ := setup(t)
 		env.Run.DryRun = true
-		res, err := post(t, f, env, map[string]any{"status": "stopped", "by": "maint"})
+		res, err := post(t, env, map[string]any{"status": "run_ended"}, stopped)
 		if err != nil || res.Preview == nil || res.Preview.Posted || f.Calls("UpsertComment") != 0 {
 			t.Errorf("err %v, preview %+v", err, res.Preview)
 		}
@@ -259,15 +345,6 @@ func TestPlanPrepare(t *testing.T) {
 		f.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
 		if _, err := (&Plan{}).Prepare(t.Context(), env); !strings.HasPrefix(failReason(err), "skip: ") {
 			t.Errorf("err = %v", err)
-		}
-	})
-	t.Run("builds", func(t *testing.T) {
-		for after, mode := range map[string]string{"ask": "apply", "build": "apply", "stop": "suggest"} {
-			_, env, _ := setup(t)
-			env.Inputs = map[string]any{"after_plan": after}
-			if p, err := (&Plan{}).Prepare(t.Context(), env); err != nil || p.Mode != mode {
-				t.Errorf("after_plan %s: mode %q, err %v", after, p.Mode, err)
-			}
 		}
 	})
 }

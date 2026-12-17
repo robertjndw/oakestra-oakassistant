@@ -98,9 +98,6 @@ type Run struct {
 	Problem      string
 	ProblemSince time.Time
 	NextAt       time.Time
-	// Imported marks a run the import of the fixed features wrote
-	// (ImportTx); it has no rows of what came before it.
-	Imported bool
 	// ItemLess marks a run of a workflow whose triggers have no item (a
 	// webhook, a schedule, a form): RepositoryID is "" and Subject zero.
 	ItemLess  bool
@@ -115,7 +112,7 @@ func (r Run) Live() bool { return r.State == StateRunning || r.State == StateWai
 // A run without an item has no repository: NULL in the table, "" here.
 const runCols = `id, workflow_id, version, COALESCE(repository_id, '') AS repository_id, item_kind, item_number, dedupe_key, state, finally_state,
 	cond_state, decisions, data, automatic, author, dry_run, parent_run_id, outcome, reason, end_step, end_event,
-	end_row, note, problem, problem_since, next_at, imported, created_at, updated_at, ended_at`
+	end_row, note, problem, problem_since, next_at, created_at, updated_at, ended_at`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
@@ -124,7 +121,7 @@ func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var created, updated int64
 	err := row.Scan(&r.ID, &r.WorkflowID, &r.Version, &r.RepositoryID, &kind, &r.Subject.Number, &r.DedupeKey, &r.State,
 		&r.FinallyState, &r.CondState, &decisions, &data, &r.Automatic, &r.Author, &r.DryRun, &r.ParentRunID, &r.Outcome,
-		&r.Reason, &r.EndStep, &endEvent, &r.EndRow, &r.Note, &r.Problem, &since, &next, &r.Imported, &created, &updated, &ended)
+		&r.Reason, &r.EndStep, &endEvent, &r.EndRow, &r.Note, &r.Problem, &since, &next, &created, &updated, &ended)
 	if err != nil {
 		return Run{}, err
 	}

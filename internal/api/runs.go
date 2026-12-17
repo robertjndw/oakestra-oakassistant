@@ -59,13 +59,10 @@ type runJSON struct {
 	Automatic    bool                       `json:"automatic"`
 	Author       string                     `json:"author,omitempty"`
 	DryRun       bool                       `json:"dry_run"`
-	// Imported marks a run the import of the fixed features wrote; it
-	// cannot be retried.
-	Imported    bool   `json:"imported"`
-	ParentRunID string `json:"parent_run_id,omitempty"`
-	CreatedAt   int64  `json:"created_at"`
-	UpdatedAt   int64  `json:"updated_at"`
-	EndedAt     *int64 `json:"ended_at,omitempty"`
+	ParentRunID  string                     `json:"parent_run_id,omitempty"`
+	CreatedAt    int64                      `json:"created_at"`
+	UpdatedAt    int64                      `json:"updated_at"`
+	EndedAt      *int64                     `json:"ended_at,omitempty"`
 }
 
 // runStepJSON is one step row. waits_for is set on an open wait: its cases
@@ -156,7 +153,7 @@ func runView(r engine.Run, def *workflow.Definition) runJSON {
 		Item: it, TriggerEvent: trigger, StartedBy: engine.StartedByOf(r),
 		State: r.State, FinallyState: r.FinallyState, Outcome: r.Outcome, Reason: r.Reason, EndStep: r.EndStep, Note: r.Note,
 		Problem: r.Problem, ProblemSince: optMillis(r.ProblemSince), Decisions: dec, Automatic: r.Automatic,
-		Author: r.Author, DryRun: r.DryRun, Imported: r.Imported, ParentRunID: r.ParentRunID,
+		Author: r.Author, DryRun: r.DryRun, ParentRunID: r.ParentRunID,
 		CreatedAt: store.Millis(r.CreatedAt), UpdatedAt: store.Millis(r.UpdatedAt), EndedAt: optMillis(r.EndedAt),
 	}
 }

@@ -152,41 +152,23 @@ describe('Designer', () => {
     expect(seen[0]!.triggers.map((t) => t.event)).toEqual(['webhook.received', 'schedule.due']);
   });
 
-  it('leaves switched-off steps out until asked, and moves past them in one press', async () => {
+  it('moves a step one place at a time and stops at the ends', async () => {
     const user = userEvent.setup();
     const seen: WorkflowDefinition[] = [];
     const def: WorkflowDefinition = {
       ...small(),
-      settings: { extra: false },
       steps: [
         { id: 'look', uses: 'agent', with: { prompt: 'Look' } },
-        { id: 'more', uses: 'agent', if: { field: 'settings.extra', is: true } },
+        { id: 'more', uses: 'agent' },
         { id: 'tell', uses: 'notify.send', with: { text: 'Hi' } },
       ],
     };
     render(<Harness initial={def} onChange={(d) => seen.push(d)} />);
     await screen.findByRole('group', { name: 'Agent look' });
-    expect(screen.queryByRole('group', { name: 'Agent more' })).toBeNull();
-    // The gap between look and tell adds right after look, before the hidden step.
-    await user.click(screen.getByRole('button', { name: 'Add a step after Agent look' }));
-    await user.keyboard('{Escape}');
-
     await pick('Agent look');
+    expect(screen.getByRole('button', { name: 'Move up' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Move down' }));
-    expect(ids(seen[0]!)).toEqual(['more', 'tell', 'look']);
-    expect(screen.getByRole('button', { name: 'Move down' })).toBeDisabled();
-
-    const toggle = screen.getByRole('button', { name: 'Show 1 switched-off step' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    await user.click(toggle);
-    expect(await screen.findByRole('group', { name: 'Agent more' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hide 1 switched-off step' })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('keeps a switched-off step on the canvas while it has a problem', async () => {
-    const def: WorkflowDefinition = { ...small(), settings: { extra: false }, steps: [{ id: 'more', uses: 'agent', if: { field: 'settings.extra', is: true } }] };
-    render(<Harness initial={def} problems={[{ path: 'steps[0].with.prompt', message: 'Needs a prompt.' }]} />);
-    expect(await screen.findByRole('group', { name: 'Agent more' })).toBeInTheDocument();
+    expect(ids(seen[0]!)).toEqual(['more', 'look', 'tell']);
   });
 
   it('shows the data on an edge and copies the template of a field, also read-only', async () => {

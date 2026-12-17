@@ -8,25 +8,26 @@ OakAssistant is an [Oakestra](https://oakestra.io) root addon. What it does is w
 event in a code repository, a call to a webhook, a schedule or a form someone fills in. Steps can
 run an agent on a task you write, call an HTTP API, send a chat message, or work on a repository.
 
-Maintaining code repositories is the first use case, and it comes with four built-in workflow
+Maintaining code repositories is the first use case, and it comes with built-in workflow
 templates:
 
 - **Pull request review**: reviews a pull request at its head commit when someone asks, with inline
   comments on changed lines. It comments or requests changes; it never approves.
 - **Issue triage**: suggests a type, labels from the repository's own labels, likely duplicates
-  and an assignee for new issues, and can apply the labels and the assignee. It shows the model
-  how people labeled recent issues and which labels they removed after OakAssistant set them,
-  searches open and closed issues for duplicates, and can add a needs-info label to bugs.
+  and an assignee for new issues, in one comment. It shows the model how people labeled recent
+  issues and which labels they removed after OakAssistant set them, and searches open and closed
+  issues for duplicates. Add steps to it and it also sets the labels, the assignee and the type.
 - **Bug enrichment**: answers bug reports with what is missing, the files and commits it
   suspects and a reproduction recipe, and, if you allow it, tries to reproduce the bug.
-- **Fix issue**: turns an issue into a small pull request. It posts a short plan first, waits for
-  a maintainer's thumbs-up, then writes the change, opens the pull request and answers its review
-  comments.
+- **Fix issue**, in three templates: **Plan a fix** posts a plan for people to build, **Fix with
+  approval** posts the plan, waits for a maintainer's thumbs-up, then writes the change, opens the
+  pull request and answers its review comments, and **Fix right away** does the same without
+  waiting.
 
-Each of them only comments until you switch on the setting that lets it do more. Your own
-workflows use the same steps, plus a generic `agent` step that runs a task you write. A workflow
-can, for example, open a docs pull request in the docs repository and link it whenever a pull
-request changes documented behaviour (see [the docs
+Review, triage, enrichment and Plan a fix only comment. You add steps that write anything else in
+the designer. Your own workflows use the same steps, plus a generic `agent` step that runs a task
+you write. A workflow can, for example, open a docs pull request in the docs repository and
+link it whenever a pull request changes documented behaviour (see [the docs
 follow-up](#a-second-example-the-docs-follow-up)).
 
 It is built for private networks: it asks GitHub for changes instead of receiving webhooks, so it
@@ -42,10 +43,6 @@ names, and never processes the backlog that existed before a repository was firs
 you ask for a backfill. Only GitHub is supported today (github.com and GitHub Enterprise Server
 through a GitHub App).
 
-Updating from a version with the fixed features (a mode per feature and repository)? Read
-[Updating from the fixed features](#updating-from-the-fixed-features): the old settings are
-imported once, at the first start.
-
 Contents:
 
 - [How it works](#how-it-works)
@@ -54,7 +51,6 @@ Contents:
 - [First start: the setup checklist](#first-start-the-setup-checklist)
 - [Workflows](#workflows)
 - [Writing a workflow](#writing-a-workflow)
-- [Updating from the fixed features](#updating-from-the-fixed-features)
 - [Reproduction mode](#reproduction-mode)
 - [Model endpoints](#model-endpoints)
 - [Configuration reference](#configuration-reference)
@@ -266,8 +262,8 @@ the GitHub App and the language model, and "not checked since the addon started"
    "Using GitHub Enterprise Server?" first and enter the API address (`https://<host>/api/v3`). The
    check signs in as the App and lists any of the four permissions that is missing by name.
 
-   Contents: Read and write is only needed for Fix issue, and only to make the one commit and
-   branch of an approved fix. An App created before Fix issue existed has Contents read-only: the
+   Contents: Read and write is only needed for the fix templates, and only to make the one commit and
+   branch of a fix. An App created before they existed has Contents read-only: the
    check still passes and says that fixing issues needs more. To enable it, open the App's
    settings > "Permissions & events", set Contents to "Read and write" and save; then the owner
    of each installation accepts the new permission. Until then plans are posted and the other
@@ -353,9 +349,7 @@ events to react to. A repository nobody added yet that the account can see is ad
 save. While a
 Repository trigger has no repository the workflow is saved switched off, and the page says so;
 it cannot be switched on before. `GET
-/admin/v1/workflow-templates` returns the templates as YAML and as definitions. An installation that
-used the fixed features before workflows existed gets its workflows made for it, once; see
-[Updating from the fixed features](#updating-from-the-fixed-features).
+/admin/v1/workflow-templates` returns the templates as YAML and as definitions.
 
 ### The designer
 
@@ -383,8 +377,8 @@ text replaces only the task: the server still adds the data, its own rules and t
 Steps with an edited prompt don't use the [decision model](#optional-decision-model), and they need a
 runner image as new as the server.
 
-Templates contain the steps for all of their settings. Steps that the current settings switch off are
-hidden; **Show switched-off steps** displays them. Select one to find the setting that switches it on.
+To make a workflow do more, add steps or events; to make it do less, delete them. The workflow
+panel, which shows when nothing is selected, holds the [settings](#settings-of-a-workflow).
 
 ### The sidebar and Integrations
 
@@ -407,20 +401,23 @@ to the repository's page and `jobs` to Runs.
 
 ### The built-in workflows
 
-Four templates replace the fixed features. Each has a **settings** block whose
-values you edit in the designer (see [Settings](#settings-of-a-workflow)). With the default settings a
-template only comments (or posts a commenting review); one setting gives it the rights to do more.
+Six templates cover a repository: review, triage, enrichment and three for fixing issues. As
+shipped each only comments, except the two fix templates, which also write code to a branch of
+their own. To make a template do more, add steps or events (see [Making a template do
+more](#making-a-template-do-more)); to make it do less, delete them.
 
-| Template | Starts on | What it writes with the default settings | What the switch adds |
-| --- | --- | --- | --- |
-| `review` (Pull request review) | a review request for the assistant's account, `/oak review` on a pull request | One review per head commit, posted as a comment with inline comments on changed lines. It never requests changes and never approves. Afterwards it takes the assistant account's review request off the pull request. | `request_changes` lets the review request changes when the model's verdict asks for it. `auto_review` (and `review_drafts`) reviews every pull request when it opens, reopens, becomes ready or gets a new head, instead of only on request. |
-| `triage` (Issue triage) | an issue is opened or reopened, `/oak triage` (`/oak triage thorough`) | One triage comment, edited in place on later runs: type, labels from the repository's own, likely duplicates, a suggested assignee. Nothing else. A bug starts the Bug enrichment workflow on the same issue. | `apply_changes` also sets the labels the repository already has (at most `max_labels`, from `min_confidence` on), assigns the top candidate when the issue has no assignee, and gives an issue without one the forge's issue type that fits. The comment is written as `comment` says (`always`, `when_needed` or `never`). Never removes a label. |
-| `enrichment` (Bug enrichment) | an issue with the `bug` label is opened, reopened or updated, triage found a bug, `/oak enrich` | One comment, edited in place: what is missing, suspected files and commits, a reproduction recipe and, with [reproduction](#reproduction-mode) on, a verdict. | `apply_changes` also adds the `reproduced` or `cannot-reproduce` label after a verdict, when the repository has it. |
-| `fix-issue` (Fix issue) | the assistant account assigned to an open issue, `/oak fix [note]` | The plan, as one comment that says it is only a suggestion, and the status line under it. `/oak stop` takes the assistant off the assignees. It never writes code. | `after_plan: ask` waits for a maintainer's approval, then writes one commit on `oakassistant/issue-<n>` and opens a draft pull request that closes the issue. It answers the pull request's review feedback with commits and replies, until the pull request ends or `max_feedback_rounds` is reached. `after_plan: build` does the same right away, as an automatic run under the caps for automatic runs. |
+| Template | Starts on | What it does |
+| --- | --- | --- |
+| `review` (Pull request review) | a review request for the assistant's account, `/oak review` on a pull request | One review per head commit, posted as a comment with inline comments on changed lines. It never approves; with `request_changes` off (the default setting) it never requests changes either. Afterwards it takes the assistant account's review request off the pull request. |
+| `triage` (Issue triage) | an issue is opened or reopened, `/oak triage` (`/oak triage thorough`) | One triage comment, edited in place on later runs: type, labels from the repository's own, likely duplicates, a suggested assignee. It words the comment from the issue as it is when it posts. A bug starts the Bug enrichment workflow on the same issue (delete the `enrich` step to start none). No settings. |
+| `enrichment` (Bug enrichment) | an issue with the `bug` label is opened, reopened or updated, triage found a bug, `/oak enrich` | One comment, edited in place: what is missing, suspected files and commits, a reproduction recipe and, with [reproduction](#reproduction-mode) on, a verdict. No settings. |
+| `plan-fix` (Plan a fix) | the assistant account assigned to an open issue, `/oak fix [note]` | The plan, as one comment that says it is only a suggestion, and the status line under it. `/oak fix <change>` revises it; the run ends after 14 days without one. `/oak stop` takes the assistant off the assignees. It never writes code. Setting: `approvers`. |
+| `fix-issue` (Fix with approval) | the same | The plan, then a wait for a maintainer's approval (a thumbs-up on the plan comment or `/oak approve`). Once approved it writes one commit on `oakassistant/issue-<n>` and opens a draft pull request that closes the issue, then answers the pull request's review feedback with commits and replies until the pull request ends or `max_rounds` (5) published rounds are reached. Settings: `approvers`, `plan_expiry_days`, `max_changed_files`, `protected_paths`, `instructions`. |
+| `fix-now` (Fix right away) | the same | The same as Fix with approval without the wait: it plans, posts the plan, builds and opens the pull request right away, as an automatic run under the caps for automatic runs. Settings: `approvers`, `max_changed_files`, `protected_paths`, `instructions`. |
 
 Every repository template starts with one Repository trigger that names no repository: you give it
-the repositories it works on. The review template starts only on a request unless `auto_review` is
-on.
+the repositories it works on. The review template starts only on a request until you add the
+pull request events.
 
 One more works on issues: `issue-assistant` (Issue assistant) answers a new issue, or `/oak ask`,
 with one comment. It uses the plain Agent step, so you can change what it does by editing the prompt.
@@ -435,6 +432,90 @@ that exists, so saving is refused until you fill them in, and the error names th
 | `weekly-docs` (Weekly docs pull request) | Mondays at 6:00 UTC | An editing agent fixes the documentation of the `repository` setting and `forge.open_pull` proposes it as a draft pull request on a branch of its own. |
 | `question-to-chat` (Question to chat) | an admin's form on the workflow page | A model answers the question without any repository and `notify.send` posts the answer to the `chat` integration. |
 | `scheduled-report` (Scheduled report) | Mondays at 7:00 UTC | An agent reads the `repository` setting and writes the report its prompt asks for, and `notify.send` posts it to the `chat` integration. |
+
+### Making a template do more
+
+A template is a normal workflow: open it in the designer, add the steps or events you want and
+save.
+
+**Triage** offers what it found as outputs and writes none of it. Add the steps that write before
+the comment step, each taking what the triage offers (only what it is confident enough about,
+`min_confidence` on the triage step; labels the repository lacks and assignees that cannot be
+assigned are dropped and named in the step's preview). These are the workflow's `steps` with the
+three writing steps added; `when: when_needed` leaves the comment out when the issue already shows
+everything it would say:
+
+```yaml
+steps:
+  - id: triage
+    uses: triage
+  - id: issue_type
+    uses: forge.set_issue_type
+    with:
+      issue_type: "{{ steps.triage.issue_type }}"
+  - id: labels
+    uses: forge.add_labels
+    with:
+      labels: "{{ steps.triage.labels }}"
+  - id: assign
+    uses: forge.assign
+    with:
+      assignees: ["{{ steps.triage.assignee }}"]
+  - id: comment
+    uses: triage.post
+    with:
+      draft: "{{ steps.triage.draft }}"
+      when: when_needed
+  - id: enrich
+    if:
+      field: steps.triage.type
+      is: bug
+    uses: start_workflow
+    with:
+      workflow: Bug enrichment
+```
+
+The comment reads the issue when it posts, so it says a label, the assignee or the issue type is
+set only when the issue has it: with these steps, without some of them, or when the forge refused
+one. Delete the `comment` step for a triage without a comment. Further inputs of the `triage` step
+(`label_allowlist`, `label_denylist`, `max_labels`, `needs_info_label`, `depth`) narrow what it
+offers.
+
+**Enrichment** only comments. To add a label for the reproduction verdict, add a step after the
+comment (`verdict_label` is empty when the verdict earns no label, which skips the step; the
+`reproduced_label` and `cannot_reproduce_label` inputs of the `enrich` step name the labels):
+
+```yaml
+  - id: verdict
+    uses: forge.add_labels
+    with:
+      labels: ["{{ steps.enrich.verdict_label }}"]
+```
+
+The bug label it looks for is the literal `bug` in the workflow's condition; change it there. To
+start only from triage and the command, delete the three issue events of the trigger.
+
+**Review** starts on a review request and `/oak review`. To review every pull request without
+being asked, add the events to the Repository trigger:
+
+```yaml
+triggers:
+  - repository:
+      repositories: [github:oakestra/oakestra]
+      events:
+        - event: pull.review_requested
+        - command: review
+          on: pull
+        - event: pull.opened
+        - event: pull.reopened
+        - event: pull.ready_for_review
+        - event: pull.head_changed
+```
+
+A draft is then only reviewed when somebody asked (a review request, the command or a manual run):
+that is the `any` part of the workflow's condition, which changes nothing while only those events
+start it. Delete it to review drafts automatically too. `request_changes` is the one setting, since
+the `review` and `review.post` steps share it: the model is told what its verdict does.
 
 ### Managing workflows
 
@@ -463,8 +544,7 @@ canonical `definition` JSON and as `yaml`, settings references kept, whenever it
 `GET/PUT/DELETE /workflows/{id}`, `POST /workflows/{id}/enable` and `/disable`,
 `GET /workflows/{id}/versions`, `GET /workflows/{id}/export` (YAML), `POST /workflows/{id}/runs`,
 `GET /workflows/{id}/backfill`, `GET /workflows/{id}/outcomes`, `GET /runs`, `GET /runs/{id}`,
-`POST /runs/{id}/retry` and `/cancel`, `GET /workflow-templates`, `GET /workflow-catalog` and
-`GET /import`.
+`POST /runs/{id}/retry` and `/cancel`, `GET /workflow-templates` and `GET /workflow-catalog`.
 
 Outside services that workflows send to are integrations (an HTTP API, or a Slack, Mattermost or
 Discord incoming webhook), kept by name with their secret sealed and never returned:
@@ -489,12 +569,12 @@ or in a wait. The built-in templates use these:
 | --- | --- | --- |
 | `/oak review` | on a pull request | review |
 | `/oak triage` | on an issue | triage |
-| `/oak triage thorough` | on an issue; that one triage reads the code even when the workflow's `depth` is `fast` | triage |
+| `/oak triage thorough` | on an issue; that one triage reads the code even when the triage step's `depth` is `fast` | triage |
 | `/oak enrich` | on an issue | enrichment |
 | `/oak ask` | on an issue | issue assistant |
-| `/oak fix [note]` | on an issue: plan a fix (with a note, or while the plan waits, revise the plan); on the assistant's pull request: ask for changes | fix issue |
-| `/oak approve` | on an issue whose plan waits: approve it, same as a thumbs-up | fix issue (approval) |
-| `/oak stop` | on the issue or the assistant's pull request: end the run | fix issue |
+| `/oak fix [note]` | on an issue: plan a fix (with a note, or while the plan waits, revise the plan); on the assistant's pull request: ask for changes | plan-fix, fix-issue, fix-now |
+| `/oak approve` | on an issue whose plan waits: approve it, same as a thumbs-up | fix-issue |
+| `/oak stop` | on the issue or the assistant's pull request: end the run | plan-fix, fix-issue, fix-now |
 
 With an assistant account (see setup step 3), a mention of it at the start of a line works in
 place of `/oak`: `@OakAssistant review`, `@OakAssistant, triage thorough`, `@OakAssistant fix`.
@@ -540,8 +620,7 @@ day.
 - **Skipped** means the workflow's condition said no. The run keeps the question, the answer and
   the model that gave it, and is pruned after 30 days.
 - **Retry** resumes a failed or cancelled run at the step that ended it, keeping the earlier
-  outputs. It is refused for a deleted workflow's run, for a run that was carried over from the
-  fixed features, and when another live run of the workflow is on the same item.
+  outputs. It is refused for a deleted workflow's run and when another live run of the workflow is on the same item.
 - **Cancel** ends a live run; its `finally` steps run.
 - A job's service on Oakestra is deleted as soon as the job ends.
 
@@ -561,7 +640,7 @@ pick up to 100 per batch, for example only the ones without labels
 automatic trigger's key, so an issue is handled by a trigger or by a backfill, never both.
 A batch can be a dry run. A disabled workflow can only be backfilled as a dry run.
 
-**Accuracy (outcomes).** A week after a triage workflow wrote to an issue (not a dry run), the
+**Accuracy (outcomes).** A week after a triage workflow wrote to an issue (its comment, labels, assignee or type; not a dry run), the
 server checks once what people did with it: labels kept or removed, suggested labels someone
 added, labels people added that triage missed, whether the assignee and issue type stayed,
 whether the issue was closed as a duplicate, and the thumbs on the comment. Only changes by people
@@ -637,38 +716,50 @@ and the size limit are applied after the template.
 
 ### Fix issue
 
-The `fix-issue` workflow hands an issue to the assistant while a maintainer stays in charge of
-what lands. Its `after_plan` setting says how far it goes: `stop` (the default) ends after the
-plan, `ask` goes on as follows, and `build` skips the approval in step 2 and builds right away.
+Three templates hand an issue to the assistant while a maintainer stays in charge of what lands.
+They start the same way (the assistant account assigned to an open issue, or `/oak fix`) and differ
+in the steps they hold:
+
+- `plan-fix` (Plan a fix) ends after the plan: steps 1 and 2 below, with no approval and no
+  writing. It never writes code.
+- `fix-issue` (Fix with approval) goes through all five steps.
+- `fix-now` (Fix right away) skips the approval in step 2 and builds right away, as an automatic
+  run under the caps for automatic runs.
+
+To move from one to another, start a new workflow from the other template. There is no setting
+that turns the build on.
 
 1. Assign the assistant account to the issue, or comment `/oak fix` (with a note if you want to
    steer it). The `fix.plan` step writes a plan and `fix.post_plan` posts it as one comment.
-2. With `ask`, the run waits for an approval: a thumbs-up on the plan comment, given after its
+2. In `fix-issue`, the run waits for an approval: a thumbs-up on the plan comment, given after its
    current text, or `/oak approve`. `/oak fix <change>` while it waits writes a different plan (the
    previous plan and the change go into the prompt) and posts the comment again, which makes older
    thumbs-ups void. `/oak stop` ends the run. A `/oak fix <note>` that arrives while a plan is still
    being written is kept and revises it once it is posted. A plan revised 20 times without an
-   approval ends the run without building (outcome `not_approved`).
+   approval ends the run without building (outcome `not_approved`). In `plan-fix`, `/oak fix
+   <change>` revises the plan the same way.
 3. `fix.implement` writes the change with the edit tools, and `forge.open_pull` commits it to
-   `oakassistant/issue-<n>` and opens a draft pull request that closes the issue and asks
-   whoever approved to review.
+   `oakassistant/issue-<n>` and opens a draft pull request that closes the issue (in `fix-issue`
+   asking whoever approved to review).
 4. Review as usual. `fix.feedback` answers feedback from approvers: each item gets a fix commit
    and a thumbs-up, or a reply of two sentences at most when the bot disagrees or cannot tell.
    `/oak fix <change>` on the pull request works too. `fix.push_and_reply` commits and answers.
-5. Merging or closing the pull request ends the run. After `max_feedback_rounds` (5) published
-   rounds the bot says so once (`fix.hand_over`) and leaves the rest to people.
+5. Merging or closing the pull request ends the run. After `max_rounds` (5, an input of
+   `fix.hand_over`) published rounds the bot says so once and leaves the rest to people.
 
 The plan comment is the one place to look: `fix.post_status` writes its last line, which says
 where the run stands (waiting for approval, working, the pull request, or why it stopped and
-how to retry). A retry after a closed pull request uses a new branch
+how to retry). The status steps in the template's `finally` block work the line out from how the
+run ended, so it stays right if you change the steps. A retry after a closed pull request uses a new branch
 (`oakassistant/issue-<n>-2`), never the old one. A plan that is neither approved nor revised for
-`plan_expiry_days` (14) is dropped: with `ask` the run ends as expired, with `stop` it ends as done.
+`plan_expiry_days` (14) is dropped: in `fix-issue` the run ends as expired, in `plan-fix` (which
+waits 14 days for a revision) it ends as done.
 
 Only people with write access can steer a run, narrowed by the `approvers` setting (`from` on
 the matchers of the commands, the approval, the stop and the feedback): empty means everyone with
 write access. A workflow that listens to `issue.assigned_to_assistant` on a repository must be
-the only enabled one there. The plan comment is one comment that is edited in place (with
-`after_plan: ask`; the last line differs for the other values):
+the only enabled one there, so enable one of the three per repository. The plan comment is one
+comment that is edited in place (in `fix-issue`; the last line differs in the others):
 
 ```text
 **OakAssistant plan**
@@ -769,17 +860,17 @@ The pieces, in the order a run goes through them:
 
 ### Settings of a workflow
 
-A `settings` block at the top holds the workflow's fixed values: the options of the
-[built-in workflows](#the-built-in-workflows) are settings, and your own workflows can have
-them. In the designer you edit a setting in the step that uses it. Settings that several steps
-use, or that switch steps on and off, are in the workflow panel, which shows when nothing is
-selected. Saving a changed value makes a new version, and a run keeps the settings of the version
-it started with.
+A `settings` block at the top holds the workflow's fixed values: what two or more places share
+(the approvers of a fix, the paths it never writes) or what the author must fill in (the repository
+and chat of the alert and report templates). A setting is only a value, so it cannot turn a step on
+or off: to change what a workflow does, add or delete a step or an event. In the designer you edit a setting in the step that uses it. Settings
+that several steps use are in the workflow panel, which shows when nothing is selected. Saving a
+changed value makes a new version, and a run keeps the settings of the version it started with.
 
 ```yaml
 name: Ask for missing information
 settings:
-  on_edit: false                         # short form: the value alone, its type follows from it
+  maintainers: [alice, bob]              # short form: the value alone, its type follows from it
   label:
     value: needs-info                    # long form: value, type and what the designer shows
     type: label
@@ -800,9 +891,15 @@ triggers:
       repositories: [github:oakestra/oakestra]
       events:
         - event: issue.opened
-        - event: issue.updated
-          if: {field: settings.on_edit, is: true}    # the event is absent while this is false
+        - command: needinfo
+          on: issue
+          from: ["{{ settings.maintainers }}"]   # the list is spliced in
+          once_per: event
 once_per: item
+if:
+  not:
+    field: item.labels
+    contains: "{{ settings.label }}"             # a field compared with the setting's value
 steps:
   - id: ask
     uses: forge.comment
@@ -811,14 +908,14 @@ steps:
       marker: needinfo
   - id: label
     uses: forge.add_labels
-    if: {not: {field: settings.label, is: ""}} # only looks at settings: switched off when false
     with:
-      labels: ["{{ settings.label }}", "{{ settings.extra_labels }}"]   # the list is spliced in
+      labels: ["{{ settings.label }}", "{{ settings.extra_labels }}"]
   - id: answer
     wait:
       for:
         answered:
           - command: needinfo
+            from: ["{{ settings.maintainers }}"]
       timeout: "{{ settings.wait_days }}d"
 ```
 
@@ -848,15 +945,11 @@ steps:
   number stays a number, a list a list); inside text it becomes text, for scalar settings only. A
   list setting placed as one element of a list is spliced in, in an input and in `from`
   (`labels: ["triage", "{{ settings.extra }}"]`). A wait's `timeout` may be
-  `"{{ settings.days }}d"`. A condition may test `field: settings.x` and use settings in `is`,
-  `in` and `contains`.
-- **Switching things off.** A trigger, an event of a repository trigger, a `cancel_on` entry or a
-  case of a wait may have an `if` that looks only at settings; while it is false the matcher is not
-  there, so its event stores no run (a workflow whose triggers are all off is refused). A
-  repository trigger whose own `if`, or the `if` of every one of its events, is false is switched
-  off as a whole: it listens nowhere, and the other triggers keep their position. A step whose `if` looks only at settings
-  and is false is switched off: the run shows it as skipped, with the reason "It is switched off in
-  the workflow's settings."
+  `"{{ settings.days }}d"`. A condition may use settings in `is`, `in` and `contains`, as the value
+  a field is compared with.
+- **No conditions on a setting.** A condition on a setting itself (`field: settings.x`), and an
+  `if` on a trigger or on an event or command of a repository trigger (it could only look at
+  settings), are refused. Delete the step or the event instead.
 - **Constants.** `workflow.Expand` puts every value in place once, before the definition is
   checked or run, so nothing an issue, a pull request, a comment or a model says can reach or
   change a setting. The checks judge the result: a setting cannot carry what a literal input would
@@ -882,13 +975,11 @@ triggers:
           on: issue
           once_per: event
         - event: pull.opened
-          if: {field: settings.auto_review, is: true}
 ```
 
 A **repository trigger** names the repositories it listens to and, under `events`, the matchers
 that start a run: an `event: <name>` or a `command: <name>`, one of the two, each with its own
-`on`, `from`, `once_per` and `if`. It may carry an `id` and an `if` (settings only) of its own
-next to `repository`. A workflow may have several repository triggers, for other repositories or
+`on`, `from` and `once_per`. It may carry an `id` next to `repository`. A workflow may have several repository triggers, for other repositories or
 other events. A trigger starts runs only on the repositories it names itself: saving resolves
 each reference to the repository's id, so renaming an account later changes nothing. Naming no
 repository is fine in a draft or a template, not in a workflow that is switched on. Any other
@@ -1039,7 +1130,7 @@ own, and `instructions`). `settings.<name>` reads a [setting](#settings-of-a-wor
 | `event` | what started the run (or ended a wait): `name`, `author`, `item`, `comment` (`id`, `url`, `body`, `author`), `command` (`name`, `args`, `note`: everything after the name to the end of the comment) and, for `pull.feedback`, `feedback` |
 | `steps.<id>` | a step's record: `state` (done, skipped, failed), `outcome` where the step has one, and its outputs. A step reads only steps before it, and after a repeat its steps read as their last iteration |
 | `loop.index`, `loop.previous.<id>` | inside a repeat: the iteration (from 0) and a step of the previous iteration |
-| `run` | only in `finally`: `state`, `outcome`, `reason`, `step` (the step that ended the run) and `event` |
+| `run` | only in `finally`: `state`, `outcome`, `reason`, `step` (the id of the step that ended the run), `uses` (that step's type, such as `fix.plan`, so a finally step can tell where the run stood without knowing the ids an author gave the steps) and `event` |
 
 A reference to a missing value skips the step that needs it (and so on down the chain) when the
 input is required; an optional input falls back to its default or stays unset.
@@ -1129,7 +1220,7 @@ finally:
   thumbs-up whose comment was deleted ends the run quietly.
 - **repeat** runs its steps at most `max` times, until its `until` condition holds after an
   iteration. Its outcome is `until` or `max`. It may nest three deep. `cancel_on` on a repeat
-  cancels the run only while it is inside it (fix issue: closing the issue while it plans).
+  cancels the run only while it is inside it (the fix templates: closing the issue while it plans).
 - **end** ends the run as `done`, `failed` or `cancelled`, with an `outcome` (a name, used as
   `run.outcome`) and a `reason` (a sentence people read, at most 1000 characters; templates are
   allowed). This is how a step's verdict stops a workflow: a step type declares outcomes
@@ -1206,9 +1297,15 @@ a `{{` in them is plain text (or, in the two layouts, the review's own placehold
 The types of values: `string`, `integer`, `number`, `boolean`, `list<...>`, `map<...>`, `login`,
 `repository` (`connection:owner/name`), `item`, `issue`, `pull`, `comment`, `branch`,
 `changes` (the files an editing agent changed), `event` and the results of a step type (`review`,
-`triage`, `enrichment`, `fix_plan`, `fix_replies`). A value is checked when the workflow is
+`triage`, `triage_draft`, `enrichment`, `fix_plan`, `fix_replies`). A value is checked when the workflow is
 saved: text, for example, never becomes a login or a branch, so a model cannot choose whom to
 assign or where to push.
+
+The agent steps `review`, `triage`, `enrich`, `fix.plan`, `fix.implement` and `fix.feedback` also
+take a `prompt`, the model's task, which the designer fills with the built-in text. Your text
+replaces only that task: the fenced data, the rules the server relies on and the result format are
+added whatever it says, and values placed into it with templates are untrusted data, fenced apart
+from it. At most 16000 characters. The tables below leave it out.
 
 ##### `agent`
 
@@ -1218,6 +1315,7 @@ nobody.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `workspace` | `string` | `"repository"` | repository checks out a repository's default branch head for the model to work in; none checks nothing out, so the model works on the prompt alone with no tool but finish (a workflow started by a webhook, a schedule or a form needs no repository for it). Written out. One of `repository`, `none`. |
 | `repository` | `repository` |  | The repository to check out, as connection:owner/name; the run's repository when left out. The runner gets a read-only clone token for this repository alone, and its changes can only be committed there. Written out. |
 | `tools` | `string` | `"read"` | read gives read-only tools; run adds commands without network where the checked-out repository has reproduction on; edit lets the model change files, which become the changes output; edit_run is edit with commands. The server grants what the checked-out repository allows and never more. Written out. One of `read`, `run`, `edit`, `edit_run`. |
 | `context` | `list<string>` | `["item"]` | What the server fetches about the run's item and shows the model, fenced as untrusted: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Each is capped, and the prompt says what was cut. Written out. One of `item`, `item.diff`, `item.comments`; at most 3 entries. |
@@ -1254,26 +1352,33 @@ Outputs: `url` (string); `posted` (boolean).
 
 ##### `triage`
 
-Works out an issue's type, labels from the repository's own, likely duplicates and an assignee, and
-renders the triage comment.
+Works out an issue's type, labels from the repository's own, likely duplicates and an assignee.
+Writes nothing: the steps after it do.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `label_allowlist` | `list<string>` | `[]` | Only these labels may be chosen; empty for every label. Not together with label_denylist. Written out. At most 100 characters; at most 100 entries. |
 | `label_denylist` | `list<string>` | `[]` | Labels that are never chosen. Written out. At most 100 characters; at most 100 entries. |
 | `max_labels` | `integer` | `3` | The most labels per issue. 0 to 10. |
-| `assign` | `boolean` | `true` | Offers the top candidate as the assignee output when the issue has none. |
-| `min_confidence` | `number` | `0.7` | The confidence the triage needs before labels and the assignee become outputs. 0 to 1. |
-| `issue_type` | `boolean` | `true` | Offers the forge's issue type that fits the triage type as the issue_type output. |
-| `depth` | `string` | `"fast"` | fast lets the decision model triage alone when there is one; thorough always reads the code. Written out. One of `fast`, `thorough`. |
+| `min_confidence` | `number` | `0.7` | The confidence the triage needs before it offers labels, an assignee and an issue type. 0 to 1. |
+| `depth` | `string` | `"fast"` | fast lets the decision model triage alone when there is one and the prompt is the built-in one; thorough always reads the code. Written out. One of `fast`, `thorough`. |
 | `label_instructions` | `map<string>` | `{}` | The admins' rule for when a label applies, by label name. Written out. At most 500 characters; at most 100 entries. |
-| `needs_info_label` | `string` | `""` | A label for bugs whose report lacks information; empty for none. Written out. At most 100 characters. |
-| `comment` | `string` | `"always"` | When the post_comment output is true. One of `always`, `when_needed`, `never`. |
-| `apply` | `boolean` | `false` | Word the comment as if the labels, assignee and type are set; turn it on when the workflow sets them. |
+| `needs_info_label` | `string` | `""` | A label offered for bugs whose report lacks information; empty for none. Written out. At most 100 characters. |
 
 Outputs: `result` (triage); `type` (string); `confidence` (number); `labels` (list<string>);
-`assignee` (login); `issue_type` (string); `comment` (string); `post_comment` (boolean);
-`comment_refused` (string); `post_comment_refused` (boolean).
+`assignee` (login); `issue_type` (string); `draft` (triage_draft).
+
+##### `triage.post`
+
+Posts or updates the issue's triage comment. It says a label, the assignee or the issue type is set
+only when the issue shows it, so put it after the steps that set them.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `draft` | `triage_draft` |  | The triage step's draft. Required. |
+| `when` | `string` | `"always"` | always posts the comment; when_needed only when it says something the issue does not show (possible duplicates, missing information, labels not on the issue) or the issue shows nothing of the triage. Written out. One of `always`, `when_needed`. |
+
+Outputs: `comment` (comment); `url` (string).
 
 ##### `enrich`
 
@@ -1296,13 +1401,12 @@ Outcomes: `planned`, `cannot_plan`.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `instructions` | `string` | `""` | The admins' guidance for the plan, shown to the model as trusted text. Written out. At most 4000 characters. |
+| `instructions` | `string` | `""` | The admins' guidance for the plan, shown to the model as trusted text after whichever task prompt holds. Written out. At most 4000 characters. |
 | `note` | `string` |  | What the person who asked wrote after the command; templated values are untrusted data, fenced in the prompt. At most 8000 characters. |
 | `change_request` | `string` |  | A change asked of the previous plan; templated values are untrusted data, fenced in the prompt. At most 8000 characters. |
 | `previous_plan` | `fix_plan` |  | The plan to revise. Untrusted data: a model wrote it from the issue, so the prompt fences it. |
 | `note_author` | `login` |  | Who wrote the note. |
 | `change_request_author` | `login` |  | Who asked for the change. |
-| `after_plan` | `string` | `"stop"` | What follows the plan: with ask or build the prompt says the plan is the brief of the job that builds it, with stop that it is for people to read. Written out. One of `stop`, `ask`, `build`. |
 | `protected_paths` | `list<string>` | `[".github/"]` | Path prefixes the assistant never commits to. Written out. At most 200 characters; at most 50 entries. |
 | `max_changed_files` | `integer` | `20` | The most files one change may touch. 1 to 100. |
 
@@ -1316,7 +1420,7 @@ it says why.
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `plan` | `fix_plan` |  | The plan step's plan. Required. |
-| `after_plan` | `string` | `"stop"` | What follows the plan, which its last line says: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now. Written out. One of `stop`, `ask`, `build`. |
+| `next` | `string` | `"stop"` | What the comment's last line says follows the plan: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now. It is only wording: the workflow's steps decide what happens. Written out. One of `stop`, `ask`, `build`. |
 
 Outputs: `comment` (comment); `url` (string).
 
@@ -1412,11 +1516,10 @@ Replaces the last line of the plan comment with where the run stands.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `status` | `string` |  | Which status line to write. Required, written out. One of `approved`, `opened`, `merged`, `closed`, `stopped`, `expired`, `no_plan`, `no_pull`. |
-| `by` | `login` |  | Who approved or stopped. |
+| `status` | `string` |  | Which status line to write: approved and opened while the run goes on; pull_ended once the pull request was merged or closed, read from the pull request; run_ended in finally, worked out from how the run ended (stopped, no plan, no pull request, expired, or nothing to add). Required. Written out. One of `approved`, `opened`, `pull_ended`, `run_ended`. |
+| `by` | `login` |  | Who approved, for approved. |
 | `pull` | `pull` |  | The run's pull request, when it has one. |
-| `reason` | `string` |  | A plain sentence saying why, for no_plan and no_pull. At most 1000 characters. |
-| `days` | `integer` | `14` | How long the plan waited, for expired. Written out. 1 to 90. |
+| `days` | `integer` | `14` | How long the plan waited for an approval, for an expired run. Written out. 1 to 90. |
 | `posted` | `string` |  | The state of the step that posts the plan comment (steps.<id>.state). Once it ran, a status only edits that comment and never posts it again, so a comment somebody deleted stays deleted. |
 
 ##### `forge.comment`
@@ -1472,8 +1575,6 @@ Gives an issue one of the forge's issue types.
 | `on` | `item` |  | The issue or pull request to act on; the run's item when left out. |
 | `issue_type` | `string` |  | The type's name. Required. At most 100 characters. |
 | `only_if_unset` | `boolean` | `true` | Leaves an issue that has a type alone. |
-
-Outputs: `refused` (boolean).
 
 ##### `forge.create_issue`
 
@@ -1657,6 +1758,11 @@ Whatever the model is told to edit, the change goes only to the docs repository 
   create.
 - **Only people with write access count**, for commands, thumbs-ups and feedback. `from` narrows
   that further.
+- **A step never states what other steps do.** `triage.post` words its comment from the issue as it
+  is when it posts (a label is listed as set only when the issue has it, the assignee only when it
+  is assigned), and the status step of the fix templates works out its line from how the run ended
+  (`run.outcome`, `run.uses`), never from step ids. So you can add, delete or reorder steps without
+  a comment or a status line saying something that is not true.
 
 ### Limits
 
@@ -1682,71 +1788,6 @@ Whatever the model is told to edit, the change goes only to the docs repository 
 A step, a decision or an outcome check that calls out of the server has 2 minutes. After that it
 is retried, except a decision, which fails the run. Up to four runs advance at the same time.
 
-## Updating from the fixed features
-
-Before workflows, OakAssistant had four fixed features per repository: pull request review, issue
-triage, bug enrichment and fix issue, each with a mode (`off`, `suggest`, `apply`) and options.
-They are gone. **At the first start after the update the old settings are imported once**, so the
-installation does the same as before:
-
-- Per feature, repositories with the same mode and the same options share **one workflow**
-  (at most 100 repositories each), which names them in its one Repository trigger. A repository without stored settings had the feature in
-  `suggest`, the old default. A feature that was `off` on a repository makes no workflow for it.
-- Every feature takes its one template (`review`, `triage`, `enrichment`, `fix-issue`) and the
-  mode only sets its switch: `suggest` has `request_changes` and `apply_changes` off and
-  `after_plan: stop`, whatever the options say; `apply` has `apply_changes` on, `request_changes` as
-  the option said and `after_plan: ask` (`build` where `require_approval` was off). No imported
-  workflow can do more than the mode it replaces: in `suggest` the steps that label, assign, set a
-  type, commit, open a pull request or request changes are switched off by the settings.
-- A workflow made from one group is named like its template ("Issue triage"). With several groups
-  each is "Issue triage (apply, oak/app and 2 more)", and a name that is taken gets " 2", " 3".
-- **The options are settings of the same name** on the template, so an imported workflow differs
-  from a new one only in the values: `auto_review` and `review_drafts` switch the pull request
-  triggers and the draft condition, an empty `bug_label` switches the issue triggers of enrichment
-  off, `approvers` narrows every command, the approval and the feedback (the assignment stays
-  open). `require_approval` is `after_plan`, and `enrichment_workflow` is new: the import sets it
-  to the enrichment workflow of the same repositories, empty where enrichment was off. An option
-  the features would have corrected is imported corrected and reported.
-- **Nothing is handled twice.** An issue, head commit or command the features handled is recorded
-  as an imported run under the key of the replacing workflow, so no trigger handles it again,
-  and a poll that sees an event the features had already seen finds its key taken. Dry runs and
-  manual runs handle nothing.
-- **Fix runs carry over.** A fix that waited for approval, for review feedback or for the pull
-  request to end becomes a waiting run of the fix workflow of its repository (a pull request needs
-  `apply` mode). A fix that was planning or implementing ends as a cancelled run, and the plan
-  comment says why in one sentence and how to start again.
-- **Active jobs are stopped with a message.** Jobs of the features that were still queued or
-  running are cancelled with "OakAssistant was updated to run workflows instead of features, so
-  this job was stopped. Start it again from the workflow, with a comment command or a manual run."
-  Finished jobs stay readable.
-- **Imported runs cannot be retried** (the answer says so); start a new run instead.
-- **Problems are reported, never silent.** An option the features would have corrected or ignored
-  (out of range, not a label name, an invalid login), a mode they did not know, or a group whose
-  workflow does not pass the checks is listed in the report with the repository, the feature and
-  the value used. Nothing stops the server. The report is `GET /admin/v1/import` (`done`,
-  and a `report` with `workflows`, `waiting_runs`, `ended_runs`, `handled_items`,
-  `cancelled_jobs` and `problems`), and the Workflows page shows the problems.
-- **It runs once.** The import is one transaction marked in the database (the setting
-  `legacy_import`): a crash before the end leaves nothing and the next start runs it again, and
-  after it, no start imports again. The old tables stay as they were, unread.
-- **A repository added later runs only the workflows that name it.** New repositories no
-  longer start with every feature in `suggest`; add the repository to a workflow's Repository
-  trigger.
-
-What else changed: the routes for features, feature options and per-feature jobs are gone.
-
-| Before | Now |
-| --- | --- |
-| `GET /features` | `GET /workflow-templates`, `GET /workflow-catalog`, `GET /workflows` |
-| `PATCH /repositories/{id}` with `features` | `PUT /workflows/{id}`, naming the repository in its Repository trigger or taking it out |
-| `POST /jobs` | `POST /workflows/{id}/runs` |
-| `POST /jobs/{id}/retry` | `POST /runs/{id}/retry` |
-| `GET /repositories/{id}/outcomes/{feature}` | `GET /workflows/{id}/outcomes?repository_id=` |
-| `GET` and `POST /repositories/{id}/backfill/{feature}` | `GET` and `POST /workflows/{id}/backfill` |
-
-`job_max_steps` keeps its keys (they name the job kinds: `pr_review`, `issue_triage`,
-`bug_enrichment`, `fix_issue` and the new `agent`), and `max_auto_jobs_per_repo` and
-`max_auto_jobs_per_author_hour` now cap automatic workflow runs.
 
 ## Reproduction mode
 
@@ -2144,7 +2185,7 @@ decision model `fake-judge` for Fast triage (`POST /__fake/decisions {"enabled":
 answer 501).
 
 `deploy/smoke.sh` checks this stack in two parts. Without a forge it covers health, the listener
-split, the job API refusing unknown tokens, the removed feature routes, the four workflow
+split, the job API refusing unknown tokens, the removed feature routes, the eleven workflow
 templates and the catalog, the setup checklist states and settings validation. It also checks
 that an account and model endpoints with failing checks explain them in plain words without
 echoing a secret, and workflows (a bad definition is a 422 with its path,
@@ -2153,7 +2194,10 @@ workflow's Repository trigger (an enabled workflow with a trigger that names non
 run refused while the forge cannot be read, and the delete rules.
 
 The second part is a full run against the fake forge, every job a real `oas-runner` process, with
-workflows made from the templates, with the repository chosen in their Repository trigger:
+workflows made from the templates, with the repository chosen in their Repository trigger. Every
+template and the variants an author makes of them (triage with the steps that write, review with the
+automatic pull request events, enrichment with the verdict label) are validated first, and a
+condition on a setting is refused:
 
 - the account and the endpoint pass all their checks, and the setup checklist is walked to a
   dry-run review that posts nothing;
@@ -2161,12 +2205,14 @@ workflows made from the templates, with the repository chosen in their Repositor
   `/oak review` from a user without write access starts no run;
 - an issue gets a Fast triage by the decision model (no agent run) and a bug enrichment run that
   the triage run started;
-- the triage workflow, saved again with `apply_changes` on, sets the label and one assignee
-  through the language model after the decision model was switched off;
-- the fix workflow plans, waits for approval, opens a pull request, answers review feedback and
-  ends on `/oak stop` or a merge;
-- a second workflow on the assignment trigger is refused, and the server accepts the README's docs
-  follow-up;
+- the default triage run has only its triage, comment and enrich steps and its comment claims no
+  label or assignee; the triage workflow, saved again with the steps that write before its comment,
+  sets the type, the label and one assignee through the language model after the decision model
+  was switched off, and its comment then lists the label as set;
+- the fix with approval workflow (`fix-issue`) plans, waits for approval, opens a pull request,
+  answers review feedback and ends on `/oak stop` or a merge;
+- a second workflow on the assignment trigger (`fix-now` or `plan-fix`) is refused, and the server
+  accepts the README's docs follow-up;
 - before any of that, a webhook workflow without a repository runs: a signed call (and no other)
   starts it, a repeated delivery id does not start a second run, an agent with `workspace: none`,
   a `branch`, `forge.create_issue` and a `parallel` of `http.request` and `notify.send` ran once each
@@ -2374,8 +2420,6 @@ from there.
   `deploy/smoke.sh` cannot run them: the standalone fake forge serves one repository and its
   scripted model answers only the built-in step types. How well a real model answers an `ask`
   question or follows an `agent` prompt is not verified.
-- The import of the fixed features has not run on a real installation that used the features for
-  a while; read its report (`GET /admin/v1/import`) after the update.
 - Only GitHub is implemented.
 
 See [AGENTS.md](AGENTS.md) for the code layout, conventions and invariants.

@@ -93,11 +93,11 @@
 // job or model call exists (a reopened issue the assistant triaged already);
 // commands are never asked. Env.Provenance says, per input, whether the value
 // was written by the workflow's author or is the rendered output of a step
-// whose catalog output is marked Rendered (the comment of triage); text the
+// whose catalog output is marked Rendered (the comment of enrich); text the
 // forge or a model wrote has neither, and a step that posts it defuses
 // mentions and markers. Done.Writes lists the steps that took a step's
 // outputs and wrote for real, which is what an OutcomeChecker of a step
-// that only decides (triage) looks at.
+// that only decides (triage, whose comment triage.post writes) looks at.
 //
 // start_workflow is the one step type without an implementation here: it
 // starts runs, which only the engine may, so the engine implements it and

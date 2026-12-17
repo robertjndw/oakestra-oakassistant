@@ -100,7 +100,7 @@ type refuseThenCrash struct {
 
 func (c refuseThenCrash) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.Result, error) {
 	res, err := c.ActionStep.Run(ctx, env, claim)
-	if err == nil && res.Outputs["refused"] == true && c.crashed.CompareAndSwap(false, true) {
+	if err == nil && strings.Contains(res.Note, "did not accept") && c.crashed.CompareAndSwap(false, true) {
 		panic(crashed{})
 	}
 	return res, err

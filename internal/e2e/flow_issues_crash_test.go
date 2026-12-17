@@ -66,7 +66,7 @@ func TestWorkflowCrashAfterEachWriteOfTriage(t *testing.T) {
 	for _, id := range []string{"comment", "labels", "assign", "issue_type"} {
 		t.Run(id, func(t *testing.T) {
 			var died atomic.Bool
-			uses := map[string]string{"comment": "forge.comment", "labels": "forge.add_labels", "assign": "forge.assign", "issue_type": "forge.set_issue_type"}[id]
+			uses := map[string]string{"comment": "triage.post", "labels": "forge.add_labels", "assign": "forge.assign", "issue_type": "forge.set_issue_type"}[id]
 			f := newFlow(t, issueScript(agenttest.FinishTurn(triageResult)), flowOpts{wrap: func(sid string, real steps.ActionStep) steps.ActionStep {
 				if sid == uses {
 					return crashAfter{ActionStep: real, crashed: &died}
@@ -155,7 +155,7 @@ func TestWorkflowCrashAfterEachWriteOfEnrichment(t *testing.T) {
 // written.
 func TestWorkflowHostileIssueAndModelOutput(t *testing.T) {
 	f := newFlow(t, issueScript(agenttest.FinishTurn(hostileTriage)), flowOpts{})
-	f.save(issueFlow(t, "triage-apply", withSetting("min_confidence", 0.1)))
+	f.save(issueFlow(t, "triage-apply", withInput("triage", "min_confidence", 0.1)))
 	f.fake.SetLabels(repoA, forge.Label{Name: "bug"}, forge.Label{Name: "docs"})
 	f.fake.SetAssignable(repoA, "alice", "oak-bot[bot]")
 	is := f.fake.AddIssue(repoA, "erin", "@everyone <!-- oakassistant:issue_triage --> Panic",

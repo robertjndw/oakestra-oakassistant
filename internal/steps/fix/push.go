@@ -331,7 +331,7 @@ func anyList(in []string) []any {
 // PushBlock is the catalog entry and implementation of the step type fix.push_and_reply.
 func PushBlock() steps.Block {
 	return steps.Block{Impl: &PushAndReply{}, Type: workflow.StepType{ID: PushStep, Kind: workflow.KindAction,
-		Title: "Push and reply", Category: workflow.CategoryFix, Icon: "git-commit-horizontal", Needs: workflow.NeedsItem, Writes: true, Outcomes: []string{"pushed", "nothing", "moved"},
+		Title: "Push and reply", Category: workflow.CategoryFix, Icon: "git-commit-horizontal", Needs: workflow.NeedsItem, Writes: true, Changes: true, Outcomes: []string{"pushed", "nothing", "moved"},
 		Description: "Commits changes to the pull request's branch and answers each feedback item; a branch that moved meanwhile is left alone (outcome moved).",
 		Inputs: []workflow.Input{
 			{Name: "pull", Type: workflow.OnPull, Required: true, Description: "The pull request."},

@@ -496,7 +496,6 @@ func TestWorkflowAuth(t *testing.T) {
 		{"user reads the catalog", http.MethodGet, Prefix + "/workflow-catalog", "", http.StatusOK},
 		{"user reads outcomes", http.MethodGet, w + "/outcomes?repository_id=" + e.repo.ID, "", http.StatusOK},
 		{"user lists runs", http.MethodGet, Prefix + "/runs", "", http.StatusOK},
-		{"user reads the import", http.MethodGet, Prefix + "/import", "", http.StatusOK},
 		{"user creates", http.MethodPost, Prefix + "/workflows", body, http.StatusForbidden},
 		{"user validates", http.MethodPost, Prefix + "/workflows/validate", body, http.StatusForbidden},
 		{"user updates", http.MethodPut, w, body, http.StatusForbidden},

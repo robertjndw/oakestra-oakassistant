@@ -24,6 +24,7 @@ import {
   useRuns,
   useSetWorkflowEnabled,
   useWorkflow,
+  useWorkflowCatalog,
   type Workflow,
 } from '../api';
 import { TriggersCard } from '../components/triggers-card';
@@ -147,6 +148,7 @@ export function WorkflowPage() {
   const navigate = useNavigate();
   const admin = useIsAdmin();
   const query = useWorkflow(workflowId);
+  const catalog = useWorkflowCatalog();
   const workflow = query.data;
   const enable = useSetWorkflowEnabled();
   const remove = useDeleteWorkflow();
@@ -207,7 +209,7 @@ export function WorkflowPage() {
         }}
       >
         {(found) => {
-          const mode = modeOf(found.definition);
+          const mode = modeOf(found.definition, catalog.data);
           const missing = triggersWithoutRepository(found.definition).length > 0;
           return (
             <>
@@ -238,7 +240,7 @@ export function WorkflowPage() {
                     </p>
                     {mode ? (
                       <p className="oas:mt-1 oas:text-sm" data-testid="workflow-mode">
-                        {mode.text} <span className="oas:text-muted-foreground">Change it in the Definition tab.</span>
+                        {mode.text} <span className="oas:text-muted-foreground">Change the steps in the Definition tab.</span>
                       </p>
                     ) : null}
                   </SectionCard>

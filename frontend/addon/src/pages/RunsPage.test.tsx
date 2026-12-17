@@ -106,7 +106,7 @@ describe('RunsPage', () => {
 
   it('cancels a live run and retries a failed one from the menu, for an administrator only', async () => {
     const { user, backend } = renderRuns({
-      'GET /v1/runs': () => [run({ id: 'live', state: 'running' }), run({ id: 'bad', state: 'failed', item: { kind: 'issue', number: 7, title: 'Crash on start', url: '' } }), run({ id: 'old', state: 'failed', imported: true, item: { kind: 'issue', number: 8, title: 'Imported', url: '' } })],
+      'GET /v1/runs': () => [run({ id: 'live', state: 'running' }), run({ id: 'bad', state: 'failed', item: { kind: 'issue', number: 7, title: 'Crash on start', url: '' } })],
       'POST /v1/runs/live/cancel': () => run({ id: 'live', state: 'cancelled' }),
       'POST /v1/runs/bad/retry': () => run({ id: 'bad', state: 'running' }),
     });
@@ -118,10 +118,6 @@ describe('RunsPage', () => {
     expect(screen.queryByRole('menuitem', { name: /Cancel run/ })).toBeNull();
     await user.click(await screen.findByRole('menuitem', { name: /Retry run/ }));
     await waitFor(() => expect(backend.calls.filter((c) => c.path === '/v1/runs/bad/retry')).toHaveLength(1));
-    // A run the import carried over cannot be retried.
-    await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: 'Actions for #8 Imported' }));
-    expect(screen.queryByRole('menuitem', { name: /Retry run/ })).toBeNull();
   });
 
   it('offers no cancel or retry to someone who is not an administrator', async () => {
@@ -171,31 +167,6 @@ describe('RunPage', () => {
     expect(within(after).getByText('status')).toBeInTheDocument();
     // The step of the finally list is not among the main steps.
     expect(within(screen.getByRole('list', { name: 'Steps' })).queryByText('status')).toBeNull();
-  });
-
-  it('shows a step that settings switched off as calm text, and folds several in a row into one line', async () => {
-    const off = (n: number, id: string) => runStep({ id: `o${n}`, path: `steps[${n}]`, step_id: id, uses: `forge.${id}`, state: 'skipped', error: "It is switched off in the workflow's settings." });
-    renderRun({
-      'GET /v1/runs/run1': () =>
-        runDetail({
-          steps: [runStep({ id: 'a', path: 'steps[0]', step_id: 'triage' }), off(1, 'assign'), off(2, 'issue_type'), off(3, 'add_labels'), runStep({ id: 'z', path: 'steps[4]', step_id: 'comment' })],
-        }),
-    });
-    const steps = await screen.findByRole('list', { name: 'Steps' });
-    const line = within(steps).getByText(/3 steps are switched off in the workflow's settings: assign, issue_type, add_labels\./);
-    expect(line).toHaveClass('oas:text-muted-foreground');
-    expect(within(steps).queryByText('assign')).toBeNull();
-    expect(within(steps).getByText('comment')).toBeInTheDocument();
-    expect(steps.querySelector('.oas\\:text-destructive')).toBeNull();
-  });
-
-  it('shows a single switched-off step as its own muted line, not as an error', async () => {
-    renderRun({
-      'GET /v1/runs/run1': () => runDetail({ steps: [runStep({ id: 'a', path: 'steps[0]', step_id: 'assign', state: 'skipped', error: "It is switched off in the workflow's settings." })] }),
-    });
-    const text = await screen.findByText("It is switched off in the workflow's settings.");
-    expect(text).toHaveClass('oas:text-muted-foreground');
-    expect(text).not.toHaveClass('oas:text-destructive');
   });
 
   it('says what an open wait waits for and until when', async () => {
@@ -312,12 +283,6 @@ describe('RunPage', () => {
     expect(screen.queryByRole('button', { name: /Retry run/ })).toBeNull();
     await live.user.click(await screen.findByRole('button', { name: /Cancel run/ }));
     await waitFor(() => expect(live.calls('POST', '/v1/runs/run1/cancel')).toHaveLength(1));
-  });
-
-  it('offers no retry for a run the import carried over, and says so', async () => {
-    renderRun({ 'GET /v1/runs/run1': () => runDetail({ state: 'failed', imported: true }) });
-    expect(await screen.findByText('Carried over from before workflows')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Retry run/ })).toBeNull();
   });
 
   it('offers neither to someone who is not an administrator', async () => {

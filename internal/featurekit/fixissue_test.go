@@ -184,7 +184,7 @@ func TestFixPlanPrompt(t *testing.T) {
 	}
 	for _, want := range []string{
 		"# Plan a fix for issue #12 in oak/app", "Phase: plan.", "at most 20 files", "main at 0123456789ab",
-		`phase "plan"`, "you implement it in a later job",
+		`phase "plan"`, "whoever builds it, a person or a later job, has only the plan as the brief",
 	} {
 		if !strings.Contains(p.User, want) {
 			t.Errorf("plan prompt misses %q", want)

@@ -59,16 +59,11 @@ const (
 // Trigger is one entry of Definition.Triggers. A repository trigger
 // (Repository set) starts runs on events of the repositories it names; any
 // other trigger is an event trigger on an event without an item, held in
-// the embedded Match (id, event, if, with). A repository trigger uses only
-// the Match's ID and If.
+// the embedded Match (id, event, with). A repository trigger uses only the
+// Match's ID.
 type Trigger struct {
 	Match
 	Repository *RepositoryTrigger
-	// Off is set by Expand when the settings switched a repository trigger
-	// off (its if, or the if of every one of its events, is false): it
-	// listens nowhere, but keeps its place, so the indexes of the triggers
-	// stay those of the definition as written. Never encoded.
-	Off bool
 }
 
 // RepositoryTrigger is where a repository trigger listens and to what.
@@ -77,12 +72,12 @@ type RepositoryTrigger struct {
 	// template may have none, an enabled workflow may not.
 	Repositories []string `json:"repositories"`
 	// Events are the matchers that start a run: events with an item and
-	// comment commands, each with on, from, once_per and if.
+	// comment commands, each with on, from and once_per.
 	Events []Match `json:"events"`
 }
 
 // MarshalJSON implements json.Marshaler: a repository trigger writes its
-// id, repository and if; an event trigger writes its matcher.
+// id and repository; an event trigger writes its matcher.
 func (t Trigger) MarshalJSON() ([]byte, error) {
 	if t.Repository == nil {
 		return marshalCanonical(t.Match)
@@ -90,8 +85,7 @@ func (t Trigger) MarshalJSON() ([]byte, error) {
 	return marshalCanonical(struct {
 		ID         string             `json:"id,omitempty"`
 		Repository *RepositoryTrigger `json:"repository"`
-		If         *Condition         `json:"if,omitempty"`
-	}{t.ID, t.Repository, t.If})
+	}{t.ID, t.Repository})
 }
 
 // Listener is one matcher of a repository trigger with where it listens:
@@ -105,12 +99,11 @@ type Listener struct {
 	Path    string
 }
 
-// Listeners lists the matchers of every repository trigger that is not
-// switched off, in order.
+// Listeners lists the matchers of every repository trigger, in order.
 func (d *Definition) Listeners() []Listener {
 	var out []Listener
 	for i, t := range d.Triggers {
-		if t.Repository == nil || t.Off {
+		if t.Repository == nil {
 			continue
 		}
 		for j, m := range t.Repository.Events {
@@ -122,12 +115,12 @@ func (d *Definition) Listeners() []Listener {
 }
 
 // ListenedRepositories is the union of the repositories of the repository
-// triggers that are not switched off, in the order written, each once
-// (references compare without case).
+// triggers, in the order written, each once (references compare without
+// case).
 func (d *Definition) ListenedRepositories() []string {
 	out := []string{}
 	for _, t := range d.Triggers {
-		if t.Repository == nil || t.Off {
+		if t.Repository == nil {
 			continue
 		}
 		for _, r := range t.Repository.Repositories {
@@ -204,10 +197,6 @@ type Match struct {
 	// OncePer overrides Definition.OncePer for one trigger. Decode clears
 	// it when it equals the workflow's, so it only shows when it differs.
 	OncePer string `json:"once_per,omitempty"`
-	// If may only look at settings: a matcher whose if is false is not in
-	// the expanded definition at all, so a trigger switched off in the
-	// settings never starts or stores a run.
-	If *Condition `json:"if,omitempty"`
 	// With sets the inputs the trigger's event declares
 	// (EventType.Inputs). Only in triggers, and only for such events.
 	With map[string]any `json:"with,omitempty"`
@@ -376,18 +365,6 @@ type Condition struct {
 	// Threshold is the probability of yes the answer needs; Decode fills
 	// DefaultThreshold in for every Ask.
 	Threshold float64 `json:"threshold,omitempty"`
-
-	// Const is a condition the settings decided: Expand puts it where every
-	// check left was one of a setting. Only expanded definitions have it,
-	// and it is never encoded, so what is stored is always what the author
-	// wrote.
-	Const *bool `json:"-"`
-}
-
-// SwitchedOff reports whether the settings turned the step off: its if is
-// false whatever the run holds.
-func (s *Step) SwitchedOff() bool {
-	return s.If != nil && s.If.Const != nil && !*s.If.Const
 }
 
 // DefaultThreshold is the probability an Ask needs when it names none.

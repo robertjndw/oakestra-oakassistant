@@ -50,7 +50,7 @@ func (e *Engine) observe(ctx context.Context, fg forge.Forge, repo forge.Reposit
 			continue
 		}
 		done := map[string]bool{}
-		eachLiveStep(o.def, func(s *workflow.Step, _ string) {
+		eachStep(o.def, func(s *workflow.Step, _ string) {
 			if done[s.Uses] {
 				return
 			}

@@ -413,8 +413,6 @@ type evaluator struct {
 // free evaluates without asking; unknown when only an Ask could decide.
 func (e *evaluator) free(c *Condition) (tri, error) {
 	switch {
-	case c.Const != nil:
-		return triOf(*c.Const), nil
 	case c.Ask != "":
 		return unknown, nil
 	case c.Not != nil:
@@ -467,8 +465,6 @@ func (e *evaluator) free(c *Condition) (tri, error) {
 // as soon as the result is known.
 func (e *evaluator) full(c *Condition) (bool, error) {
 	switch {
-	case c.Const != nil:
-		return *c.Const, nil
 	case c.Ask != "":
 		if e.ask == nil {
 			return false, errors.New("the condition asks a question but no model can answer it")

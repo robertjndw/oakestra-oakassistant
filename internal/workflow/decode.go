@@ -287,8 +287,8 @@ func (d *decoder) triggers(m map[string]any) []Trigger {
 func (d *decoder) repositoryTrigger(m map[string]any, path string) Trigger {
 	m = d.object(m, path, "A trigger", "id", "if", "repository")
 	t := Trigger{Match: Match{ID: d.str(m, "id", path)}}
-	if c, ok := m["if"]; ok {
-		t.If = d.condition(c, join(path, "if"), 0)
+	if _, ok := m["if"]; ok {
+		d.ps.add(join(path, "if"), "%s", switchProblem)
 	}
 	rp := join(path, "repository")
 	rt := &RepositoryTrigger{Repositories: []string{}, Events: []Match{}}
@@ -306,6 +306,21 @@ func (d *decoder) repositoryTrigger(m map[string]any, path string) Trigger {
 	return t
 }
 
+// switchProblem answers an if on a trigger or a matcher, which only the
+// settings could decide: it would be a switch.
+const switchProblem = "A trigger or matcher cannot have an if. Delete the event or the matcher instead."
+
+// SettingConditionProblem answers a condition on a setting itself. A
+// setting may be the value a field is compared with, never what decides
+// whether a step or an event is there.
+const SettingConditionProblem = "A condition cannot look at a setting. Delete the step or the event instead, " +
+	"or compare a field with the setting, such as is: \"{{ settings.label }}\"."
+
+// IsSettingField reports whether a condition's field is a setting.
+func IsSettingField(field string) bool {
+	return field == "settings" || strings.HasPrefix(field, "settings.")
+}
+
 func (d *decoder) match(v any, path, kind string) Match {
 	keys := []string{"event", "command", "of", "from", "early", "if"}
 	switch kind {
@@ -318,9 +333,8 @@ func (d *decoder) match(v any, path, kind string) Match {
 	if m == nil {
 		return Match{}
 	}
-	var cond *Condition
-	if c, ok := m["if"]; ok {
-		cond = d.condition(c, join(path, "if"), 0)
+	if _, ok := m["if"]; ok {
+		d.ps.add(join(path, "if"), "%s", switchProblem)
 	}
 	var with map[string]any
 	if w, ok := m["with"]; ok {
@@ -335,7 +349,6 @@ func (d *decoder) match(v any, path, kind string) Match {
 	return Match{
 		ID:      d.str(m, "id", path),
 		With:    with,
-		If:      cond,
 		Event:   d.str(m, "event", path),
 		Command: d.str(m, "command", path),
 		On:      d.str(m, "on", path),
@@ -551,6 +564,9 @@ func (d *decoder) condition(v any, path string, depth int) *Condition {
 		return &Condition{}
 	}
 	c := &Condition{Field: d.str(m, "field", path)}
+	if IsSettingField(c.Field) {
+		d.ps.add(join(path, "field"), "%s", SettingConditionProblem)
+	}
 	if q, ok := m["ask"]; ok {
 		// An ask without its question would otherwise read as no condition
 		// at all, and the sentence about that says nothing of the question.

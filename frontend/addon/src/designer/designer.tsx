@@ -14,11 +14,10 @@ import { RepositoryTriggerInspector } from './inspector/repository-trigger-form'
 import { TriggerInspector } from './inspector/trigger-form';
 import { useFirstRepository } from './inspector/setting-field';
 import { ConditionPanel, WorkflowPanel } from './inspector/workflow-panel';
-import { hiddenSteps, type Layout, layoutDefinition, type Slot, visibleNeighbour } from './layout';
+import { type Layout, layoutDefinition, type Slot } from './layout';
 import { childLists, duplicateStep, formatPath, insertStep, insertTrigger, listSteps, moveStep, parsePath, placementRefusal, removalImpact, removeStep, removeTrigger, repositoryOf, stepAt } from './model';
 import { Palette } from './palette';
 import { mapProblems, placeProblem } from './problems';
-import { SwitchedOffToggle } from './switched-off';
 
 export interface DesignerProps {
   definition: WorkflowDefinition;
@@ -67,12 +66,8 @@ export default function Designer({ definition: def, catalog, problems: list, rea
   const [picker, setPicker] = useState<Slot>();
   const [removing, setRemoving] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [showOff, setShowOff] = useState(false);
   const problems = useMemo(() => mapProblems(def, list), [def, list]);
-  // A template shows what will run: steps its settings switch off stay out of the way until asked for.
-  const offCount = useMemo(() => hiddenSteps(def).size, [def]);
-  const hidden = useMemo(() => (showOff ? new Set<string>() : hiddenSteps(def, { problems: problems.byNode, selected })), [def, showOff, problems, selected]);
-  const layout: Layout = useMemo(() => layoutDefinition(def, { hidden }), [def, hidden]);
+  const layout: Layout = useMemo(() => layoutDefinition(def), [def]);
   const stepPath = isStepKey(selected) && stepAt(def, selected) ? selected : undefined;
   const trigger = triggerIndex(selected);
   const selectedTrigger = trigger !== undefined ? def.triggers?.[trigger] : undefined;
@@ -93,8 +88,11 @@ export default function Designer({ definition: def, catalog, problems: list, rea
     } else if (trigger !== undefined) apply(removeTrigger(def, trigger));
   };
   const listLength = place ? (place.list === 'steps' ? def.steps.length : (childListLength(def, place.list))) : 0;
-  // Moving skips the steps that are not drawn, so every press changes what is seen.
-  const neighbour = (delta: -1 | 1) => (place ? visibleNeighbour(place.list, listLength, place.index, delta, hidden) : undefined);
+  const neighbour = (delta: -1 | 1) => {
+    if (!place) return undefined;
+    const to = place.index + delta;
+    return to >= 0 && to < listLength ? to : undefined;
+  };
   const move = (delta: -1 | 1) => {
     const to = neighbour(delta);
     if (!place || !stepPath || to === undefined) return;
@@ -188,7 +186,6 @@ export default function Designer({ definition: def, catalog, problems: list, rea
               </Button>
             </>
           )}
-          <SwitchedOffToggle count={offCount} shown={showOff} onChange={setShowOff} />
         </div>
         {notice ? (
           <p role="status" className="oas:rounded-md oas:border oas:border-destructive/40 oas:px-3 oas:py-2 oas:text-sm oas:text-destructive">

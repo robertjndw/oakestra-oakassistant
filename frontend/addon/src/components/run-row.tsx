@@ -8,7 +8,7 @@ import { RunStateBadge, safeHref, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
 /** What the backend lets an admin do with a run in each state; the same rules as its 409s. */
-export const canRetry = (run: Pick<Run, 'state' | 'imported'>) => (run.state === 'failed' || run.state === 'cancelled') && !run.imported;
+export const canRetry = (run: Pick<Run, 'state'>) => run.state === 'failed' || run.state === 'cancelled';
 export const canCancel = (run: Pick<Run, 'state'>) => isLiveRun(run.state);
 
 /** The one line that says why a run ended the way it did, or what is wrong with it now. */

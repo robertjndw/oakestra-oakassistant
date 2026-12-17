@@ -1,51 +1,32 @@
 # Bug enrichment: once per issue that carries the bug label, or that issue
 # triage classified as a bug, and again for every "/oak enrich" command. It
-# posts or updates the enrichment comment; with apply_changes on it also
-# adds reproduced_label or cannot_reproduce_label after a reproduction
-# attempt, when the repository has it (verdict_label is missing otherwise,
-# which skips the step).
+# posts or updates the enrichment comment and changes nothing else. To look
+# for another label, change it in the condition; to start only from triage
+# and the command, delete the three issue events.
+#
+# To also add a label for the reproduction verdict, add a step after the
+# comment (the enrich step's reproduced_label and cannot_reproduce_label name
+# the labels; verdict_label is missing when the verdict earns none, which
+# skips the step, and forge.add_labels leaves out a label the repository
+# does not have):
+#
+#   - id: verdict
+#     uses: forge.add_labels
+#     with:
+#       labels: ["{{ steps.enrich.verdict_label }}"]
 #
 # if_running is replace so that a command is never lost behind the automatic
 # run of the same issue; an automatic trigger never replaces a run somebody
-# asked for. An empty bug_label switches off the three issue event triggers:
-# then only triage's follow-up and the command start it.
+# asked for.
 name: Bug enrichment
 description: Comments on bug reports with missing information, suspected files and commits, and a reproduction verdict when reproduction is on.
-settings:
-  apply_changes:
-    value: false
-    type: boolean
-    label: Add the verdict label
-    help: Adds the label for the reproduction verdict after a reproduction attempt. Switched off, it only comments.
-    group: Changes the workflow makes
-  bug_label:
-    value: bug
-    type: label
-    label: Label that starts a bug check
-    help: 'An issue that gets this label is looked at as a bug report. No label turns this off: only a triage that finds a bug and the "/oak enrich" command start it then.'
-    group: Labels
-  reproduced_label:
-    value: reproduced
-    type: label
-    label: Label when the bug was reproduced
-    help: Added after the assistant could reproduce the bug, when the workflow adds the verdict label.
-    group: Labels
-  cannot_reproduce_label:
-    value: cannot-reproduce
-    type: label
-    label: Label when the bug was not reproduced
-    help: Added after the assistant could not reproduce the bug, when the workflow adds the verdict label.
-    group: Labels
 triggers:
   - repository:
       repositories: []
       events:
       - event: issue.opened
-        if: {not: {field: settings.bug_label, is: ""}}
       - event: issue.reopened
-        if: {not: {field: settings.bug_label, is: ""}}
       - event: issue.updated
-        if: {not: {field: settings.bug_label, is: ""}}
       - event: workflow.started
       - command: enrich
         on: issue
@@ -63,27 +44,13 @@ if:
     - any:
         - field: event.name
           in: [comment.created, workflow.started, manual]
-        - all:
-            - not:
-                field: settings.bug_label
-                is: ""
-            - field: item.labels
-              contains: "{{ settings.bug_label }}"
+        - field: item.labels
+          contains: bug
 steps:
   - id: enrich
     uses: enrich
-    with:
-      reproduced_label: "{{ settings.reproduced_label }}"
-      cannot_reproduce_label: "{{ settings.cannot_reproduce_label }}"
   - id: comment
     uses: forge.comment
     with:
       body: "{{ steps.enrich.comment }}"
       marker: bug_enrichment
-  - id: verdict
-    if:
-      field: settings.apply_changes
-      is: true
-    uses: forge.add_labels
-    with:
-      labels: ["{{ steps.enrich.verdict_label }}"]

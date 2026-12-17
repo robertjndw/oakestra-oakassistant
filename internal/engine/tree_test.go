@@ -92,7 +92,7 @@ func checkTree(c *workflow.Catalog, path string, v any, typ string) []string {
 func TestTreeMatchesCatalog(t *testing.T) {
 	h := newHarness(t)
 	c := h.reg.Catalog()
-	h.save(template(t, "fix-issue-apply"))
+	h.save(template(t, "fix-issue"))
 	h.save(template(t, "review"))
 	is := h.issue("alice", "Crash", "It crashes.", "bug")
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix with care\nand a second line"))
@@ -165,8 +165,8 @@ func TestTreeMatchesCatalog(t *testing.T) {
 
 	// run in finally.
 	got := h.run(fix.ID)
-	for k := range runMap(got) {
-		if !slices.Contains([]string{"state", "outcome", "reason", "step", "event"}, k) {
+	for k := range runMap(got, nil) {
+		if !slices.Contains([]string{"state", "outcome", "reason", "step", "uses", "event"}, k) {
 			problems = append(problems, "run."+k+" is not a field of run")
 		}
 	}
@@ -177,7 +177,7 @@ func TestTreeMatchesCatalog(t *testing.T) {
 
 func TestPreviousOutputOfAnEarlierRun(t *testing.T) {
 	h := newHarness(t)
-	h.save(template(t, "fix-issue"))
+	h.save(template(t, "plan-fix"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix"))
 	h.settle()

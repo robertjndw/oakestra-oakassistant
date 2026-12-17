@@ -2,20 +2,18 @@ import { Alert, AlertDescription, Button, Checkbox, Collapsible, CollapsibleCont
 import { ChevronRightIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
-import type { CatalogEvent, Condition, Match, RepositoryTrigger, Trigger } from '../../api/types';
+import type { CatalogEvent, Match, RepositoryTrigger, Trigger } from '../../api/types';
 import { eventOf, matchWords, repositoryEventGroups } from '../catalog';
 import { useDesigner } from '../context';
 import { removeTrigger, repositoryOf, updateRepository, updateTrigger } from '../model';
 import { fieldProblem, type Placed } from '../problems';
-import { settingsData } from './cases-editor';
-import { ConditionEditor } from './condition-editor';
 import { FieldRow, ListRows, UnknownKeys } from './controls';
 import { RepositoryPicker } from './repository-picker';
 import { withKey } from './trigger-form';
 
-const TRIGGER_KEYS = ['id', 'if', 'repository'];
+const TRIGGER_KEYS = ['id', 'repository'];
 const REPOSITORY_KEYS = ['repositories', 'events'];
-const MATCH_KEYS = ['event', 'command', 'on', 'from', 'once_per', 'if'];
+const MATCH_KEYS = ['event', 'command', 'on', 'from', 'once_per'];
 
 const ON_WORDS: Record<string, string> = { issue: 'issues only', pull: 'pull requests only' };
 const ONCE_WORDS: Record<string, string> = { item: 'one run per issue or pull request', head: 'one run per new commit', event: 'a run for every event' };
@@ -26,7 +24,6 @@ export function optionsSummary(m: Match): string {
   if (m.on) parts.push(ON_WORDS[m.on] ?? `on ${m.on}`);
   if (m.from?.length) parts.push(`only from ${m.from.join(', ')}`);
   if (m.once_per) parts.push(ONCE_WORDS[m.once_per] ?? `one run per ${m.once_per}`);
-  if (m.if) parts.push('only when a condition holds');
   return parts.join('; ');
 }
 
@@ -67,7 +64,7 @@ function MatchOptions({ match, index, event, idPrefix, placed, readOnly, onChang
   const { def, catalog } = useDesigner();
   const at = `repository.events[${index}]`;
   const error = (field: string) => fieldProblem(placed, `${at}.${field}`);
-  const inside = ['on', 'from', 'once_per', 'if'].some((f) => error(f) !== undefined);
+  const inside = ['on', 'from', 'once_per'].some((f) => error(f) !== undefined);
   const [opened, setOpened] = useState<boolean>();
   const isCommand = match.command !== undefined;
   const set = (key: string, value: unknown, edit?: string) => onChange(withKey(match, key, value), edit);
@@ -104,8 +101,6 @@ function MatchOptions({ match, index, event, idPrefix, placed, readOnly, onChang
             onValueChange={(v) => set('once_per', v === '' ? undefined : v)}
           />
         </FieldRow>
-        <ConditionEditor label="Only when (settings)" value={match.if} readOnly={readOnly} data={settingsData(def)} onChange={(c: Condition | undefined) => set('if', c)} />
-        {error('if') ? <p className="oas:text-sm oas:text-destructive">{error('if')}</p> : null}
         <UnknownKeys keys={unknown} />
     </Fold>
   );
@@ -114,7 +109,7 @@ function MatchOptions({ match, index, event, idPrefix, placed, readOnly, onChang
 /** The problems about one event or command as a whole, or about something of it the form does not show. */
 function MatchProblems({ placed, index }: { placed: readonly Placed[] | undefined; index: number }) {
   const at = `repository.events[${index}]`;
-  const shown = (placed ?? []).filter((p) => (p.field === at || p.field.startsWith(`${at}.`)) && !['on', 'from', 'once_per', 'if'].some((f) => p.field === `${at}.${f}` || p.field.startsWith(`${at}.${f}.`) || p.field.startsWith(`${at}.${f}[`)));
+  const shown = (placed ?? []).filter((p) => (p.field === at || p.field.startsWith(`${at}.`)) && !['on', 'from', 'once_per'].some((f) => p.field === `${at}.${f}` || p.field.startsWith(`${at}.${f}.`) || p.field.startsWith(`${at}.${f}[`)));
   return shown.map((p, i) => (
     <p key={i} className="oas:text-sm oas:text-destructive">
       {p.message}
@@ -160,8 +155,8 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
   const eventsError = (placed ?? []).find((p) => p.field === 'repository.events')?.message;
   const unknownTrigger = Object.keys(trigger).filter((k) => !TRIGGER_KEYS.includes(k));
   const unknownRepository = Object.keys(trigger.repository as object).filter((k) => !REPOSITORY_KEYS.includes(k)).map((k) => `repository.${k}`);
-  const moreSummary = [trigger.id ? `id ${trigger.id}` : '', trigger.if ? 'only when a condition holds' : ''].filter(Boolean).join('; ');
-  const moreProblem = fieldProblem(placed, 'id') ?? fieldProblem(placed, 'if');
+  const moreSummary = trigger.id ? `id ${trigger.id}` : '';
+  const moreProblem = fieldProblem(placed, 'id');
 
   return (
     <div className="oas:flex oas:flex-col oas:gap-5" key={key}>
@@ -297,7 +292,6 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
           <FieldRow label="Id (optional)" htmlFor={`${idPrefix}-id`} description="Names this trigger, for example to tell runs apart." error={fieldProblem(placed, 'id')}>
             <Input id={`${idPrefix}-id`} value={trigger.id ?? ''} readOnly={readOnly} onChange={(ev) => setTrigger((t) => withKey(t, 'id', ev.target.value === '' ? undefined : ev.target.value), `${idPrefix}:id`)} />
           </FieldRow>
-          <ConditionEditor label="Only when (settings)" value={trigger.if} readOnly={readOnly} data={settingsData(def)} onChange={(c) => setTrigger((t) => withKey(t, 'if', c))} />
         </CollapsibleContent>
       </Collapsible>
       <UnknownKeys keys={[...unknownTrigger, ...unknownRepository]} />

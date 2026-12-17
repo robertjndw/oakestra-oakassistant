@@ -218,7 +218,7 @@ func listenRows(d *workflow.Definition, repos map[string]forge.Repository) []lis
 	var out []listenRow
 	at := map[string]int{}
 	for i, t := range d.Triggers {
-		if t.Repository == nil || t.Off {
+		if t.Repository == nil {
 			continue
 		}
 		assigned := slices.ContainsFunc(t.Repository.Events, func(m workflow.Match) bool { return m.Event == assignedEvent })
@@ -249,12 +249,12 @@ func listenRows(d *workflow.Definition, repos map[string]forge.Repository) []lis
 // an enabled workflow.
 const unchosen = "Choose at least one repository, or save the workflow switched off."
 
-// unchosenProblems are the repository triggers of x, not switched off,
-// that name no repository.
+// unchosenProblems are the repository triggers of x that name no
+// repository.
 func unchosenProblems(x *workflow.Definition) workflow.Problems {
 	var ps workflow.Problems
 	for i, t := range x.Triggers {
-		if t.Repository != nil && !t.Off && len(t.Repository.Repositories) == 0 {
+		if t.Repository != nil && len(t.Repository.Repositories) == 0 {
 			ps = append(ps, workflow.Problem{Path: fmt.Sprintf("triggers[%d].repository.repositories", i), Message: unchosen})
 		}
 	}
@@ -467,7 +467,7 @@ func assignedConflict(ctx context.Context, tx *sql.Tx, id string) error {
 // and inputs the step types themselves refuse (steps.InputChecker).
 func (e *Engine) checkStepTypes(d *workflow.Definition) workflow.Problems {
 	var ps workflow.Problems
-	eachLiveStep(d, func(s *workflow.Step, path string) {
+	eachStep(d, func(s *workflow.Step, path string) {
 		if s.Uses != "" && s.Uses != startWorkflowStep && !e.o.Steps.Has(s.Uses) {
 			if _, known := e.catalog.Step(s.Uses); known {
 				ps = append(ps, workflow.Problem{Path: path + ".uses",
@@ -483,14 +483,9 @@ func (e *Engine) checkStepTypes(d *workflow.Definition) workflow.Problems {
 	return ps
 }
 
-// eachLiveStep calls fn for every step of d, nested and finally included,
-// without the steps the settings switched off and what they hold: such a
-// step never runs, so it starts, keeps, refuses and checks nothing.
-func eachLiveStep(d *workflow.Definition, fn func(s *workflow.Step, path string)) {
+// eachStep calls fn for every step of d, nested and finally included.
+func eachStep(d *workflow.Definition, fn func(s *workflow.Step, path string)) {
 	d.Walk(func(s *workflow.Step, path string) workflow.Visit {
-		if s.SwitchedOff() {
-			return workflow.SkipChildren
-		}
 		fn(s, path)
 		return workflow.Continue
 	})
@@ -508,14 +503,14 @@ func (e *Engine) resolveRepositories(ctx context.Context, d *workflow.Definition
 	type ref struct{ text, path string }
 	var refs []ref
 	for i, t := range d.Triggers {
-		if t.Repository == nil || t.Off {
+		if t.Repository == nil {
 			continue
 		}
 		for j, r := range t.Repository.Repositories {
 			refs = append(refs, ref{r, fmt.Sprintf("triggers[%d].repository.repositories[%d]", i, j)})
 		}
 	}
-	eachLiveStep(d, func(s *workflow.Step, path string) {
+	eachStep(d, func(s *workflow.Step, path string) {
 		typ, ok := e.catalog.Step(s.Uses)
 		if !ok {
 			return
@@ -823,7 +818,7 @@ func (e *Engine) startTargetWarnings(ctx context.Context, d *workflow.Definition
 		return nil, err
 	}
 	out = append(out, iw...)
-	eachLiveStep(x, func(s *workflow.Step, path string) {
+	eachStep(x, func(s *workflow.Step, path string) {
 		if s.Uses != startWorkflowStep || err != nil {
 			return
 		}

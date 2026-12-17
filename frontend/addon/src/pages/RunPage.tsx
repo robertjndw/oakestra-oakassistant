@@ -109,14 +109,6 @@ function RunBody({ run }: { run: RunDetail }) {
   const ended = run.state === 'failed' || run.state === 'cancelled' || run.state === 'skipped';
   return (
     <>
-      {run.imported ? (
-        <Alert variant="info">
-          <InfoIcon aria-hidden />
-          <AlertTitle>Carried over from before workflows</AlertTitle>
-          <AlertDescription>The fixed features handled this item before workflows replaced them. It cannot be retried; start a new run instead.</AlertDescription>
-        </Alert>
-      ) : null}
-
       {run.problem && live ? (
         <Alert variant="warning">
           <TriangleAlertIcon aria-hidden />

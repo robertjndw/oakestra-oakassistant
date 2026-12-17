@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { catalogFixture, sample } from '../../test/designer';
 import type { WorkflowDefinition } from '../api/types';
-import { groupByCategory, lacksItem, matches, matchWords, paletteEntries, paletteGroups, repositoryEventGroups, switchedOff, switchedOffBy, isFilter, titleOf } from './catalog';
+import { groupByCategory, lacksItem, matches, matchWords, paletteEntries, paletteGroups, repositoryEventGroups, isFilter, titleOf } from './catalog';
 import { emptyHistory, record, redo, undo } from './history';
 import { dataAt } from './data';
 
@@ -41,20 +41,6 @@ describe('catalog helpers', () => {
     const entries = paletteEntries(sample(), catalog, 'steps[2].parallel.lanes[0].steps');
     const blocked = entries.filter((e) => e.disabled && e.id.startsWith('control:')).map((e) => e.id);
     expect(blocked).toEqual(['control:filter', 'control:wait', 'control:parallel', 'control:end']);
-  });
-
-  it('decides what the settings switch off, and only when the settings alone decide it', () => {
-    const d = def({
-      settings: { apply: { value: false, type: 'boolean' }, mode: { value: 'stop', type: 'text' } },
-      steps: [
-        { id: 'a', uses: 'x', if: { field: 'settings.apply', is: true } },
-        { id: 'b', uses: 'x', if: { all: [{ field: 'settings.apply', is: false }, { field: 'settings.mode', in: ['stop', 'ask'] }] } },
-        { id: 'c', uses: 'x', if: { all: [{ field: 'settings.apply', is: true }, { field: 'item.state', is: 'open' }] } },
-        { id: 'd', uses: 'x', if: { field: 'item.state', is: 'open' } },
-        { id: 'e', uses: 'x' },
-      ],
-    });
-    expect(d.steps.map((s) => switchedOff(d, s))).toEqual([true, false, true, false, false]);
   });
 
   it('lists what a template may read, with types: the event, the item, earlier steps, loop.previous', () => {
@@ -220,19 +206,6 @@ describe('step picker entries', () => {
     expect(reason(issues, 'review_diff')).toMatch(/only gets issues/);
     const pulls = def({ triggers: [{ repository: { repositories: [], events: [{ event: 'pull.opened' }] } }] });
     expect(reason(pulls, 'review_diff')).toBeUndefined();
-  });
-});
-
-describe('switchedOffBy', () => {
-  it('names the settings that switch a step off, in the order of the settings block', () => {
-    const d = def({ settings: { comment: { value: false, label: 'Post a comment' }, apply_changes: false, other: 1 } });
-    const step = { id: 's', uses: 'agent', if: { all: [{ field: 'settings.apply_changes', is: true }, { not: { field: 'settings.comment', is: false } }, { field: 'event.name', is: 'x' }] } };
-    expect(switchedOffBy(d, step)).toEqual([
-      { name: 'comment', label: 'Post a comment' },
-      { name: 'apply_changes', label: 'Apply changes' },
-    ]);
-    expect(switchedOffBy(def({ settings: { apply_changes: true, comment: true } }), step)).toEqual([]);
-    expect(switchedOffBy(d, { id: 'plain', uses: 'agent' })).toEqual([]);
   });
 });
 

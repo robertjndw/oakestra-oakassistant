@@ -25,7 +25,7 @@ const row = (over: Partial<RunStep>): RunStep => ({ id: 'r', path: 'steps[0]', k
 
 describe('newestDoneRun', () => {
   it('takes the newest finished run that has rows of its own', () => {
-    const runs: Run[] = [run({ id: 'old', ended_at: 10 }), run({ id: 'failed', state: 'failed', ended_at: 40 }), run({ id: 'imported', imported: true, ended_at: 50 }), run({ id: 'new', ended_at: 30 })];
+    const runs: Run[] = [run({ id: 'old', ended_at: 10 }), run({ id: 'failed', state: 'failed', ended_at: 40 }), run({ id: 'new', ended_at: 30 })];
     expect(newestDoneRun(runs)?.id).toBe('new');
     expect(newestDoneRun([])).toBeUndefined();
     expect(newestDoneRun(undefined)).toBeUndefined();

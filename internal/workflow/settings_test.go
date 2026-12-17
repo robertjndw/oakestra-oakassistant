@@ -89,7 +89,7 @@ triggers:
       repositories: [fake:o/r]
       events:
         - {command: go, on: issue, from: ["{{ settings.people }}", bob]}
-        - {event: issue.opened, if: {field: settings.flag, is: false}}
+        - {event: issue.opened}
 steps:
   - id: wait
     wait:
@@ -105,7 +105,7 @@ steps:
     with:
       body: "Say {{ settings.word }} {{ settings.count }} times, {{ settings.flag }}."
   - uses: forge.comment
-    if: {field: settings.pick, is: major}
+    if: {field: item.title, in: ["{{ settings.pick }}", "{{ settings.words }}"]}
     with:
       body: "{{ settings.long }}"
   - uses: triage
@@ -120,8 +120,8 @@ steps:
 // spliced into a list, in from, in a timeout and in a condition's value.
 func TestExpandEveryType(t *testing.T) {
 	x := expandYAML(t, settingsFlow)
-	if evs := x.Triggers[0].Repository.Events; len(evs) != 1 {
-		t.Errorf("the switched-off event is still there: %+v", evs)
+	if evs := x.Triggers[0].Repository.Events; len(evs) != 2 {
+		t.Errorf("events = %+v", evs)
 	} else if !reflect.DeepEqual(evs[0].From, []string{"alice", "bob"}) {
 		t.Errorf("from = %v", evs[0].From)
 	}
@@ -137,8 +137,8 @@ func TestExpandEveryType(t *testing.T) {
 	if c := x.Steps[2].If; c.Is == nil || c.Is.V != "hello" {
 		t.Errorf("condition = %+v", c)
 	}
-	if !x.Steps[3].SwitchedOff() {
-		t.Error("a step whose settings condition is false must be switched off")
+	if c := x.Steps[3].If; !reflect.DeepEqual(c.In, []any{"minor", "a", "b"}) {
+		t.Errorf("condition = %+v", c)
 	}
 	if got := x.Steps[3].With["body"]; got != "two\nlines" {
 		t.Errorf("longtext = %#v", got)
@@ -393,15 +393,6 @@ func TestSettingsProblems(t *testing.T) {
 	// The unknown setting's problem names the ones there are.
 	ps := settingProblems(t, "name: S\nsettings:\n  alpha: x\ntriggers: [{repository: {repositories: [fake:o/r], events: [{command: go, on: issue}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: \"{{ settings.alpah }}\"}}\n")
 	wantProblem(t, ps, "steps[0].with.body", "alpha")
-	// A matcher's if may only look at settings.
-	ps = settingProblems(t, "name: S\ntriggers: [{repository: {repositories: [fake:o/r], events: [{event: issue.opened, if: {field: item.title, is: x}}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n")
-	wantProblem(t, ps, "triggers[0].repository.events[0].if.field", "may only look at settings")
-	// Switching off every trigger leaves a workflow nothing starts, which
-	// Validate refuses as it refuses one written without triggers.
-	ps = settingProblems(t, "name: S\nsettings:\n  on: false\ntriggers: [{repository: {repositories: [fake:o/r], events: [{event: issue.opened, if: {field: settings.on, is: true}}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n")
-	if len(ps) == 0 {
-		t.Error("a workflow whose every trigger is switched off was accepted")
-	}
 	if got := workflow.UnusedSettings(mustDecode(t, "name: S\nsettings:\n  a: x\n  b: y\ntriggers: [{repository: {repositories: [fake:o/r], events: [{command: go, on: issue}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: \"{{ settings.a }}\"}}\n"), blocks.MustCatalog()); !reflect.DeepEqual(got, []string{"b"}) {
 		t.Errorf("unused = %v", got)
 	}
@@ -446,9 +437,10 @@ func TestTemplatePlaceholdersAreRefusedEmpty(t *testing.T) {
 }
 
 // Every built-in template validates with every value of each of its
-// switches (booleans both ways, each option of a choice), alone and
-// together with every other switch at its non-default value.
-func TestTemplatesEverySwitch(t *testing.T) {
+// boolean and choice settings (booleans both ways, each option of a
+// choice), alone and together with every other one at its non-default
+// value.
+func TestTemplatesEverySettingValue(t *testing.T) {
 	for _, tp := range workflow.Templates() {
 		d, err := tp.Definition()
 		if err != nil {
@@ -490,23 +482,18 @@ func TestTemplatesEverySwitch(t *testing.T) {
 	}
 }
 
-// The enrichment workflow a triage starts is a setting; empty switches the
-// step off, so nothing starts and nothing fails.
-func TestTriageEnrichmentSetting(t *testing.T) {
+// A triage that finds a bug starts the enrichment workflow; one that does
+// not starts nothing. Deleting the step is how an author starts none.
+func TestTriageStartsEnrichment(t *testing.T) {
 	d := variant(t, "triage")
-	if s := d.StepByID("enrich"); s.SwitchedOff() || s.With["workflow"] != "Bug enrichment" {
-		t.Errorf("enrich = %+v", s)
+	s := d.StepByID("enrich")
+	if s == nil || s.With["workflow"] != "Bug enrichment" {
+		t.Fatalf("enrich = %+v", s)
 	}
-	tp, _ := workflow.LookupTemplate("triage")
-	off, _ := tp.Definition()
-	if err := off.SetSetting("enrichment_workflow", ""); err != nil {
-		t.Fatal(err)
-	}
-	x, err := workflow.Expand(off, blocks.MustCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !x.StepByID("enrich").SwitchedOff() {
-		t.Error("an empty enrichment_workflow must switch the step off")
+	for typ, want := range map[string]bool{"bug": true, "feature": false} {
+		got, err := workflow.Evaluate(s.If, map[string]any{"steps": map[string]any{"triage": map[string]any{"type": typ}}}, nil)
+		if err != nil || got != want {
+			t.Errorf("type %s starts enrichment %v, want %v (%v)", typ, got, want, err)
+		}
 	}
 }

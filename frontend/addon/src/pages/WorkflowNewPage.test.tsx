@@ -32,7 +32,7 @@ const triageTemplate = (): WorkflowTemplate => ({
   definition: {
     name: 'Issue triage',
     description: 'Sorts new issues.',
-    settings: { apply_changes: { value: false, type: 'boolean', label: 'Make the changes' } },
+    settings: { approve: { value: false, type: 'boolean', label: 'Make the changes' } },
     triggers: [{ repository: { repositories: [], events: [{ event: 'issue.opened' }, { command: 'triage', on: 'issue' }] } }],
     steps: [{ id: 'look', uses: 'agent', with: { prompt: 'Look' } }],
   },

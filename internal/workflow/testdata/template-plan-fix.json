@@ -1,0 +1,164 @@
+{
+  "name": "Plan a fix",
+  "description": "Posts a plan for fixing an issue for people to build, and revises it on request.",
+  "settings": {
+    "approvers": {
+      "value": [],
+      "type": "logins",
+      "label": "Who can ask",
+      "help": "Logins that may start a plan, ask for changes and stop it. Empty means everyone with write access.",
+      "group": "Approval"
+    }
+  },
+  "triggers": [
+    {
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "issue.assigned_to_assistant"
+          },
+          {
+            "command": "fix",
+            "on": "issue",
+            "from": [
+              "{{ settings.approvers }}"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "skip",
+  "cancel_on": {
+    "stopped": [
+      {
+        "command": "stop",
+        "from": [
+          "{{ settings.approvers }}"
+        ]
+      }
+    ]
+  },
+  "if": {
+    "all": [
+      {
+        "field": "item.state",
+        "is": "open"
+      },
+      {
+        "any": [
+          {
+            "field": "event.name",
+            "in": [
+              "comment.created",
+              "manual"
+            ]
+          },
+          {
+            "field": "item.by_assistant",
+            "is": false
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "planning",
+      "repeat": {
+        "max": 20,
+        "until": {
+          "field": "steps.waiting.outcome",
+          "is": "timeout"
+        },
+        "cancel_on": {
+          "issue_closed": [
+            {
+              "event": "issue.closed"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "id": "plan",
+            "uses": "fix.plan",
+            "with": {
+              "change_request": "{{ loop.previous.waiting.event.command.note }}",
+              "change_request_author": "{{ loop.previous.waiting.event.author }}",
+              "note": "{{ event.command.note }}",
+              "note_author": "{{ event.author }}",
+              "previous_plan": "{{ loop.previous.plan.plan }}"
+            }
+          },
+          {
+            "id": "gone",
+            "if": {
+              "field": "steps.plan.state",
+              "is": "skipped"
+            },
+            "end": {
+              "state": "cancelled",
+              "outcome": "issue_closed",
+              "reason": "The issue was closed before the plan was written."
+            }
+          },
+          {
+            "id": "post",
+            "uses": "fix.post_plan",
+            "with": {
+              "plan": "{{ steps.plan.plan }}"
+            }
+          },
+          {
+            "id": "cannot_plan",
+            "if": {
+              "field": "steps.plan.outcome",
+              "is": "cannot_plan"
+            },
+            "end": {
+              "state": "done",
+              "outcome": "cannot_plan",
+              "reason": "{{ steps.plan.reason }}"
+            }
+          },
+          {
+            "id": "waiting",
+            "wait": {
+              "for": {
+                "revise": [
+                  {
+                    "command": "fix",
+                    "from": [
+                      "{{ settings.approvers }}"
+                    ],
+                    "early": true
+                  }
+                ]
+              },
+              "timeout": "14d",
+              "on_timeout": "continue"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "finally": [
+    {
+      "uses": "fix.post_status",
+      "with": {
+        "posted": "{{ steps.post.state }}",
+        "status": "run_ended"
+      }
+    },
+    {
+      "if": {
+        "field": "run.outcome",
+        "is": "stopped"
+      },
+      "uses": "forge.unassign_assistant"
+    }
+  ]
+}

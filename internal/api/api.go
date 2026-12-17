@@ -75,10 +75,6 @@ type Options struct {
 	// Engine stores and runs workflows; the workflow and run routes
 	// answer 503 when nil.
 	Engine Engine
-	// FeatureOutcomes reads the outcomes the fixed features stored on
-	// their jobs before workflows took over, so a workflow's statistics
-	// keep them; nil leaves them out.
-	FeatureOutcomes FeatureOutcomeSource
 
 	AuthMode     config.AdminAuthMode
 	Introspector *auth.Introspector
@@ -116,7 +112,6 @@ func (a *API) Handler() http.Handler {
 	}
 
 	mux.HandleFunc("GET "+Prefix+"/me", a.me)
-	mux.HandleFunc("GET "+Prefix+"/import", a.importReport)
 
 	mux.HandleFunc("GET "+Prefix+"/platforms", a.listPlatforms)
 	mux.HandleFunc("GET "+Prefix+"/connections", a.listConnections)

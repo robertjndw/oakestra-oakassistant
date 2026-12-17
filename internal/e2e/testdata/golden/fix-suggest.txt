@@ -8,7 +8,7 @@ Scripted plan by the fake model: handle the reported case.
 1. `main.go`: handle the reported case
 2. `fakefix_test.go`: add a test for it
 
-This is a plan only: change "After the plan" in the workflow's settings and OakAssistant can build it · `/oak fix <change>` to revise
+This is a plan only, for people to build · `/oak fix <change>` to revise
 
 --- end
 === issue comments: 1
@@ -20,7 +20,7 @@ Scripted plan by the fake model: handle the reported case.
 1. `main.go`: handle the reported case
 2. `fakefix_test.go`: add a test for it
 
-This is a plan only: change "After the plan" in the workflow's settings and OakAssistant can build it · `/oak fix <change>` to revise
+This is a plan only, for people to build · `/oak fix <change>` to revise
 
 --- end
 === pull request comments: 0
@@ -100,7 +100,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -164,7 +164,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -181,7 +181,7 @@ Scripted plan by the fake model: handle the reported case.
 1. `main.go`: handle the reported case
 2. `fakefix_test.go`: add a test for it
 
-This is a plan only: change "After the plan" in the workflow's settings and OakAssistant can build it · `/oak fix <change>` to revise
+This is a plan only, for people to build · `/oak fix <change>` to revise
 
 --- end
 === issue comments: 2
@@ -193,7 +193,7 @@ Scripted plan by the fake model: handle the reported case.
 1. `main.go`: handle the reported case
 2. `fakefix_test.go`: add a test for it
 
-This is a plan only: change "After the plan" in the workflow's settings and OakAssistant can build it · `/oak fix <change>` to revise
+This is a plan only, for people to build · `/oak fix <change>` to revise
 
 --- end
 maintainer|/oak fix use a context instead
@@ -281,7 +281,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -345,7 +345,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -436,7 +436,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -524,7 +524,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -541,7 +541,7 @@ Scripted plan by the fake model: handle the reported case.
 1. `main.go`: handle the reported case
 2. `fakefix_test.go`: add a test for it
 
-This is a plan only: change "After the plan" in the workflow's settings and OakAssistant can build it · `/oak fix <change>` to revise
+This is a plan only, for people to build · `/oak fix <change>` to revise
 
 --- end
 === issue comments: 2
@@ -553,7 +553,7 @@ Scripted plan by the fake model: handle the reported case.
 1. `main.go`: handle the reported case
 2. `fakefix_test.go`: add a test for it
 
-This is a plan only: change "After the plan" in the workflow's settings and OakAssistant can build it · `/oak fix <change>` to revise
+This is a plan only, for people to build · `/oak fix <change>` to revise
 
 --- end
 maintainer|/oak fix use a context instead
@@ -641,7 +641,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -705,7 +705,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main
@@ -796,7 +796,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 
 --- end
@@ -884,7 +884,7 @@ Never plan a change to them; if the fix needs one, say so with cannot_plan.
 
 ## Result
 
-Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it has only the plan, so each step must be clear without this conversation.
+Call finish once with phase "plan" and the plan block. The plan is posted for the maintainers to read; whoever builds it, a person or a later job, has only the plan as the brief, so each step must be clear without this conversation.
 
 assistant: 
 tool: 1	package main

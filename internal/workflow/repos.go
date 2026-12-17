@@ -44,7 +44,7 @@ func Repositories(d *Definition, c *Catalog) []Flow {
 		}
 		d.Walk(func(s *Step, _ string) Visit {
 			st, ok := c.Step(s.Uses)
-			if !ok || (!st.Reads && !st.Writes) || s.SwitchedOff() {
+			if !ok || (!st.Reads && !st.Writes) {
 				return Continue
 			}
 			target := run

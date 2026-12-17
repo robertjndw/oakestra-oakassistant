@@ -11,9 +11,7 @@
 // 00015) and registered with AddOwner under that name, so a restarted
 // server hands each job back to the owner it was queued by. Rows from
 // before owners existed carry "features", the fixed features, which are
-// gone: package legacyimport cancels their live jobs (EndOwnerTx) when it
-// carries them over to workflows, and their rows stay readable (List, Get,
-// FeatureOutcomes for the outcomes they collected). Enqueue needs the owner and the owner's own idempotency
+// gone; their rows stay readable (List, Get). Enqueue needs the owner and the owner's own idempotency
 // key (jobs.dedupe_key is unique): the same key never yields a second job,
 // and with Requeue set a failed or cancelled job under it runs again. The
 // owner prepares the spec inputs (Prepare: mode, subject, refs, the tool

@@ -123,8 +123,6 @@ func (e *Engine) Retry(ctx context.Context, runID string) (Run, error) {
 		return Run{}, &StateError{Msg: fmt.Sprintf("Only failed or cancelled runs can be retried; this one is %s.", r.State)}
 	case r.FinallyState == finallyPending:
 		return Run{}, &StateError{Msg: "The run's finally steps are still running; retry once they finished."}
-	case r.Imported:
-		return Run{}, &StateError{Msg: "The run was carried over from before workflows replaced the features and cannot be retried; start a new run instead."}
 	}
 	var end *stepRow
 	for i := range st.list {

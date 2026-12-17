@@ -7,9 +7,6 @@
 // and error hints come from the drivers registered in the forge.Factory.
 //
 //	GET    /me                              {username, admin}
-//	GET    /import                          {done, report}: what the one-off import of the
-//	                                        fixed features' settings into workflows did
-//	                                        (legacyimport.Report), report null before it ran
 //	GET    /platforms                       the registered adapters (bare array, by kind):
 //	                                        {kind, name, identity, default_base_url,
 //	                                        base_url_help, fields: [{key, label, help,
@@ -265,12 +262,7 @@
 // invalid_state with the engine's sentence.
 //
 // Outcomes are the engine's windows (one per writing step that has
-// outcomes or pending checks), each summarized by its step type. Where the
-// legacy import made the workflow take over issue_triage on the
-// repository (legacyimport.Report.FeatureOf), the outcomes the feature
-// stored on its jobs (FeatureOutcomes option) come first in the triage
-// window and are counted in before_workflows, so the numbers do not start
-// again from zero.
+// outcomes or pending checks), each summarized by its step type.
 //
 // An endpoint's JSON also carries serves_chat (false without a
 // default_model), decision_model, decision_api (the route the last decision

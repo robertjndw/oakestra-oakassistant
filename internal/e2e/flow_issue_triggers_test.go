@@ -75,11 +75,27 @@ func TestWorkflowTriageTriggers(t *testing.T) {
 	})
 }
 
-// withBugLabel puts label in place of the enrichment's bug label, the
-// bug_label option; "" switches the issue event triggers off, as the option
-// off did.
+// withBugLabel puts label in place of the bug label in the enrichment's
+// condition, as an author edits it; "" deletes the three issue events
+// instead, as the template's comment says, so only triage's follow-up and
+// the command start it.
 func withBugLabel(label string) func(*workflow.Definition) {
-	return withSetting("bug_label", label)
+	return func(d *workflow.Definition) {
+		if label == "" {
+			rt := d.Triggers[0].Repository
+			rt.Events = slices.DeleteFunc(rt.Events, func(m workflow.Match) bool { return strings.HasPrefix(m.Event, "issue.") })
+			return
+		}
+		for i := range d.If.All {
+			for j := range d.If.All[i].Any {
+				if c := &d.If.All[i].Any[j]; c.Field == "item.labels" {
+					c.Contains = &workflow.Value{V: label}
+					return
+				}
+			}
+		}
+		panic("the enrichment template has no label condition")
+	}
 }
 
 // The enrichment templates start on an issue that carries the bug label when

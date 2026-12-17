@@ -1,6 +1,5 @@
 import type { Catalog, CatalogEvent, CatalogGroup, CatalogPreset, CatalogStep, CatalogTrigger, Condition, Json, Match, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
 import { itemTypeOf } from './data';
-import { readSettings } from '../workflows/settings';
 import { repositoryOf, stepKind, uniqueId } from './model';
 
 /** Event sources that bring no issue or pull request with them. */
@@ -369,44 +368,4 @@ export function triggerTitle(catalog: Catalog, t: Trigger): string {
 export function matchWords(catalog: Catalog, m: Match): string {
   if (m.command !== undefined) return `/oak ${m.command}`.trim();
   return eventOf(catalog, m.event)?.title ?? m.event ?? 'Unknown event';
-}
-
-// What a step's settings switch off: only conditions that read settings alone can be decided here,
-// the way the backend decides them when it expands the definition.
-function decide(c: Condition, settings: Map<string, unknown>): boolean | undefined {
-  if (c.all) return c.all.map((x) => decide(x, settings)).reduce<boolean | undefined>((a, b) => (a === false || b === false ? false : a === undefined || b === undefined ? undefined : true), true);
-  if (c.any) return c.any.map((x) => decide(x, settings)).reduce<boolean | undefined>((a, b) => (a === true || b === true ? true : a === undefined || b === undefined ? undefined : false), false);
-  if (c.not) {
-    const inner = decide(c.not, settings);
-    return inner === undefined ? undefined : !inner;
-  }
-  const field = c.field;
-  if (!field?.startsWith('settings.')) return undefined;
-  const name = field.slice('settings.'.length);
-  if (!settings.has(name)) return undefined;
-  const v = settings.get(name);
-  if ('is' in c) return JSON.stringify(v) === JSON.stringify(c.is);
-  if (Array.isArray(c.in)) return c.in.some((x) => JSON.stringify(x) === JSON.stringify(v));
-  return undefined;
-}
-
-export function switchedOff(def: WorkflowDefinition, step: WorkflowStep): boolean {
-  if (!step.if) return false;
-  const values = new Map(readSettings(def).map((s) => [s.name, s.value]));
-  return decide(step.if, values) === false;
-}
-
-function settingsRead(c: Condition, out: Set<string>): Set<string> {
-  for (const x of [...(c.all ?? []), ...(c.any ?? []), ...(c.not ? [c.not] : [])]) settingsRead(x, out);
-  if (c.field?.startsWith('settings.')) out.add(c.field.slice('settings.'.length));
-  return out;
-}
-
-/** The settings whose values switch the step off, in the order the settings block lists them; empty when it runs. */
-export function switchedOffBy(def: WorkflowDefinition, step: WorkflowStep): { name: string; label: string }[] {
-  if (!step.if || !switchedOff(def, step)) return [];
-  const read = settingsRead(step.if, new Set());
-  return readSettings(def)
-    .filter((s) => read.has(s.name))
-    .map((s) => ({ name: s.name, label: s.label }));
 }

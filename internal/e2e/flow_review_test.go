@@ -455,8 +455,8 @@ func TestWorkflowCrashBetweenPostAndRecord(t *testing.T) {
 }
 
 // Which events start a review run of a pull request: with the review template
-// as it is by default (only when asked), with the auto_review triggers and
-// with review_drafts too.
+// as shipped (only when asked), with the automatic events its comment shows
+// added, and with the draft condition deleted too.
 func TestWorkflowPullTriggers(t *testing.T) {
 	const (
 		asked = iota
@@ -470,7 +470,7 @@ func TestWorkflowPullTriggers(t *testing.T) {
 		mode int
 		want bool
 	}{
-		// Nobody asked: nothing happens unless auto_review is on.
+		// Nobody asked: nothing happens without the automatic events.
 		{"opened", forge.PullRequest{}, forge.EventPullOpened, asked, false},
 		{"new head", forge.PullRequest{}, forge.EventPullHeadChanged, asked, false},
 		{"reopened", forge.PullRequest{}, forge.EventPullReopened, asked, false},

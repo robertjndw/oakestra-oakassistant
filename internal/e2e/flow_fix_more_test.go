@@ -31,7 +31,7 @@ func planned(t *testing.T, f *flow, template string) forge.Issue {
 // approval by command and returns both.
 func approvedPull(t *testing.T, f *flow) (forge.Issue, forge.PullRequest) {
 	t.Helper()
-	is := planned(t, f, "fix-issue-apply")
+	is := planned(t, f, "fix-issue")
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak approve")
 	f.poll()
 	f.settle()
@@ -46,7 +46,7 @@ func approvedPull(t *testing.T, f *flow) (forge.Issue, forge.PullRequest) {
 // ends and the comment says so; a thumbs-up after that builds nothing.
 func TestFlowFixExpiry(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	is := planned(t, f, "fix-issue-apply")
+	is := planned(t, f, "fix-issue")
 	f.skew.Store(int64(13 * 24 * time.Hour))
 	f.poll()
 	f.settle()
@@ -71,7 +71,7 @@ func TestFlowFixExpiry(t *testing.T) {
 // written: the run ends without a status line.
 func TestFlowFixCloseWhilePlanning(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue-apply"))
+	f.save(fixFlowDef(t, "fix-issue"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -133,7 +133,7 @@ func TestFlowFixStopEveryPhase(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
-			f.save(fixFlowDef(t, "fix-issue-apply"))
+			f.save(fixFlowDef(t, "fix-issue"))
 			is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 			f.assign(is.Number)
 			s := tt.at(t, f, is)
@@ -176,7 +176,7 @@ func TestFlowFixStopEveryPhase(t *testing.T) {
 func TestFlowFixCannotPlan(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
 	f.llm.Respond = demoBut(featurekit.PhasePlan, 1, `{"phase":"plan","plan":{"summary":"","steps":[],"cannot_plan":"The issue does not say what should happen."}}`)
-	f.save(fixFlowDef(t, "fix-issue-apply"))
+	f.save(fixFlowDef(t, "fix-issue"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -228,7 +228,7 @@ func TestFlowFixNoPullRequest(t *testing.T) {
 			if tt.edit != nil {
 				tt.edit(f)
 			}
-			d := fixFlowDef(t, "fix-issue-apply")
+			d := fixFlowDef(t, "fix-issue")
 			if tt.def != nil {
 				tt.def(d)
 			}
@@ -309,7 +309,7 @@ func TestFlowFixJobFails(t *testing.T) {
 	t.Run("first plan", func(t *testing.T) {
 		f := newFixFlow(t, flowOpts{})
 		f.llm.Respond = failIn(featurekit.PhasePlan)
-		f.save(fixFlowDef(t, "fix-issue-apply"))
+		f.save(fixFlowDef(t, "fix-issue"))
 		is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 		f.assign(is.Number)
 		f.poll()
@@ -324,7 +324,7 @@ func TestFlowFixJobFails(t *testing.T) {
 	})
 	t.Run("revision", func(t *testing.T) {
 		f := newFixFlow(t, flowOpts{})
-		is := planned(t, f, "fix-issue-apply")
+		is := planned(t, f, "fix-issue")
 		f.llm.Respond = failIn(featurekit.PhasePlan)
 		f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak fix keep the metrics")
 		f.poll()
@@ -341,7 +341,7 @@ func TestFlowFixJobFails(t *testing.T) {
 	t.Run("implement", func(t *testing.T) {
 		f := newFixFlow(t, flowOpts{})
 		f.llm.Respond = failIn(featurekit.PhaseImplement)
-		is := planned(t, f, "fix-issue-apply")
+		is := planned(t, f, "fix-issue")
 		f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak approve")
 		f.poll()
 		f.settle()

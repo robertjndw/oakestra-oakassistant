@@ -26,7 +26,7 @@ func TestPlanCommentFooters(t *testing.T) {
 	full := forge.Capabilities{ReactionUsers: true, Commits: true}
 	noUsers := full
 	noUsers.ReactionUsers = false
-	suggest := "This is a plan only: change \"After the plan\" in the workflow's settings and OakAssistant can build it · `/oak fix <change>` to revise"
+	suggest := "This is a plan only, for people to build · `/oak fix <change>` to revise"
 	for _, tt := range []struct {
 		name   string
 		next   Next

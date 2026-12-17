@@ -239,7 +239,7 @@
       "title": "Webhook",
       "category": "General",
       "icon": "webhook",
-      "description": "An outside service calls POST /hooks/<address> on the public listener with a JSON body of at most 256 KiB, authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. Until an admin sets the secret, every call is refused.",
+      "description": "An outside service calls POST /hooks/\u003caddress\u003e on the public listener with a JSON body of at most 256 KiB, authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. Until an admin sets the secret, every call is refused.",
       "source": "webhook",
       "item": "",
       "sender": false,
@@ -373,7 +373,7 @@
         },
         {
           "name": "context",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "What the server fetches about the run's item and shows the model, fenced as untrusted: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Each is capped, and the prompt says what was cut.",
           "default": [
             "item"
@@ -397,7 +397,7 @@
         {
           "name": "output",
           "type": "schema",
-          "description": "The fields the model must return, at most 20, each mapped to string, integer, number, boolean or list<string>. Text is at most 8000 characters, a list at most 50 entries of 500.",
+          "description": "The fields the model must return, at most 20, each mapped to string, integer, number, boolean or list\u003cstring\u003e. Text is at most 8000 characters, a list at most 50 entries of 500.",
           "default": {},
           "literal": true
         }
@@ -509,7 +509,7 @@
               "item.diff"
             ],
             "output": {
-              "problems": "list<string>",
+              "problems": "list\u003cstring\u003e",
               "summary": "string"
             },
             "prompt": "Review the changes of this pull request.\n\nLook for what a maintainer would block on: bugs, missing error handling, security problems, changes that break existing behaviour, and missing tests for new behaviour. Ignore style that a formatter or linter covers (add your own review rules here). Read the surrounding code in the repository before you call something a problem.\n\nGive a short summary of what the pull request does and one entry per problem, each naming the file and what is wrong. Leave the problems empty when you find none."
@@ -575,7 +575,7 @@
         },
         {
           "name": "query",
-          "type": "map<string>",
+          "type": "map\u003cstring\u003e",
           "description": "Query parameters.",
           "max_length": 2000,
           "max_items": 50
@@ -721,6 +721,7 @@
       "description": "Adds labels the repository has; unknown ones are dropped and named in the preview. Never removes a label.",
       "needs": "item",
       "writes": true,
+      "changes": true,
       "inputs": [
         {
           "name": "on",
@@ -729,7 +730,7 @@
         },
         {
           "name": "labels",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "The labels.",
           "required": true,
           "max_length": 100,
@@ -740,7 +741,7 @@
       "outputs": [
         {
           "name": "added",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "The labels it added."
         }
       ]
@@ -754,6 +755,7 @@
       "description": "Assigns assignable users; anyone else is dropped and named in the preview. Never unassigns.",
       "needs": "item",
       "writes": true,
+      "changes": true,
       "inputs": [
         {
           "name": "on",
@@ -762,7 +764,7 @@
         },
         {
           "name": "assignees",
-          "type": "list<login>",
+          "type": "list\u003clogin\u003e",
           "description": "Who to assign.",
           "required": true,
           "max_items": 10
@@ -777,7 +779,7 @@
       "outputs": [
         {
           "name": "assigned",
-          "type": "list<login>",
+          "type": "list\u003clogin\u003e",
           "description": "Who it assigned."
         }
       ]
@@ -809,6 +811,7 @@
       "description": "Gives an issue one of the forge's issue types.",
       "needs": "item",
       "writes": true,
+      "changes": true,
       "inputs": [
         {
           "name": "on",
@@ -829,13 +832,7 @@
           "default": true
         }
       ],
-      "outputs": [
-        {
-          "name": "refused",
-          "type": "boolean",
-          "description": "True when the forge did not accept the type (the App lacks the permission, or the repository has no such type for it); false when it was set, kept, or not tried. Missing when the step was skipped. A triage comment that says whether the type was set takes this to pick its variant."
-        }
-      ]
+      "outputs": []
     },
     {
       "id": "forge.create_issue",
@@ -846,6 +843,7 @@
       "description": "Opens an issue. Mentions in the text never notify anyone, labels the repository does not have are left out, and a retry after a crash finds the issue it opened instead of opening another. An issue a run opened never starts that run's workflow again.",
       "needs": "repository",
       "writes": true,
+      "changes": true,
       "inputs": [
         {
           "name": "repository",
@@ -868,7 +866,7 @@
         },
         {
           "name": "labels",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Labels to set; only those the repository has.",
           "max_items": 20,
           "format": "label"
@@ -901,6 +899,7 @@
       "description": "Commits changes to a new branch of the assistant's own and opens a pull request against the default branch. Never merges, never forces, never writes a branch it did not create.",
       "needs": "repository",
       "writes": true,
+      "changes": true,
       "inputs": [
         {
           "name": "repository",
@@ -936,7 +935,7 @@
         {
           "name": "branch_prefix",
           "type": "string",
-          "description": "Comes before issue-<number> in the branch name.",
+          "description": "Comes before issue-\u003cnumber\u003e in the branch name.",
           "default": "oakassistant/",
           "literal": true,
           "max_length": 50,
@@ -950,7 +949,7 @@
         },
         {
           "name": "pr_labels",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Labels to set where the repository has them.",
           "default": [],
           "max_length": 100,
@@ -959,7 +958,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1147,7 +1146,7 @@
       "title": "Triage issue",
       "category": "Issues",
       "icon": "tags",
-      "description": "Works out an issue's type, labels from the repository's own, likely duplicates and an assignee, and renders the triage comment.",
+      "description": "Works out an issue's type, labels from the repository's own, likely duplicates and an assignee. Writes nothing: the steps after it do.",
       "needs": "item",
       "kit": "issue_triage",
       "reads": true,
@@ -1162,7 +1161,7 @@
         },
         {
           "name": "label_allowlist",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Only these labels may be chosen; empty for every label. Not together with label_denylist.",
           "default": [],
           "literal": true,
@@ -1172,7 +1171,7 @@
         },
         {
           "name": "label_denylist",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Labels that are never chosen.",
           "default": [],
           "literal": true,
@@ -1189,24 +1188,12 @@
           "max": 10
         },
         {
-          "name": "assign",
-          "type": "boolean",
-          "description": "Offers the top candidate as the assignee output when the issue has none.",
-          "default": true
-        },
-        {
           "name": "min_confidence",
           "type": "number",
-          "description": "The confidence the triage needs before labels and the assignee become outputs.",
+          "description": "The confidence the triage needs before it offers labels, an assignee and an issue type.",
           "default": 0.7,
           "min": 0,
           "max": 1
-        },
-        {
-          "name": "issue_type",
-          "type": "boolean",
-          "description": "Offers the forge's issue type that fits the triage type as the issue_type output.",
-          "default": true
         },
         {
           "name": "depth",
@@ -1221,7 +1208,7 @@
         },
         {
           "name": "label_instructions",
-          "type": "map<string>",
+          "type": "map\u003cstring\u003e",
           "description": "The admins' rule for when a label applies, by label name.",
           "default": {},
           "literal": true,
@@ -1233,35 +1220,18 @@
         {
           "name": "needs_info_label",
           "type": "string",
-          "description": "A label for bugs whose report lacks information; empty for none.",
+          "description": "A label offered for bugs whose report lacks information; empty for none.",
           "default": "",
           "literal": true,
           "max_length": 100,
           "format": "label"
-        },
-        {
-          "name": "comment",
-          "type": "string",
-          "description": "When the post_comment output is true.",
-          "default": "always",
-          "enum": [
-            "always",
-            "when_needed",
-            "never"
-          ]
-        },
-        {
-          "name": "apply",
-          "type": "boolean",
-          "description": "Word the comment as if the labels, assignee and type are set; turn it on when the workflow sets them.",
-          "default": false
         }
       ],
       "outputs": [
         {
           "name": "result",
           "type": "triage",
-          "description": "The vetted triage."
+          "description": "The model's triage."
         },
         {
           "name": "type",
@@ -1283,40 +1253,64 @@
         },
         {
           "name": "labels",
-          "type": "list<string>",
-          "description": "Labels to set: repository labels only, at most max_labels, given the confidence. Empty unless apply is on."
+          "type": "list\u003cstring\u003e",
+          "description": "Labels to add: repository labels the issue lacks, at most max_labels, given the confidence, and needs_info_label when the report lacks information."
         },
         {
           "name": "assignee",
           "type": "login",
-          "description": "An assignable user, missing when none fits, assign is off, the issue has an assignee or apply is off."
+          "description": "An assignable user to assign, missing when none fits, the issue has an assignee or the confidence is too low."
         },
         {
           "name": "issue_type",
           "type": "string",
-          "description": "The forge's issue type, missing when none fits, the issue has one, issue_type is off or apply is off."
+          "description": "The forge's issue type to set, missing when none fits, the issue has one or the confidence is too low."
         },
+        {
+          "name": "draft",
+          "type": "triage_draft",
+          "description": "What triage.post words the triage comment from."
+        }
+      ]
+    },
+    {
+      "id": "triage.post",
+      "kind": "action",
+      "title": "Post triage comment",
+      "category": "Issues",
+      "icon": "message-square",
+      "description": "Posts or updates the issue's triage comment. It says a label, the assignee or the issue type is set only when the issue shows it, so put it after the steps that set them.",
+      "needs": "item",
+      "writes": true,
+      "inputs": [
+        {
+          "name": "draft",
+          "type": "triage_draft",
+          "description": "The triage step's draft.",
+          "required": true
+        },
+        {
+          "name": "when",
+          "type": "string",
+          "description": "always posts the comment; when_needed only when it says something the issue does not show (possible duplicates, missing information, labels not on the issue) or the issue shows nothing of the triage.",
+          "default": "always",
+          "literal": true,
+          "enum": [
+            "always",
+            "when_needed"
+          ]
+        }
+      ],
+      "outputs": [
         {
           "name": "comment",
+          "type": "comment",
+          "description": "The comment."
+        },
+        {
+          "name": "url",
           "type": "string",
-          "description": "The rendered triage comment.",
-          "rendered": true
-        },
-        {
-          "name": "post_comment",
-          "type": "boolean",
-          "description": "Whether the comment option asks for the comment."
-        },
-        {
-          "name": "comment_refused",
-          "type": "string",
-          "description": "The comment for the case that the forge refuses the issue_type: it does not say the type was set.",
-          "rendered": true
-        },
-        {
-          "name": "post_comment_refused",
-          "type": "boolean",
-          "description": "post_comment for that case: a triage whose only change was the refused type has nothing else to show, so when_needed still posts the comment."
+          "description": "Link to it."
         }
       ]
     },
@@ -1458,20 +1452,8 @@
           "description": "Who asked for the change."
         },
         {
-          "name": "after_plan",
-          "type": "string",
-          "description": "What follows the plan: with ask or build the prompt says the plan is the brief of the job that builds it, with stop that it is for people to read.",
-          "default": "stop",
-          "literal": true,
-          "enum": [
-            "stop",
-            "ask",
-            "build"
-          ]
-        },
-        {
           "name": "protected_paths",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1529,9 +1511,9 @@
           "required": true
         },
         {
-          "name": "after_plan",
+          "name": "next",
           "type": "string",
-          "description": "What follows the plan, which its last line says: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now.",
+          "description": "What the comment's last line says follows the plan: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now. It is only wording: the workflow's steps decide what happens.",
           "default": "stop",
           "literal": true,
           "enum": [
@@ -1590,7 +1572,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1675,7 +1657,7 @@
         },
         {
           "name": "answered",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Feedback items answered already: fix.push_and_reply's answered.",
           "max_length": 40,
           "max_items": 1000
@@ -1691,7 +1673,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1732,6 +1714,7 @@
       "description": "Commits changes to the pull request's branch and answers each feedback item; a branch that moved meanwhile is left alone (outcome moved).",
       "needs": "item",
       "writes": true,
+      "changes": true,
       "inputs": [
         {
           "name": "pull",
@@ -1758,7 +1741,7 @@
         },
         {
           "name": "protected_paths",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Path prefixes the assistant never commits to.",
           "default": [
             ".github/"
@@ -1785,7 +1768,7 @@
         },
         {
           "name": "answered",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Every feedback item this step answered in the run so far."
         },
         {
@@ -1861,24 +1844,20 @@
         {
           "name": "status",
           "type": "string",
-          "description": "Which status line to write.",
+          "description": "Which status line to write: approved and opened while the run goes on; pull_ended once the pull request was merged or closed, read from the pull request; run_ended in finally, worked out from how the run ended (stopped, no plan, no pull request, expired, or nothing to add).",
           "required": true,
           "literal": true,
           "enum": [
             "approved",
             "opened",
-            "merged",
-            "closed",
-            "stopped",
-            "expired",
-            "no_plan",
-            "no_pull"
+            "pull_ended",
+            "run_ended"
           ]
         },
         {
           "name": "by",
           "type": "login",
-          "description": "Who approved or stopped."
+          "description": "Who approved, for approved."
         },
         {
           "name": "pull",
@@ -1886,15 +1865,9 @@
           "description": "The run's pull request, when it has one."
         },
         {
-          "name": "reason",
-          "type": "string",
-          "description": "A plain sentence saying why, for no_plan and no_pull.",
-          "max_length": 1000
-        },
-        {
           "name": "days",
           "type": "integer",
-          "description": "How long the plan waited, for expired.",
+          "description": "How long the plan waited for an approval, for an expired run.",
           "default": 14,
           "literal": true,
           "min": 1,
@@ -1903,7 +1876,7 @@
         {
           "name": "posted",
           "type": "string",
-          "description": "The state of the step that posts the plan comment (steps.<id>.state). Once it ran, a status only edits that comment and never posts it again, so a comment somebody deleted stays deleted."
+          "description": "The state of the step that posts the plan comment (steps.\u003cid\u003e.state). Once it ran, a status only edits that comment and never posts it again, so a comment somebody deleted stays deleted."
         }
       ],
       "outputs": []
@@ -1964,12 +1937,12 @@
         },
         {
           "name": "labels",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Its labels."
         },
         {
           "name": "assignees",
-          "type": "list<login>",
+          "type": "list\u003clogin\u003e",
           "description": "Who is assigned."
         },
         {
@@ -2063,12 +2036,12 @@
         },
         {
           "name": "labels",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Its labels."
         },
         {
           "name": "assignees",
-          "type": "list<login>",
+          "type": "list\u003clogin\u003e",
           "description": "Who is assigned."
         },
         {
@@ -2132,12 +2105,12 @@
         },
         {
           "name": "labels",
-          "type": "list<string>",
+          "type": "list\u003cstring\u003e",
           "description": "Its labels."
         },
         {
           "name": "assignees",
-          "type": "list<login>",
+          "type": "list\u003clogin\u003e",
           "description": "Who is assigned."
         },
         {
@@ -2255,7 +2228,7 @@
         },
         {
           "name": "feedback",
-          "type": "list<feedback_item>",
+          "type": "list\u003cfeedback_item\u003e",
           "description": "For pull.feedback, the review feedback it counted, which the step answering it should answer and no other; missing for other events."
         }
       ]
@@ -2291,6 +2264,10 @@
     {
       "name": "triage",
       "description": "A vetted triage result."
+    },
+    {
+      "name": "triage_draft",
+      "description": "What a triage comment is worded from: the vetted triage and what it offered. The comment says what is set from the issue itself."
     },
     {
       "name": "enrichment",

@@ -149,8 +149,8 @@ func TestValidateProblems(t *testing.T) {
 			"steps[1].with.max_inline_comments", "whole number"},
 		{"bad enum", doc(onIssue, "  - {id: r, uses: review}\n  - {uses: review.post, with: {review: '{{ steps.r.result }}', inline_min_severity: huge}}\n"),
 			"steps[1].with.inline_min_severity", "one of critical, major, minor, nit"},
-		{"wrong literal type", doc(onIssue, "  - {uses: triage, with: {assign: 'yes'}}\n"), "steps[0].with.assign", "expects true or false"},
-		{"null input", doc(onIssue, "  - {uses: triage, with: {assign: null}}\n"), "steps[0].with.assign", "needs a value"},
+		{"wrong literal type", doc(onIssue, "  - {uses: triage, with: {max_labels: 'yes'}}\n"), "steps[0].with.max_labels", "expects a whole number"},
+		{"null input", doc(onIssue, "  - {uses: triage, with: {max_labels: null}}\n"), "steps[0].with.max_labels", "needs a value"},
 		{"allow and deny", doc(onIssue, "  - {uses: triage, with: {label_allowlist: [a], label_denylist: [b]}}\n"), "steps[0].with", "cannot both be set"},
 		{"too long label", doc(onIssue, "  - {uses: triage, with: {needs_info_label: "+strings.Repeat("x", 101)+"}}\n"), "steps[0].with.needs_info_label", "at most 100 characters"},
 		{"bad branch prefix", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, branch_prefix: 'a b/'}}\n"),
@@ -279,7 +279,7 @@ steps:
 	if !d.ListensTo("pull.opened") || d.ListensTo("issue.assigned_to_assistant") {
 		t.Error("ListensTo is wrong")
 	}
-	if fd := variant(t, "fix-issue-apply"); !fd.ListensTo("issue.assigned_to_assistant") {
+	if fd := variant(t, "fix-issue"); !fd.ListensTo("issue.assigned_to_assistant") {
 		t.Error("fix issue must listen to assignments")
 	}
 }
@@ -395,14 +395,14 @@ func TestCatalog(t *testing.T) {
 	}
 }
 
-// TestOptionDefaults pins the inputs that replace feature options to the
-// defaults those options had, so the import of stored options
-// (internal/legacyimport) stays one to one.
+// TestOptionDefaults pins the defaults of the inputs people tune: changing
+// one changes what every workflow that leaves the input out does.
 func TestOptionDefaults(t *testing.T) {
 	cat := blocks.MustCatalog()
 	for step, opts := range map[string]string{
-		"triage": `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"assign":true,"issue_type":true,"min_confidence":0.7,` +
-			`"depth":"fast","label_instructions":{},"needs_info_label":"","comment":"always"}`,
+		"triage": `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"min_confidence":0.7,` +
+			`"depth":"fast","label_instructions":{},"needs_info_label":""}`,
+		"triage.post":        `{"when":"always"}`,
 		"enrich":             `{"reproduced_label":"reproduced","cannot_reproduce_label":"cannot-reproduce"}`,
 		"review":             `{"instructions":""}`,
 		"review.post":        `{"request_changes":true,"inline_min_severity":"minor","max_inline_comments":15,"comment_template":"","summary_template":""}`,

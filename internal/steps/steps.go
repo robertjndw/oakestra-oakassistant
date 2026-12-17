@@ -199,7 +199,6 @@ type Preview struct {
 	Posted        bool          `json:"posted"`
 	AlreadyPosted bool          `json:"already_posted,omitempty"`
 	URL           string        `json:"url,omitempty"`
-	NoComment     bool          `json:"no_comment,omitempty"`
 	Notes         []string      `json:"notes,omitempty"`
 	Files         []PreviewFile `json:"files,omitempty"`
 	Branch        string        `json:"branch,omitempty"`

@@ -31,14 +31,16 @@ func TestIssueStepInputs(t *testing.T) {
 		ok         bool
 	}{
 		{"triage", `{}`, true},
-		{"triage", `{label_allowlist: [bug, docs], max_labels: 10, assign: false, min_confidence: 0}`, true},
+		{"triage", `{label_allowlist: [bug, docs], max_labels: 10, min_confidence: 0}`, true},
 		{"triage", `{label_allowlist: [bug], label_denylist: [docs]}`, false},
 		{"triage", `{max_labels: 11}`, false},
 		{"triage", `{max_labels: -1}`, false},
 		{"triage", `{min_confidence: 1.5}`, false},
-		{"triage", `{assign: "yes"}`, false},
-		{"triage", `{issue_type: false}`, true},
-		{"triage", `{issue_type: "Bug"}`, false},
+		// What other steps write is theirs to say: the triage has no
+		// switches for it.
+		{"triage", `{assign: false}`, false},
+		{"triage", `{issue_type: false}`, false},
+		{"triage", `{apply: true}`, false},
 		{"triage", `{label_denylist: [""]}`, false},
 		{"triage", `{label_denylist: ["a\nb"]}`, false},
 		{"triage", `{labels: [bug]}`, false},
@@ -60,11 +62,7 @@ func TestIssueStepInputs(t *testing.T) {
 		{"triage", `{needs_info_label: " "}`, false},
 		{"triage", `{needs_info_label: "a\tb"}`, false},
 		{"triage", `{needs_info_label: true}`, false},
-		{"triage", `{comment: always}`, true},
-		{"triage", `{comment: when_needed}`, true},
-		{"triage", `{comment: never}`, true},
-		{"triage", `{comment: Never}`, false},
-		{"triage", `{comment: false}`, false},
+		{"triage", `{comment: always}`, false},
 		{"enrich", `{}`, true},
 		{"enrich", `{reproduced_label: "", cannot_reproduce_label: ""}`, true},
 		{"enrich", `{reproduced_label: "kind/bug"}`, true},
@@ -79,6 +77,32 @@ func TestIssueStepInputs(t *testing.T) {
 				t.Errorf("valid = %v, want %v: %v", got, tt.ok, problemsOf(t, tt.step, tt.with))
 			}
 		})
+	}
+}
+
+// TestTriagePostInputs: when is always or when_needed, never "never" (one
+// deletes the step), and the draft comes from a triage step only.
+func TestTriagePostInputs(t *testing.T) {
+	for _, tt := range []struct {
+		post string
+		ok   bool
+	}{
+		{`{draft: "{{ steps.t.draft }}"}`, true},
+		{`{draft: "{{ steps.t.draft }}", when: always}`, true},
+		{`{draft: "{{ steps.t.draft }}", when: when_needed}`, true},
+		{`{draft: "{{ steps.t.draft }}", when: never}`, false},
+		{`{draft: "{{ steps.t.draft }}", when: "{{ steps.t.type }}"}`, false},
+		{`{draft: "{{ steps.t.result }}"}`, false},
+		{`{draft: {type: bug}}`, false},
+		{`{}`, false},
+	} {
+		d, err := workflow.DecodeYAML([]byte(doc(onIssue, "  - {id: t, uses: triage}\n  - {uses: triage.post, with: "+tt.post+"}\n")))
+		if err != nil {
+			t.Fatalf("%s: %v", tt.post, err)
+		}
+		if ps := workflow.Validate(d, blocks.MustCatalog()); (len(ps) == 0) != tt.ok {
+			t.Errorf("%s: valid = %v, want %v: %v", tt.post, len(ps) == 0, tt.ok, ps)
+		}
 	}
 }
 

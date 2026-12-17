@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // The built-in workflows leave on the forge and send to the model exactly
@@ -71,13 +72,26 @@ func TestGoldenWorkflowFix(t *testing.T) {
 	}
 }
 
+// commentAs is the triage comment the way the comment option of the fixed
+// feature had it: always is the template's step, when_needed its when input,
+// never no comment step at all.
+func commentAs(option string) func(*workflow.Definition) {
+	switch option {
+	case "when_needed":
+		return withInput("comment", "when", "when_needed")
+	case "never":
+		return withoutStep("comment")
+	}
+	return func(*workflow.Definition) {}
+}
+
 func TestGoldenWorkflowRefusedIssueType(t *testing.T) {
 	for _, tt := range refusedCases {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFlow(t, refusedScript(tt.result), flowOpts{})
 			compareSetup(f.fake)
 			f.fake.FailNext("SetIssueType", tt.refusal)
-			f.save(issueFlow(t, "triage-apply", withSetting("comment", tt.comment)))
+			f.save(issueFlow(t, "triage-apply", commentAs(tt.comment)))
 			f.save(issueFlow(t, "enrichment"))
 			is := addIssue(f.fake, "erin", "Panic on start", "It panics.")
 			f.poll()

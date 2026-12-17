@@ -335,6 +335,8 @@ export function ConditionEditor({
   headed?: boolean;
 }) {
   const [open, setOpen] = useState<string>();
+  // A setting is a constant, not something a run reveals: it can be the value compared with, never the field looked at.
+  const fields = data.filter((g) => g.id !== 'settings');
   if (value === undefined) {
     return readOnly ? (
       <p className="oas:text-sm oas:text-muted-foreground">{label}: none.</p>
@@ -355,7 +357,7 @@ export function ConditionEditor({
   }
   const group = readGroup(value);
   return (
-    <SharedContext.Provider value={{ readOnly, allowAsk, data, open, setOpen }}>
+    <SharedContext.Provider value={{ readOnly, allowAsk, data: fields, open, setOpen }}>
       <div role="group" aria-label={label} className="oas:flex oas:flex-col oas:gap-1.5">
         {headed ? <p className="oas:text-sm oas:font-medium">{label}</p> : null}
         {group ? (

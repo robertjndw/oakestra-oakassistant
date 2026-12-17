@@ -72,12 +72,8 @@ func (*Plan) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error) 
 		in.Previous = prev
 	}
 	p, err := prepared(in, ic.Subject(), ic.Comments, ic.Refs(), jobapi.ToolSetReadOnly, jobs.CheckoutDefaultHead)
-	// The kit words the plan for its reader: the brief of a later job when
-	// the workflow builds it, a plan for people otherwise.
+	// A plan job writes nothing, whatever the workflow does with the plan.
 	p.Mode = "suggest"
-	if a := strIn(env.Inputs, "after_plan"); a == workflow.AfterPlanAsk || a == workflow.AfterPlanBuild {
-		p.Mode = "apply"
-	}
 	return p, err
 }
 
@@ -149,7 +145,6 @@ func PlanBlock() steps.Block {
 			{Name: "previous_plan", Type: "fix_plan", Description: "The plan to revise. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
 			{Name: "note_author", Type: workflow.TypeLogin, Description: "Who wrote the note."},
 			{Name: "change_request_author", Type: workflow.TypeLogin, Description: "Who asked for the change."},
-			workflow.AfterPlanInput("What follows the plan: with ask or build the prompt says the plan is the brief of the job that builds it, with stop that it is for people to read."),
 			workflow.ProtectedPathsInput(),
 			workflow.MaxChangedFilesInput(),
 		},

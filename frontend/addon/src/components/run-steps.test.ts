@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { runStep } from '../../test/fixtures';
-import { armLabel, armNotTaken, buildTimeline, failedInside, caseNamesOf, foldSwitchedOff, SWITCHED_OFF } from './run-steps';
+import { armLabel, armNotTaken, buildTimeline, failedInside, caseNamesOf } from './run-steps';
 
 describe('buildTimeline', () => {
   it('keeps top-level steps in the order of their path, not of arrival', () => {
@@ -84,28 +84,6 @@ describe('buildTimeline in branches and parallel lanes', () => {
   it('still shows a child whose container row is missing', () => {
     const { main } = buildTimeline([runStep({ path: 'steps[0].parallel.lanes[0].steps[0]', step_id: 'lost' })]);
     expect(main.map((n) => n.step.step_id)).toEqual(['lost']);
-  });
-});
-
-describe('foldSwitchedOff', () => {
-  const off = (n: number) => runStep({ id: `off${n}`, path: `steps[${n}]`, step_id: `off${n}`, state: 'skipped', error: SWITCHED_OFF });
-  const nodes = (steps: ReturnType<typeof runStep>[]) => buildTimeline(steps).main;
-
-  it('folds a run of steps that settings switched off into one entry', () => {
-    const folded = foldSwitchedOff(nodes([runStep({ path: 'steps[0]' }), off(1), off(2), off(3), runStep({ id: 'z', path: 'steps[4]', step_id: 'z' })]));
-    expect(folded).toHaveLength(3);
-    expect('switchedOff' in (folded[1] ?? {}) && folded[1]).toMatchObject({ switchedOff: [{}, {}, {}] });
-  });
-
-  it('keeps a single switched-off step as a step, and a step skipped for its condition', () => {
-    const folded = foldSwitchedOff(nodes([off(0), runStep({ id: 'c1', path: 'steps[1]', state: 'skipped', error: 'Its condition did not hold.' }), runStep({ id: 'c2', path: 'steps[2]', state: 'skipped', error: 'Its condition did not hold.' })]));
-    expect(folded.every((e) => 'step' in e)).toBe(true);
-    expect(folded).toHaveLength(3);
-  });
-
-  it('starts a new fold after a step that ran', () => {
-    const folded = foldSwitchedOff(nodes([off(0), off(1), runStep({ id: 'z', path: 'steps[2]' }), off(3), off(4)]));
-    expect(folded.map((e) => ('switchedOff' in e ? e.switchedOff.length : 1))).toEqual([2, 1, 2]);
   });
 });
 
