@@ -83,7 +83,6 @@ func (*Comment) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (ste
 	body = safetext.CapComment(body, env.Forge.Capabilities())
 	pv := steps.Preview{Kind: "comment", Body: body}
 	if env.Run.DryRun {
-		pv.Notes = []string{"Dry run: the comment is only shown, nothing was posted."}
 		return steps.Result{Preview: &pv, Note: "Dry run: rendered the comment, nothing was posted."}, nil
 	}
 	var earlier commentClaim
@@ -148,7 +147,7 @@ func sanitize(s string) string {
 // CommentBlock is the catalog entry and implementation of the step type forge.comment.
 func CommentBlock() steps.Block {
 	return steps.Block{Impl: NewComment(), Type: workflow.StepType{ID: CommentStep, Kind: workflow.KindAction,
-		Title: "Comment", Category: workflow.CategoryRepository, Icon: "message-square", Needs: workflow.NeedsItem, Writes: true,
+		Title: "Post comment", Category: workflow.CategoryRepository, Icon: "message-square", Needs: workflow.NeedsItem, Writes: true,
 		Description: "Posts a comment. Mentions in it never notify anyone.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),

@@ -31,7 +31,6 @@ type Engine interface {
 	Versions(ctx context.Context, id string) ([]engine.Version, error)
 	Version(ctx context.Context, id string, n int) (engine.Version, error)
 	RepositoryIDs(ctx context.Context, workflowID string) ([]string, error)
-	WorkflowIDsForRepository(ctx context.Context, repoID string) ([]string, error)
 	DetachRepository(ctx context.Context, repoID, ref, by string, del func(context.Context, *sql.Tx) error) error
 	Catalog() *workflow.Catalog
 
@@ -92,7 +91,7 @@ func (a *API) engine(w http.ResponseWriter, r *http.Request) (Engine, bool) {
 
 // workflowJSON is a workflow with its current version. definition is the
 // canonical JSON (workflow.Definition.Encode); repositories are the
-// connection:owner/name references it names, repository_ids what they
+// account:owner/name references it names, repository_ids what they
 // resolved to when it was saved.
 type workflowJSON struct {
 	ID            string          `json:"id"`
@@ -284,11 +283,11 @@ func workflowError(err error) error {
 	case errors.Is(err, engine.ErrNotFound):
 		return httpx.NotFound("workflow not found")
 	case errors.Is(err, forge.ErrRepositoryNotFound):
-		return httpx.NotFound("repository not found")
+		return httpx.NotFound("That repository does not exist.")
 	case errors.Is(err, forge.ErrConnectionNotFound):
-		return httpx.NotFound("the repository's connection does not exist")
+		return httpx.NotFound("The repository's account does not exist.")
 	case errors.Is(err, forge.ErrNotFound):
-		return httpx.NotFound("no such issue or pull request on the forge")
+		return httpx.NotFound("There is no such issue or pull request on the code host.")
 	case errors.Is(err, context.DeadlineExceeded):
 		return forgeError(err)
 	}
@@ -618,7 +617,7 @@ func (a *API) workflowCatalog(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, en.Catalog())
 }
 
-// repositoryRef is how workflows name a repository: connection:owner/name.
+// repositoryRef is how workflows name a repository: account:owner/name.
 func (a *API) repositoryRef(ctx context.Context, repo forge.Repository) (string, error) {
 	c, err := a.opts.Forges.GetConnection(ctx, repo.ConnectionID)
 	if err != nil {

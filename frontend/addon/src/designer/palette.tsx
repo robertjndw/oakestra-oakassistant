@@ -4,8 +4,8 @@ import { BotIcon, ContainerIcon, FolderGit2Icon, LayoutGridIcon, type LucideIcon
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { IconTile, KeyHint, PickerRail, PickerSearch } from '../components/picker-parts';
-import { groupByCategory, matches, type PaletteTab } from './catalog';
+import { focusSearchOnType, IconTile, KeyHint, onSearchKeys, PickerRail, PickerSearch, rankMatch, rowId } from '../components/picker-parts';
+import { CONTAINER_TEXT, groupByCategory, matches, type PaletteTab } from './catalog';
 import { NamedIcon } from './icons';
 
 export interface PickerEntry {
@@ -39,7 +39,6 @@ const ALL = 'all';
 const SUGGESTED = 'suggested';
 /** Everything listed under this heading is an agent, so the tag would only repeat it. */
 const AI_CATEGORY = 'AI';
-const CONTAINER = 'Runs in a container';
 const CHANGES = 'Changes the repository';
 
 const GROUP_ICONS: Record<string, LucideIcon> = { [SUGGESTED]: SparklesIcon, [ALL]: LayoutGridIcon, ai: BotIcon, flow: WorkflowIcon, code: FolderGit2Icon, messages: SendIcon };
@@ -67,21 +66,6 @@ function nounOf(title: string): string | undefined {
   return /^Add an? (.+)$/.exec(title)?.[1];
 }
 
-/**
- * How well a found entry answers the query, lowest first: `matches` decides what is found, this only
- * orders it, so a title that starts with the words beats one that merely mentions them in its description.
- */
-function rank(e: PickerEntry, query: string): number {
-  const q = query.trim().toLowerCase();
-  const title = e.title.toLowerCase();
-  if (title.startsWith(q)) return 0;
-  if (title.split(/\W+/).some((w) => w.startsWith(q))) return 1;
-  if (title.includes(q) || e.keywords?.some((k) => k.toLowerCase().includes(q))) return 2;
-  return 3;
-}
-
-const rowId = (base: string, id: string) => `${base}-${id.replace(/[^\w-]/g, '_')}`;
-
 function Tags({ entry, category }: { entry: PickerEntry; category?: string }) {
   return (
     <span className={`oas:flex oas:shrink-0 oas:items-center oas:gap-1.5 oas:text-muted-foreground ${entry.disabled ? 'oas:opacity-50' : ''}`}>
@@ -90,7 +74,7 @@ function Tags({ entry, category }: { entry: PickerEntry; category?: string }) {
           {entry.badge}
         </Badge>
       ) : null}
-      {entry.container ? <ContainerIcon role="img" aria-label={CONTAINER} className="oas:size-3.5" /> : null}
+      {entry.container ? <ContainerIcon role="img" aria-label={CONTAINER_TEXT} className="oas:size-3.5" /> : null}
       {entry.changes ? <PenLineIcon role="img" aria-label={CHANGES} className="oas:size-3.5" /> : null}
     </span>
   );
@@ -117,18 +101,23 @@ function Row({
   const path = useAddonPath();
   const id = rowId(base, entry.id);
   return (
-    <li className={wrap ? 'oas:flex oas:flex-col' : 'oas:flex oas:items-center oas:gap-2 oas:pr-2'} onMouseMove={() => onHover(entry.id)}>
-      <button
+    // Presentational: the option and the link beside it are siblings, since a link inside an option is not allowed.
+    <div role="presentation" className={wrap ? 'oas:flex oas:flex-col' : 'oas:flex oas:items-center oas:gap-2 oas:pr-2'} onMouseMove={() => onHover(entry.id)}>
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events */}
+      <div
         id={id}
-        type="button"
-        // Arrows from the search field move through the rows; a Tab stop on each of thirty rows would only be in the way.
-        tabIndex={-1}
+        role="option"
+        aria-selected={highlighted}
+        aria-disabled={!!entry.disabled || undefined}
         aria-label={entry.title}
-        disabled={!!entry.disabled}
         aria-describedby={entry.disabled ? `${id}-reason` : undefined}
-        data-highlighted={highlighted || undefined}
-        onClick={() => onPick(entry.id)}
-        className={`oas:flex oas:min-w-0 oas:flex-1 oas:items-center oas:gap-3 oas:rounded-md oas:px-2 oas:py-1.5 oas:text-left oas:outline-none oas:disabled:cursor-not-allowed ${highlighted ? 'oas:bg-accent' : ''}`}
+        // Focus stays in the search field, which owns the keyboard (Enter adds); the row only answers the pointer.
+        tabIndex={-1}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          if (!entry.disabled) onPick(entry.id);
+        }}
+        className={`oas:flex oas:min-w-0 oas:flex-1 oas:items-center oas:gap-3 oas:rounded-md oas:px-2 oas:py-1.5 oas:text-left oas:outline-none ${entry.disabled ? 'oas:cursor-not-allowed' : 'oas:cursor-default'} ${highlighted ? 'oas:bg-accent' : ''}`}
       >
         <IconTile dim={!!entry.disabled}>
           <NamedIcon name={entry.icon} className="oas:size-4 oas:text-muted-foreground" />
@@ -144,14 +133,14 @@ function Row({
           )}
         </span>
         <Tags entry={entry} category={category} />
-      </button>
-      {/* Outside the button: a disabled button takes no clicks, and a link inside a button is not allowed. */}
+      </div>
+      {/* Outside the option: an option takes no interactive content. */}
       {entry.disabled && entry.fix === 'integrations' ? (
         <Link to={path('integrations')} className={`oas:shrink-0 oas:rounded-sm oas:text-xs oas:underline oas:underline-offset-2 oas:focus-visible:ring-2 oas:focus-visible:ring-ring oas:focus-visible:outline-none ${wrap ? 'oas:mb-1 oas:ml-13 oas:self-start' : ''}`}>
           Set up an account under Integrations
         </Link>
       ) : null}
-    </li>
+    </div>
   );
 }
 
@@ -171,7 +160,7 @@ function Details({ entry }: { entry: PickerEntry | undefined }) {
             {entry.container ? (
               <span className="oas:flex oas:items-center oas:gap-1">
                 <ContainerIcon aria-hidden className="oas:size-3.5" />
-                {CONTAINER}
+                {CONTAINER_TEXT}
               </span>
             ) : null}
             {entry.changes ? (
@@ -246,7 +235,7 @@ export function Palette({
   const found = entries.filter((e) => matches(e, query));
   const listed = tabbed ? found.filter((e) => inGroup(e, group)) : found;
   const sections: [string, PickerEntry[]][] = searching
-    ? [['Results', groupByCategory(listed).flatMap(([, list]) => list).sort((a, b) => Number(!!a.disabled) - Number(!!b.disabled) || rank(a, query) - rank(b, query))]]
+    ? [['Results', groupByCategory(listed).flatMap(([, list]) => list).sort((a, b) => Number(!!a.disabled) - Number(!!b.disabled) || rankMatch(a.title, query, a.keywords) - rankMatch(b.title, query, b.keywords))]]
     : group === SUGGESTED
       ? [['Suggested', [...listed].sort((a, b) => (a.suggested ?? 0) - (b.suggested ?? 0))]]
       : groupByCategory(listed);
@@ -282,27 +271,15 @@ export function Palette({
     setPeek(undefined);
   };
 
-  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      move(e.key === 'ArrowDown' ? 1 : -1);
-    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
-      e.preventDefault();
-      move(e.key === 'PageDown' ? 8 : -8);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (active) pick(active.id);
-    } else if (e.key === 'ArrowLeft' && tabbed && query === '') {
-      e.preventDefault();
-      rail.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-    }
-  };
-  // Typing anywhere in the dialog searches: the field takes focus before the key lands, so the character goes into it.
-  const onDialogKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.target === search.current) return;
-    if (e.key === ' ' && e.target instanceof HTMLButtonElement) return;
-    search.current?.focus();
-  };
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) =>
+    onSearchKeys(e, {
+      move,
+      open: () => {
+        if (active) pick(active.id);
+      },
+      toRail: tabbed && query === '' ? () => rail.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus() : undefined,
+    });
+  const onDialogKey = (e: KeyboardEvent<HTMLDivElement>) => focusSearchOnType(e, search);
 
   const listId = `${base}-list`;
   const empty = (
@@ -329,13 +306,13 @@ export function Palette({
     order.length === 0 && listed.length === 0 ? (
       empty
     ) : (
-      <div id={listId} role="group" aria-label={tabbed ? groups.find((g) => g.id === group)?.title : title} className="oas:flex oas:flex-col oas:pb-2">
+      <div id={listId} role="listbox" aria-label={tabbed ? groups.find((g) => g.id === group)?.title : title} className="oas:flex oas:flex-col oas:pb-2">
         {sections.map(([category, rows]) => (
-          <section key={category} aria-label={category}>
+          <div key={category} role="group" aria-label={category}>
             {tabbed ? (
-              <h3 className="oas:sticky oas:top-0 oas:z-10 oas:bg-popover oas:px-4 oas:pt-3 oas:pb-1 oas:text-xs oas:font-medium oas:text-muted-foreground">{category}</h3>
+              <h3 aria-hidden className="oas:sticky oas:top-0 oas:z-10 oas:bg-popover oas:px-4 oas:pt-3 oas:pb-1 oas:text-xs oas:font-medium oas:text-muted-foreground">{category}</h3>
             ) : null}
-            <ul className="oas:flex oas:flex-col oas:px-2">
+            <div role="presentation" className="oas:flex oas:flex-col oas:px-2">
               {rows.map((e) => (
                 <Row
                   key={e.id}
@@ -351,8 +328,8 @@ export function Palette({
                   }}
                 />
               ))}
-            </ul>
-          </section>
+            </div>
+          </div>
         ))}
       </div>
     );

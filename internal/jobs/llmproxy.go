@@ -166,14 +166,14 @@ func (m *Manager) proxyModels(w http.ResponseWriter, r *http.Request, j Job) {
 }
 
 func (m *Manager) resolveFor(ctx context.Context, w http.ResponseWriter, j Job) (llm.Config, bool) {
-	res, err := m.o.LLM.Resolve(ctx, j.LLMEndpointID, j.Model, j.Feature)
+	res, err := m.o.LLM.Resolve(ctx, j.LLMEndpointID, j.Model, j.Kit)
 	if err != nil {
 		if errors.Is(err, llm.ErrNoEndpoint) {
-			openAIError(w, http.StatusNotFound, "model_not_found", "the job's LLM endpoint is not configured any more")
+			openAIError(w, http.StatusNotFound, "model_not_found", "the job's model server is not configured any more")
 			return llm.Config{}, false
 		}
 		m.log.Warn("jobs: cannot resolve LLM endpoint for proxy", "job", j.ID, "err", err)
-		openAIError(w, http.StatusServiceUnavailable, "server_error", "the LLM endpoint configuration could not be read")
+		openAIError(w, http.StatusServiceUnavailable, "server_error", "the model server configuration could not be read")
 		return llm.Config{}, false
 	}
 	cfg := res.Config
@@ -194,9 +194,9 @@ func (m *Manager) takeRequest(ctx context.Context, w http.ResponseWriter, j Job,
 		return false
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		msg := fmt.Sprintf("the job reached its token ceiling of %d tokens", lim.TokenCeiling)
+		msg := fmt.Sprintf("the step reached its token ceiling of %d tokens", lim.TokenCeiling)
 		if cur, err := getJob(ctx, m.o.DB, j.ID); err == nil && cur.LLMRequests >= lim.RequestCeiling {
-			msg = fmt.Sprintf("the job reached its request ceiling of %d requests", lim.RequestCeiling)
+			msg = fmt.Sprintf("the step reached its request ceiling of %d requests", lim.RequestCeiling)
 		}
 		openAIError(w, http.StatusTooManyRequests, llm.CodeJobLimit, msg)
 		return false
@@ -246,7 +246,7 @@ func (m *Manager) forward(ctx context.Context, w http.ResponseWriter, cfg llm.Co
 	case err == nil:
 		return status, answer, true
 	case errors.Is(err, errBadURL):
-		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint URL is invalid")
+		openAIError(w, http.StatusBadGateway, "server_error", "the model server URL is invalid")
 	case errors.Is(err, errUnreadable):
 		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint's answer could not be read")
 	case ctx.Err() != nil:
@@ -254,7 +254,7 @@ func (m *Manager) forward(ctx context.Context, w http.ResponseWriter, cfg llm.Co
 		// The transport error names the URL, which is not secret, but it
 		// is not the runner's business either.
 		m.log.Warn("jobs: LLM endpoint unreachable", "err", err)
-		openAIError(w, http.StatusBadGateway, "server_error", "the LLM endpoint could not be reached")
+		openAIError(w, http.StatusBadGateway, "server_error", "the model server could not be reached")
 	}
 	return 0, nil, false
 }

@@ -83,8 +83,8 @@ func TestGolden(t *testing.T) {
 	}
 }
 
-func TestTemplatesCoverEveryFeature(t *testing.T) {
-	want := []string{"alert-to-issue", "enrichment", "fix-issue", "fix-now", "issue-assistant", "plan-fix", "question-to-chat", "review", "scheduled-report", "triage", "weekly-docs"}
+func TestBuiltInTemplates(t *testing.T) {
+	want := []string{"alert-to-issue", "enrichment", "fix-now", "fix-with-approval", "issue-assistant", "plan-fix", "question-to-chat", "review", "scheduled-report", "triage", "weekly-docs"}
 	var got []string
 	for _, tpl := range workflow.Templates() {
 		got = append(got, tpl.ID)
@@ -115,13 +115,13 @@ var variants = map[string]struct {
 	template string
 	settings map[string]any
 }{
-	"review":       {"review", nil},
-	"review-apply": {"review", map[string]any{"request_changes": true}},
-	"triage":       {"triage", nil},
-	"enrichment":   {"enrichment", nil},
-	"plan-fix":     {"plan-fix", nil},
-	"fix-issue":    {"fix-issue", nil},
-	"fix-now":      {"fix-now", nil},
+	"review":                 {"review", nil},
+	"review-request-changes": {"review", map[string]any{"request_changes": true}},
+	"triage":                 {"triage", nil},
+	"enrichment":             {"enrichment", nil},
+	"plan-fix":               {"plan-fix", nil},
+	"fix-with-approval":      {"fix-with-approval", nil},
+	"fix-now":                {"fix-now", nil},
 }
 
 // variant is the named variant as it runs: its template with the settings
@@ -174,13 +174,13 @@ func walkLive(d *workflow.Definition, fn func(s *workflow.Step, path string)) {
 // what can run in it: the plan alone never builds, both building templates
 // build, and only the one with approval waits for an approval.
 func TestFixTemplatesHoldWhatTheyRun(t *testing.T) {
-	building := []string{"fix.implement", "forge.open_pull", "fix.feedback", "fix.push_and_reply", "fix.hand_over"}
+	building := []string{"fix.implement", "forge.open_pull", "fix.answer_feedback", "fix.push_and_reply", "fix.hand_over"}
 	for _, c := range []struct {
 		id       string
 		builds   bool
 		approval bool
 		next     string
-	}{{"plan-fix", false, false, ""}, {"fix-issue", true, true, "ask"}, {"fix-now", true, false, "build"}} {
+	}{{"plan-fix", false, false, ""}, {"fix-with-approval", true, true, "ask_approval"}, {"fix-now", true, false, "build"}} {
 		uses, approval := map[string]bool{}, false
 		var next any
 		d := variant(t, c.id)
@@ -214,7 +214,7 @@ func TestReviewRequestChanges(t *testing.T) {
 	if d.Steps[1].With["request_changes"] != false || d.Steps[0].With["request_changes"] != false {
 		t.Error("suggest mode reviews must not request changes")
 	}
-	if d = variant(t, "review-apply"); d.Steps[1].With["request_changes"] != true {
+	if d = variant(t, "review-request-changes"); d.Steps[1].With["request_changes"] != true {
 		t.Error("apply mode reviews may request changes")
 	}
 }
@@ -270,8 +270,8 @@ func TestTemplatesOnlyComment(t *testing.T) {
 		id, after, indent string
 		adds              []string
 	}{
-		{"triage", "    uses: triage", "  ", []string{"forge.set_issue_type", "forge.add_labels", "forge.assign"}},
-		{"enrichment", "      marker: bug_enrichment", "  ", []string{"forge.add_labels"}},
+		{"triage", "    uses: triage.run", "  ", []string{"forge.set_issue_type", "forge.add_labels", "forge.assign"}},
+		{"enrichment", "      marker: enrich", "  ", []string{"forge.add_labels"}},
 	} {
 		d := variant(t, c.id)
 		if len(d.Settings) > 0 {
@@ -295,7 +295,7 @@ func TestTemplatesOnlyComment(t *testing.T) {
 	}
 	// The triage's writing steps come before its comment, which reads what
 	// they did from the issue.
-	ex := withExample(t, "triage", "    uses: triage", "  ")
+	ex := withExample(t, "triage", "    uses: triage.run", "  ")
 	if ids := []string{ex.Steps[0].ID, ex.Steps[len(ex.Steps)-2].ID}; ids[0] != "triage" || ids[1] != "comment" {
 		t.Errorf("triage with its example: steps %v", ids)
 	}
@@ -335,7 +335,7 @@ func TestReviewDraftCondition(t *testing.T) {
 // wrong: early only on the fix commands, never on an approval, and the
 // steps after the pull request opened never ending the run on a failure.
 func TestFixIssueTemplates(t *testing.T) {
-	for _, id := range []string{"plan-fix", "fix-issue", "fix-now"} {
+	for _, id := range []string{"plan-fix", "fix-with-approval", "fix-now"} {
 		d := variant(t, id)
 		early := 0
 		walkLive(d, func(s *workflow.Step, p string) {
@@ -366,7 +366,7 @@ func TestFixIssueTemplates(t *testing.T) {
 			}
 		})
 		want := 2
-		if id != "fix-issue" {
+		if id != "fix-with-approval" {
 			want = 1
 		}
 		if early != want {

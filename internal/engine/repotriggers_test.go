@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -33,7 +32,7 @@ triggers:
           once_per: event
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       prompt: Look.
 `
@@ -140,7 +139,7 @@ triggers:
         - event: issue.assigned_to_assistant
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       prompt: Look.
 `)
@@ -198,7 +197,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       prompt: Look.
 `
@@ -288,7 +287,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       prompt: Look.
 ` + extra)
@@ -349,7 +348,7 @@ func TestSaveAddsRepositoriesItNames(t *testing.T) {
 		name, extra, want string
 	}{
 		{"one the account cannot see", "      repository: fake:oak/nope\n", "cannot see"},
-		{"another problem", "  - id: look\n    uses: agent\n    with:\n      prompt: Again.\n", "look"},
+		{"another problem", "  - id: look\n    uses: agent.run\n    with:\n      prompt: Again.\n", "look"},
 	} {
 		t.Run(tt.name+" adds nothing", func(t *testing.T) {
 			h, add := setup(t)
@@ -400,7 +399,7 @@ func TestSaveAddsRepositoriesItNames(t *testing.T) {
 	}
 }
 
-// start_workflow starts a target only through a repository trigger that
+// workflow.start starts a target only through a repository trigger that
 // names the run's repository and listens to workflow.started.
 func TestStartWorkflowFollowsRepositoryTriggers(t *testing.T) {
 	for _, tt := range []struct {
@@ -434,7 +433,7 @@ func TestStartWorkflowFollowsRepositoryTriggers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.addDocs()
-			ask := h.saveAs(yamlDef(t, "name: Ask\ntriggers:"+tt.triggers+"\nsteps:\n  - id: answer\n    uses: agent\n    with:\n      prompt: Answer.\n"))
+			ask := h.saveAs(yamlDef(t, "name: Ask\ntriggers:"+tt.triggers+"\nsteps:\n  - id: answer\n    uses: agent.run\n    with:\n      prompt: Answer.\n"))
 			h.save(yamlDef(t, goFlow))
 			is := h.issue("alice", "Question", "")
 			h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak go"))
@@ -529,65 +528,6 @@ steps:`
 	}
 }
 
-// A version stored in the older form (top-level repositories, matchers
-// directly under triggers) still decodes: its run goes on, and the
-// workflow keeps listening through the lifted trigger at index 0.
-func TestOlderFormVersionStillRuns(t *testing.T) {
-	h := newHarness(t)
-	w := h.save(yamlDef(t, askFlow))
-	is := h.issue("alice", "Question", "")
-	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak ask"))
-	r := h.only()
-
-	var raw string
-	if err := h.db.QueryRowContext(t.Context(), `SELECT definition FROM workflow_versions WHERE workflow_id = ? AND version = 1`, w.ID).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	var def map[string]any
-	if err := json.Unmarshal([]byte(raw), &def); err != nil {
-		t.Fatal(err)
-	}
-	var stored struct {
-		Triggers []struct {
-			Repository map[string]any `json:"repository"`
-		} `json:"triggers"`
-	}
-	if err := json.Unmarshal([]byte(raw), &stored); err != nil || len(stored.Triggers) != 1 || stored.Triggers[0].Repository == nil {
-		t.Fatalf("stored definition %s (%v)", raw, err)
-	}
-	trig := stored.Triggers[0].Repository
-	def["repositories"] = trig["repositories"]
-	def["triggers"] = trig["events"]
-	old, err := json.Marshal(def)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(old), `"repository"`) {
-		t.Fatalf("not the older form: %s", old)
-	}
-	if _, err := h.db.ExecContext(t.Context(), `UPDATE workflow_versions SET definition = ? WHERE workflow_id = ? AND version = 1`,
-		string(old), w.ID); err != nil {
-		t.Fatal(err)
-	}
-	h.rebuild()
-
-	h.settle()
-	h.wantRun(r.ID, StateDone, "")
-	got, err := h.e.Workflow(t.Context(), w.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if refs := got.Definition.ListenedRepositories(); !slices.Equal(refs, []string{repoRefA}) {
-		t.Errorf("listened repositories %v", refs)
-	}
-	next := h.issue("alice", "Another", "")
-	h.handle(h.command(forge.IssueSubject(next.Number), "maint", "/oak ask"))
-	h.settle()
-	if n := len(h.runs()); n != 2 {
-		t.Errorf("%d runs after a second command, want 2", n)
-	}
-}
-
 // A connection's name is what its owner typed, spaces and colons included,
 // and a reference to one of its repositories saves and resolves like any.
 func TestSaveResolvesConnectionNamesWithSpacesAndColons(t *testing.T) {
@@ -613,7 +553,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       prompt: Look.
 `)

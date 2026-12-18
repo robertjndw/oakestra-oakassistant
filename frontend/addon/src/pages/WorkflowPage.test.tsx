@@ -1,6 +1,6 @@
 import { createFakeBackend, json, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { NavLink } from 'react-router';
@@ -86,26 +86,32 @@ describe('WorkflowPage header', () => {
     expect(screen.getByText('Version 4')).toBeInTheDocument();
   });
 
-  it('lands an old overview link on the editor instead of an empty page', async () => {
-    renderWorkflow({}, { tab: 'overview' });
+  it.each(['workflow', 'definition', 'overview'])('opens the editor for ?tab=%s, the old ids included', async (tab) => {
+    renderWorkflow({}, { tab });
     expect(await screen.findByRole('tab', { name: 'Workflow', selected: true })).toBeInTheDocument();
     expect(await screen.findByRole('region', { name: 'Workflow designer' })).toBeInTheDocument();
   });
 
+  it('explains a disabled Run now', async () => {
+    renderWorkflow({ 'GET /v1/workflows/w2': () => ({ ...triage(), repository_ids: [] }) });
+    expect(await screen.findByRole('button', { name: /Run now/ })).toBeDisabled();
+    expect(screen.getByText('A run needs a repository. Choose one in the Repository trigger and save.')).toBeInTheDocument();
+  });
+
   it('says whether the workflow changes things or only comments, from its steps', async () => {
     renderWorkflow();
-    expect(await screen.findByTestId('workflow-mode')).toHaveTextContent('Only comments.');
+    expect(await screen.findByTestId('workflow-mode')).toHaveTextContent('Writes comments only.');
   });
 
   it('names what a workflow with steps that change things changes', async () => {
     const own = templateDefinition('triage');
     own.steps.splice(1, 0, { id: 'labels', uses: 'forge.add_labels' });
     renderWorkflow({ 'GET /v1/workflows/w2': () => workflow({ id: 'w2', name: 'Issue triage', definition: own }) });
-    expect(await screen.findByTestId('workflow-mode')).toHaveTextContent('Changes things: Add labels.');
+    expect(await screen.findByTestId('workflow-mode')).toHaveTextContent('Changes the repository: add labels.');
   });
 
   it('leaves the sentence out when the steps do not say what the workflow does', async () => {
-    const agentOnly: WorkflowDefinition = { name: 'Own', triggers: [], steps: [{ id: 'a', uses: 'agent' }] };
+    const agentOnly: WorkflowDefinition = { name: 'Own', triggers: [], steps: [{ id: 'a', uses: 'agent.run' }] };
     renderWorkflow({ 'GET /v1/workflows/w3': () => workflow({ id: 'w3', name: 'Own', definition: agentOnly }) }, { id: 'w3' });
     await screen.findByRole('heading', { level: 1, name: 'Own' });
     expect(screen.queryByTestId('workflow-mode')).toBeNull();
@@ -164,7 +170,7 @@ describe('WorkflowPage header', () => {
   });
 
   it('says what is missing to switch on a workflow whose Repository trigger names no repository', async () => {
-    const definition: WorkflowDefinition = { name: 'Draft', triggers: [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }], steps: [{ id: 'a', uses: 'agent' }] };
+    const definition: WorkflowDefinition = { name: 'Draft', triggers: [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }], steps: [{ id: 'a', uses: 'agent.run' }] };
     renderWorkflow({ 'GET /v1/workflows/w5': () => workflow({ id: 'w5', name: 'Draft', enabled: false, definition, repositories: [], repository_ids: [] }) }, { id: 'w5' });
     expect(await screen.findByTestId('workflow-missing')).toHaveTextContent('choose at least one repository');
     expect(screen.getByRole('switch', { name: 'Workflow switched on' })).toBeDisabled();
@@ -197,7 +203,7 @@ describe('WorkflowPage header', () => {
 
 describe('WorkflowPage definition', () => {
   const editor = async (routes: FakeRoutes = {}) => {
-    const host = renderWorkflow(routes, { tab: 'definition' });
+    const host = renderWorkflow(routes, { tab: 'workflow' });
     // The editor opens in the designer; these tests are about the text.
     await host.user.click(await screen.findByRole('tab', { name: 'YAML' }));
     const text = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Workflow definition (YAML)' });
@@ -250,6 +256,26 @@ describe('WorkflowPage definition', () => {
     expect(text.value).toBe(`${YAML}x`);
   });
 
+  it('holds Save with one notice once a newer version exists under the edits', async () => {
+    let current = triage();
+    const { user, text, queryClient } = await editor({ 'GET /v1/workflows/w2': () => current });
+    await user.type(text, 'mine');
+    current = { ...triage(), version: 5 };
+    await act(() => queryClient.invalidateQueries());
+    expect(await screen.findByText('A newer version exists')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save as a new version' })).toBeDisabled();
+    expect(screen.queryByText('Someone saved a newer version')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /discard your changes/ })).toHaveLength(1);
+  });
+
+  it('says in the restore question that the unsaved changes of the Workflow tab stay behind', async () => {
+    const { user, text } = await editor();
+    await user.type(text, 'mine');
+    await user.click(screen.getByRole('tab', { name: /^Versions/ }));
+    await user.click(await screen.findByRole('button', { name: 'Restore version 3' }));
+    expect(await within(await screen.findByRole('alertdialog')).findByText(/unsaved changes in the Workflow tab/)).toBeInTheDocument();
+  });
+
   it('keeps the text on a conflict, says someone saved a newer version and offers to load it', async () => {
     let current = triage();
     const { user, text } = await editor({
@@ -265,21 +291,26 @@ describe('WorkflowPage definition', () => {
     expect(await screen.findByText('Someone saved a newer version')).toBeInTheDocument();
     expect(screen.getByText(/The workflow is at version 5 now\./)).toBeInTheDocument();
     expect(text.value).toBe(`${YAML}mine`);
-    await user.click(screen.getByRole('button', { name: /Load the newer version and drop my text/ }));
+    await user.click(screen.getByRole('button', { name: /Load the newer version and discard your changes/ }));
     await waitFor(() => expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Workflow definition (YAML)' }).value).toBe('name: newer\n'));
   });
 
-  it('marks the tab while there is unsaved text, and Discard puts the export back', async () => {
+  it('marks the tab while there is unsaved text, and Discard puts the export back once confirmed', async () => {
     const { user, text } = await editor();
     await user.type(text, 'x');
     expect(screen.getByRole('tab', { name: /^Workflow \(unsaved changes\)/ })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Discard your changes?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Keep editing' }));
+    expect(text.value).toBe(`${YAML}x`);
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await user.click(within(await screen.findByRole('alertdialog', { name: 'Discard your changes?' })).getByRole('button', { name: 'Discard' }));
     expect(text.value).toBe(YAML);
     expect(screen.getByRole('tab', { name: 'Workflow' })).toBeInTheDocument();
   });
 
   it('shows the text read-only to someone who is not an administrator', async () => {
-    const { user } = renderWorkflow({}, { tab: 'definition', admin: false });
+    const { user } = renderWorkflow({}, { tab: 'workflow', admin: false });
     await user.click(await screen.findByRole('tab', { name: 'YAML' }));
     const text = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Workflow definition (YAML)' });
     expect(text).toHaveAttribute('readonly');
@@ -390,6 +421,7 @@ describe('WorkflowPage runs', () => {
     await user.click(within(list).getByRole('checkbox', { name: /#12 Crash on start/ }));
     await user.click(within(list).getByRole('checkbox', { name: /#31 Dashboard shows stale nodes/ }));
     expect(within(dialog).getByText(/One run per issue/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('switch', { name: 'Dry run' }));
     await user.click(within(dialog).getByRole('button', { name: 'Run on 2 issues' }));
     expect(await within(dialog).findByText('2 runs started')).toBeInTheDocument();
     expect(calls('POST', '/v1/workflows/w2/backfill')[0]?.body).toEqual({ repository_id: 'r1', numbers: [31, 12], dry_run: false });

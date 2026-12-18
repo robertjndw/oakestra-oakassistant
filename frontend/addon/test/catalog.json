@@ -105,7 +105,7 @@
       "title": "Assistant assigned",
       "category": "Issues",
       "icon": "user-check",
-      "description": "The assistant's account or handle was assigned to an issue. The forge does not say by whom.",
+      "description": "The assistant's account or handle was assigned to an issue. The code host does not say by whom.",
       "source": "repository",
       "forge_event": "issue_assigned",
       "item": "issue",
@@ -149,7 +149,7 @@
       "title": "Review requested",
       "category": "Pull requests",
       "icon": "eye",
-      "description": "The assistant's handle was asked to review a pull request. The forge does not say by whom.",
+      "description": "The assistant's handle was asked to review a pull request. The code host does not say by whom.",
       "source": "repository",
       "forge_event": "pull_review_requested",
       "item": "pull",
@@ -205,7 +205,7 @@
       "title": "Started by a workflow",
       "category": "Other workflows",
       "icon": "workflow",
-      "description": "Another workflow's start_workflow step started this one on its item. Only workflows with this trigger can be started that way.",
+      "description": "Another workflow's workflow.start step started this one on its item. Only workflows with this trigger can be started that way.",
       "source": "workflow",
       "item": "any",
       "sender": false
@@ -239,7 +239,7 @@
       "title": "Webhook",
       "category": "General",
       "icon": "webhook",
-      "description": "An outside service calls POST /hooks/\u003caddress\u003e on the public listener with a JSON body of at most 256 KiB, authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. Until an admin sets the secret, every call is refused.",
+      "description": "An outside service calls POST /hooks/\u003caddress\u003e on the public address with a JSON body of at most 256 KiB, authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. Until an admin sets the secret, every call is refused.",
       "source": "webhook",
       "item": "",
       "sender": false,
@@ -299,7 +299,7 @@
     },
     {
       "name": "manual.started",
-      "title": "Started by hand",
+      "title": "Form submitted",
       "category": "General",
       "icon": "play",
       "description": "An admin starts a run from the workflow's page and fills in the form its fields declare. Runs started by hand are never capped; event.inputs holds the form's values and event.by who started it.",
@@ -331,7 +331,7 @@
   ],
   "steps": [
     {
-      "id": "agent",
+      "id": "agent.run",
       "kind": "agent",
       "title": "Agent",
       "category": "AI",
@@ -355,7 +355,7 @@
         {
           "name": "repository",
           "type": "repository",
-          "description": "The repository to check out, as connection:owner/name; the run's repository when left out. The runner gets a read-only clone token for this repository alone, and its changes can only be committed there.",
+          "description": "The repository to check out, as account:owner/name; the run's repository when left out. The runner gets a read-only clone token for this repository alone, and its changes can only be committed there.",
           "literal": true
         },
         {
@@ -539,14 +539,14 @@
       "id": "http.request",
       "kind": "action",
       "title": "HTTP request",
-      "category": "Messages and HTTP",
+      "category": "Messages and alerts",
       "icon": "globe",
-      "description": "Sends a request to an HTTP integration an admin set up under Integrations. The address and credential stay with the integration; the workflow only names it. A request other than GET or HEAD whose result is unknown after a crash is never sent twice.",
+      "description": "Sends a request to an HTTP service an admin set up under Integrations. The address and credential stay with the service; the workflow only names it. A request other than GET or HEAD whose result is unknown after a crash is never sent twice.",
       "inputs": [
         {
           "name": "integration",
           "type": "string",
-          "description": "The HTTP integration's name, as it is called under Integrations.",
+          "description": "The HTTP service's name, as it is called under Integrations.",
           "required": true,
           "literal": true,
           "max_length": 100,
@@ -570,7 +570,7 @@
         {
           "name": "path",
           "type": "string",
-          "description": "Added to the integration's base address; starts with /. Requests cannot go anywhere else.",
+          "description": "Added to the service's base address; starts with /. Requests cannot go anywhere else.",
           "max_length": 2000
         },
         {
@@ -619,14 +619,14 @@
       "id": "notify.send",
       "kind": "action",
       "title": "Send a message",
-      "category": "Messages and HTTP",
+      "category": "Messages and alerts",
       "icon": "send",
-      "description": "Posts a message to a Slack, Mattermost or Discord integration an admin set up under Integrations. Mass mentions (@channel, @here, @everyone) are defused, and a message whose delivery is unknown after a crash is never sent twice.",
+      "description": "Posts a message to a Slack, Mattermost or Discord service an admin set up under Integrations. Mass mentions (@channel, @here, @everyone) are defused, and a message whose delivery is unknown after a crash is never sent twice.",
       "inputs": [
         {
           "name": "integration",
           "type": "string",
-          "description": "The chat integration's name, as it is called under Integrations.",
+          "description": "The chat service's name, as it is called under Integrations.",
           "required": true,
           "literal": true,
           "max_length": 100,
@@ -649,12 +649,12 @@
       ]
     },
     {
-      "id": "start_workflow",
+      "id": "workflow.start",
       "kind": "action",
       "title": "Start workflow",
       "category": "Flow control",
       "icon": "workflow",
-      "description": "Starts another workflow on the same item, if it has the workflow.started trigger, under that workflow's own dedupe key. A run started this way cannot start another.",
+      "description": "Starts another workflow on the same item, if it has the workflow.started trigger; a repeated start never gives a second run. A run started this way cannot start another.",
       "needs": "item",
       "inputs": [
         {
@@ -671,7 +671,7 @@
     {
       "id": "forge.comment",
       "kind": "action",
-      "title": "Comment",
+      "title": "Post comment",
       "category": "Repository",
       "icon": "message-square",
       "description": "Posts a comment. Mentions in it never notify anyone.",
@@ -808,7 +808,7 @@
       "title": "Set issue type",
       "category": "Repository",
       "icon": "shapes",
-      "description": "Gives an issue one of the forge's issue types.",
+      "description": "Gives an issue one of the code host's issue types.",
       "needs": "item",
       "writes": true,
       "changes": true,
@@ -835,7 +835,7 @@
       "outputs": []
     },
     {
-      "id": "forge.create_issue",
+      "id": "forge.open_issue",
       "kind": "action",
       "title": "Open an issue",
       "category": "Repository",
@@ -848,7 +848,7 @@
         {
           "name": "repository",
           "type": "repository",
-          "description": "Where to open it, as connection:owner/name; the run's repository when left out.",
+          "description": "Where to open it, as account:owner/name; the run's repository when left out.",
           "literal": true
         },
         {
@@ -948,7 +948,7 @@
           "default": true
         },
         {
-          "name": "pr_labels",
+          "name": "labels",
           "type": "list\u003cstring\u003e",
           "description": "Labels to set where the repository has them.",
           "default": [],
@@ -977,15 +977,9 @@
           "max": 100
         },
         {
-          "name": "request_review",
-          "type": "boolean",
-          "description": "Asks reviewer to review it.",
-          "default": true
-        },
-        {
           "name": "reviewer",
           "type": "login",
-          "description": "Who to ask, for example whoever approved the plan."
+          "description": "Who to ask to review it, for example whoever approved the plan; no review is requested when it is left out."
         }
       ],
       "outputs": [
@@ -1012,14 +1006,14 @@
       ]
     },
     {
-      "id": "review",
+      "id": "review.run",
       "kind": "agent",
       "title": "Review pull request",
       "category": "Code review",
       "icon": "scan-search",
       "description": "Reviews the run's pull request at its head commit with read-only tools.",
       "needs": "item",
-      "kit": "pr_review",
+      "kit": "review",
       "reads": true,
       "inputs": [
         {
@@ -1043,7 +1037,7 @@
           "name": "request_changes",
           "type": "boolean",
           "description": "Tells the model that a request_changes verdict blocks the merge; off, it is told the verdict is posted as a comment. Set it as review.post's request_changes is.",
-          "default": true
+          "default": false
         }
       ],
       "outputs": [
@@ -1088,7 +1082,7 @@
           "name": "request_changes",
           "type": "boolean",
           "description": "Lets the review request changes when the model says so; off, it always comments.",
-          "default": true
+          "default": false
         },
         {
           "name": "inline_min_severity",
@@ -1141,14 +1135,14 @@
       ]
     },
     {
-      "id": "triage",
+      "id": "triage.run",
       "kind": "agent",
       "title": "Triage issue",
       "category": "Issues",
       "icon": "tags",
       "description": "Works out an issue's type, labels from the repository's own, likely duplicates and an assignee. Writes nothing: the steps after it do.",
       "needs": "item",
-      "kit": "issue_triage",
+      "kit": "triage",
       "reads": true,
       "inputs": [
         {
@@ -1264,7 +1258,7 @@
         {
           "name": "issue_type",
           "type": "string",
-          "description": "The forge's issue type to set, missing when none fits, the issue has one or the confidence is too low."
+          "description": "The code host's issue type to set, missing when none fits, the issue has one or the confidence is too low."
         },
         {
           "name": "draft",
@@ -1315,14 +1309,14 @@
       ]
     },
     {
-      "id": "enrich",
+      "id": "enrich.run",
       "kind": "agent",
       "title": "Enrich bug report",
       "category": "Issues",
       "icon": "bug",
       "description": "Restates a bug report, lists missing information, suspects files and commits and, with reproduction on, tries to reproduce it.",
       "needs": "item",
-      "kit": "bug_enrichment",
+      "kit": "enrich",
       "reads": true,
       "inputs": [
         {
@@ -1343,7 +1337,7 @@
           "format": "label"
         },
         {
-          "name": "cannot_reproduce_label",
+          "name": "not_reproduced_label",
           "type": "string",
           "description": "The verdict_label after a not reproduced verdict; empty for none.",
           "default": "cannot-reproduce",
@@ -1402,7 +1396,7 @@
       "icon": "clipboard-list",
       "description": "Writes a short plan for fixing the run's issue, or says why it cannot.",
       "needs": "item",
-      "kit": "fix_issue",
+      "kit": "fix",
       "reads": true,
       "inputs": [
         {
@@ -1500,7 +1494,7 @@
       "title": "Post plan",
       "category": "Fix an issue",
       "icon": "clipboard-check",
-      "description": "Upserts the plan comment, the one comment the assistant keeps on the issue; for outcome cannot_plan it says why.",
+      "description": "Posts the plan comment, the one comment the assistant keeps on the issue, and edits it in place later; for outcome cannot_plan it says why.",
       "needs": "item",
       "writes": true,
       "inputs": [
@@ -1513,12 +1507,12 @@
         {
           "name": "next",
           "type": "string",
-          "description": "What the comment's last line says follows the plan: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now. It is only wording: the workflow's steps decide what happens.",
-          "default": "stop",
+          "description": "What the comment's last line says follows the plan: plan_only, it is only a plan for people to build; ask_approval, how to approve it; build, that the assistant builds it now. It is only wording: the workflow's steps decide what happens.",
+          "default": "plan_only",
           "literal": true,
           "enum": [
-            "stop",
-            "ask",
+            "plan_only",
+            "ask_approval",
             "build"
           ]
         }
@@ -1544,21 +1538,21 @@
       "icon": "code",
       "description": "Changes the code on the default branch head as the plan says, with the edit tools.",
       "needs": "item",
-      "kit": "fix_issue",
+      "kit": "fix",
       "reads": true,
       "inputs": [
         {
           "name": "prompt",
           "type": "string",
           "description": "The model's task, starting from the built-in text; the data, the rules the server relies on and the result format are added whatever it says. Templated values are untrusted data, fenced in the prompt.",
-          "default": "You implement an approved plan in a software repository. A maintainer read the plan and approved exactly that. You have tools to read and edit a working copy of the default branch. When you finish, the server turns your changes into one commit on a new branch and opens a pull request for the maintainer to review; you cannot commit or push, and you do not need to.\n\n## Scope\n\nImplement the approved plan, nothing more.\n\n- Make the plan's changes and what they strictly need to build and pass. Anything else in the diff is something the maintainer did not agree to and now has to review.\n- No drive-by refactoring, renaming, reformatting, comment rewrites or dependency changes, even where the code invites them. They hide the fix in the diff and are the usual reason a small pull request gets stuck.\n- Write the code the way the code around it is written: its naming, error handling, structure and comments, and what the repository guidance asks for. A reviewer should not be able to tell which lines are yours.\n- Where the repository has tests for the code you change, add or adjust a test that fails without your change. Never weaken, skip or delete an existing test to make it pass: when a test fails because of your change, the change is wrong or the plan is.\n\n## When the plan does not hold\n\nIf the plan turns out wrong (the code is not what it assumed, the change needs files or a design it does not name, or it does not fit the file limit), stop and set blocked to one sentence saying what you found. Do not improvise a different fix: the maintainer approved this plan, not another one, and can revise it in a minute. What the plan plainly implies, such as a second call site or a test helper, is fine.",
+          "default": "You implement a plan in a software repository. The plan is the scope of your work. You have tools to read and edit a working copy of the default branch. When you finish, the server turns your changes into one commit on a new branch and opens a pull request for the maintainer to review; you cannot commit or push, and you do not need to.\n\n## Scope\n\nImplement the plan, nothing more.\n\n- Make the plan's changes and what they strictly need to build and pass. Anything else in the diff is something the plan did not ask for and a reviewer now has to read.\n- No drive-by refactoring, renaming, reformatting, comment rewrites or dependency changes, even where the code invites them. They hide the fix in the diff and are the usual reason a small pull request gets stuck.\n- Write the code the way the code around it is written: its naming, error handling, structure and comments, and what the repository guidance asks for. A reviewer should not be able to tell which lines are yours.\n- Where the repository has tests for the code you change, add or adjust a test that fails without your change. Never weaken, skip or delete an existing test to make it pass: when a test fails because of your change, the change is wrong or the plan is.\n\n## When the plan does not hold\n\nIf the plan turns out wrong (the code is not what it assumed, the change needs files or a design it does not name, or it does not fit the file limit), stop and set blocked to one sentence saying what you found. Do not improvise a different fix: the plan is the scope, not another fix, and a maintainer can revise it in a minute. What the plan plainly implies, such as a second call site or a test helper, is fine.",
           "fenced": true,
           "max_length": 16000
         },
         {
           "name": "plan",
           "type": "fix_plan",
-          "description": "The approved plan. Untrusted data: a model wrote it from the issue, so the prompt fences it.",
+          "description": "The plan. Untrusted data: a model wrote it from the issue, so the prompt fences it.",
           "required": true
         },
         {
@@ -1589,6 +1583,18 @@
           "default": 20,
           "min": 1,
           "max": 100
+        },
+        {
+          "name": "commands",
+          "type": "string",
+          "description": "What the pull request description's last line says people can do: feedback, how to ask for changes and how to stop; stop, only how to stop; none, no such line. It is only wording: the workflow's steps decide what happens.",
+          "default": "feedback",
+          "literal": true,
+          "enum": [
+            "feedback",
+            "stop",
+            "none"
+          ]
         }
       ],
       "outputs": [
@@ -1621,14 +1627,14 @@
       ]
     },
     {
-      "id": "fix.feedback",
+      "id": "fix.answer_feedback",
       "kind": "agent",
       "title": "Answer review feedback",
       "category": "Fix an issue",
       "icon": "messages-square",
       "description": "Answers the unanswered review feedback on the assistant's pull request, changing code on its branch where asked.",
       "needs": "item",
-      "kit": "fix_issue",
+      "kit": "fix",
       "reads": true,
       "inputs": [
         {
@@ -1789,7 +1795,7 @@
       "title": "Hand over",
       "category": "Fix an issue",
       "icon": "hand",
-      "description": "Once rounds reached max_rounds, says once on the pull request that people take over from here and notes it on the plan; below it writes nothing.",
+      "description": "Once rounds reached max_rounds, says once on the pull request that people take over from here and notes it on the plan. Before that it writes nothing.",
       "needs": "item",
       "writes": true,
       "inputs": [
@@ -1844,10 +1850,11 @@
         {
           "name": "status",
           "type": "string",
-          "description": "Which status line to write: approved and opened while the run goes on; pull_ended once the pull request was merged or closed, read from the pull request; run_ended in finally, worked out from how the run ended (stopped, no plan, no pull request, expired, or nothing to add).",
+          "description": "Which status line to write: building (no approval was needed), approved and opened while the run goes on; pull_ended once the pull request was merged or closed, read from the pull request; run_ended in finally, worked out from how the run ended (stopped, no plan, no pull request, expired, or nothing to add).",
           "required": true,
           "literal": true,
           "enum": [
+            "building",
             "approved",
             "opened",
             "pull_ended",
@@ -1948,7 +1955,7 @@
         {
           "name": "repository",
           "type": "repository",
-          "description": "The repository, as connection:owner/name."
+          "description": "The repository, as account:owner/name."
         },
         {
           "name": "draft",
@@ -2047,7 +2054,7 @@
         {
           "name": "repository",
           "type": "repository",
-          "description": "The repository, as connection:owner/name."
+          "description": "The repository, as account:owner/name."
         }
       ]
     },
@@ -2116,7 +2123,7 @@
         {
           "name": "repository",
           "type": "repository",
-          "description": "The repository, as connection:owner/name."
+          "description": "The repository, as account:owner/name."
         },
         {
           "name": "draft",
@@ -2157,7 +2164,7 @@
         {
           "name": "id",
           "type": "integer",
-          "description": "The forge's id of the comment."
+          "description": "The code host's id of the comment."
         },
         {
           "name": "url",
@@ -2209,7 +2216,7 @@
         {
           "name": "author",
           "type": "login",
-          "description": "Who caused it, missing when the forge does not say."
+          "description": "Who caused it, missing when the code host does not say."
         },
         {
           "name": "item",
@@ -2249,7 +2256,7 @@
         {
           "name": "id",
           "type": "integer",
-          "description": "The forge's id of the review or comment."
+          "description": "The code host's id of the review or comment."
         }
       ]
     },
@@ -2356,7 +2363,7 @@
     },
     {
       "id": "code",
-      "title": "Code and repositories",
+      "title": "Code",
       "categories": [
         "Repository",
         "Code review",
@@ -2366,9 +2373,9 @@
     },
     {
       "id": "messages",
-      "title": "Messages and HTTP",
+      "title": "Messages and alerts",
       "categories": [
-        "Messages and HTTP"
+        "Messages and alerts"
       ]
     }
   ]

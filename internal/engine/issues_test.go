@@ -47,8 +47,8 @@ func (triageProbe) SummarizeOutcomes(in []json.RawMessage) (json.RawMessage, err
 
 func (h *harness) registerProbe(p triageProbe) {
 	h.t.Helper()
-	p.fakeAgent = fakeAgent{h: h, uses: "triage"}
-	if err := h.reg.Register("triage", p); err != nil {
+	p.fakeAgent = fakeAgent{h: h, uses: "triage.run"}
+	if err := h.reg.Register("triage.run", p); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -184,7 +184,7 @@ func TestEnrichmentStartsOnceInBothOrders(t *testing.T) {
 		if n := len(h.runsOn("Issue triage", is.Number)); n != 1 {
 			t.Fatalf("%d triages", n)
 		}
-		if c := h.callCount("enrich"); c != 1 {
+		if c := h.callCount("enrich.run"); c != 1 {
 			t.Errorf("enrich ran %d times", c)
 		}
 		h.wantStep(h.runsOn("Issue triage", is.Number)[0].ID, "enrich", StateSkipped, "")
@@ -205,7 +205,7 @@ func TestEnrichmentStartsOnceInBothOrders(t *testing.T) {
 		if n := len(h.runsOn("Bug enrichment", is.Number)); n != 1 {
 			t.Fatalf("%d enrichments after the label, want one", n)
 		}
-		if c := h.callCount("enrich"); c != 1 {
+		if c := h.callCount("enrich.run"); c != 1 {
 			t.Errorf("enrich ran %d times", c)
 		}
 	})
@@ -218,9 +218,9 @@ func TestTriageFollowUp(t *testing.T) {
 		// As the feature: a bug triage that published follows, whether or
 		// not it changed anything.
 		h := newHarness(t)
-		h.save(template(t, "triage-apply"))
+		h.save(template(t, "triage-with-writes"))
 		h.save(template(t, "enrichment"))
-		h.results["triage"] = func(int) string {
+		h.results["triage.run"] = func(int) string {
 			return `{"outputs":{"result":{},"type":"bug","confidence":0.9,"labels":[],"draft":{"type":"bug"}}}`
 		}
 		is := h.issue("alice", "Crash", "It crashes.")
@@ -232,7 +232,7 @@ func TestTriageFollowUp(t *testing.T) {
 	})
 	t.Run("dry run", func(t *testing.T) {
 		h := newHarness(t)
-		w := h.save(template(t, "triage-apply"))
+		w := h.save(template(t, "triage-with-writes"))
 		h.save(template(t, "enrichment"))
 		is := h.issue("alice", "Crash", "It crashes.")
 		if _, err := h.e.Start(t.Context(), StartRequest{WorkflowID: w.ID, RepositoryID: h.repo.ID, Subject: forge.IssueSubject(is.Number), DryRun: true, By: "maint"}); err != nil {
@@ -245,7 +245,7 @@ func TestTriageFollowUp(t *testing.T) {
 	})
 	t.Run("no enrichment workflow", func(t *testing.T) {
 		h := newHarness(t)
-		h.save(template(t, "triage-apply"))
+		h.save(template(t, "triage-with-writes"))
 		is := h.issue("alice", "Crash", "It crashes.")
 		h.handle(issueEvent(forge.EventIssueOpened, is))
 		h.settle()
@@ -254,7 +254,7 @@ func TestTriageFollowUp(t *testing.T) {
 	})
 	t.Run("one level deep", func(t *testing.T) {
 		h := newHarness(t)
-		h.save(template(t, "triage-apply"))
+		h.save(template(t, "triage-with-writes"))
 		h.save(template(t, "enrichment"))
 		is := h.issue("alice", "Crash", "It crashes.")
 		h.handle(issueEvent(forge.EventIssueOpened, is))
@@ -273,7 +273,7 @@ func TestTriageFollowUp(t *testing.T) {
 func (h *harness) triageWithCheck(check func(env steps.Env, done steps.Done) (json.RawMessage, error)) Run {
 	h.t.Helper()
 	h.registerProbe(triageProbe{check: check})
-	h.save(template(h.t, "triage-apply"))
+	h.save(template(h.t, "triage-with-writes"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	h.handle(issueEvent(forge.EventIssueOpened, is))
 	h.settle()
@@ -337,7 +337,7 @@ func TestOutcomeCheckOfAProducer(t *testing.T) {
 func TestOutcomeNotArmedWithoutAWrite(t *testing.T) {
 	h := newHarness(t)
 	h.registerProbe(triageProbe{check: func(steps.Env, steps.Done) (json.RawMessage, error) { return json.RawMessage(`{}`), nil }})
-	w := h.save(template(t, "triage-apply"))
+	w := h.save(template(t, "triage-with-writes"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	run, err := h.e.Start(t.Context(), StartRequest{WorkflowID: w.ID, RepositoryID: h.repo.ID, Subject: forge.IssueSubject(is.Number), DryRun: true, By: "maint"})
 	if err != nil {
@@ -410,7 +410,7 @@ func TestOutcomeCheckFailures(t *testing.T) {
 		h := newHarness(t)
 		var calls int
 		h.registerProbe(triageProbe{check: func(steps.Env, steps.Done) (json.RawMessage, error) { calls++; return json.RawMessage(`{}`), nil }})
-		h.save(template(t, "triage-apply"))
+		h.save(template(t, "triage-with-writes"))
 		for range 5 {
 			is := h.issue("alice", "Crash", "It crashes.")
 			h.handle(issueEvent(forge.EventIssueOpened, is))
@@ -428,7 +428,7 @@ func TestOutcomeCheckFailures(t *testing.T) {
 func TestOutcomeWindows(t *testing.T) {
 	h := newHarness(t)
 	h.registerProbe(triageProbe{check: func(steps.Env, steps.Done) (json.RawMessage, error) { return json.RawMessage(`{"a":1}`), nil }})
-	w := h.save(template(t, "triage-apply"))
+	w := h.save(template(t, "triage-with-writes"))
 	h.handle(issueEvent(forge.EventIssueOpened, h.issue("alice", "One", "")))
 	h.settle()
 	h.clock.Advance(OutcomeDelay + time.Minute)
@@ -436,13 +436,15 @@ func TestOutcomeWindows(t *testing.T) {
 	h.handle(issueEvent(forge.EventIssueOpened, h.issue("alice", "Two", "")))
 	h.settle()
 	h.forge.FailNext("GetIssue", errors.New("must not be called"))
-	wins, err := h.e.OutcomeSummaries(t.Context(), w.ID, h.repo.ID, h.clock.Now().Add(-10*24*time.Hour))
+	wins, err := h.e.OutcomeWindows(t.Context(), w.ID, h.repo.ID, h.clock.Now().Add(-10*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(wins) != 1 || wins[0].StepID != "triage" || len(wins[0].Outcomes) != 1 || wins[0].Pending != 1 || wins[0].Delay != OutcomeDelay ||
-		string(wins[0].Summary) != `{"n":1}` {
+	if len(wins) != 1 || wins[0].StepID != "triage" || len(wins[0].Outcomes) != 1 || wins[0].Pending != 1 || wins[0].Delay != OutcomeDelay {
 		t.Fatalf("windows = %+v", wins)
+	}
+	if sum, ok, err := h.e.SummarizeOutcomes(wins[0].Uses, wins[0].Outcomes); err != nil || !ok || string(sum) != `{"n":1}` {
+		t.Fatalf("summary = %s %v %v", sum, ok, err)
 	}
 	none, err := h.e.OutcomeWindows(t.Context(), w.ID, h.repo.ID, h.clock.Now().Add(time.Hour))
 	if err != nil || len(none) != 0 {
@@ -467,7 +469,7 @@ func TestPersonsRunIsNotReplacedByAutomaticStarts(t *testing.T) {
 	})
 	t.Run("follow-up", func(t *testing.T) {
 		h := newHarness(t)
-		h.save(template(t, "triage-apply"))
+		h.save(template(t, "triage-with-writes"))
 		h.save(template(t, "enrichment"))
 		is := h.issue("alice", "Crash", "It crashes.")
 		// While the triage runs, a person asks for an enrichment.
@@ -535,9 +537,9 @@ func TestBackfill(t *testing.T) {
 		auto.Number:      "It was handled already.",
 		fresh.Number:     "It was handled already.",
 		commented.Number: "It was handled already.",
-		closed.Number:    "It is not open any more, or it is not something this feature runs on.",
-		own.Number:       "It is not open any more, or it is not something this feature runs on.",
-		999:              "It is not open any more, or it is not something this feature runs on.",
+		closed.Number:    "It is not open any more, or it is not something this workflow runs on.",
+		own.Number:       "It is not open any more, or it is not something this workflow runs on.",
+		999:              "It is not open any more, or it is not something this workflow runs on.",
 	}
 	if len(res.Skipped) != len(want) {
 		t.Fatalf("skipped %+v", res.Skipped)
@@ -565,11 +567,11 @@ func TestBackfillLimitsAndRetries(t *testing.T) {
 	}
 	// A failed run under the key makes room for the backfill.
 	is := h.issue("alice", "Crash", "")
-	h.results["triage"] = func(int) string { return failJob }
+	h.results["triage.run"] = func(int) string { return failJob }
 	h.handle(issueEvent(forge.EventIssueOpened, is))
 	h.settle()
 	h.wantRun(h.only().ID, StateFailed, StateFailed)
-	delete(h.results, "triage")
+	delete(h.results, "triage.run")
 	res, err := h.e.Backfill(t.Context(), BackfillRequest{WorkflowID: w.ID, RepositoryID: h.repo.ID, Numbers: []int{is.Number}})
 	if err != nil || len(res.Started) != 1 {
 		t.Fatalf("Backfill after a failed run = %+v, %v", res, err)
@@ -630,7 +632,7 @@ func TestStepNoteIsStored(t *testing.T) {
 	h.behave["triage.post"] = func(_ context.Context, _ steps.Env, _ *steps.Claim) (steps.Result, error) {
 		return steps.Result{Outputs: map[string]any{}, Note: strings.Repeat("n", 2000), Preview: &steps.Preview{Kind: "comment"}}, nil
 	}
-	h.save(template(t, "triage-apply"))
+	h.save(template(t, "triage-with-writes"))
 	h.save(template(t, "enrichment"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	h.handle(issueEvent(forge.EventIssueOpened, is))
@@ -642,7 +644,7 @@ func TestStepNoteIsStored(t *testing.T) {
 	}
 	e := h.wantStep(r.ID, "enrich", StateDone, "")
 	if e.Note != `Started the workflow "Bug enrichment".` {
-		t.Errorf("start_workflow note %q", e.Note)
+		t.Errorf("workflow.start note %q", e.Note)
 	}
 	if n := h.wantStep(r.ID, "labels", StateDone, "").Note; n != "" {
 		t.Errorf("a step without a note has %q", n)
@@ -652,7 +654,7 @@ func TestStepNoteIsStored(t *testing.T) {
 // A retried step starts without the sentence of its earlier try.
 func TestRetryClearsTheNote(t *testing.T) {
 	h := newHarness(t)
-	h.save(template(t, "triage-apply"))
+	h.save(template(t, "triage-with-writes"))
 	h.behave["triage.post"] = failAction
 	is := h.issue("alice", "Crash", "It crashes.")
 	h.handle(issueEvent(forge.EventIssueOpened, is))

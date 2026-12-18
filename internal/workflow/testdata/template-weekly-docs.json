@@ -6,7 +6,7 @@
       "value": "github:your-org/your-repo",
       "type": "text",
       "label": "Repository",
-      "help": "The repository whose documentation is looked after, as connection:owner/name."
+      "help": "The repository whose documentation is looked after, as account:owner/name."
     },
     "focus": {
       "value": "The README and everything under docs/.",
@@ -30,7 +30,7 @@
   "steps": [
     {
       "id": "write",
-      "uses": "agent",
+      "uses": "agent.run",
       "with": {
         "output": {
           "summary": "string",

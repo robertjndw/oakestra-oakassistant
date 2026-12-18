@@ -196,7 +196,7 @@ func TestConnectionVerify(t *testing.T) {
 
 	// A key the secret box cannot open (OAS_SECRET_KEY changed) fails the
 	// credentials check instead of the request.
-	if _, err := e.db.ExecContext(t.Context(), `UPDATE connections SET private_key = 'v1:AAAA', updated_at = updated_at + 1 WHERE id = ?`, c.ID); err != nil {
+	if _, err := e.db.ExecContext(t.Context(), `UPDATE connections SET secret = 'v1:AAAA', updated_at = updated_at + 1 WHERE id = ?`, c.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.call(http.MethodPost, path, "", http.StatusOK, &got)
@@ -245,7 +245,7 @@ func TestSecretsNeverReturned(t *testing.T) {
 	e := newEnv(t, config.AdminAuthNone, nil)
 	c := e.createConnection("gh")
 	var sealed string
-	if err := e.db.QueryRowContext(t.Context(), `SELECT private_key FROM connections WHERE id = ?`, c.ID).Scan(&sealed); err != nil {
+	if err := e.db.QueryRowContext(t.Context(), `SELECT secret FROM connections WHERE id = ?`, c.ID).Scan(&sealed); err != nil {
 		t.Fatal(err)
 	}
 	if sealed == "" || strings.Contains(sealed, "SUPERSECRET") {
@@ -260,7 +260,7 @@ func TestSecretsNeverReturned(t *testing.T) {
 	e.call(http.MethodPost, Prefix+"/connections/"+c.ID+"/verify", "", http.StatusOK, nil)
 	e.call(http.MethodPost, Prefix+"/repositories/"+r.ID+"/verify", "", http.StatusOK, nil)
 	e.call(http.MethodGet, Prefix+"/repositories", "", http.StatusOK, nil)
-	if _, err := e.db.ExecContext(t.Context(), `UPDATE connections SET private_key = 'v1:AAAA', updated_at = updated_at + 1 WHERE id = ?`, c.ID); err != nil {
+	if _, err := e.db.ExecContext(t.Context(), `UPDATE connections SET secret = 'v1:AAAA', updated_at = updated_at + 1 WHERE id = ?`, c.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.do(http.MethodPost, Prefix+"/connections/"+c.ID+"/sync", "", "")

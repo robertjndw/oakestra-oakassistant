@@ -163,7 +163,7 @@ func (d *decoder) number(m map[string]any, key, path string) *float64 {
 }
 
 func (d *decoder) definition(t any) *Definition {
-	m := d.object(t, "", "A workflow", "name", "description", "settings", "repositories", "triggers", "once_per", "if_running",
+	m := d.object(t, "", "A workflow", "name", "description", "settings", "triggers", "once_per", "if_running",
 		"cancel_on", "if", "steps", "finally", "allow_private_to_public")
 	if m == nil {
 		return nil
@@ -227,61 +227,22 @@ const (
 	matchCase    = "case"
 )
 
-// triggers reads the triggers. A definition without a repository trigger
-// that lists repositories at the top or has matchers with an item directly
-// among its triggers is of the older form, which stored versions (and the
-// runs pinned to them) still have: it is lifted into one repository trigger
-// in front, holding those repositories and matchers, with the event
-// triggers after it. The older form is never written.
+// triggers reads the triggers: repository triggers and triggers of one
+// event without an item.
 func (d *decoder) triggers(m map[string]any) []Trigger {
 	list := d.list(m, "triggers", "")
-	newForm := slices.ContainsFunc(list, func(v any) bool {
-		tm, ok := v.(map[string]any)
-		_, has := tm["repository"]
-		return ok && has
-	})
-	_, topRepos := m["repositories"]
 	out := []Trigger{}
-	if newForm {
-		if topRepos {
-			d.ps.add("repositories", "Repositories belong to the repository trigger: name them under triggers[].repository.repositories.")
-		}
-		for i, v := range list {
-			p := fmt.Sprintf("triggers[%d]", i)
-			if tm, ok := v.(map[string]any); ok {
-				if _, has := tm["repository"]; has {
-					out = append(out, d.repositoryTrigger(tm, p))
-					continue
-				}
-			}
-			out = append(out, Trigger{Match: d.match(v, p, matchTrigger)})
-		}
-		return out
-	}
-	var lifted []Match
-	var rest []Trigger
 	for i, v := range list {
-		mt := d.match(v, fmt.Sprintf("triggers[%d]", i), matchTrigger)
-		if mt.Command != "" || mt.On != "" || len(mt.From) > 0 || itemEvent(mt.Event) {
-			// An id on a matcher with an item named nothing outside the
-			// definition, and events of a repository trigger take none.
-			mt.ID = ""
-			lifted = append(lifted, mt)
-			continue
+		p := fmt.Sprintf("triggers[%d]", i)
+		if tm, ok := v.(map[string]any); ok {
+			if _, has := tm["repository"]; has {
+				out = append(out, d.repositoryTrigger(tm, p))
+				continue
+			}
 		}
-		rest = append(rest, Trigger{Match: mt})
+		out = append(out, Trigger{Match: d.match(v, p, matchTrigger)})
 	}
-	repos := d.strings(m, "repositories", "")
-	if len(lifted) > 0 || len(repos) > 0 {
-		if repos == nil {
-			repos = []string{}
-		}
-		if lifted == nil {
-			lifted = []Match{}
-		}
-		out = append(out, Trigger{Repository: &RepositoryTrigger{Repositories: repos, Events: lifted}})
-	}
-	return append(out, rest...)
+	return out
 }
 
 func (d *decoder) repositoryTrigger(m map[string]any, path string) Trigger {

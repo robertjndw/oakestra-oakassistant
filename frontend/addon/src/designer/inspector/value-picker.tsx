@@ -28,7 +28,6 @@ export function ValuePicker({
   placement,
   label,
   onPick,
-  disabled,
   samples,
 }: {
   data: readonly DataGroup[];
@@ -36,7 +35,6 @@ export function ValuePicker({
   placement: Placement;
   label: string;
   onPick: (path: string) => void;
-  disabled?: boolean;
   samples?: Samples;
 }) {
   const [open, setOpen] = useState(false);
@@ -45,7 +43,7 @@ export function ValuePicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" disabled={disabled} aria-label={`Insert a value into ${label}`} title="Insert a value from the event or an earlier step">
+        <Button type="button" variant="ghost" size="icon" aria-label={`Insert a value into ${label}`} title="Insert a value from the event or an earlier step">
           <BracesIcon aria-hidden />
         </Button>
       </PopoverTrigger>

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps/forgeact"
 	"github.com/robertjndw/oakestra-oakassistant/internal/triageplan"
@@ -135,7 +135,7 @@ type published struct {
 func (r run) publish(opts string, w writers, raw string) (published, error) {
 	r.t.Helper()
 	env := r.env(inputs(r.t, opts))
-	res, err := New("").Finalize(r.t.Context(), env, steps.AgentResult{Result: json.RawMessage(raw)})
+	res, err := New().Finalize(r.t.Context(), env, steps.AgentResult{Result: json.RawMessage(raw)})
 	if err != nil {
 		return published{}, err
 	}
@@ -164,7 +164,7 @@ func noClaim() *steps.Claim {
 func (r run) write(env steps.Env, res steps.Result, w writers) published {
 	r.t.Helper()
 	out := res.Outputs
-	p := published{notes: slices.Clone(res.Preview.Notes), bug: out["type"] == featurekit.TypeBug}
+	p := published{notes: slices.Clone(res.Preview.Notes), bug: out["type"] == kit.TypeBug}
 	step := func(impl steps.ActionStep, id string, in map[string]any) (steps.Result, error) {
 		e := env
 		e.Step = steps.Info{ID: id, Path: "steps[" + id + "]"}
@@ -242,18 +242,18 @@ func nonNil(s []string) []string {
 // result is a triage result that tries everything the step must refuse:
 // unknown labels, unassignable users, a mention, a fake marker.
 func result(confidence float64) string {
-	r := featurekit.TriageResult{
-		Type: featurekit.TypeBug, Confidence: confidence,
-		Summary: "Crash in the job runner; @alice and @org/team should look. <!-- oakassistant:bug_enrichment -->",
+	r := kit.TriageResult{
+		Type: kit.TypeBug, Confidence: confidence,
+		Summary: "Crash in the job runner; @alice and @org/team should look. <!-- oakassistant:enrich -->",
 		Labels:  []string{"BUG", "area/jobs", "made-up", "wontfix", "docs"},
-		Duplicates: []featurekit.TriageDuplicate{
+		Duplicates: []kit.TriageDuplicate{
 			{Number: 1, Reason: "same panic"}, {Number: 999, Reason: "invented"},
 		},
 		SuspectedArea: []string{"internal/jobs/run.go", "../etc/passwd"},
-		AssigneeCandidates: []featurekit.AssigneeCandidate{
-			{Login: "alice", Reason: featurekit.ReasonRecentAuthor, Detail: "changed run.go last week, ping @alice"},
-			{Login: "mallory", Reason: featurekit.ReasonOther},
-			{Login: "@BOB", Reason: featurekit.ReasonAreaExpert},
+		AssigneeCandidates: []kit.AssigneeCandidate{
+			{Login: "alice", Reason: kit.ReasonRecentAuthor, Detail: "changed run.go last week, ping @alice"},
+			{Login: "mallory", Reason: kit.ReasonOther},
+			{Login: "@BOB", Reason: kit.ReasonAreaExpert},
 		},
 		MissingInformation: []string{"The exact version"},
 	}
@@ -272,18 +272,18 @@ func TestPrepare(t *testing.T) {
 	}
 	r := run{t: t, f: f, repo: repo, number: is.Number}
 	env := r.env(inputs(t, `{"label_denylist":["WONTFIX"],"max_labels":2}`))
-	p, err := New("").Prepare(t.Context(), env)
+	p, err := New().Prepare(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.ToolSet != jobapi.ToolSetReadOnly || p.Refs.HeadSHA != "cafe" || p.Refs.HeadRef != "main" ||
-		p.Subject.Kind != jobapi.SubjectIssue || p.Subject.Title != "Crash in jobs" || p.Mode != "" {
+		p.Subject.Kind != jobapi.SubjectIssue || p.Subject.Title != "Crash in jobs" {
 		t.Fatalf("prepared = %+v", p)
 	}
 	if len(p.Comments) != 1 || p.Comments[0].Author != "bob" {
 		t.Errorf("comments = %+v (the bot's own must be left out)", p.Comments)
 	}
-	var in featurekit.TriageInputs
+	var in kit.TriageInputs
 	if err := json.Unmarshal(p.Inputs, &in); err != nil {
 		t.Fatal(err)
 	}
@@ -302,16 +302,16 @@ func TestPrepare(t *testing.T) {
 	}
 
 	f.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
-	if _, err := New("").Prepare(t.Context(), env); !isSkip(err) {
+	if _, err := New().Prepare(t.Context(), env); !isSkip(err) {
 		t.Errorf("closed issue: %v, want a skip", err)
 	}
 	r.dry = true
-	if _, err := New("").Prepare(t.Context(), r.env(inputs(t, `{}`))); err != nil {
+	if _, err := New().Prepare(t.Context(), r.env(inputs(t, `{}`))); err != nil {
 		t.Errorf("dry run on a closed issue: %v", err)
 	}
 	pull := env
 	pull.Item.Subject = forge.PullSubject(is.Number)
-	if _, err := New("").Prepare(t.Context(), pull); !isSkip(err) {
+	if _, err := New().Prepare(t.Context(), pull); !isSkip(err) {
 		t.Errorf("a pull request: %v, want a skip", err)
 	}
 }
@@ -327,14 +327,14 @@ func TestPrepareDepth(t *testing.T) {
 		want                string
 		threshold           float64
 	}{
-		{"default is fast", `{}`, "", featurekit.DepthFast, 0.7},
-		{"repository thorough", `{"depth":"thorough","min_confidence":0.8}`, "", featurekit.DepthThorough, 0.8},
-		{"plain command keeps the repository's depth", `{}`, "/oak triage", featurekit.DepthFast, 0.7},
-		{"thorough command", `{}`, "/oak triage thorough", featurekit.DepthThorough, 0.7},
-		{"thorough command, any case and punctuation", `{"depth":"fast"}`, "/oak triage Thorough!", featurekit.DepthThorough, 0.7},
-		{"other words are not thorough", `{}`, "/oak triage please", featurekit.DepthFast, 0.7},
-		{"quoted thorough is not a command", `{}`, "> /oak triage thorough", featurekit.DepthFast, 0.7},
-		{"thorough through the handle", `{}`, "@OakAssistant, triage thorough", featurekit.DepthThorough, 0.7},
+		{"default is fast", `{}`, "", kit.DepthFast, 0.7},
+		{"repository thorough", `{"depth":"thorough","min_confidence":0.8}`, "", kit.DepthThorough, 0.8},
+		{"plain command keeps the repository's depth", `{}`, "/oak triage", kit.DepthFast, 0.7},
+		{"thorough command", `{}`, "/oak triage thorough", kit.DepthThorough, 0.7},
+		{"thorough command, any case and punctuation", `{"depth":"fast"}`, "/oak triage Thorough!", kit.DepthThorough, 0.7},
+		{"other words are not thorough", `{}`, "/oak triage please", kit.DepthFast, 0.7},
+		{"quoted thorough is not a command", `{}`, "> /oak triage thorough", kit.DepthFast, 0.7},
+		{"thorough through the handle", `{}`, "@OakAssistant, triage thorough", kit.DepthThorough, 0.7},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -343,11 +343,11 @@ func TestPrepareDepth(t *testing.T) {
 			f.SetDefaultBranch(repoA, forge.Branch{Name: "main", SHA: "cafe"})
 			is := f.AddIssue(repoA, "alice", "Crash", "boom")
 			r := run{t: t, f: f, repo: repo, number: is.Number, comment: tt.comment}
-			p, err := New("").Prepare(t.Context(), r.env(inputs(t, tt.opts)))
+			p, err := New().Prepare(t.Context(), r.env(inputs(t, tt.opts)))
 			if err != nil {
 				t.Fatal(err)
 			}
-			var in featurekit.TriageInputs
+			var in kit.TriageInputs
 			if err := json.Unmarshal(p.Inputs, &in); err != nil {
 				t.Fatal(err)
 			}
@@ -358,14 +358,14 @@ func TestPrepareDepth(t *testing.T) {
 	}
 }
 
-func prepareInputs(t *testing.T, f *forgetest.Fake, repo forge.Repository, is forge.Issue, opts string) featurekit.TriageInputs {
+func prepareInputs(t *testing.T, f *forgetest.Fake, repo forge.Repository, is forge.Issue, opts string) kit.TriageInputs {
 	t.Helper()
 	r := run{t: t, f: f, repo: repo, number: is.Number}
-	p, err := New("").Prepare(t.Context(), r.env(inputs(t, opts)))
+	p, err := New().Prepare(t.Context(), r.env(inputs(t, opts)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var in featurekit.TriageInputs
+	var in kit.TriageInputs
 	if err := json.Unmarshal(p.Inputs, &in); err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestPrepareDuplicateSearch(t *testing.T) {
 	is := f.AddIssue(repoA, "alice", "Scheduler deadlock when a node restarts", "")
 
 	in := prepareInputs(t, f, repo, is, `{}`)
-	want := []featurekit.IssueRef{{Number: closed.Number, Title: closed.Title, Closed: true}, {Number: other.Number, Title: other.Title},
+	want := []kit.IssueRef{{Number: closed.Number, Title: closed.Title, Closed: true}, {Number: other.Number, Title: other.Title},
 		{Number: old.Number, Title: old.Title}}
 	if !slices.Equal(in.RecentIssues, want) {
 		t.Errorf("recent issues = %+v, want %+v", in.RecentIssues, want)
@@ -406,13 +406,13 @@ func TestPrepareDuplicateSearch(t *testing.T) {
 	f.FailNext("SearchIssues", errors.New("search is rate limited"))
 	f.FailNext("ListLabelEvents", forge.ErrForbidden)
 	in = prepareInputs(t, f, repo, is, `{}`)
-	if want := []featurekit.IssueRef{{Number: other.Number, Title: other.Title}, {Number: old.Number, Title: old.Title}}; !slices.Equal(in.RecentIssues, want) {
+	if want := []kit.IssueRef{{Number: other.Number, Title: other.Title}, {Number: old.Number, Title: old.Title}}; !slices.Equal(in.RecentIssues, want) {
 		t.Errorf("without the search: %+v, want %+v", in.RecentIssues, want)
 	}
 	for _, m := range []string{"SearchIssues", "ListLabelEvents"} {
 		f.FailNext(m, context.DeadlineExceeded)
 		r := run{t: t, f: f, repo: repo, number: is.Number}
-		if _, err := New("").Prepare(t.Context(), r.env(inputs(t, `{}`))); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := New().Prepare(t.Context(), r.env(inputs(t, `{}`))); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s timed out: %v", m, err)
 		}
 	}
@@ -438,14 +438,14 @@ func TestPrepareLabelHistory(t *testing.T) {
 	f.AddLabelAs(repoA, is.Number, "carol", "bug")
 
 	in := prepareInputs(t, f, repo, is, `{"label_denylist":["wontfix"]}`)
-	wantEx := []featurekit.LabelExample{{Number: corrected.Number, Title: "Slow page", Labels: []string{"Area/Jobs"}},
+	wantEx := []kit.LabelExample{{Number: corrected.Number, Title: "Slow page", Labels: []string{"Area/Jobs"}},
 		{Number: labeled.Number, Title: "Docs typo", Labels: []string{"docs"}}}
-	if !slices.EqualFunc(in.Examples, wantEx, func(a, b featurekit.LabelExample) bool {
+	if !slices.EqualFunc(in.Examples, wantEx, func(a, b kit.LabelExample) bool {
 		return a.Number == b.Number && a.Title == b.Title && slices.Equal(a.Labels, b.Labels)
 	}) {
 		t.Errorf("examples = %+v, want %+v", in.Examples, wantEx)
 	}
-	if want := []featurekit.LabelCorrection{{Number: corrected.Number, Title: "Slow page", Label: "bug"}}; !slices.Equal(in.Corrections, want) {
+	if want := []kit.LabelCorrection{{Number: corrected.Number, Title: "Slow page", Label: "bug"}}; !slices.Equal(in.Corrections, want) {
 		t.Errorf("corrections = %+v, want %+v", in.Corrections, want)
 	}
 }
@@ -458,7 +458,7 @@ func TestPublishSanitizes(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes := strings.Join(p.notes, "\n")
-	for _, want := range []string{`"made-up": the repository has no such label`, `"wontfix": the repository's label allow or deny list`,
+	for _, want := range []string{`"made-up": the repository has no such label`, `"wontfix": the step's label allow or deny list`,
 		`"docs": at most 2 labels`, `#999`, `"../etc/passwd"`, `"mallory": not assignable`} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes lack %q:\n%s", want, notes)
@@ -482,7 +482,7 @@ func TestPublishSanitizes(t *testing.T) {
 		}
 	}
 	if strings.Contains(body, "<!-- oakassistant") {
-		t.Errorf("body carries a marker another feature would match:\n%s", body)
+		t.Errorf("body carries a marker another step would match:\n%s", body)
 	}
 	// Ranking: bob is a code owner of the suspected path and was named,
 	// carol owns everything but only by the catch-all rule, which loses to
@@ -665,7 +665,7 @@ func TestPublishDryRunWritesNothing(t *testing.T) {
 	}
 	// Nothing was set, so the preview of the comment does not say it was.
 	if !strings.Contains(p.body, "**Suggested labels:**") || strings.Contains(p.body, "Assigned") ||
-		!strings.Contains(strings.Join(p.notes, "\n"), "Dry run: the comment is only shown") {
+		!strings.Contains(strings.Join(p.notes, "\n"), "The steps before it wrote nothing in this dry run") {
 		t.Errorf("dry run preview:\n%s\nnotes %q", p.body, p.notes)
 	}
 	for _, m := range []string{"UpsertComment", "AddLabels", "SetAssignees", "SetIssueType"} {
@@ -685,17 +685,17 @@ func TestPublishRejects(t *testing.T) {
 	}
 	env := r.env(inputs(t, `{}`))
 	env.Item.Subject = forge.PullSubject(is.Number)
-	if _, err := New("").Finalize(t.Context(), env, steps.AgentResult{Result: json.RawMessage(result(0.9))}); err == nil {
+	if _, err := New().Finalize(t.Context(), env, steps.AgentResult{Result: json.RawMessage(result(0.9))}); err == nil {
 		t.Error("finalized on a pull request")
 	}
 }
 
 func TestPublishFastTriage(t *testing.T) {
 	f, repo, is := publishSetup(t)
-	res := featurekit.TriageResult{Type: featurekit.TypeBug, Confidence: 0.92, Summary: "Looks like a bug (92%). Labels: bug.",
-		Labels: []string{"bug"}, Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{},
-		AssigneeCandidates: []featurekit.AssigneeCandidate{}, MissingInformation: []string{},
-		Decisions: &featurekit.Decisions{Model: "judge", Depth: featurekit.DepthFast, Threshold: 0.7}}
+	res := kit.TriageResult{Type: kit.TypeBug, Confidence: 0.92, Summary: "Looks like a bug (92%). Labels: bug.",
+		Labels: []string{"bug"}, Duplicates: []kit.TriageDuplicate{}, SuspectedArea: []string{},
+		AssigneeCandidates: []kit.AssigneeCandidate{}, MissingInformation: []string{},
+		Decisions: &kit.Decisions{Model: "judge", Depth: kit.DepthFast, Threshold: 0.7}}
 	raw, _ := json.Marshal(res)
 	r := run{t: t, f: f, repo: repo, number: is.Number, dry: true}
 	p, err := r.publish(`{}`, allWriters, string(raw))
@@ -707,21 +707,10 @@ func TestPublishFastTriage(t *testing.T) {
 		!slices.Equal(p.labels, []string{"bug"}) || len(p.assignees) != 0 || !p.bug {
 		t.Errorf("published = %+v", p)
 	}
-	res.Decisions.Depth = featurekit.DepthThorough
+	res.Decisions.Depth = kit.DepthThorough
 	raw, _ = json.Marshal(res)
 	if p, _ := r.publish(`{}`, allWriters, string(raw)); strings.Contains(p.body, "Quick triage") || !strings.Contains(p.body, "Looks like a bug") {
 		t.Errorf("a thorough triage says it was quick or lost its summary: %s", p.body)
-	}
-	res.Decisions.Depth = featurekit.DepthFast
-	raw, _ = json.Marshal(res)
-	env := r.env(inputs(t, `{}`))
-	out, err := New("/bot").Finalize(t.Context(), env, steps.AgentResult{Result: raw})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := triageplan.DecodeDraft(stored(t, out.Outputs["draft"]))
-	if body := triageplan.Render(d, is); err != nil || !strings.Contains(body, "`/bot triage thorough`") {
-		t.Errorf("the footer ignores the trigger: %s %v", body, err)
 	}
 }
 
@@ -748,12 +737,12 @@ func TestPublishApplyDecidedLabels(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f, repo, is := publishSetup(t)
-			res := featurekit.TriageResult{Type: featurekit.TypeBug, Confidence: tt.confidence, Summary: "s",
-				Labels: []string{"bug"}, Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{},
-				AssigneeCandidates: []featurekit.AssigneeCandidate{{Login: "alice", Reason: featurekit.ReasonOther}},
+			res := kit.TriageResult{Type: kit.TypeBug, Confidence: tt.confidence, Summary: "s",
+				Labels: []string{"bug"}, Duplicates: []kit.TriageDuplicate{}, SuspectedArea: []string{},
+				AssigneeCandidates: []kit.AssigneeCandidate{{Login: "alice", Reason: kit.ReasonOther}},
 				MissingInformation: []string{}}
 			if tt.decided != nil {
-				res.Decisions = &featurekit.Decisions{Model: "judge", Depth: featurekit.DepthThorough, Threshold: 0.7, Labels: tt.decided}
+				res.Decisions = &kit.Decisions{Model: "judge", Depth: kit.DepthThorough, Threshold: 0.7, Labels: tt.decided}
 			}
 			raw, _ := json.Marshal(res)
 			r := run{t: t, f: f, repo: repo, number: is.Number}
@@ -789,15 +778,15 @@ func TestPublishIssueType(t *testing.T) {
 		want       string
 		note       string
 	}{
-		{"bug", allWriters, std, featurekit.TypeBug, 0.9, "", "Bug", ""},
-		{"chore is a task", allWriters, std, featurekit.TypeChore, 0.9, "", "Task", ""},
-		{"custom names", allWriters, []forge.IssueType{{Name: "enhancement"}}, featurekit.TypeFeature, 0.9, "", "enhancement", ""},
-		{"nothing fits", allWriters, std, featurekit.TypeQuestion, 0.9, "", "", `triage type "question"`},
-		{"no types", allWriters, nil, featurekit.TypeBug, 0.9, "", "", ""},
-		{"kept", allWriters, std, featurekit.TypeBug, 0.9, "Feature", "Feature", `type "Feature" already`},
-		{"same already", allWriters, std, featurekit.TypeBug, 0.9, "Bug", "Bug", ""},
-		{"below threshold", allWriters, std, featurekit.TypeBug, 0.5, "", "", ""},
-		{"no type step", commentOnly, std, featurekit.TypeBug, 0.9, "", "", ""},
+		{"bug", allWriters, std, kit.TypeBug, 0.9, "", "Bug", ""},
+		{"chore is a task", allWriters, std, kit.TypeChore, 0.9, "", "Task", ""},
+		{"custom names", allWriters, []forge.IssueType{{Name: "enhancement"}}, kit.TypeFeature, 0.9, "", "enhancement", ""},
+		{"nothing fits", allWriters, std, kit.TypeQuestion, 0.9, "", "", `triage type "question"`},
+		{"no types", allWriters, nil, kit.TypeBug, 0.9, "", "", ""},
+		{"kept", allWriters, std, kit.TypeBug, 0.9, "Feature", "Feature", `type "Feature" already`},
+		{"same already", allWriters, std, kit.TypeBug, 0.9, "Bug", "Bug", ""},
+		{"below threshold", allWriters, std, kit.TypeBug, 0.5, "", "", ""},
+		{"no type step", commentOnly, std, kit.TypeBug, 0.9, "", "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -806,7 +795,7 @@ func TestPublishIssueType(t *testing.T) {
 			if tt.existing != "" {
 				f.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.Type = tt.existing })
 			}
-			var res featurekit.TriageResult
+			var res kit.TriageResult
 			_ = json.Unmarshal([]byte(result(tt.confidence)), &res)
 			res.Type = tt.typ
 			raw, _ := json.Marshal(res)
@@ -859,9 +848,9 @@ func TestPublishDuplicates(t *testing.T) {
 	closed := f.AddIssue(repoA, "dave", "Crash on start", "")
 	f.UpdateIssue(repoA, closed.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
 	pr := f.AddPull(repoA, forge.PullRequest{Author: forge.User{Login: "alice"}})
-	var res featurekit.TriageResult
+	var res kit.TriageResult
 	_ = json.Unmarshal([]byte(result(0.9)), &res)
-	res.Duplicates = []featurekit.TriageDuplicate{{Number: closed.Number, Reason: "fixed already"}, {Number: pr.Number, Reason: "a pull"},
+	res.Duplicates = []kit.TriageDuplicate{{Number: closed.Number, Reason: "fixed already"}, {Number: pr.Number, Reason: "a pull"},
 		{Number: is.Number, Reason: "itself"}, {Number: 999, Reason: "invented"}, {Number: 1, Reason: "same panic"}, {Number: 1, Reason: "again"}}
 	raw, _ := json.Marshal(res)
 	r := run{t: t, f: f, repo: repo, number: is.Number, dry: true}
@@ -905,29 +894,29 @@ func TestPublishNeedsInfo(t *testing.T) {
 		line       bool
 		note       string
 	}{
-		{"set", allWriters, `{"needs_info_label":"Needs-Info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+		{"set", allWriters, `{"needs_info_label":"Needs-Info"}`, kit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
 			false, false, []string{"bug", "needs-info"}, true, ""},
-		{"option off", allWriters, `{}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+		{"option off", allWriters, `{}`, kit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
 			false, false, []string{"bug"}, false, ""},
-		{"no label step", commentOnly, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+		{"no label step", commentOnly, `{"needs_info_label":"needs-info"}`, kit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
 			false, false, nil, false, ""},
-		{"not a bug", allWriters, `{"needs_info_label":"needs-info"}`, featurekit.TypeFeature, 0.9, []string{"docs"}, []string{"Version"}, nil,
+		{"not a bug", allWriters, `{"needs_info_label":"needs-info"}`, kit.TypeFeature, 0.9, []string{"docs"}, []string{"Version"}, nil,
 			false, false, []string{"docs"}, false, ""},
-		{"nothing missing", allWriters, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{" "}, nil,
+		{"nothing missing", allWriters, `{"needs_info_label":"needs-info"}`, kit.TypeBug, 0.9, []string{"bug"}, []string{" "}, nil,
 			false, false, []string{"bug"}, false, ""},
-		{"not confident", allWriters, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.5, []string{"bug"}, []string{"Version"}, nil,
+		{"not confident", allWriters, `{"needs_info_label":"needs-info"}`, kit.TypeBug, 0.5, []string{"bug"}, []string{"Version"}, nil,
 			false, false, nil, false, ""},
-		{"not confident, missing decided", allWriters, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.5, []string{"bug"},
+		{"not confident, missing decided", allWriters, `{"needs_info_label":"needs-info"}`, kit.TypeBug, 0.5, []string{"bug"},
 			[]string{"Version"}, map[string]float64{"Version": 0.8}, false, false, []string{"needs-info"}, true, ""},
-		{"not confident, missing unlikely", allWriters, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.5, []string{"bug"},
+		{"not confident, missing unlikely", allWriters, `{"needs_info_label":"needs-info"}`, kit.TypeBug, 0.5, []string{"bug"},
 			[]string{"Version"}, map[string]float64{"Version": 0.6}, false, false, nil, false, ""},
-		{"repository lacks it", allWriters, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+		{"repository lacks it", allWriters, `{"needs_info_label":"needs-info"}`, kit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
 			true, false, []string{"bug"}, false, `"needs-info" is not a label of the repository`},
 		{"past max_labels and the denylist", allWriters, `{"needs_info_label":"needs-info","max_labels":1,"label_denylist":["needs-info"]}`,
-			featurekit.TypeBug, 0.9, []string{"bug", "docs"}, []string{"Version"}, nil, false, false, []string{"bug", "needs-info"}, true, ""},
-		{"on the issue already", allWriters, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
+			kit.TypeBug, 0.9, []string{"bug", "docs"}, []string{"Version"}, nil, false, false, []string{"bug", "needs-info"}, true, ""},
+		{"on the issue already", allWriters, `{"needs_info_label":"needs-info"}`, kit.TypeBug, 0.9, []string{"bug"}, []string{"Version"}, nil,
 			false, true, []string{"bug"}, true, ""},
-		{"on the issue already, no label step", commentOnly, `{"needs_info_label":"needs-info"}`, featurekit.TypeBug, 0.9, []string{"bug"},
+		{"on the issue already, no label step", commentOnly, `{"needs_info_label":"needs-info"}`, kit.TypeBug, 0.9, []string{"bug"},
 			[]string{"Version"}, nil, false, true, nil, true, ""},
 	}
 	for _, tt := range tests {
@@ -939,11 +928,11 @@ func TestPublishNeedsInfo(t *testing.T) {
 			if tt.onIssue {
 				f.AddLabelAs(repoA, is.Number, "carol", "needs-info")
 			}
-			res := featurekit.TriageResult{Type: tt.typ, Confidence: tt.confidence, Summary: "s", Labels: tt.labels,
-				Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{}, AssigneeCandidates: []featurekit.AssigneeCandidate{},
+			res := kit.TriageResult{Type: tt.typ, Confidence: tt.confidence, Summary: "s", Labels: tt.labels,
+				Duplicates: []kit.TriageDuplicate{}, SuspectedArea: []string{}, AssigneeCandidates: []kit.AssigneeCandidate{},
 				MissingInformation: tt.missing}
 			if tt.decided != nil {
-				res.Decisions = &featurekit.Decisions{Model: "judge", Depth: featurekit.DepthThorough, Threshold: 0.7, Missing: tt.decided}
+				res.Decisions = &kit.Decisions{Model: "judge", Depth: kit.DepthThorough, Threshold: 0.7, Missing: tt.decided}
 			}
 			raw, _ := json.Marshal(res)
 			r := run{t: t, f: f, repo: repo, number: is.Number}
@@ -1020,12 +1009,12 @@ func TestPostWhen(t *testing.T) {
 			if tt.existing {
 				f.AddComment(repoA, s, bot, forge.MarkerText(triageplan.Marker)+"\nold triage")
 			}
-			res := featurekit.TriageResult{Type: featurekit.TypeBug, Confidence: 0.9, Summary: "s", Labels: []string{"bug"},
-				Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{}, AssigneeCandidates: []featurekit.AssigneeCandidate{},
+			res := kit.TriageResult{Type: kit.TypeBug, Confidence: 0.9, Summary: "s", Labels: []string{"bug"},
+				Duplicates: []kit.TriageDuplicate{}, SuspectedArea: []string{}, AssigneeCandidates: []kit.AssigneeCandidate{},
 				MissingInformation: []string{}}
 			switch tt.variant {
 			case duplicates:
-				res.Duplicates = []featurekit.TriageDuplicate{{Number: 1, Reason: "same panic"}}
+				res.Duplicates = []kit.TriageDuplicate{{Number: 1, Reason: "same panic"}}
 			case missing:
 				res.MissingInformation = []string{"The exact version"}
 			case held:
@@ -1088,9 +1077,9 @@ func TestRefusedIssueTypeIsNotClaimed(t *testing.T) {
 				f, repo, is := publishSetup(t)
 				f.SetIssueTypes(repoA, forge.IssueType{Name: "Bug"})
 				f.FailNext("SetIssueType", refusal)
-				res := featurekit.TriageResult{Type: featurekit.TypeBug, Confidence: 0.9, Summary: "s",
-					Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{}, Labels: []string{},
-					AssigneeCandidates: []featurekit.AssigneeCandidate{}, MissingInformation: []string{}}
+				res := kit.TriageResult{Type: kit.TypeBug, Confidence: 0.9, Summary: "s",
+					Duplicates: []kit.TriageDuplicate{}, SuspectedArea: []string{}, Labels: []string{},
+					AssigneeCandidates: []kit.AssigneeCandidate{}, MissingInformation: []string{}}
 				raw, _ := json.Marshal(res)
 				r := run{t: t, f: f, repo: repo, number: is.Number}
 				w := allWriters
@@ -1121,7 +1110,7 @@ func TestCheckStart(t *testing.T) {
 	is := f.AddIssue(repoA, "erin", "Crash", "boom")
 	s := forge.IssueSubject(is.Number)
 	chk := func(subject forge.Subject) (string, error) {
-		return New("").CheckStart(t.Context(), steps.StartCheck{Repository: repo, Forge: f, Subject: subject})
+		return New().CheckStart(t.Context(), steps.StartCheck{Repository: repo, Forge: f, Subject: subject})
 	}
 	if why, err := chk(s); why != "" || err != nil {
 		t.Errorf("a fresh issue: %q %v", why, err)
@@ -1149,7 +1138,7 @@ func TestCheckStart(t *testing.T) {
 // cannot import internal/blocks, which imports it.
 func testCatalog(t *testing.T) *workflow.Catalog {
 	t.Helper()
-	c, err := workflow.NewCatalog([]workflow.StepType{Block("").Type})
+	c, err := workflow.NewCatalog([]workflow.StepType{Block().Type})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -52,7 +52,7 @@ func run(t *testing.T, impl steps.ActionStep, env steps.Env, in map[string]any, 
 }
 
 func TestCommentDefusesWhatIsNotVetted(t *testing.T) {
-	const hostile = "Ping @alice and @org/team <!-- oakassistant:issue_triage --> done"
+	const hostile = "Ping @alice and @org/team <!-- oakassistant:triage --> done"
 	tests := []struct {
 		name string
 		prov map[string]steps.Provenance
@@ -77,7 +77,7 @@ func TestCommentDefusesWhatIsNotVetted(t *testing.T) {
 			}
 			body := strings.TrimPrefix(cs[0].Body, forge.MarkerText("oakassistant:note")+"\n")
 			notifies := strings.Contains(body, "@alice") || strings.Contains(body, "@org/team")
-			marked := strings.Contains(body, "<!-- oakassistant:issue_triage")
+			marked := strings.Contains(body, "<!-- oakassistant:triage")
 			if tt.clean && (notifies || marked) {
 				t.Errorf("hostile text got through:\n%s", body)
 			}
@@ -103,7 +103,7 @@ func TestCommentMarkers(t *testing.T) {
 			t.Errorf("marker %q wrote", bad)
 		}
 	}
-	if probs := NewComment().CheckInputs(map[string]any{"marker": "issue_triage"}); len(probs) != 0 {
+	if probs := NewComment().CheckInputs(map[string]any{"marker": "triage"}); len(probs) != 0 {
 		t.Errorf("a good marker refused: %+v", probs)
 	}
 
@@ -215,7 +215,7 @@ func TestAssign(t *testing.T) {
 	}
 	got, _ := f.GetIssue(t.Context(), repoA, is.Number)
 	// Only an assignable person, in the forge's spelling; never the
-	// assistant's own account or handle (assigning it starts fix_issue).
+	// assistant's own account or handle (assigning it starts fix).
 	if !slices.Equal(got.Assignees, []string{"alice"}) || !slices.Equal(res.Preview.Assignees, []string{"alice"}) {
 		t.Errorf("assignees %v preview %+v", got.Assignees, res.Preview)
 	}

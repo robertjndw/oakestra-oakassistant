@@ -9,10 +9,10 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -25,9 +25,9 @@ var variants = map[string]struct {
 	settings map[string]any
 	edit     func(*workflow.Definition)
 }{
-	"review-apply":     {"review", map[string]any{"request_changes": true}, nil},
-	"triage-apply":     {"triage", nil, withTriageWrites},
-	"enrichment-apply": {"enrichment", nil, withVerdictLabel},
+	"review-request-changes":   {"review", map[string]any{"request_changes": true}, nil},
+	"triage-with-writes":       {"triage", nil, withTriageWrites},
+	"enrichment-verdict-label": {"enrichment", nil, withVerdictLabel},
 }
 
 // templateDef is the built-in template id, or a variant of one, as a
@@ -157,16 +157,16 @@ func (f *flow) runsOf(w engine.Workflow) []engine.Run {
 	return out
 }
 
-func (f *flow) job(feature string) jobs.Job {
+func (f *flow) job(kitID string) jobs.Job {
 	f.t.Helper()
 	var found []jobs.Job
 	for _, j := range f.jobs() {
-		if j.Feature == feature {
+		if j.Kit == kitID {
 			found = append(found, j)
 		}
 	}
 	if len(found) != 1 {
-		f.t.Fatalf("%s jobs = %d", feature, len(found))
+		f.t.Fatalf("%s jobs = %d", kitID, len(found))
 	}
 	j, err := f.m.Get(f.t.Context(), found[0].ID)
 	if err != nil {
@@ -181,7 +181,7 @@ func TestWorkflowTriageFollowedByEnrichment(t *testing.T) {
 	f := newFlow(t, issueScript(
 		agenttest.ToolTurn("read_file", `{"path":"main.go"}`), agenttest.FinishTurn(triageResult),
 		agenttest.ToolTurn("grep", `{"pattern":"package"}`), agenttest.FinishTurn(enrichResult)), flowOpts{})
-	tw := f.save(issueFlow(t, "triage-apply"))
+	tw := f.save(issueFlow(t, "triage-with-writes"))
 	ew := f.save(issueFlow(t, "enrichment"))
 	f.fake.SetLabels(repoA, forge.Label{Name: "Bug"}, forge.Label{Name: "docs"})
 	f.fake.SetAssignable(repoA, "alice", "bob")
@@ -203,7 +203,7 @@ func TestWorkflowTriageFollowedByEnrichment(t *testing.T) {
 	for _, j := range f.jobs() {
 		j, _ = f.m.Get(t.Context(), j.ID)
 		if evs, err := f.m.Events(t.Context(), j.ID); err != nil || j.DecisionModel != "" || !hasEvent(eventMessages(evs), "No decision model is available; the language model decides.") {
-			t.Errorf("%s: decision model %q, events %v (%v)", j.Feature, j.DecisionModel, evs, err)
+			t.Errorf("%s: decision model %q, events %v (%v)", j.Kit, j.DecisionModel, evs, err)
 		}
 	}
 
@@ -214,7 +214,7 @@ func TestWorkflowTriageFollowedByEnrichment(t *testing.T) {
 	if n := len(f.fake.Comments(repoA, forge.IssueSubject(is.Number))); n != 2 {
 		t.Fatalf("comments = %d", n)
 	}
-	tc, ec := f.commentOf(is.Number, "oakassistant:issue_triage"), f.commentOf(is.Number, "oakassistant:bug_enrichment")
+	tc, ec := f.commentOf(is.Number, "oakassistant:triage"), f.commentOf(is.Number, "oakassistant:enrich")
 	if !strings.Contains(tc, "Assigned `bob`") || strings.Contains(tc, "@alice") || strings.Contains(tc, "mallory") {
 		t.Errorf("triage comment:\n%s", tc)
 	}
@@ -258,7 +258,7 @@ func eventMessages(evs []jobs.Event) []string {
 // a sandboxed run posts the comment without a verdict label.
 func TestWorkflowEnrichCommandFallsBackToStatic(t *testing.T) {
 	f := newFlow(t, issueScript(agenttest.FinishTurn(enrichResult)), flowOpts{})
-	ew := f.save(issueFlow(t, "enrichment-apply"))
+	ew := f.save(issueFlow(t, "enrichment-verdict-label"))
 	on, setup, test := true, "true", "go test ./..."
 	if _, err := f.repos.UpdateRepository(t.Context(), f.repo.ID, forge.RepositoryPatch{Reproduce: &on,
 		SetupCommand: &setup, TestCommand: &test}); err != nil {
@@ -278,8 +278,8 @@ func TestWorkflowEnrichCommandFallsBackToStatic(t *testing.T) {
 	f.settle()
 
 	f.wantRun(f.runsOf(ew)[0], engine.StateDone)
-	j := f.job("bug_enrichment")
-	body := f.commentOf(is.Number, "oakassistant:bug_enrichment")
+	j := f.job("enrich")
+	body := f.commentOf(is.Number, "oakassistant:enrich")
 	if !strings.Contains(body, "privilege separation was not active") {
 		t.Errorf("comment body %q", body)
 	}
@@ -300,8 +300,8 @@ func TestWorkflowEnrichCommandFallsBackToStatic(t *testing.T) {
 // previews, writes nothing and starts no follow-up.
 func TestWorkflowTriageDryRun(t *testing.T) {
 	f := newFlow(t, issueScript(agenttest.FinishTurn(triageResult)), flowOpts{})
-	tw := f.save(issueFlow(t, "triage-apply"))
-	ew := f.save(issueFlow(t, "enrichment-apply"))
+	tw := f.save(issueFlow(t, "triage-with-writes"))
+	ew := f.save(issueFlow(t, "enrichment-verdict-label"))
 	f.fake.SetLabels(repoA, forge.Label{Name: "bug"})
 	f.fake.SetAssignable(repoA, "alice")
 	is := f.fake.AddIssue(repoA, "erin", "Panic", "It panics.")
@@ -319,7 +319,7 @@ func TestWorkflowTriageDryRun(t *testing.T) {
 	}
 	// The steps before it wrote nothing, so the comment does not say they did.
 	if p.Posted || !strings.Contains(p.Body, "OakAssistant triage") || !strings.Contains(p.Body, "**Suggested labels:** `bug`") ||
-		strings.Contains(p.Body, "Assigned") || !strings.Contains(strings.Join(p.Notes, " "), "Dry run") {
+		strings.Contains(p.Body, "Assigned") || !strings.Contains(strings.Join(p.Notes, " "), "dry run") {
 		t.Errorf("comment preview = %+v", p)
 	}
 	for _, id := range []string{"comment", "labels", "assign", "issue_type"} {
@@ -357,7 +357,7 @@ func TestWorkflowTriageDryRun(t *testing.T) {
 // outcome check, and reopening the issue yields no second automatic triage.
 func TestWorkflowTriageWithoutComment(t *testing.T) {
 	f := newFlow(t, issueScript(agenttest.FinishTurn(triageResult), agenttest.FinishTurn(enrichResult)), flowOpts{})
-	tw := f.save(issueFlow(t, "triage-apply", withoutStep("comment")))
+	tw := f.save(issueFlow(t, "triage-with-writes", withoutStep("comment")))
 	ew := f.save(issueFlow(t, "enrichment"))
 	f.fake.SetLabels(repoA, forge.Label{Name: "bug"})
 	f.fake.SetAssignable(repoA, "alice")
@@ -374,7 +374,7 @@ func TestWorkflowTriageWithoutComment(t *testing.T) {
 	if !slices.Equal(got.Labels, []string{"bug"}) || !slices.Equal(got.Assignees, []string{"alice"}) {
 		t.Errorf("issue labels %v assignees %v", got.Labels, got.Assignees)
 	}
-	if body := f.commentOf(is.Number, "oakassistant:issue_triage"); body != "" {
+	if body := f.commentOf(is.Number, "oakassistant:triage"); body != "" {
 		t.Errorf("a triage comment was posted:\n%s", body)
 	}
 	var due int
@@ -404,7 +404,7 @@ func TestWorkflowReopenedTriagedIssueIsNotTriagedAgain(t *testing.T) {
 	// The comment is there before the issue is seen at all, as after a
 	// restart with an empty database.
 	is := f.fake.AddIssue(repoA, "erin", "Panic", "It panics.")
-	if _, err := f.fake.UpsertComment(t.Context(), repoA, forge.IssueSubject(is.Number), "oakassistant:issue_triage", "Earlier triage."); err != nil {
+	if _, err := f.fake.UpsertComment(t.Context(), repoA, forge.IssueSubject(is.Number), "oakassistant:triage", "Earlier triage."); err != nil {
 		t.Fatal(err)
 	}
 	f.poll()
@@ -426,17 +426,17 @@ func TestWorkflowReopenedTriagedIssueIsNotTriagedAgain(t *testing.T) {
 	if n := len(f.runsOf(tw)); n != 1 {
 		t.Fatalf("the command started %d runs", n)
 	}
-	if body := f.commentOf(is.Number, "oakassistant:issue_triage"); !strings.Contains(body, "OakAssistant triage") {
+	if body := f.commentOf(is.Number, "oakassistant:triage"); !strings.Contains(body, "OakAssistant triage") {
 		t.Errorf("the triage comment was not renewed:\n%s", body)
 	}
 }
 
-// jobsOf returns the finished jobs of a feature with their detail.
-func (f *flow) jobsOf(feature string) []jobs.Job {
+// jobsOf returns the finished jobs of a kit with their detail.
+func (f *flow) jobsOf(kitID string) []jobs.Job {
 	f.t.Helper()
 	var out []jobs.Job
 	for _, j := range f.jobs() {
-		if j.Feature == feature {
+		if j.Kit == kitID {
 			j, err := f.m.Get(f.t.Context(), j.ID)
 			if err != nil {
 				f.t.Fatal(err)
@@ -468,16 +468,16 @@ func TestWorkflowFastTriageByDecisionModel(t *testing.T) {
 	f.poll()
 	f.settle()
 
-	tj := f.job("issue_triage")
+	tj := f.job("triage")
 	if tj.DecisionModel != "judge" {
 		t.Errorf("triage decision model = %q", tj.DecisionModel)
 	}
-	var res featurekit.TriageResult
+	var res kit.TriageResult
 	if err := json.Unmarshal(tj.Result, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Type != featurekit.TypeBug || !slices.Equal(res.Labels, []string{"bug"}) || res.Decisions == nil ||
-		res.Decisions.Depth != featurekit.DepthFast || res.Decisions.Model != "judge" || len(res.SuspectedArea) != 0 ||
+	if res.Type != kit.TypeBug || !slices.Equal(res.Labels, []string{"bug"}) || res.Decisions == nil ||
+		res.Decisions.Depth != kit.DepthFast || res.Decisions.Model != "judge" || len(res.SuspectedArea) != 0 ||
 		!slices.Equal(res.MissingInformation, []string{"Version and environment"}) {
 		t.Errorf("triage result = %+v decisions %+v", res, res.Decisions)
 	}
@@ -485,15 +485,15 @@ func TestWorkflowFastTriageByDecisionModel(t *testing.T) {
 	if !hasEvent(evs, "Decision model judge answered") || hasEvent(evs, "Checked out") || hasEvent(evs, "Agent started") {
 		t.Errorf("triage events = %q", evs)
 	}
-	var er featurekit.EnrichResult
-	if err := json.Unmarshal(f.job("bug_enrichment").Result, &er); err != nil {
+	var er kit.EnrichResult
+	if err := json.Unmarshal(f.job("enrich").Result, &er); err != nil {
 		t.Fatal(err)
 	}
-	if er.Severity != featurekit.BugSeverityMedium || er.Decisions == nil || er.Decisions.Depth != featurekit.DepthThorough ||
+	if er.Severity != kit.BugSeverityMedium || er.Decisions == nil || er.Decisions.Depth != kit.DepthThorough ||
 		er.Restatement != "Starting the program panics." {
 		t.Errorf("enrichment result = %+v decisions %+v", er, er.Decisions)
 	}
-	tc, ec := f.commentOf(is.Number, "oakassistant:issue_triage"), f.commentOf(is.Number, "oakassistant:bug_enrichment")
+	tc, ec := f.commentOf(is.Number, "oakassistant:triage"), f.commentOf(is.Number, "oakassistant:enrich")
 	if !strings.Contains(tc, "Quick triage by a decision model") || !strings.Contains(tc, "`/oak triage thorough`") ||
 		!strings.Contains(tc, "Suggested labels:** `bug`") {
 		t.Errorf("triage comment:\n%s", tc)
@@ -517,20 +517,20 @@ func TestWorkflowDecisionModelNotAnsweringFallsBack(t *testing.T) {
 	f := newFlow(t, issueScript(agenttest.ToolTurn("read_file", `{"path":"main.go"}`), agenttest.FinishTurn(triageResult)),
 		flowOpts{judge: "judge"})
 	f.llm.SetDecideStatus(http.StatusNotImplemented)
-	f.save(issueFlow(t, "triage-apply"))
+	f.save(issueFlow(t, "triage-with-writes"))
 	f.fake.SetLabels(repoA, forge.Label{Name: "Bug"})
 	f.fake.SetAssignable(repoA, "alice")
 	is := f.fake.AddIssue(repoA, "erin", "Panic on start", "Running it panics.")
 	f.poll()
 	f.settle()
 
-	tj := f.job("issue_triage")
+	tj := f.job("triage")
 	evs := f.eventsOf(tj.ID)
 	if !hasEvent(evs, "The decision model did not answer (the decision model answered HTTP 501); the language model decides instead.") ||
 		!hasEvent(evs, "Agent started") {
 		t.Errorf("events = %q", evs)
 	}
-	var res featurekit.TriageResult
+	var res kit.TriageResult
 	if err := json.Unmarshal(tj.Result, &res); err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestWorkflowDecisionModelNotAnsweringFallsBack(t *testing.T) {
 	if got := f.issue(is.Number); !slices.Equal(got.Labels, []string{"Bug"}) {
 		t.Errorf("labels = %v", got.Labels)
 	}
-	if body := f.commentOf(is.Number, "oakassistant:issue_triage"); strings.Contains(body, "Quick triage") {
+	if body := f.commentOf(is.Number, "oakassistant:triage"); strings.Contains(body, "Quick triage") {
 		t.Errorf("a fallback triage says it was quick:\n%s", body)
 	}
 	f.noSecrets()
@@ -562,25 +562,25 @@ func TestWorkflowThoroughCommandRunsTheAgent(t *testing.T) {
 	f.poll()
 	f.settle()
 
-	triages := f.jobsOf("issue_triage")
+	triages := f.jobsOf("triage")
 	// The opened issue and the command are two runs and two jobs.
 	if len(triages) != 2 || len(f.runsOf(tw)) != 2 {
 		t.Fatalf("triage jobs = %d, runs = %d", len(triages), len(f.runsOf(tw)))
 	}
 	var depths []string
 	for _, j := range triages {
-		var res featurekit.TriageResult
+		var res kit.TriageResult
 		if err := json.Unmarshal(j.Result, &res); err != nil || res.Decisions == nil {
 			t.Fatalf("job %s: result %s (%v)", j.ID, j.Result, err)
 		}
 		depths = append(depths, res.Decisions.Depth)
-		if res.Decisions.Depth == featurekit.DepthThorough &&
+		if res.Decisions.Depth == kit.DepthThorough &&
 			(!slices.Equal(res.Labels, []string{"bug"}) || !slices.Equal(res.SuspectedArea, []string{"main.go"})) {
 			t.Errorf("thorough result = %+v", res)
 		}
 	}
 	slices.Sort(depths)
-	if !slices.Equal(depths, []string{featurekit.DepthFast, featurekit.DepthThorough}) {
+	if !slices.Equal(depths, []string{kit.DepthFast, kit.DepthThorough}) {
 		t.Errorf("depths = %v", depths)
 	}
 	if n := len(f.llm.Requests()); n != 1 {
@@ -600,7 +600,7 @@ func TestWorkflowFastTriageAppliesDecidedLabels(t *testing.T) {
 		return turn
 	}
 	f := newFlow(t, issueScript(), flowOpts{judge: "judge", decide: unsureType})
-	f.save(issueFlow(t, "triage-apply"))
+	f.save(issueFlow(t, "triage-with-writes"))
 	f.fake.SetLabels(repoA, forge.Label{Name: "bug", Description: "Something is broken"}, forge.Label{Name: "docs"})
 	f.fake.SetAssignable(repoA, "alice")
 	f.fake.SetIssueTypes(repoA, forge.IssueType{Name: "Bug"})
@@ -608,11 +608,11 @@ func TestWorkflowFastTriageAppliesDecidedLabels(t *testing.T) {
 	f.poll()
 	f.settle()
 
-	var res featurekit.TriageResult
-	if err := json.Unmarshal(f.job("issue_triage").Result, &res); err != nil {
+	var res kit.TriageResult
+	if err := json.Unmarshal(f.job("triage").Result, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Decisions == nil || res.Decisions.Depth != featurekit.DepthFast || res.Confidence != 0.55 {
+	if res.Decisions == nil || res.Decisions.Depth != kit.DepthFast || res.Confidence != 0.55 {
 		t.Fatalf("triage result = %+v decisions %+v", res, res.Decisions)
 	}
 	got := f.issue(is.Number)
@@ -628,19 +628,19 @@ func TestWorkflowFastTriageAppliesDecidedLabels(t *testing.T) {
 // A fast triage sets the issue type the decision model decided.
 func TestWorkflowFastTriageSetsIssueType(t *testing.T) {
 	f := newFlow(t, issueScript(), flowOpts{judge: "judge"})
-	f.save(issueFlow(t, "triage-apply"))
+	f.save(issueFlow(t, "triage-with-writes"))
 	f.fake.SetLabels(repoA, forge.Label{Name: "bug"})
 	f.fake.SetIssueTypes(repoA, forge.IssueType{Name: "Task"}, forge.IssueType{Name: "Bug"}, forge.IssueType{Name: "Feature"})
 	is := f.fake.AddIssue(repoA, "erin", "Panic on start", "Running it panics.")
 	f.poll()
 	f.settle()
 
-	f.job("issue_triage")
+	f.job("triage")
 	got := f.issue(is.Number)
 	if got.Type != "Bug" || !slices.Equal(got.Labels, []string{"bug"}) {
 		t.Errorf("issue type %q labels %v", got.Type, got.Labels)
 	}
-	if body := f.commentOf(is.Number, "oakassistant:issue_triage"); !strings.Contains(body, "issue type set to `Bug`") {
+	if body := f.commentOf(is.Number, "oakassistant:triage"); !strings.Contains(body, "issue type set to `Bug`") {
 		t.Errorf("triage comment:\n%s", body)
 	}
 }

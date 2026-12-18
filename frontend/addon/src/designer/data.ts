@@ -65,21 +65,7 @@ function nodeOf(catalog: Catalog, prefix: string, o: CatalogOutput, depth = 0): 
 /** The catalog type a form field's value has in templates. */
 const FORM_TYPES: Record<string, string> = { text: 'string', longtext: 'string', choice: 'string', boolean: 'boolean', number: 'number', integer: 'integer' };
 
-const FALLBACK: Record<string, CatalogOutput[]> = {
-  event: [
-    { name: 'name', type: 'string', description: 'The name of the event that started the run.' },
-    { name: 'author', type: 'login', description: 'Who caused the event.' },
-  ],
-  item: [
-    { name: 'number', type: 'integer', description: 'The number of the issue or pull request.' },
-    { name: 'title', type: 'string', description: 'Its title.' },
-    { name: 'body', type: 'string', description: 'Its description.' },
-    { name: 'author', type: 'login', description: 'Who opened it.' },
-    { name: 'state', type: 'string', description: 'open or closed.' },
-  ],
-};
-
-const typeFields = (catalog: Catalog, type: string, fallback: string): CatalogOutput[] => catalog.types.find((t) => t.name === type)?.fields ?? FALLBACK[fallback] ?? [];
+const typeFields = (catalog: Catalog, type: string): CatalogOutput[] => catalog.types.find((t) => t.name === type)?.fields ?? [];
 
 /** What the run's item is: an issue or a pull request when every event agrees, else either. */
 export function itemTypeOf(def: WorkflowDefinition, catalog: Catalog): 'issue' | 'pull' | 'item' {
@@ -106,7 +92,7 @@ function itemlessEvent(def: WorkflowDefinition, catalog: Catalog): DataNode[] {
       for (const [name, d] of Object.entries(isObj(declared) ? declared : {})) {
         if (form.children?.some((c) => c.name === name)) continue;
         const spec = isObj(d) ? d : {};
-        const options = Array.isArray(spec.options) ? spec.options.map((o: unknown) => (isObj(o) ? o.value : o)).filter((v): v is string => typeof v === 'string') : [];
+        const options = Array.isArray(spec.enum) ? spec.enum.filter((v): v is string => typeof v === 'string') : [];
         form.children?.push({
           path: `event.${f.name}.${name}`,
           name,
@@ -126,7 +112,7 @@ function eventGroup(def: WorkflowDefinition, catalog: Catalog): DataGroup {
   const names = [...new Set([...repositoryEvents(def).map(({ match }) => eventName(match)).filter((n): n is string => n !== undefined), 'manual'])];
   return {
     ...base,
-    nodes: typeFields(catalog, 'event', 'event').map((f) => {
+    nodes: typeFields(catalog, 'event').map((f) => {
       const n = nodeOf(catalog, 'event', f);
       return f.name === 'name' && names.length > 1 ? { ...n, enum: names } : n;
     }),
@@ -141,11 +127,12 @@ export function triggerData(def: WorkflowDefinition, catalog: Catalog): DataGrou
   const title = type === 'issue' ? 'Issue' : type === 'pull' ? 'Pull request' : 'Issue or pull request';
   // The item itself goes first: inputs such as a comment's on take the whole issue or pull request.
   const whole: DataNode = { path: 'item', name: 'item', type, description: `The ${title.toLowerCase()} itself, for inputs that take it whole.` };
-  const item: DataGroup = { id: 'item', title, icon: type === 'pull' ? 'git-pull-request' : 'circle-dot', nodes: [whole, ...typeFields(catalog, type, 'item').map((f) => nodeOf(catalog, 'item', f))] };
+  const item: DataGroup = { id: 'item', title, icon: type === 'pull' ? 'git-pull-request' : 'circle-dot', nodes: [whole, ...typeFields(catalog, type).map((f) => nodeOf(catalog, 'item', f))] };
   return [item, event];
 }
 
-const SCHEMA_TYPES = ['string', 'integer', 'number', 'boolean', 'list<string>'];
+/** The value types a generic agent's output field and a map input's values may have. */
+export const SCHEMA_TYPES = ['string', 'integer', 'number', 'boolean', 'list<string>'];
 
 /** The outputs of a step as the server types them, below `prefix` (`steps.<id>` unless it is read from a later round). */
 export function outputsOf(catalog: Catalog, step: WorkflowStep, prefix = `steps.${step.id ?? ''}`): DataNode[] {

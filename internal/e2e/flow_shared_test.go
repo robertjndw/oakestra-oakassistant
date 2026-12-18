@@ -1,8 +1,8 @@
 package e2e
 
 // Helpers shared by the workflow flow tests: the local git repository, the
-// fake forge that clones from it, the fixed model endpoints and the scripted
-// results. They import nothing of the removed features.
+// fake forge that clones from it, the fixed model servers and the scripted
+// results.
 
 import (
 	"bytes"
@@ -200,6 +200,6 @@ const enrichResult = `{"restatement":"Starting the program panics.","missing_inf
 
 const (
 	fixHandle  = "oak-helper"
-	fixMarker  = "oakassistant:fix_issue"
+	fixMarker  = "oakassistant:fix"
 	fixBranch1 = "oakassistant/issue-1"
 )

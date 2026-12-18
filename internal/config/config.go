@@ -33,7 +33,8 @@ const SecretKeyLen = 32
 
 // Config is the server's configuration.
 type Config struct {
-	// Listen is the public listener (job API for runners, /healthz).
+	// Listen is the public listener: the job API for runners, the workflows'
+	// webhooks (POST /hooks/{id}) and the probes.
 	Listen string `env:"OAS_LISTEN" envDefault:":8080"`
 	// AdminListen is the admin listener (/admin/v1). Only the UI container
 	// should be able to reach it.
@@ -69,8 +70,9 @@ type Config struct {
 	// setting; the Settings page wins after the first start.
 	RunnerImage string `env:"OAS_RUNNER_IMAGE" envDefault:"ghcr.io/robertjndw/oakestra-oakassistant-runner:latest"`
 
-	// SecretKey encrypts secrets stored in the database (connection
-	// secrets such as GitHub App private keys, LLM API keys). Losing it makes them unreadable; changing it
+	// SecretKey encrypts secrets stored in the database (account secrets such
+	// as GitHub App private keys, model server API keys, services' credentials
+	// and webhook secrets). Losing it makes them unreadable; changing it
 	// requires entering them again.
 	SecretKey SecretKey `env:"OAS_SECRET_KEY"`
 

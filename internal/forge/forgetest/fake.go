@@ -110,8 +110,8 @@ var _ forge.Forge = (*Fake)(nil)
 func New(self string) *Fake {
 	return &Fake{
 		self: forge.User{Login: self, Bot: true},
-		caps: forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
-			RepoScopedTokens: true, ConditionalRequests: true, ReviewRequests: true, Reactions: true, Suggestions: true,
+		caps: forge.Capabilities{InlineReviews: true, RequestChanges: true, ConditionalRequests: true, Reactions: true,
+			Suggestions:   true,
 			ReactionUsers: true, Commits: true, ReviewReplies: true},
 		now:         Epoch,
 		repos:       map[string]*repoState{},
@@ -474,9 +474,6 @@ func (f *Fake) enter(method string) error {
 }
 
 // ---- forge.Forge ----
-
-// Kind implements forge.Forge; the fake poses as GitHub.
-func (f *Fake) Kind() forge.Kind { return Kind }
 
 // Capabilities implements forge.Forge.
 func (f *Fake) Capabilities() forge.Capabilities {
@@ -1018,7 +1015,7 @@ func (f *Fake) PostReview(_ context.Context, r forge.Repo, n int, rv forge.Revie
 			return forge.PostedReview{URL: url, AlreadyPosted: true}, nil
 		}
 	}
-	inline, folded := forge.SplitReviewComments(rv.Comments, forge.ChangedLines(rs.diffs[n]))
+	inline, folded := splitReviewComments(rv.Comments, forge.ChangedLines(rs.diffs[n]))
 	body := forge.ReviewBody(rv.Body, folded, rv.Footer)
 	f.next++
 	f.tick()
@@ -1405,4 +1402,31 @@ func (f *Fake) VerifyRepository(ctx context.Context, r forge.Repo) ([]forge.Chec
 		out[1].OK, out[1].Message = false, "Skipped because the repository is not reachable."
 	}
 	return out, nil
+}
+
+// splitReviewComments separates the comments that can sit on the diff from
+// the ones that must go into the body. A comment is inline when its line
+// is on the new side of the diff and, for a range, when the whole range is
+// in one hunk. A range that is not is folded whole rather than shortened
+// to its last line: its body may carry a suggestion that replaces exactly
+// the range, which on a single line would replace the wrong code. Choosing
+// a different anchor is up to the caller. Comments with an empty body are
+// dropped. It is how GitHub places them, which the fake mimics.
+func splitReviewComments(comments []forge.ReviewComment, lines map[string]map[int]int) (inline, folded []forge.ReviewComment) {
+	for _, c := range comments {
+		c.Path, c.Body = forge.CleanPath(c.Path), strings.TrimSpace(c.Body)
+		if !c.IsRange() {
+			c.StartLine = 0
+		}
+		if c.Body == "" {
+			continue
+		}
+		_, onDiff := lines[c.Path][c.Line]
+		if c.Line > 0 && onDiff && (!c.IsRange() || forge.RangeInHunk(lines, c.Path, c.StartLine, c.Line)) {
+			inline = append(inline, c)
+		} else {
+			folded = append(folded, c)
+		}
+	}
+	return inline, folded
 }

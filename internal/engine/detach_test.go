@@ -22,7 +22,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       prompt: Look.
 `)

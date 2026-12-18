@@ -47,7 +47,7 @@ const alertsFlow = `name: Alerts
 triggers: [{id: alerts, event: webhook.received}]
 steps:
   - id: sum
-    uses: agent
+    uses: agent.run
     with:
       workspace: none
       prompt: 'Summarize the alert {{ event.body.alert }} for the on-call team.'
@@ -132,7 +132,7 @@ const tidyFlow = `name: Weekly docs tidy
 triggers: [{id: weekly, event: schedule.due, with: {cron: '0 6 * * 1', timezone: Europe/Berlin}}]
 steps:
   - id: write
-    uses: agent
+    uses: agent.run
     with:
       repository: docs:oak/docs
       tools: edit
@@ -145,7 +145,6 @@ steps:
       changes: '{{ steps.write.changes }}'
       title: '{{ steps.write.output.title }}'
       body: '{{ steps.write.output.summary }}'
-      request_review: false
 `
 
 // TestFlowScheduleEditsANamedRepository fires a schedule; its agent edits a
@@ -192,7 +191,7 @@ const alertIssueFlow = `name: Alert to issue
 triggers: [{id: alerts, event: webhook.received}]
 steps:
   - id: assess
-    uses: agent
+    uses: agent.run
     with:
       workspace: none
       prompt: 'Does the alert {{ event.body.alert }} need a person?'
@@ -204,7 +203,7 @@ steps:
           if: {field: steps.assess.output.actionable, is: true}
           steps:
             - id: issue
-              uses: forge.create_issue
+              uses: forge.open_issue
               with:
                 repository: docs:oak/docs
                 title: '{{ steps.assess.output.title }}'

@@ -170,7 +170,7 @@ func TestDemoGenericAgent(t *testing.T) {
 	if again.ToolCalls[0].Args != `{"a":"Scripted answer for a"}` {
 		t.Errorf("not deterministic or unexpected: %s", again.ToolCalls[0].Args)
 	}
-	// The features' own schemas keep their scripted answers.
+	// The step types' own schemas keep their scripted answers.
 	triage := d(finish(`{"required":["assignee_candidates"],"properties":{"assignee_candidates":{"type":"array"}}}`), 0)
 	if triage.ToolCalls[0].Name != "read_file" {
 		t.Errorf("triage schema got %+v, want its scripted read_file", triage)

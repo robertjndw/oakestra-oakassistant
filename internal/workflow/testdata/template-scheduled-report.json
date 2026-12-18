@@ -6,13 +6,13 @@
       "value": "github:your-org/your-repo",
       "type": "text",
       "label": "Repository",
-      "help": "The repository the report is about, as connection:owner/name."
+      "help": "The repository the report is about, as account:owner/name."
     },
     "chat": {
       "value": "team-chat",
       "type": "text",
-      "label": "Chat integration",
-      "help": "Where the report goes, as the integration is called under Integrations."
+      "label": "Chat service",
+      "help": "Where the report goes, as the service is called under Integrations."
     }
   },
   "triggers": [
@@ -30,7 +30,7 @@
   "steps": [
     {
       "id": "report",
-      "uses": "agent",
+      "uses": "agent.run",
       "with": {
         "output": {
           "report": "string",

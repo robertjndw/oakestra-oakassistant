@@ -32,7 +32,7 @@ const (
 	MaxLabelLength    = 100
 	MaxBranchPrefix   = 50
 	MaxProtectedPaths = 50
-	MaxPRLabels       = 20
+	MaxLabels         = 20
 	MaxChangedFiles   = 100
 	MaxListedLabels   = 100
 	MaxCommentLength  = 65536

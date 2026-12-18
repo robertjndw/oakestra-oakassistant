@@ -31,7 +31,7 @@
   "steps": [
     {
       "id": "write",
-      "uses": "agent",
+      "uses": "agent.run",
       "with": {
         "context": [
           "item",
@@ -53,7 +53,6 @@
         "body": "{{ steps.write.output.summary }}",
         "changes": "{{ steps.write.changes }}",
         "repository": "github:oakestra/docs",
-        "request_review": false,
         "title": "{{ steps.write.output.title }}"
       }
     },

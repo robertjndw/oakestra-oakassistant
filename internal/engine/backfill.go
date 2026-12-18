@@ -48,14 +48,14 @@ type BackfillResult struct {
 // was started.
 func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillResult, error) {
 	if len(req.Numbers) > MaxBackfill {
-		return BackfillResult{}, &StateError{Msg: fmt.Sprintf("a backfill queues at most %d jobs at a time", MaxBackfill)}
+		return BackfillResult{}, &StateError{Msg: fmt.Sprintf("a backfill starts at most %d runs at a time", MaxBackfill)}
 	}
 	w, err := e.Workflow(ctx, req.WorkflowID)
 	if err != nil {
 		return BackfillResult{}, err
 	}
 	if !w.Enabled && !req.DryRun {
-		return BackfillResult{}, &StateError{Msg: "The workflow is disabled; only a dry run can run it."}
+		return BackfillResult{}, &StateError{Msg: "The workflow is switched off; only a dry run can run it."}
 	}
 	if workflow.IsItemLess(w.run, e.catalog) {
 		return BackfillResult{}, &StateError{Msg: "The workflow's triggers have no issue or pull request, so there are no open issues to start it on."}
@@ -105,7 +105,7 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 		skip := func(why string) { out.Skipped = append(out.Skipped, BackfillSkip{Number: num, Reason: why}) }
 		is, ok := open[num]
 		if !ok {
-			skip("It is not open any more, or it is not something this feature runs on.")
+			skip("It is not open any more, or it is not something this workflow runs on.")
 			continue
 		}
 		s := forge.IssueSubject(num)
@@ -115,7 +115,7 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 		}
 		switch status {
 		case StateRunning, StateWaiting:
-			skip("A job is already waiting or running on it.")
+			skip("A run is already waiting or running on it.")
 			continue
 		case StateDone:
 			skip("It was handled already.")
@@ -123,7 +123,7 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 		}
 		item := issueData(is, ref, me)
 		if ok, decided := e.freeCheck(ctx, w.Name, w.run.If, map[string]any{"item": item, "event": map[string]any{"name": "backfill", "item": item}}); decided && !ok {
-			skip("It is not open any more, or it is not something this feature runs on.")
+			skip("It is not open any more, or it is not something this workflow runs on.")
 			continue
 		}
 		refused, err := e.startCheck(ctx, fg, repo, w.run, &incoming{subject: s})
@@ -139,7 +139,7 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 			return e.backfillFailed(out, req, i, err)
 		}
 		if !started {
-			skip("A job is already waiting or running on it.")
+			skip("A run is already waiting or running on it.")
 			continue
 		}
 		out.Started = append(out.Started, run)

@@ -3,31 +3,28 @@ import { ChevronRightIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import type { CatalogEvent, Match, RepositoryTrigger, Trigger } from '../../api/types';
-import { eventOf, matchWords, repositoryEventGroups } from '../catalog';
+import { eventOf, matchWords, ONCE_PER_WORDS, repositoryEventGroups } from '../catalog';
 import { useDesigner } from '../context';
-import { removeTrigger, repositoryOf, updateRepository, updateTrigger } from '../model';
+import { removeTrigger, repositoryOf, updateRepository, updateTrigger, withKey } from '../model';
 import { fieldProblem, type Placed } from '../problems';
 import { FieldRow, ListRows, UnknownKeys } from './controls';
 import { RepositoryPicker } from './repository-picker';
-import { withKey } from './trigger-form';
 
 const TRIGGER_KEYS = ['id', 'repository'];
 const REPOSITORY_KEYS = ['repositories', 'events'];
 const MATCH_KEYS = ['event', 'command', 'on', 'from', 'once_per'];
 
 const ON_WORDS: Record<string, string> = { issue: 'issues only', pull: 'pull requests only' };
-const ONCE_WORDS: Record<string, string> = { item: 'one run per issue or pull request', head: 'one run per new commit', event: 'a run for every event' };
 
 /** What a matcher's options say, in a few words, so they can stay folded. Empty when none is set. */
 export function optionsSummary(m: Match): string {
   const parts: string[] = [];
   if (m.on) parts.push(ON_WORDS[m.on] ?? `on ${m.on}`);
   if (m.from?.length) parts.push(`only from ${m.from.join(', ')}`);
-  if (m.once_per) parts.push(ONCE_WORDS[m.once_per] ?? `one run per ${m.once_per}`);
+  if (m.once_per) parts.push(ONCE_PER_WORDS[m.once_per]?.toLowerCase() ?? `one run per ${m.once_per}`);
   return parts.join('; ');
 }
 
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A fold with a button that says what is inside it while it is closed. */
 function Fold({ label, summary, open, onOpenChange, children }: { label: string; summary: string; open: boolean; onOpenChange: (open: boolean) => void; children: ReactNode }) {
@@ -59,7 +56,7 @@ interface MatchProps {
   onChange: (next: Match, edit?: string) => void;
 }
 
-/** On, from, once per and only when of one event or command, folded until opened or until a problem is inside. */
+/** On, from and once per of one event or command, folded until opened or until a problem is inside. */
 function MatchOptions({ match, index, event, idPrefix, placed, readOnly, onChange }: MatchProps) {
   const { def, catalog } = useDesigner();
   const at = `repository.events[${index}]`;
@@ -96,8 +93,8 @@ function MatchOptions({ match, index, event, idPrefix, placed, readOnly, onChang
             id={`${idPrefix}-once-per`}
             disabled={readOnly}
             value={match.once_per ?? ''}
-            emptyOption={{ label: `As the workflow says (${ONCE_WORDS[def.once_per ?? 'item'] ?? def.once_per})` }}
-            options={Object.entries(ONCE_WORDS).map(([value, label]) => ({ value, label: capital(label) }))}
+            emptyOption={{ label: `As the workflow says (${(ONCE_PER_WORDS[def.once_per ?? 'item'] ?? def.once_per ?? '').toLowerCase()})` }}
+            options={Object.entries(ONCE_PER_WORDS).map(([value, label]) => ({ value, label }))}
             onValueChange={(v) => set('once_per', v === '' ? undefined : v)}
           />
         </FieldRow>
@@ -159,7 +156,7 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
   const moreProblem = fieldProblem(placed, 'id');
 
   return (
-    <div className="oas:flex oas:flex-col oas:gap-5" key={key}>
+    <div className="oas:flex oas:flex-col oas:gap-5">
       <p className="oas:text-sm oas:text-muted-foreground">Starts a run when something happens in the chosen repositories.</p>
       {(placed ?? [])
         .filter((p) => p.field === '')
@@ -168,10 +165,7 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
             <AlertDescription>{p.message}</AlertDescription>
           </Alert>
         ))}
-      <FieldRow label="Repositories" error={fieldProblem(placed, 'repository.repositories')}>
-        <span id={`${uid}-repositories`} className="oas:sr-only">
-          Repositories
-        </span>
+      <FieldRow label="Repositories" labelId={`${uid}-repositories`} error={fieldProblem(placed, 'repository.repositories')}>
         <RepositoryPicker value={repository.repositories} readOnly={readOnly} labelledBy={`${uid}-repositories`} onChange={(next) => setRepository((r) => ({ ...r, repositories: next }))} />
       </FieldRow>
 
@@ -232,7 +226,7 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
                   /oak
                 </span>
                 <Input
-                  aria-label={`Command ${i + 1}`}
+                  aria-label="Command"
                   value={match.command ?? ''}
                   readOnly={readOnly}
                   aria-invalid={fieldProblem(placed, `repository.events[${i}].command`) ? true : undefined}
@@ -309,7 +303,7 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
             }
           }}
         >
-          <Trash2Icon aria-hidden /> Remove this trigger
+          <Trash2Icon aria-hidden /> Delete this trigger
         </Button>
       )}
     </div>

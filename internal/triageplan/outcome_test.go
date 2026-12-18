@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // The statistics page adds up every checked triage: labels set, kept or
@@ -98,11 +98,11 @@ func TestRank(t *testing.T) {
 	const bot = "oak-bot[bot]"
 	co := forge.ParseCodeowners("* @carol\n/api/ @dan @erin\n")
 	users := []forge.User{{Login: "Alice"}, {Login: "carol"}, {Login: "dan"}, {Login: "erin"}, {Login: bot}}
-	cands := []featurekit.AssigneeCandidate{
-		{Login: "alice", Reason: featurekit.ReasonRecentAuthor},
-		{Login: "erin", Reason: featurekit.ReasonAreaExpert},
-		{Login: "ghost", Reason: featurekit.ReasonOther},
-		{Login: bot, Reason: featurekit.ReasonOther},
+	cands := []kit.AssigneeCandidate{
+		{Login: "alice", Reason: kit.ReasonRecentAuthor},
+		{Login: "erin", Reason: kit.ReasonAreaExpert},
+		{Login: "ghost", Reason: kit.ReasonOther},
+		{Login: bot, Reason: kit.ReasonOther},
 	}
 	ranked, dropped := Rank(cands, []string{"api/v1.go", "main.go"}, co, users, bot)
 	var logins []string

@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { type Connection, errorText, type Repository, useConnections, useDiscovery, useIsAdmin, useRepositories } from '../../api';
-import { repositoryName } from '../nodes';
+import { repositoryName } from '../model';
 
 const FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 

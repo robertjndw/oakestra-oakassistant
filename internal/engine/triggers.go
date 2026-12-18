@@ -462,9 +462,6 @@ type SecretProblem struct{ Msg string }
 
 func (e *SecretProblem) Error() string { return e.Msg }
 
-// maxSecret bounds a trigger's secret, which is compared on every call.
-const maxSecret = 512
-
 // SetTriggerSecret seals and stores the secret of a workflow's trigger
 // that takes one. It is never returned or logged; setting it again
 // replaces it.
@@ -485,8 +482,8 @@ func (e *Engine) SetTriggerSecret(ctx context.Context, workflowID, key, secret s
 	switch {
 	case len(secret) < sec.MinSecret():
 		return &SecretProblem{Msg: fmt.Sprintf("The secret must be at least %d characters long.", sec.MinSecret())}
-	case len(secret) > maxSecret:
-		return &SecretProblem{Msg: fmt.Sprintf("The secret may be at most %d characters long.", maxSecret)}
+	case len(secret) > sec.MaxSecret():
+		return &SecretProblem{Msg: fmt.Sprintf("The secret may be at most %d characters long.", sec.MaxSecret())}
 	case strings.TrimSpace(secret) != secret:
 		return &SecretProblem{Msg: "The secret may not start or end with spaces."}
 	}
@@ -543,7 +540,7 @@ func (e *Engine) StartItemLess(ctx context.Context, req ManualTriggerStart) (Run
 		return Run{}, &StateError{Msg: "The workflow runs on issues and pull requests; name the repository and the number."}
 	}
 	if !w.Enabled && !req.DryRun {
-		return Run{}, &StateError{Msg: "The workflow is disabled; only a dry run can run it."}
+		return Run{}, &StateError{Msg: "The workflow is switched off; only a dry run can run it."}
 	}
 	var t workflow.Match
 	var key string

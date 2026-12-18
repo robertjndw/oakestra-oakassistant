@@ -3,7 +3,7 @@ import { PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Json } from '../../api/types';
-import type { Setting } from '../../workflows/settings';
+import { type Setting, TYPE_WORDS } from '../../workflows/settings';
 import { FieldRow, ListRows } from './controls';
 import { defaultOf, numberField, put, ValueControl } from './settings-editor';
 
@@ -28,6 +28,13 @@ function asSetting(name: string, d: Decl): Setting {
 function FieldEditor({ name, decl, all, readOnly, onAll }: { name: string; decl: Decl; all: Block; readOnly: boolean; onAll: (next: Block) => void }) {
   const [text, setText] = useState(name);
   const [error, setError] = useState<string>();
+  // Undo or the YAML can rename the field under the input; then it shows the new name.
+  const [seen, setSeen] = useState(name);
+  if (name !== seen) {
+    setSeen(name);
+    setText(name);
+    setError(undefined);
+  }
   const id = `field-${name}`;
   const type = typeof decl.type === 'string' ? decl.type : 'text';
   const patch = (key: string, value: unknown) => onAll({ ...all, [name]: put(decl, key, value) });
@@ -55,7 +62,6 @@ function FieldEditor({ name, decl, all, readOnly, onAll }: { name: string; decl:
               e.preventDefault();
               commit();
             } else if (e.key === 'Escape') {
-              e.stopPropagation();
               setText(name);
               setError(undefined);
             }
@@ -67,7 +73,7 @@ function FieldEditor({ name, decl, all, readOnly, onAll }: { name: string; decl:
           id={`${id}-type`}
           disabled={readOnly}
           value={type}
-          options={FIELD_TYPES.map((t) => ({ value: t, label: t }))}
+          options={FIELD_TYPES.map((t) => ({ value: t, label: TYPE_WORDS[t] ?? t }))}
           onValueChange={(t) => {
             if (t === type) return;
             // Bounds, choices and the default belong to the old type; the words stay.
@@ -109,11 +115,11 @@ function FieldEditor({ name, decl, all, readOnly, onAll }: { name: string; decl:
       ) : null}
       {NUMBER_TYPES.includes(type) ? (
         <div className="oas:grid oas:grid-cols-2 oas:gap-2">
-          {numberField('Field smallest', `${id}-min`, decl.min, readOnly, (n) => patch('min', n))}
-          {numberField('Field largest', `${id}-max`, decl.max, readOnly, (n) => patch('max', n))}
+          {numberField('Smallest', `${id}-min`, decl.min, readOnly, (n) => patch('min', n))}
+          {numberField('Largest', `${id}-max`, decl.max, readOnly, (n) => patch('max', n))}
         </div>
       ) : null}
-      {TEXT_TYPES.includes(type) ? numberField('Field longest text', `${id}-max-length`, decl.max_length, readOnly, (n) => patch('max_length', n)) : null}
+      {TEXT_TYPES.includes(type) ? numberField('Longest text', `${id}-max-length`, decl.max_length, readOnly, (n) => patch('max_length', n)) : null}
       {readOnly ? null : (
         <Button type="button" variant="outline" size="sm" className="oas:self-start" onClick={remove}>
           <Trash2Icon aria-hidden /> Remove field {name}

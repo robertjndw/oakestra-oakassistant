@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // Approvers decides who may steer a run, with the permission lookups of
@@ -72,7 +72,7 @@ const KindComment = "comment"
 
 // MaxFeedbackItems bounds the feedback one job answers; the rest waits
 // for the next job.
-const MaxFeedbackItems = featurekit.MaxFixReplies
+const MaxFeedbackItems = kit.MaxFixReplies
 
 // Item is one piece of feedback waiting for an answer.
 type Item struct {
@@ -134,10 +134,10 @@ func Pending(ctx context.Context, fg forge.Forge, repo forge.Repo, pull int, who
 }
 
 // FeedbackInputs are the prompt's feedback items.
-func FeedbackInputs(items []Item) []featurekit.FixFeedback {
-	out := make([]featurekit.FixFeedback, 0, len(items))
+func FeedbackInputs(items []Item) []kit.FixFeedback {
+	out := make([]kit.FixFeedback, 0, len(items))
 	for _, it := range items {
-		out = append(out, featurekit.FixFeedback{ID: it.ID, Kind: it.Kind, Author: it.FB.Author,
+		out = append(out, kit.FixFeedback{ID: it.ID, Kind: it.Kind, Author: it.FB.Author,
 			Path: it.FB.Path, Line: it.FB.Line, DiffHunk: it.FB.DiffHunk, Body: it.FB.Body})
 	}
 	return out

@@ -97,7 +97,7 @@ function TestDialog({ integration, onClose }: { integration: Integration; onClos
                 spellCheck={false}
                 placeholder="/health"
               />
-              <FieldDescription>Appended to {integration.base_url}. Leave empty to request the base URL itself.</FieldDescription>
+              <FieldDescription>Appended to {integration.base_url}. Leave empty to request the address itself.</FieldDescription>
             </Field>
           )}
           {test.isPending ? <PendingStatus>Testing...</PendingStatus> : null}
@@ -225,7 +225,7 @@ function Accounts({ admin }: { admin: boolean }) {
               title="No accounts yet"
               description={
                 admin
-                  ? 'Without an account the Repository trigger is not available. Add one here: the guided steps create the GitHub App for you.'
+                  ? 'Without an account the Repository trigger is not available. Add one here; where the code host offers it, guided steps set it up for you.'
                   : 'An administrator has to add an account before workflows can use the Repository trigger.'
               }
               actions={addButton}

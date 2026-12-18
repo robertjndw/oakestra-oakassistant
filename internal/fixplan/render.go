@@ -5,14 +5,14 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 )
 
 // Marker is the hidden key of the plan comment on an issue, and of the
 // hand-over comment on the pull request.
-const Marker = "oakassistant:" + featurekit.FixIssueID
+const Marker = "oakassistant:" + kit.FixID
 
 // PlanHeader starts every plan comment.
 const PlanHeader = "**OakAssistant plan**"
@@ -24,13 +24,9 @@ const (
 	CommandStop    = "stop"
 )
 
-// Command renders a comment command as a code span, with the trigger this
-// deployment uses (forge.DefaultTrigger when trigger is empty).
-func Command(trigger, rest string) string {
-	if trigger == "" {
-		trigger = forge.DefaultTrigger
-	}
-	return safetext.Code(trigger + " " + rest)
+// Command renders a comment command as a code span.
+func Command(rest string) string {
+	return safetext.Code(forge.DefaultTrigger + " " + rest)
 }
 
 // Next says what follows a fresh plan, and so what its last line says.
@@ -38,63 +34,63 @@ type Next string
 
 // Nexts of a plan.
 const (
-	// NextApprove waits for an approver's thumbs-up or approve command.
-	NextApprove Next = "approve"
+	// NextPlanOnly is a plan only: nothing is built.
+	NextPlanOnly Next = "plan_only"
+	// NextAskApproval waits for an approver's thumbs-up or approve command.
+	NextAskApproval Next = "ask_approval"
 	// NextBuild builds the plan right away.
 	NextBuild Next = "build"
-	// NextSuggest is a plan only: nothing is built.
-	NextSuggest Next = "suggest"
 )
 
 // Footer is the last line of a fresh plan comment: what the reader can do
 // now. A status line replaces it once the run moves on.
-func Footer(trigger string, next Next, caps forge.Capabilities) string {
-	revise := Command(trigger, CommandFix+" <change>") + " to revise"
+func Footer(next Next, caps forge.Capabilities) string {
+	revise := Command(CommandFix+" <change>") + " to revise"
 	switch next {
-	case NextSuggest:
+	case NextPlanOnly:
 		return "This is a plan only, for people to build · " + revise
 	case NextBuild:
-		return "Starting on this without waiting for approval · " + Command(trigger, CommandStop) + " to cancel"
-	case NextApprove:
+		return "Starting on this without waiting for approval · " + Command(CommandStop) + " to cancel"
+	case NextAskApproval:
 	}
 	start := "\U0001F44D to start"
 	if !caps.ReactionUsers {
 		// Without the names behind a reaction a thumbs-up proves nothing,
 		// so only the command approves.
-		start = Command(trigger, CommandApprove) + " to start"
+		start = Command(CommandApprove) + " to start"
 	}
-	return start + " · " + revise + " · " + Command(trigger, CommandStop) + " to cancel"
+	return start + " · " + revise + " · " + Command(CommandStop) + " to cancel"
 }
 
 // PlanComment renders the plan comment: the plan, then one last line (the
 // footer or a status). Model text goes through safetext.Line, so it stays
 // on one line, notifies nobody and cannot carry a marker; paths are code
 // spans.
-func PlanComment(p featurekit.FixPlan, last string) string {
+func PlanComment(p kit.FixPlan, last string) string {
 	var b strings.Builder
 	b.WriteString(PlanHeader + "\n\n")
-	b.WriteString(safetext.Line(p.Summary, featurekit.MaxPlanSummary))
+	b.WriteString(safetext.Line(p.Summary, kit.MaxPlanSummary))
 	b.WriteString("\n\n")
 	steps := p.Steps
-	if len(steps) > featurekit.MaxPlanSteps {
-		steps = steps[:featurekit.MaxPlanSteps]
+	if len(steps) > kit.MaxPlanSteps {
+		steps = steps[:kit.MaxPlanSteps]
 	}
 	for i, s := range steps {
-		fmt.Fprintf(&b, "%d. %s: %s\n", i+1, safetext.Code(safetext.ClipText(forge.CleanPath(s.Path), featurekit.MaxPathLen)),
-			safetext.Line(s.Change, featurekit.MaxStepChange))
+		fmt.Fprintf(&b, "%d. %s: %s\n", i+1, safetext.Code(safetext.ClipText(forge.CleanPath(s.Path), kit.MaxPathLen)),
+			safetext.Line(s.Change, kit.MaxStepChange))
 	}
 	qs := p.Questions
-	if len(qs) > featurekit.MaxPlanQuestions {
-		qs = qs[:featurekit.MaxPlanQuestions]
+	if len(qs) > kit.MaxPlanQuestions {
+		qs = qs[:kit.MaxPlanQuestions]
 	}
 	switch len(qs) {
 	case 0:
 	case 1:
-		fmt.Fprintf(&b, "\n**Open question:** %s\n", safetext.Line(qs[0], featurekit.MaxPlanQuestion))
+		fmt.Fprintf(&b, "\n**Open question:** %s\n", safetext.Line(qs[0], kit.MaxPlanQuestion))
 	default:
 		b.WriteString("\n**Open questions:**\n")
 		for _, q := range qs {
-			fmt.Fprintf(&b, "- %s\n", safetext.Line(q, featurekit.MaxPlanQuestion))
+			fmt.Fprintf(&b, "- %s\n", safetext.Line(q, kit.MaxPlanQuestion))
 		}
 	}
 	if last != "" {
@@ -104,14 +100,14 @@ func PlanComment(p featurekit.FixPlan, last string) string {
 }
 
 // NoPlanComment is the comment for a plan job that could not plan.
-func NoPlanComment(trigger, reason string) string {
+func NoPlanComment(reason string) string {
 	return fmt.Sprintf("**OakAssistant could not plan a fix:** %s\n\nAdd what is missing to the issue, then %s to try again.\n",
-		safetext.Line(reason, featurekit.MaxFixReason), Command(trigger, CommandFix))
+		safetext.Line(reason, kit.MaxFixReason), Command(CommandFix))
 }
 
 // StatusComment renders the plan comment with status as its last line. A
 // run without a plan (stopped while planning) has only the status.
-func StatusComment(p *featurekit.FixPlan, status string) string {
+func StatusComment(p *kit.FixPlan, status string) string {
 	if p != nil {
 		return PlanComment(*p, status)
 	}
@@ -120,7 +116,7 @@ func StatusComment(p *featurekit.FixPlan, status string) string {
 
 // Planned reports whether p is a plan that can be built: one that does
 // not say why it cannot be planned.
-func Planned(p *featurekit.FixPlan) bool {
+func Planned(p *kit.FixPlan) bool {
 	return p != nil && strings.TrimSpace(p.CannotPlan) == ""
 }
 
@@ -155,7 +151,7 @@ var conventionalRe = regexp.MustCompile(`^(feat|fix|refactor|perf|docs|test|buil
 
 // PullTitle makes the model's title a pull request title: one line, a
 // Conventional Commit subject, at most MaxChangeTitle runes, no trailing
-// period. A title without a type gets "fix", which is what the feature
+// period. A title without a type gets "fix", which is what the step type
 // does. issue is 0 when the pull request fixes no issue.
 func PullTitle(title string, issue int) string {
 	t := strings.TrimRight(safetext.OneLine(title), ". ")
@@ -168,7 +164,7 @@ func PullTitle(title string, issue int) string {
 	if !conventionalRe.MatchString(t) {
 		t = "fix: " + t
 	}
-	t = strings.TrimRight(safetext.ClipText(t, featurekit.MaxChangeTitle), ". ")
+	t = strings.TrimRight(safetext.ClipText(t, kit.MaxChangeTitle), ". ")
 	// A title is plain text on every forge, but a mention in it still
 	// notifies.
 	return safetext.SafeText(t)
@@ -194,26 +190,26 @@ func FeedbackCommitMessage(issue int) string {
 // TestedLine says what was tested. Whether commands ran is the runner's
 // word (runTool, runCalls): without the run tool, or without a single run
 // call, nothing was tested whatever the result claims.
-func TestedLine(t featurekit.FixTests, runTool bool, runCalls int, repo forge.Repository) string {
-	note := safetext.Line(t.Note, featurekit.MaxTestNote)
+func TestedLine(t kit.FixTests, runTool bool, runCalls int, repo forge.Repository) string {
+	note := safetext.Line(t.Note, kit.MaxTestNote)
 	switch {
 	case !runTool && (!repo.Reproduce || strings.TrimSpace(repo.TestCommand) == ""):
 		return "Not run: no test command configured"
 	case !runTool:
-		return "Not run: the job runner could not run commands"
+		return "Not run: the runner could not run commands"
 	case runCalls == 0:
-		return "Not run: no command was run in this job"
-	case t.Status == featurekit.TestsNotRun || (t.Status != featurekit.TestsPassed && t.Status != featurekit.TestsFailed):
+		return "Not run: no command was run in this step"
+	case t.Status == kit.TestsNotRun || (t.Status != kit.TestsPassed && t.Status != kit.TestsFailed):
 		if note != "" {
 			return "Not run: " + note
 		}
 		return "Not run"
 	}
 	line := "Tested: "
-	if c := safetext.ClipText(safetext.OneLine(t.Command), featurekit.MaxTestCommand); c != "" {
+	if c := safetext.ClipText(safetext.OneLine(t.Command), kit.MaxTestCommand); c != "" {
 		line += safetext.Code(c) + " "
 	}
-	if t.Status == featurekit.TestsPassed {
+	if t.Status == kit.TestsPassed {
 		return line + "passed"
 	}
 	line += "failed"
@@ -223,37 +219,58 @@ func TestedLine(t featurekit.FixTests, runTool bool, runCalls int, repo forge.Re
 	return line
 }
 
+// PullHint is what the pull request description's last line tells people
+// they can do. The workflow's steps decide what really happens, so the
+// step's author picks the line that matches them.
+type PullHint int
+
+const (
+	// HintFeedback says how to ask for changes and how to stop.
+	HintFeedback PullHint = iota
+	// HintStop says only how to stop.
+	HintStop
+	// HintNone leaves the line out.
+	HintNone
+)
+
 // PullBody renders the pull request description.
-func PullBody(trigger string, issue int, c featurekit.FixChange, tested string, caps forge.Capabilities) string {
+func PullBody(issue int, c kit.FixChange, tested string, hint PullHint, caps forge.Capabilities) string {
 	var b strings.Builder
 	if issue > 0 {
 		fmt.Fprintf(&b, "Closes #%d\n\n", issue)
 	}
 	if s := strings.TrimSpace(c.Summary); s != "" {
-		b.WriteString(safetext.SafeText(safetext.ClipText(safetext.OneLine(s), featurekit.MaxChangeSummary)))
+		b.WriteString(safetext.SafeText(safetext.ClipText(safetext.OneLine(s), kit.MaxChangeSummary)))
 		b.WriteString("\n\n")
 	}
 	bullets := c.Bullets
-	if len(bullets) > featurekit.MaxChangeBullets {
-		bullets = bullets[:featurekit.MaxChangeBullets]
+	if len(bullets) > kit.MaxChangeBullets {
+		bullets = bullets[:kit.MaxChangeBullets]
 	}
 	for _, bl := range bullets {
-		fmt.Fprintf(&b, "- %s\n", safetext.Line(bl, featurekit.MaxChangeBullet))
+		fmt.Fprintf(&b, "- %s\n", safetext.Line(bl, kit.MaxChangeBullet))
 	}
 	if len(bullets) > 0 {
 		b.WriteString("\n")
 	}
-	b.WriteString(tested + "\n\n")
-	ask := Command(trigger, CommandFix+" <change>") + " or a review to ask for changes"
-	if !caps.ReviewReplies {
-		ask = Command(trigger, CommandFix+" <change>") + " to ask for changes"
+	b.WriteString(tested + "\n")
+	stop := Command(CommandStop) + " to end\n"
+	switch hint {
+	case HintNone:
+	case HintStop:
+		b.WriteString("\n" + stop)
+	default:
+		ask := Command(CommandFix+" <change>") + " or a review to ask for changes"
+		if !caps.ReviewReplies {
+			ask = Command(CommandFix+" <change>") + " to ask for changes"
+		}
+		b.WriteString("\n" + ask + " · " + stop)
 	}
-	b.WriteString(ask + " · " + Command(trigger, CommandStop) + " to end\n")
 	return b.String()
 }
 
-// ShortSHA is a commit id as people quote it.
-func ShortSHA(sha string) string {
+// ShortSHA7 is a commit id as people quote it.
+func ShortSHA7(sha string) string {
 	if len(sha) > 7 {
 		return sha[:7]
 	}
@@ -261,33 +278,33 @@ func ShortSHA(sha string) string {
 }
 
 // ReplyText is the model's reply made safe and short: the schema caps it,
-// and the publisher must not trust that the runner applied the schema.
+// and the server must not trust that the runner applied the schema.
 func ReplyText(s string) string {
-	return safetext.ClipText(safetext.SafeText(strings.TrimSpace(s)), featurekit.MaxFixReply)
+	return safetext.ClipText(safetext.SafeText(strings.TrimSpace(s)), kit.MaxFixReply)
 }
 
 // Answer decides what one reply to a feedback item of kind becomes: a
 // thumbs-up on the comment, a text, or nothing. A claimed fix without a
 // commit is corrected here (whyNot), and a fix "as asked" is only silent
 // where a reaction can say it.
-func Answer(rp featurekit.FixReply, kind string, committed bool, sha, whyNot string, caps forge.Capabilities) (text string, thumb bool) {
-	fixed := rp.Action == featurekit.ReplyFixed || rp.Action == featurekit.ReplyFixedDifferently
+func Answer(rp kit.FixReply, kind string, committed bool, sha, whyNot string, caps forge.Capabilities) (text string, thumb bool) {
+	fixed := rp.Action == kit.ReplyFixed || rp.Action == kit.ReplyFixedDifferently
 	reply := ReplyText(rp.Reply)
 	done := "Done."
 	if sha != "" {
-		done = fmt.Sprintf("Done in %s.", safetext.Code(ShortSHA(sha)))
+		done = fmt.Sprintf("Done in %s.", safetext.Code(ShortSHA7(sha)))
 	}
 	switch {
 	case fixed && !committed:
 		return whyNot, false
-	case rp.Action == featurekit.ReplyFixed:
+	case rp.Action == kit.ReplyFixed:
 		if kind == string(forge.FeedbackInline) && caps.Reactions {
 			return "", true
 		}
 		return done, false
-	case rp.Action == featurekit.ReplyFixedDifferently && reply == "":
+	case rp.Action == kit.ReplyFixedDifferently && reply == "":
 		return done, false
-	case rp.Action == featurekit.ReplyIgnored:
+	case rp.Action == kit.ReplyIgnored:
 		return "", false
 	}
 	return reply, false
@@ -298,22 +315,4 @@ func Answer(rp featurekit.FixReply, kind string, committed bool, sha, whyNot str
 func HandOverComment(rounds int, branch string) string {
 	return fmt.Sprintf("OakAssistant stops here after %d rounds of feedback. The pull request is yours: push to %s or merge it as it is.\n",
 		rounds, safetext.Code(branch))
-}
-
-// maxNoteBytes caps what a maintainer wrote after "/oak fix" on its way
-// into a prompt.
-const maxNoteBytes = 4 << 10
-
-// CommandNote is what the author wrote after the command name, through to
-// the end of the comment: a change request often needs more than a line.
-func CommandNote(body string, cmd forge.Command) string {
-	args := strings.TrimSpace(cmd.Args)
-	if args == "" {
-		return ""
-	}
-	note := args
-	if i := strings.Index(body, args); i >= 0 {
-		note = strings.TrimSpace(body[i:])
-	}
-	return forge.ClipText(note, maxNoteBytes)
 }

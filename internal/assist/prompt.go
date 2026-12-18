@@ -132,7 +132,7 @@ References: "{{ path }}" is a lookup, nothing else (no expressions, filters or f
 
 Conditions: {"field": "item.labels", "contains": "bug"}, {"field": "steps.check.output.urgent", "is": true}, {"field": "item.title", "in": ["a", "b"]}: a field with exactly one of is, in, contains, exists, gt, gte, lt, lte. Combine with {"all": [...]}, {"any": [...]}, {"not": {...}}. {"ask": "a yes or no question about the item"} asks a model; only in the workflow's top-level if.
 
-The generic agent step: prompt is its task, written for a model; output declares its result fields (at most 20; types string, integer, number, boolean, list<string>), read as steps.<id>.output.<field>. workspace none runs without a repository and without tools; otherwise it reads a checkout of its repository input (the run's repository when left out) with tools read (the default), run, edit or edit_run; edit and edit_run give a changes output for forge.open_pull. Prefer the built-in step types (review, triage, enrich, fix.*) where they fit.
+The generic agent.run step: prompt is its task, written for a model; output declares its result fields (at most 20; types string, integer, number, boolean, list<string>), read as steps.<id>.output.<field>. workspace none runs without a repository and without tools; otherwise it reads a checkout of its repository input (the run's repository when left out) with tools read (the default), run, edit or edit_run; edit and edit_run give a changes output for forge.open_pull. Prefer the built-in step types (review, triage, enrich, fix.*) where they fit.
 
 `
 
@@ -333,9 +333,9 @@ func writeNames(b *strings.Builder, n Names) {
 			httpI = append(httpI, in.Name)
 		}
 	}
-	t.WriteString("\nChat integrations (for notify.send): ")
+	t.WriteString("\nChat services (for notify.send): ")
 	t.WriteString(joinOr(chat, "none set up yet"))
-	t.WriteString("\nHTTP integrations (for http.request): ")
+	t.WriteString("\nHTTP services (for http.request): ")
 	t.WriteString(joinOr(httpI, "none set up yet"))
 	b.WriteString("# Names you may use\n")
 	b.WriteString(agent.Fence("names", t.String(), maxNamesBytes))

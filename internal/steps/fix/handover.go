@@ -25,7 +25,7 @@ type handOverClaim struct {
 
 // Run implements steps.ActionStep.
 func (*HandOver) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.Result, error) {
-	rounds, limit := intIn(env.Inputs, "rounds", 0), intIn(env.Inputs, "max_rounds", 5)
+	rounds, limit := steps.WholeIntInput(env.Inputs, "rounds", 0), steps.WholeIntInput(env.Inputs, "max_rounds", 5)
 	if rounds < limit {
 		return steps.Result{Outputs: map[string]any{"handed": false}}, nil
 	}
@@ -33,7 +33,7 @@ func (*HandOver) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 	if err != nil {
 		return steps.Result{}, err
 	}
-	if b := strIn(env.Inputs, "branch"); b != "" {
+	if b := steps.StringInput(env.Inputs, "branch"); b != "" {
 		branch = b
 	}
 	fg, repo := env.Forge, env.Repository.Repo
@@ -68,7 +68,7 @@ func (*HandOver) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 func HandOverBlock() steps.Block {
 	return steps.Block{Impl: &HandOver{}, Type: workflow.StepType{ID: HandOverStep, Kind: workflow.KindAction,
 		Title: "Hand over", Category: workflow.CategoryFix, Icon: "hand", Needs: workflow.NeedsItem, Writes: true,
-		Description: "Once rounds reached max_rounds, says once on the pull request that people take over from here and notes it on the plan; below it writes nothing.",
+		Description: "Once rounds reached max_rounds, says once on the pull request that people take over from here and notes it on the plan. Before that it writes nothing.",
 		Inputs: []workflow.Input{
 			{Name: "pull", Type: workflow.OnPull, Required: true, Description: "The pull request."},
 			{Name: "branch", Type: workflow.TypeBranch, Required: true, Description: "Its branch, named in the comment."},

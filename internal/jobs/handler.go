@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -47,8 +47,8 @@ var errBadToken = httpx.Unauthorized("invalid or expired job token")
 
 // tokenReuseMessage is the job's error and event when the start token is
 // presented a second time.
-const tokenReuseMessage = "The job's start token was used twice; the job was stopped as a precaution. " +
-	"Someone who can read the job's Oakestra service definition may have tried to act as the runner. Retry the job to run it again."
+const tokenReuseMessage = "The step's start token was used twice; the step was stopped as a precaution. " +
+	"Someone who can read the job's Oakestra service definition may have tried to act as the runner. Retry the step to run it again."
 
 // lookup reads the job of the request and the hash of its bearer token.
 // ok is false when it already answered.
@@ -103,7 +103,7 @@ func (m *Manager) authedStart(h func(w http.ResponseWriter, r *http.Request, j J
 		if !ok {
 			return
 		}
-		live := j.State == StateLaunching || j.State == StateRunning || j.State == StatePublishing
+		live := j.State == StateLaunching || j.State == StateRunning
 		if live && tokenIs(got, j.BootstrapHash) {
 			m.startTokenReused(r.Context(), j)
 			httpx.WriteError(w, r, httpx.Conflict("the job's start token was used already; the job was stopped"))
@@ -139,7 +139,7 @@ func (m *Manager) startTokenReused(ctx context.Context, j Job) {
 	now := store.Millis(m.now())
 	n, err := m.execEnding(ctx, j.ID, StateFailed, `UPDATE jobs SET state = 'failed', error = ?, error_kind = ?, token_hash = '',
 		finished_at = ?, state_since = ?, updated_at = ?
-		WHERE id = ? AND state IN ('launching', 'running', 'publishing')`,
+		WHERE id = ? AND state IN ('launching', 'running')`,
 		tokenReuseMessage, jobapi.ErrorAuth, now, now, now, j.ID)
 	if err != nil {
 		m.log.WarnContext(ctx, "jobs: cannot stop the job", "job", j.ID, "err", err)
@@ -167,7 +167,7 @@ func (m *Manager) serveSpec(w http.ResponseWriter, r *http.Request, j Job, sessi
 			return
 		}
 		m.log.WarnContext(ctx, "jobs: cannot build job spec", "job", j.ID, "err", err)
-		m.note(ctx, j.ID, "Preparing the job spec failed; the runner will exit and the job is retried.")
+		m.note(ctx, j.ID, "Preparing the job spec failed; the runner will exit and the step is retried.")
 		httpx.WriteError(w, r, httpx.Unavailable("the job spec could not be prepared; try again later"))
 		return
 	}
@@ -238,10 +238,10 @@ var runnerNeeds = map[string]string{
 func (e *oldRunnerError) sentence() string {
 	what, ok := runnerNeeds[e.capability]
 	if !ok {
-		what = "this job"
+		what = "this step"
 	}
 	return "The runner image is older than this server and cannot run " + what +
-		". Update the runner image (setting runner_image) and retry the job."
+		". Update the runner image (setting runner_image) and retry the step."
 }
 
 // checkNeeds refuses a runner that lacks a capability the job needs.
@@ -330,8 +330,8 @@ func (m *Manager) buildSpecFor(ctx context.Context, j Job, capabilities string) 
 		spec.Limits.RunTimeoutSeconds = int(min(budget, maxRunCommand) / time.Second)
 		spec.Limits.RunMemoryMB = runMemoryMB(rt.memoryMB)
 	}
-	if _, ok := featurekit.Lookup(j.Feature); !ok {
-		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
+	if _, ok := kit.Lookup(j.Kit); !ok {
+		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("unknown kit %q", j.Kit)
 	}
 	return spec, checkout, nil
 }
@@ -340,7 +340,7 @@ func (m *Manager) buildSpecFor(ctx context.Context, j Job, capabilities string) 
 func (m *Manager) baseSpec(ctx context.Context, j Job, prep Prepared, schema json.RawMessage, rt runtime) jobapi.Spec {
 	lim := m.limitsOf(ctx, j)
 	spec := jobapi.Spec{
-		JobID: j.ID, Feature: j.Feature, Mode: prep.Mode, DryRun: j.DryRun, Phase: j.Phase, Model: j.Model,
+		JobID: j.ID, Kit: j.Kit, Phase: j.Phase, Model: j.Model,
 		Subject: prep.Subject, Comments: prep.Comments, Inputs: prep.Inputs, ToolSet: prep.ToolSet,
 		ResultSchema: schema,
 		Limits: jobapi.Limits{
@@ -364,8 +364,8 @@ func (m *Manager) baseSpec(ctx context.Context, j Job, prep Prepared, schema jso
 // clone token, no instruction files, and the read-only tool set, of which
 // the runner offers none without a checkout.
 func (m *Manager) bareSpec(ctx context.Context, j Job, prep Prepared, schema json.RawMessage) (jobapi.Spec, forge.Repository, error) {
-	if _, ok := featurekit.Lookup(j.Feature); !ok {
-		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("feature %q has no runner kit", j.Feature)
+	if _, ok := kit.Lookup(j.Kit); !ok {
+		return jobapi.Spec{}, forge.Repository{}, fmt.Errorf("unknown kit %q", j.Kit)
 	}
 	spec := m.baseSpec(ctx, j, prep, schema, m.runtime(ctx))
 	spec.Workspace = jobapi.WorkspaceNone
@@ -428,11 +428,11 @@ func (m *Manager) serveResult(w http.ResponseWriter, r *http.Request, j Job) {
 			ok = err == nil
 		}
 		if !ok {
-			httpx.WriteError(w, r, httpx.Unprocessable("unknown feature"))
+			httpx.WriteError(w, r, httpx.Unprocessable("unknown kit"))
 			return
 		}
 		if err := m.validateResult(schema, env.Result); err != nil {
-			msg := "The runner's result does not match the feature's schema: " + truncate(err.Error(), 600)
+			msg := "The runner's result does not match the kit's schema: " + truncate(err.Error(), 600)
 			m.setState(ctx, j, StateFailed, `error = ?, outcome = ?, error_kind = ?, transcript = ?`,
 				msg, jobapi.StatusCompleted, jobapi.ErrorInvalidResult, string(transcript))
 			httpx.WriteError(w, r, httpx.Unprocessable("%s", msg))

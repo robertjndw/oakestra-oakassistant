@@ -10,7 +10,7 @@ import { workflowTemplates } from '../../test/fixtures';
 import { NewWorkflowDialog, newWorkflowQuery, templateTabs } from './new-workflow-dialog';
 
 const withCategories = (categories: (string | undefined)[]): WorkflowTemplate[] => workflowTemplates().map((t, i) => ({ ...t, category: categories[i] }));
-// review, triage, enrichment, plan-fix, fix-issue, fix-now, alert-to-issue, weekly-docs, question-to-chat
+// review, triage, enrichment, plan-fix, fix-with-approval, fix-now, alert-to-issue, weekly-docs, question-to-chat
 const categorized = () => withCategories(['Code', 'Issues', 'Issues', 'Code', 'Code', 'Code', 'Messages and alerts', 'Code', 'Messages and alerts']);
 
 function open(templates: WorkflowTemplate[], routes: FakeRoutes = {}) {
@@ -49,6 +49,28 @@ describe('NewWorkflowDialog', () => {
     expect(names(dialog).slice(0, 3)).toEqual(['Blank workflow', 'Describe it to the assistant', 'Pull request review']);
     expect(selected(dialog)).toHaveAccessibleName('Pull request review');
     expect(within(dialog).getByRole('textbox', { name: 'Search templates' })).toHaveFocus();
+  });
+
+  it('counts only templates in All, so the rail adds up to it', async () => {
+    open(categorized());
+    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
+    await within(dialog).findByRole('option', { name: 'Issue triage' });
+    const count = (name: string) => Number(within(dialog).getByRole('tab', { name: name }).textContent?.replace(name, ''));
+    expect(count('All')).toBe(9);
+    expect(count('Code') + count('Issues') + count('Messages and alerts')).toBe(9);
+  });
+
+  it('calls a manual trigger a form, and shows one description per start choice', async () => {
+    const templates = categorized().map((t, i) => (i === 0 ? { ...t, definition: { ...t.definition, triggers: [{ event: 'manual.started' }] } } : t));
+    open(templates);
+    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
+    expect(await within(dialog).findByRole('option', { name: 'Pull request review' })).toHaveTextContent('Form');
+    const blank = within(dialog).getByRole('option', { name: 'Blank workflow' });
+    await userEvent.setup().click(blank);
+    const details = within(dialog).getByLabelText('Details');
+    expect(within(details).getByText('Start from scratch')).toBeInTheDocument();
+    expect(within(details).getByText(/An empty canvas/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/An empty canvas/)).toHaveLength(2);
   });
 
   it('lists only a category from the rail', async () => {
@@ -117,10 +139,10 @@ describe('NewWorkflowDialog', () => {
     const details = within(dialog).getByLabelText('Details');
     const steps = await within(details).findByRole('region', { name: 'Steps' });
     expect(within(steps).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Review pull request', 'Post review']);
-    expect(within(steps).getByRole('img', { name: 'Runs in a container' })).toBeInTheDocument();
+    expect(within(steps).getByRole('img', { name: 'Runs in its own container' })).toBeInTheDocument();
     expect(within(details).getByRole('region', { name: 'Starts on' })).toHaveTextContent('Repository');
     expect(within(details).getByRole('region', { name: 'You choose' })).toHaveTextContent('Which repositories to watch');
-    expect(within(details).getByRole('region', { name: 'Writes' })).toHaveTextContent('Only comments.');
+    expect(within(details).getByRole('region', { name: 'Writes' })).toHaveTextContent('Writes comments only.');
   });
 
   it('keeps the frame and the start choices while the templates load', async () => {

@@ -46,8 +46,8 @@ and `OAS_CLUSTER_ABSTRACTOR_OVERRIDES` values for the server. Its instances exit
 subprocess instead, so jobs run end to end without containers (read-only tools only, since the
 privilege drop needs Linux and root); see `cmd/oas-fakeoak/doc.go`. `bin/oas-fakeforge` (port 10040)
 is the fake GitHub (API under `/api/v3`, git over HTTP) plus a scripted model under `/v1`; its
-`GET /__fake/app` hands out the App id, key and model key for the connection and the LLM
-endpoint (`cmd/oas-fakeforge/doc.go`).
+`GET /__fake/app` hands out the App id, key and model key for the account and the model
+server (`cmd/oas-fakeforge/doc.go`).
 
 Smoke runs next to other stacks: set `COMPOSE_PROJECT_NAME`, `OAS_IMAGE_TAG` (image tags in both
 compose files) and the four host ports (`OAS_PORT`, `OAS_ADMIN_PORT`, `OAS_FAKEOAK_PORT`,
@@ -73,29 +73,29 @@ internal/forge/forgetest  in-process Fake forge with a token-style Driver (kind 
                       fake (test clock or NewLiveGitHub)
 internal/fakeforge    forgetest.GitHub + git http-backend over seeded bare repos + agenttest.Demo
                       model + the /__fake control API; only cmd/oas-fakeforge and its tests use it
-internal/featurekit   runner-safe half of each agent step type: prompt and result schema (Kit, Lookup; PhasedKit
-                      for fix_issue's plan, implement and feedback prompts), the built-in tasks an author may
+internal/kit          runner-safe half of each agent step type: prompt and result schema (Kit, Lookup; PhasedKit
+                      for the fix kit's plan, implement and feedback prompts), the built-in tasks an author may
                       replace (ReviewPrompt, TriagePrompt, ...; CustomTask, TaskNeeds in task.go),
                       decision questions and how answers fill a result (Decider, decisions block)
 internal/jobapi       job API wire types (Spec, ResultEnvelope, ChangeSet, decide request and answers), env names, runner client
 internal/jobs         container executor: queue, state machine, Oakestra services, job API handlers (incl. changes),
                       LLM and decide proxy, tool set grants; each job belongs to an Owner named on its row
                       (Prepare, ResultSchema, JobEnded; optional ChangeKeeper, Wording)
-internal/workflow     workflow definitions: decode (YAML, JSON; the older form is lifted into one repository
-                      trigger, never written), triggers (a Repository trigger with its repositories and events,
+internal/workflow     workflow definitions: decode (YAML, JSON; a top-level `repositories` is an unknown key),
+                      triggers (a Repository trigger with its repositories and events,
                       or one event without an item; Listeners, ListenedRepositories), the catalog's shape
                       (NewCatalog: trigger nodes, events, step categories from general to coding, the groups the
                       picker's tabs show, a step type's presets), its events and
                       object types and the inputs step types share (no step type itself), settings and their
                       expansion (Expand), Validate, templates and conditions, the one step-tree walker (Walk,
                       WalkList, Step.Children, StepAt; branch and parallel steps), the built-in templates (review,
-                      triage, enrichment, plan-fix, fix-issue and fix-now, each holding only steps and events that can
+                      triage, enrichment, plan-fix, fix-with-approval and fix-now, each holding only steps and events that can
                       run in it and a Repository trigger naming no repository, plus issue-assistant, alert-to-issue,
                       weekly-docs, question-to-chat and scheduled-report; a setting only where a value is shared or
                       must be filled in; each has a category in templates.go)
 internal/steps        the contract step types implement for the engine (Block, AgentStep, ActionStep, Env, Claim,
                       Skip/Fail/Retry, optional OutcomeChecker, TriggerObserver, Phased, Wording, InputChecker),
-                      their Registry and start_workflow's catalog entry (the engine implements it); Integrations
+                      their Registry and workflow.start's catalog entry (the engine implements it); Integrations
                       (the interface to outside services cmd hands in), SendOnce, CreatedMarker
 internal/blocks       the list of every step block and every trigger, one line each: builds the workflow.Catalog
                       (with the triggers' events), the steps.Registry and the triggers.Registry, refusing duplicate
@@ -108,27 +108,26 @@ internal/triggers/webhook  webhook.received: POST /hooks/{id} on the public list
 internal/triggers/schedule schedule.due: cron (robfig/cron/v3 parser) in a time zone (embedded tzdata), spacing
                       check, Runner that fires due schedules
 internal/triggers/manual   manual.started: a form (fields input) an admin fills on POST /workflows/{id}/runs
-internal/steps/review  the step types review (agent) and review.post (action); review.post claims the head
+internal/steps/review  the step types review.run (agent) and review.post (action); review.post claims the head
                       before it posts
-internal/steps/triage  the step types triage (agent: decides, writes nothing, hands on a draft) and triage.post (action:
+internal/steps/triage  the step types triage.run (agent: decides, writes nothing, hands on a draft) and triage.post (action:
                       the one triage comment, worded from the issue as it is when it posts), with start and outcome checks
-internal/steps/enrich  the step type enrich (agent): bug analysis and reproduction
-internal/steps/fix     the fix step types: fix.plan, fix.implement, fix.feedback (agents), fix.post_plan,
+internal/steps/enrich  the step type enrich.run (agent): bug analysis and reproduction
+internal/steps/fix     the fix step types: fix.plan, fix.implement, fix.answer_feedback (agents), fix.post_plan,
                       fix.push_and_reply, fix.hand_over, fix.post_status (actions; its run_ended status works from
-                      run.* alone) for the templates plan-fix, fix-issue and fix-now; a fix's state is kept in
+                      run.* alone) for the templates plan-fix, fix-with-approval and fix-now; a fix's state is kept in
                       run rows, claims and the plan comment
 internal/steps/httpreq  http.request (action): one call to an HTTP integration, never resent when it may have gone out
 internal/steps/notify  notify.send (action): one message to a chat integration, never sent twice
-internal/steps/createissue  forge.create_issue (action): opens an issue in the target repository, found again by its
-                      run marker after a crash
-internal/steps/agent  the generic step type agent: a task the workflow's author wrote, over a checkout of the
+internal/steps/agent  the generic step type agent.run: a task the workflow's author wrote, over a checkout of the
                       target's default branch head; context fetched and capped on the server, result schema
                       built from its output input, changes output for tools edit and edit_run
-internal/steps/forgeact  forge.comment, forge.add_labels, forge.assign, forge.set_issue_type, forge.open_pull,
-                      forge.unassign_assistant: generic, safe alone (repository labels and assignable users
+internal/steps/forgeact  forge.comment, forge.add_labels, forge.assign, forge.set_issue_type, forge.open_issue,
+                      forge.open_pull, forge.unassign_assistant: generic, safe alone (repository labels and assignable users
                       only, add never remove, the bot's own marked comment only, each claims before it writes;
                       open_pull validates the change set again and commits only to a branch it claimed, only
-                      in the repository the change set's job checked out)
+                      in the repository the change set's job checked out; open_issue is found again by its run marker
+                      after a crash)
 internal/issuekit     what the issue step types share: ReadIssue, label helpers, HasBotComment
 internal/triageplan   triage's plan and draft, the comment rendered from a draft and the issue's current state, prompt
                       inputs, label history, outcome and options
@@ -141,7 +140,7 @@ internal/safetext     SafeText, NoMarkers, Code, CodeBlock, Clip, CapComment: th
                       helpers
 internal/engine       workflow runtime: workflows and versions (Save with server-side checks, lost-update guard),
                       trigger matching, durable runs, waits, repeats, decisions (Decider), dry runs,
-                      start_workflow, the jobs.Owner "engine", Sink and PollObserver for the poller, the watcher
+                      workflow.start, the jobs.Owner "engine", Sink and PollObserver for the poller, the watcher
 internal/decider      the engine.Decider of a server: ask conditions to the decision model, else the language
                       model at temperature 0 with a strict {answer, reason}; neither answering is an error
 internal/assist       the workflow assistant: the model drafts a definition from an admin's words and asks where
@@ -158,26 +157,31 @@ internal/auth         dashboard token introspection, OAS_ADMIN_AUTH=none dev mod
 internal/integrations  outside services for workflow steps (HTTP APIs, chat webhooks): sealed secrets, the guarded client
 internal/llm          OpenAI-compatible client, llm_endpoints store (sealed keys, one default, one optional
                       decision model), Resolve, ResolveDecision, Decide (/systemone, /decisions), endpoint self-checks
-internal/api          admin API under /admin/v1 (admin listener only); platforms, connections and the
-                      registration routes are built from the registered drivers, never from one platform
+internal/api          admin API under /admin/v1 (admin listener only); platforms, connections (the UI's accounts)
+                      and the registration routes are built from the registered drivers, never from one platform;
+                      repositories; llm-endpoints (the UI's model servers: CRUD, verify, verify-decision, models,
+                      probe-models); integrations (the UI's services: CRUD and test); jobs (list, get, cancel: a job
+                      is the container of an agent step); me
                       (also the setup checklist, GET /admin/v1/setup, whose forge steps are optional and whose `workflow` step replaces the repository step, and the settings routes: max_concurrent_jobs,
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
                       job_timeout, job_launch_timeout, job_max_steps, job_token_budget, job_memory_mb,
-                      max_auto_jobs_per_repo, max_auto_jobs_per_author_hour, max_auto_runs_per_workflow); workflows
+                      max_auto_runs_per_repo, max_auto_runs_per_author_hour, max_auto_runs_per_workflow); workflows
                       (CRUD in JSON or YAML, versions, export, validate, assist, enable/disable, runs on a
                       number or from a trigger with inputs, trigger secrets, backfill,
                       outcomes; a save adds the repositories its triggers name; no attach routes),
                       workflow-templates, workflow-catalog (trigger nodes, events, steps), runs (list, get, retry,
-                      cancel)
+                      cancel; a step row carries its model `usage`)
 frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template. Sidebar:
-                      Workflows, Runs, Integrations, Models, Setup, Settings. Workflows: a designer (`src/designer`)
+                      Workflows, Runs, Integrations, Models (route `models`, the model servers; `llm-endpoints` redirects), Setup,
+                      Settings. Workflows: a designer (`src/designer`)
                       whose Repository node holds repositories and events; `src/designer/data.ts` is the one model
                       of what a step can read and gives out, typed like `workflow.Validate`, so change both
-                      together; `test/catalog.json` is `blocks.MustCatalog()` as JSON, regenerate it when the
-                      catalog changes; the buttons that change the canvas float in it (`toolbar.tsx`), and a line pulled out of a
+                      together; `test/catalog.json` is `blocks.MustCatalog()` as JSON, regenerate it with
+                      `go test ./internal/blocks -run FrontendCatalog -update` when the catalog changes; the buttons that change the canvas float in it (`toolbar.tsx`), and a line pulled out of a
                       node's handle adds or moves a step into the slot after it (`slotAfter`: the stored form stays
                       nested lists, never a free graph); one editor frame (`src/components/workflow-editor.tsx`: Designer, YAML, Assistant; Validate and Save
-                      in its top row) serves saved and new workflows alike; `src/assistant` is the chat that takes the
+                      in its top row) serves saved and new workflows alike (a workflow's page and the new-workflow page hold an
+                      `UnsavedChangesGuard` from `@oakestra/ui` while the draft is dirty); `src/assistant` is the chat that takes the
                       inspector's place over `POST /workflows/assist`, its proposal shown on the same canvas with what
                       it touched outlined and reaching the draft only through "Use this"; a workflow's page has no
                       overview: the switch is in its header and a trigger's live facts (`src/designer/live.ts`, webhook
@@ -199,38 +203,38 @@ with `internal/config/config.go` and the settings in `internal/api/settings.go`.
 pages (`frontend/addon/src/pages/settings/specs.ts`) repeat each setting's default and bounds in
 `SPECS`, and their counters must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
 
-Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`,
-`00002_jobs_runtime.sql`, `00003_jobs_followups.sql` and later): `forge` (connections, repositories), `poller`
+Tables and their owners (see the `Owner:` lines in `internal/store/migrations/00001_init.sql`, the one
+migration so far; later changes are new migrations after it): `forge` (connections, repositories), `poller`
 (repositories.poll_state and last_* columns), `jobs` (jobs incl. jobs.phase, jobs.owner,
-jobs.checkout_repository_id, the outcome columns, job_events, job_changes), `llm` (llm_endpoints), `integrations` (integrations, `00020_integrations.sql`; the admin routes under
+jobs.checkout_repository_id, job_events, job_changes), `llm` (llm_endpoints), `integrations` (integrations; the admin routes under
 `/admin/v1/integrations` list, read, create, update, delete and test them, see `internal/api/doc.go`),
-`engine` (workflows, workflow_versions, workflow_repositories incl. its `triggers` column, runs incl. the unused runs.imported, run_steps, run_jobs,
-run_events, run_targets, workflow_triggers; `00016_engine.sql`, `00018_runs_imported.sql`,
-`00019_runs_without_repository.sql`, which also makes runs.repository_id and jobs.repository_id nullable, and
-`00021_trigger_repositories.sql`, which adds `workflow_repositories.triggers`). The tables repo_features and fix_runs and the column runs.imported
-remain in the applied migrations, but nothing reads or writes them. The frontend lives in `frontend/addon`.
+`engine` (workflows, workflow_versions, workflow_repositories incl. its `triggers` column, runs, run_steps, run_jobs,
+run_events, run_targets, workflow_triggers). runs.repository_id and jobs.repository_id are nullable (runs without
+an item, jobs that check nothing out). The frontend lives in `frontend/addon`.
 
-Import direction: `cmd/oas-server -> api -> {jobs, engine, poller, auth, assist} -> {forge, llm,
-oakestra, store, httpx, config}`; `jobs -> {featurekit, jobapi, agent}` plus the lower layer (it runs containers for any owner);
+Import direction: `cmd/oas-server -> api -> {jobs, engine, poller, auth, assist, kit, integrations, workflow} -> {forge, llm,
+oakestra, store, httpx, config}`; `jobs -> {kit, jobapi, agent}` plus the lower layer (it runs containers for any owner);
 `engine -> {workflow, steps, triggers, jobs, jobapi, forge, store}` and never `llm` (the
 decider is handed in); `triggers -> workflow` only, `triggers/<name> -> {triggers, workflow}` only (never `engine`,
 `store`, `forge` or `jobs`: they ask the engine through `triggers.Host`), imported by `blocks`, `cmd` and tests; `decider -> {engine, llm, agent}`, imported only by `cmd` and tests; `assist -> {llm, workflow, agent}` only (never `engine`,
 `store`, `forge`, `jobs`, `steps` or `blocks`: the API hands it the catalog, the engine's Validate and the names),
 imported by `api` and tests; `steps -> {workflow, jobs, jobapi,
 forge}`, never `engine` (step types see the contract, not engine internals); the step types themselves live in
-`steps/<name>` and import `steps -> {workflow, featurekit, jobs, jobapi, forge, reviewfmt, safetext, issuekit,
+`steps/<name>` and import `steps -> {workflow, kit, jobs, jobapi, forge, reviewfmt, safetext, issuekit,
 triageplan, enrichplan, fixplan}` but never `engine`, `integrations` or `forge/github`; each exports its
 `steps.Block` (catalog entry and implementation together), and `blocks -> {steps, steps/<name>, triggers, triggers/<name>, workflow, integrations}` lists
-them, imported only by `cmd` and tests (everything else gets the catalog from the engine or its registry); `reviewfmt -> {featurekit, forge, safetext}`, `issuekit`, `triageplan`, `enrichplan` and
-`fixplan -> {featurekit, forge, safetext, jobapi}` (never `steps` or `engine`) and `safetext -> forge`, so a
+them, imported only by `cmd` and tests (everything else gets the catalog from the engine or its registry); `reviewfmt -> {kit, forge, safetext}`, `issuekit -> {kit, forge, jobapi}`, `triageplan` and `enrichplan -> {issuekit, kit, forge,
+safetext}`, `fixplan -> {kit, forge, safetext, jobapi}` (never `steps` or `engine`) and `safetext -> forge`, so a
 security-relevant function has one copy; `workflow` imports no internal package. The runner side is
-`cmd/oas-runner -> runner -> {featurekit, jobapi, agent, llm}` and must never import `store`,
-`forge`, `oakestra`, `jobs`, `engine` or `steps` (the runner image holds no server code and no
-secrets beyond its job token); `featurekit` imports only `agent` and `jobapi`, `jobapi` only the
-standard library. An agent step type is split accordingly: Prepare and what follows the result in
-`steps/<name>`, prompt and schema in `featurekit`. `forge/github` and `forge/forgetest` import
+`cmd/oas-runner -> runner -> {kit, jobapi, agent, llm}` and must never import `store`,
+`forge`, `oakestra`, `jobs`, `engine` or `steps` directly (the runner holds no secrets beyond its
+job token and never opens a database). It does link `store` and goose transitively: `agent` and
+`runner` import `llm`, which imports `store` for its endpoint store; splitting `llm`'s client
+from its store would restore the stronger statement that the runner image holds no server
+code. `kit` imports only `agent` and `jobapi`, `jobapi` only the standard library. An agent step type is split accordingly: Prepare and what follows the result in
+`steps/<name>`, prompt and schema in `kit`. `forge/github` and `forge/forgetest` import
 `forge`, never the other way (cmd hands drivers to `forge.NewFactory(store, client, logger,
-drivers...)`). Only `cmd` and tests import an adapter package (`forge/github`, later others);
+drivers...)`, where `store` is a `*forge.Store`). Only `cmd` and tests import an adapter package (`forge/github`, later others);
 everything else learns about platforms through `forge.Factory` (`Platforms`, `Platform`,
 `Registrar`, `Guide`, `InstallURL`, `Accounts`). Adding a platform is one adapter package plus one
 argument in `cmd/oas-server` (see "Adding a platform" in `internal/forge/doc.go`). `fakeforge` imports only
@@ -246,8 +250,8 @@ it:
 - `config` imports no internal package; `store` does not import `config` (cmd passes the key).
 - A table is written only by its owner package; the `settings` table goes through `store`.
 - Secret columns are only written through `store.SecretBox`, with table, column and row id as
-  associated data. A connection's secret stays in `connections.private_key` whatever the
-  platform, since renaming the column would stop stored secrets from opening.
+  associated data. A connection's secret is in `connections.secret` whatever the platform;
+  renaming the column would stop stored secrets from opening.
 
 ## Conventions
 
@@ -299,10 +303,10 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   when the result is accepted or the job ends.
 - A step the tick decided on a stale read never overrides a newer state: every move of a job is a
   guarded update, and a failure only applies while the outcome is the one the step read.
-- Automatic jobs from public input are capped per repository (waiting or running) and per
-  author and hour (`max_auto_jobs_per_repo`, `max_auto_jobs_per_author_hour`); a trigger over a
-  cap is skipped with a warning on the repository. `jobs.Enqueue` checks them for jobs marked
-  automatic; the engine counts automatic runs (see the engine flood caps below).
+- Automatic runs from public input are capped per repository (running ones) and per
+  author and hour (`max_auto_runs_per_repo`, `max_auto_runs_per_author_hour`); a trigger over a
+  cap is skipped with a warning on the repository. The engine counts automatic runs (see the
+  engine flood caps below); `jobs.Enqueue` checks no cap.
 - The LLM API key never leaves the server: the runner talks to the job's LLM proxy, which
   injects the key, forces the resolved model, enforces the token and request ceilings stored on
   the job and scrubs the key from answers. The same holds for the decide route (`jobapi.RouteDecide`): it forces the
@@ -316,7 +320,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   answer and the model that gave it are stored before anything acts on it, and neither answering fails
   the run visibly. Keys stay in the `llm` configs; errors carry a status or a redacted message.
 - Only the runner writes a result's `decisions` block: the agent's finish tool never offers it
-  (`featurekit.AgentSchema`) and the runner strips it from the agent's result.
+  (`kit.AgentSchema`) and the runner strips it from the agent's result.
 - The runner never writes the clone token to disk or `.git/config` (git gets it through
   `GIT_CONFIG_*` env per fetch) and drops it after the checkout. It drops root to uid 10001,
   keeping CAP_SETUID, CAP_SETGID and CAP_KILL plus one capability to read the sandbox for the
@@ -344,7 +348,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   checked-out repository, read-only jobs only on its default branch head (for example issue
   jobs), editing jobs on that head or on a head inside that repository (the bot's own branch),
   never fork code or an unknown ref.
-- Editing jobs (fix_issue implement and feedback) get the agent's edit tools (`edit_file`,
+- Editing jobs (the fix kit's implement and feedback phases) get the agent's edit tools (`edit_file`,
   `write_file`, `delete_file`): paths resolve inside the checkout, with no symbolic link on the
   way and no `.git` at any depth, files are at most 512 KiB. With the run tool they work through
   a helper started like a command (`oas-runner sandbox-tool`), so the runner never opens the
@@ -360,7 +364,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Results are validated against the owner's schema when posted, and a step type decodes and checks
   them again before it acts on them; a job's stored `error` is plain language and never contains tokens, keys or raw upstream
   bodies.
-- The built-in agent step types (review, triage, enrich, fix.*) take a `prompt` whose default is the kit's own
+- The built-in agent step types (review.run, triage.run, enrich.run, fix.*) take a `prompt` whose default is the kit's own
   task. An author's text replaces only that task: the fenced data, the rules the server relies on and the result
   section are added whatever it says, and templated values are fenced in the user message, never in the system
   prompt. The default leaves the spec as an older runner knows it; a changed one needs
@@ -384,8 +388,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - A change set is deleted before every new attempt and, for jobs whose owner keeps none, in the same
   transaction as every move to a terminal state; an owner that is a `jobs.ChangeKeeper` reads it
   after the end (`Changes`) until it calls `ReleaseChanges`.
-- Every job row names its owner (`jobs.owner`; the default `features` is the removed fixed features,
-  whose rows stay readable); a job whose owner is not registered fails with a sentence. A job goes
+- Every job row names its owner (`jobs.owner`); a job whose owner is not registered fails with a
+  sentence. A job goes
   from running to done once the result is accepted. An owner learns a job's end from the row
   (`Get`); `Owner.JobEnded` is a courtesy after the commit.
 - A change set is only data until a step commits it: the job API checks its shape, and
@@ -399,7 +403,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   (`fix.post_status`, `run_ended`) puts why on the plan comment in one sentence, with how to retry.
 - The fix templates act only on people with write access, narrowed by `from` (the templates' `approvers`
   setting). Approval is the `approve` command or a thumbs-up by an approver on the plan comment given after
-  the current plan text was posted (a revision makes older reactions void), and only in `fix-issue`, which
+  the current plan text was posted (a revision makes older reactions void), and only in `fix-with-approval`, which
   waits for it; `fix-now` has no approval and builds right away, `plan-fix` ends after the plan and has no
   writing step. Which one a workflow is follows from its steps; no setting turns the build on. Feedback goes to
   at most `max_rounds` (an input of `fix.hand_over`) published rounds, then the bot hands over once. The
@@ -408,7 +412,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   manual run) unless its review workflow has the automatic pull events (`pull.opened`, `pull.reopened`,
   `pull.ready_for_review`, `pull.head_changed`), which the review template does not have: an author adds them. A review request works on
   drafts and may rerun a failed review of the same head, but stays under the caps for automatic
-  jobs, because its event does not say who asked.
+  runs, because its event does not say who asked.
 - A connection's config and driver state (`connections.config`, `connections.driver_state`) are
   only interpreted by its driver. The driver writes its state through `Settings.UpdateState`
   (read-modify-write in one transaction, no `updated_at` bump); a changed `base_url` or config
@@ -445,11 +449,11 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   (for a fix the plan), plus reactions on a command, an assignment or a review request (the last two
   only once the run started, `steps.TriggerObserver`); they hold no step that does more. A workflow that leaves triage's comment out has no `triage.post`;
   none edits or deletes an earlier comment; labels and assignees are only added, never removed
-  (`/oak stop` on a fix removes only the bot's own account from an issue). `fix-issue` and `fix-now`
+  (`/oak stop` on a fix removes only the bot's own account from an issue). `fix-with-approval` and `fix-now`
   also commit to the bot's own branch and open a pull request.
 - A job's limits (steps, token and request ceilings, context size, output cap) are computed once at launch
   and stored in `jobs.limits`; a settings change never reaches a running job, an automatic retry keeps
-  them and a manual retry recomputes them.
+  them and a retry of the run recomputes them.
 - A manual run is checked against the workflow's condition like any other, with `event.name` `manual`: a
   condition that lets a person's command pass where an automatic trigger may not (drafts, the bug label)
   names it too. The review template's draft condition lists `pull.review_requested`, `comment.created` and
@@ -470,10 +474,8 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   trigger starts runs only on its own repositories: Save resolves each reference to an id and stores per repository
   the indexes of the repository triggers naming it (`workflow_repositories.triggers`), and an event on a repository
   is matched only against those triggers' matchers, never by reference text at run time (connections can be
-  renamed); `start_workflow` (`workflow.started`), a manual run and a backfill need such a row too. The older stored form (top-level
-  `repositories`, item matchers directly in `triggers`) is only read: `Decode` lifts it into one repository trigger
-  at index 0, since versions are immutable and runs pin them; it is never written, and a definition that has a
-  repository trigger and a top-level `repositories` is a decode problem. Outside a repository trigger a trigger
+  renamed); `workflow.start` (`workflow.started`), a manual run and a backfill need such a row too. A top-level
+  `repositories` is a decode problem (an unknown key). Outside a repository trigger a trigger
   names only events without an item. Save adds a repository its triggers or steps name that is not added yet but
   its connection can see (`SaveRequest.Repositories`, only after every other check passed, taken back when the
   save fails after all unless a workflow listens to it by then; `Validate` accepts and stores nothing); one the
@@ -560,7 +562,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   iteration and attempt. Save refuses unknown integrations and wrong kinds, and warns when a run that reads a
   private or unknown-visibility repository sends to an integration unless `allow_private_to_public`. Dry runs
   call no integration (`steps.ReadOnlyIntegrations`).
-- `forge.create_issue` puts a marker naming the run on the issue (`steps.CreatedMarker`) and saves it in its
+- `forge.open_issue` puts a marker naming the run on the issue (`steps.CreatedMarker`) and saves it in its
   claim before it writes, so a retry finds the issue instead of opening another; an automatic trigger never
   starts the workflow of the run that opened an issue (by the assistant, with that marker) again. Commands
   are read only from comments, never from an issue's text.
@@ -576,7 +578,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   `if_running: replace` in the triage and enrichment templates lets a command replace the live automatic run
   of the item; an automatic trigger and a follow-up never replace or double a run a person started.
   One enrichment follows a bug label and a triage that found a bug, in either order (one dedupe key).
-- A step never states what other steps do. `triage` decides and writes nothing; it hands on a vetted draft
+- A step never states what other steps do. `triage.run` decides and writes nothing; it hands on a vetted draft
   (`triage_draft`), and `triage.post` words the comment from that draft and the issue as it is when it
   posts: a label is listed as set only when the issue has it (otherwise under suggested labels), "Assigned"
   and the issue type only when the issue has them, the needs-info sentence only when its label is on. So
@@ -593,7 +595,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
 - Engine outcome checks: the producer of a write is armed by the first write that used it (not by its own
   finish), checked once `engine.OutcomeDelay` later, at most five tries with backoff, a rate limit
   uses no try, a gone item stores `{"gone":true}`, nothing older than 60 days. They only read the forge;
-  `engine.OutcomeWindows` and `OutcomeSummaries` read only the database. `engine.Backfill` starts the
+  `engine.OutcomeWindows` reads only the database. `engine.Backfill` starts the
   workflow on open issues without a live or finished real run, at most 100, as manual runs under the
   automatic trigger's key, so an issue is handled by a trigger or a backfill, never both.
 - An agent step's job is pinned to the commit its runner is given (`Prepared.Refs.HeadSHA`, stored in the
@@ -613,14 +615,14 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   poll while it waits (merged or closed while the run was busy, or gone), and a wait on `comment.thumbs_up`
   whose comment is gone ends the run (`engine.OutcomeCommentDeleted`) without a status. A comment command
   that names a command of a listening workflow but finds nothing to act on gets the confused reaction.
-- The fix templates keep fix_issue's words: statuses only replace the plan comment's last line, a line of
+- The fix templates keep the fix kit's words: statuses only replace the plan comment's last line, a line of
   a live run (approved, opened) never replaces one that ended it (`fixplan.Final`), and once the plan was
   posted a deleted comment is never posted again. Only published rounds count toward
   `max_rounds` of `fix.hand_over`; the hand-over happens once, after which the run only waits for the pull request
   to end.
-- The agent step type's prompt input is the only instruction its job gets: every templated value and every
+- The agent.run step type's prompt input is the only instruction its job gets: every templated value and every
   context item (item, item.diff, item.comments, earlier outputs placed by templates) reaches the runner apart
-  from the author's text (`featurekit.PromptPart`) and is fenced there, judged by where it came from, never
+  from the author's text (`kit.PromptPart`) and is fenced there, judged by where it came from, never
   by its content. The checkout is always the default branch head of the step's target (the run's repository
   when the input is left out), so a pull request's head is never checked out; the tool set is
   `grantToolSet`'s for that repository. Its result schema is built from the output input (catalog types,

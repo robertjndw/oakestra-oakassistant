@@ -93,12 +93,6 @@ func NewFactory(s *Store, client *http.Client, log *slog.Logger, drivers ...Driv
 		forges: map[string]cachedForge{}, errs: map[string]string{}}
 }
 
-// HasKind reports whether kind has a driver.
-func (f *Factory) HasKind(kind Kind) bool {
-	_, ok := f.drivers[kind]
-	return ok
-}
-
 // Platforms describes every registered driver, sorted by kind.
 func (f *Factory) Platforms() []Platform {
 	out := make([]Platform, 0, len(f.drivers))

@@ -65,7 +65,7 @@ type RepositoryAdder interface {
 }
 
 // Saved is the result of a save: the workflow and warnings that do not
-// stop the save (a start_workflow target that does not exist yet).
+// stop the save (a workflow.start target that does not exist yet).
 type Saved struct {
 	Workflow Workflow
 	Warnings []string
@@ -451,7 +451,7 @@ func assignedConflict(ctx context.Context, tx *sql.Tx, id string) error {
 			return err
 		}
 		ps = append(ps, workflow.Problem{Path: "triggers", Message: fmt.Sprintf(
-			"The workflow %q already listens to %s on %s; only one enabled workflow per repository may. Disable it or remove the trigger here.",
+			"The workflow %q already listens to %s on %s; only one workflow per repository may be switched on for it. Switch it off or remove the trigger here.",
 			name, assignedEvent, repo)})
 	}
 	if err := rows.Err(); err != nil {
@@ -561,7 +561,7 @@ func (e *Engine) resolveRepositories(ctx context.Context, d *workflow.Definition
 // connection that nobody added; callers turn it into a sentence.
 const errNotAdded = "not added"
 
-// findRepository finds the repository a connection:owner/name reference
+// findRepository finds the repository a account:owner/name reference
 // names; problem is a sentence when there is none, errNotAdded when the
 // connection exists but the repository was not added.
 func findRepository(conns []forge.Connection, all []forge.Repository, text string) (repo forge.Repository, problem string) {
@@ -643,7 +643,7 @@ func (e *Engine) discoverable(ctx context.Context, conns []forge.Connection, tex
 		return e.readable(ctx, conn, forge.Repo{Owner: owner, Name: name})
 	}
 	return forge.Repository{}, fmt.Sprintf("The account %s cannot see the repository %s/%s. Correct the name, or give the account access to it "+
-		"where it is set up on the forge, then try again.", conn.Name, owner, name)
+		"where it is set up on the code host, then try again.", conn.Name, owner, name)
 }
 
 // readable accepts a repository beyond a truncated discovery when the
@@ -670,7 +670,7 @@ func (e *Engine) readable(ctx context.Context, conn *forge.Connection, r forge.R
 		return forge.Repository{ConnectionID: conn.ID, Repo: r, Enabled: true}, ""
 	}
 	return forge.Repository{}, fmt.Sprintf("The account %s cannot read the repository %s. Correct the name, or give the account access to it "+
-		"where it is set up on the forge, then try again.", conn.Name, r.FullName())
+		"where it is set up on the code host, then try again.", conn.Name, r.FullName())
 }
 
 // checkVisibility refuses a workflow that reads a private repository and
@@ -800,7 +800,7 @@ func (e *Engine) discover(ctx context.Context, connectionID string) (forge.Disco
 	return fg.Discover(cctx)
 }
 
-// startTargetWarnings names start_workflow targets that do not exist, are
+// startTargetWarnings names workflow.start targets that do not exist, are
 // disabled or do not listen to workflow.started. They do not stop the
 // save: the target may be saved later. At run time such a step is skipped
 // with a sentence that says why.
@@ -831,7 +831,7 @@ func (e *Engine) startTargetWarnings(ctx context.Context, d *workflow.Definition
 		case t == nil:
 			out = append(out, fmt.Sprintf("%s: no workflow is named %q, so this step starts nothing until one is.", path, name))
 		case !t.Enabled:
-			out = append(out, fmt.Sprintf("%s: the workflow %q is disabled, so this step starts nothing while it is.", path, name))
+			out = append(out, fmt.Sprintf("%s: the workflow %q is switched off, so this step starts nothing while it is.", path, name))
 		case !t.run.ListensTo(workflowStarted):
 			out = append(out, fmt.Sprintf("%s: the workflow %q has no workflow.started trigger, so this step cannot start it.", path, name))
 		}

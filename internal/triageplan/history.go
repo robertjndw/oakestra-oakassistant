@@ -9,8 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // hardError is err when it has to stop Prepare: only the job's own context
@@ -67,10 +67,10 @@ func searchWords(title string) []string {
 
 // duplicateHints merges the duplicate candidates: search matches first, in
 // the forge's order (best first), then the newest open issues, without the
-// subject and without repeats. featurekit cuts the list from its end, so
+// subject and without repeats. kit cuts the list from its end, so
 // the oldest open issues go before any match.
-func duplicateHints(subject int, matches, recent []forge.Issue) []featurekit.IssueRef {
-	var out []featurekit.IssueRef
+func duplicateHints(subject int, matches, recent []forge.Issue) []kit.IssueRef {
+	var out []kit.IssueRef
 	seen := map[int]bool{subject: true}
 	for _, list := range [][]forge.Issue{matches, recent} {
 		for _, is := range list {
@@ -78,7 +78,7 @@ func duplicateHints(subject int, matches, recent []forge.Issue) []featurekit.Iss
 				continue
 			}
 			seen[is.Number] = true
-			out = append(out, featurekit.IssueRef{Number: is.Number, Title: is.Title, Closed: is.State == forge.StateClosed})
+			out = append(out, kit.IssueRef{Number: is.Number, Title: is.Title, Closed: is.State == forge.StateClosed})
 		}
 	}
 	return out
@@ -108,7 +108,7 @@ type labelState struct {
 // labels people gave them, ordered by their newest such change; corrections
 // are eligible labels the bot added and a person removed, newest first.
 // The subject itself is left out of both: its own labels are the question.
-func labelHistory(events []forge.LabelEvent, subject int, self string, eligible map[string]forge.Label) ([]featurekit.LabelExample, []featurekit.LabelCorrection) {
+func labelHistory(events []forge.LabelEvent, subject int, self string, eligible map[string]forge.Label) ([]kit.LabelExample, []kit.LabelCorrection) {
 	type key struct {
 		issue int
 		label string
@@ -151,24 +151,24 @@ func labelHistory(events []forge.LabelEvent, subject int, self string, eligible 
 	// Newest first; the sequence numbers are distinct, so the order is too.
 	slices.SortFunc(all, func(a, b *labelState) int { return cmp.Compare(b.seq, a.seq) })
 
-	examples := []featurekit.LabelExample{}
+	examples := []kit.LabelExample{}
 	at := map[int]int{} // issue -> index in examples
-	corrections := []featurekit.LabelCorrection{}
+	corrections := []kit.LabelCorrection{}
 	for _, st := range all {
 		switch {
 		case st.on && st.byPerson:
 			i, ok := at[st.issue]
 			if !ok {
-				if len(examples) == featurekit.MaxTriageExamples {
+				if len(examples) == kit.MaxTriageExamples {
 					continue
 				}
 				i = len(examples)
 				at[st.issue] = i
-				examples = append(examples, featurekit.LabelExample{Number: st.issue, Title: st.title, Labels: []string{}})
+				examples = append(examples, kit.LabelExample{Number: st.issue, Title: st.title, Labels: []string{}})
 			}
 			examples[i].Labels = append(examples[i].Labels, st.label)
-		case !st.on && st.corrected && len(corrections) < featurekit.MaxTriageCorrections:
-			corrections = append(corrections, featurekit.LabelCorrection{Number: st.issue, Title: st.title, Label: st.label})
+		case !st.on && st.corrected && len(corrections) < kit.MaxTriageCorrections:
+			corrections = append(corrections, kit.LabelCorrection{Number: st.issue, Title: st.title, Label: st.label})
 		}
 	}
 	return examples, corrections

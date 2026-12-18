@@ -5,7 +5,7 @@ import { readSettings } from '../../workflows/settings';
 import { settingUses } from '../../workflows/setting-uses';
 import { titleOf, triggerTitle } from '../catalog';
 import { useDesigner } from '../context';
-import { stepAt } from '../model';
+import { stepAt, triggerIndexOf } from '../model';
 import { SettingField } from './setting-field';
 
 /** The setting a value is exactly a reference to, by name. */
@@ -22,7 +22,7 @@ function useOtherUses(name: string): string[] {
       if (key === 'if') return 'Only when';
       const step = stepAt(def, key);
       if (step) return titleOf(catalog, step).title;
-      const trigger = def.triggers?.[Number(/\[(\d+)\]/.exec(key)?.[1])];
+      const trigger = def.triggers?.[triggerIndexOf(key) ?? -1];
       return trigger ? `${triggerTitle(catalog, trigger)} trigger` : key;
     });
   return [...new Set(names)];

@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it, vi } from 'vitest';
 
-import { adminMe, connection, githubPlatform, memberMe, repository, setupFixture } from '../../test/fixtures';
+import { adminMe, connection, githubPlatform, memberMe, repository, setupFixture, tokenPlatform } from '../../test/fixtures';
 import type { Integration } from '../api';
 import { IntegrationsPage } from './IntegrationsPage';
 
@@ -104,7 +104,7 @@ describe('IntegrationsPage', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Actions for GitHub App' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Find repositories' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Repositories it can see' }));
     expect(await screen.findByText('In use')).toBeTruthy();
     expect(screen.getByText('Not used yet')).toBeTruthy();
     expect(screen.getByText('(private)')).toBeTruthy();
@@ -130,7 +130,7 @@ describe('IntegrationsPage', () => {
     const user = userEvent.setup();
     await user.click((await screen.findAllByRole('button', { name: 'Add service' }))[0]!);
     await user.type(await screen.findByLabelText('Name'), 'tickets');
-    await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com/v1');
+    await user.type(screen.getByLabelText('Address'), 'https://api.example.com/v1');
     await user.click(screen.getByRole('combobox', { name: 'Authentication' }));
     await user.click(await screen.findByRole('option', { name: 'Bearer token' }));
     await user.type(screen.getByLabelText('Token'), 's3cret');
@@ -158,7 +158,7 @@ describe('IntegrationsPage', () => {
     await user.click((await screen.findAllByRole('button', { name: 'Add service' }))[0]!);
     await user.click(await screen.findByRole('combobox', { name: 'Type' }));
     await user.click(await screen.findByRole('option', { name: 'Slack' }));
-    expect(screen.queryByLabelText('Base URL')).toBeNull();
+    expect(screen.queryByLabelText('Address')).toBeNull();
     expect(screen.queryByLabelText('Allow private network addresses')).toBeNull();
     await user.type(screen.getByLabelText('Name'), 'team-chat');
     await user.type(screen.getByLabelText('Webhook URL'), 'https://hooks.slack.com/services/T/B/X');
@@ -212,7 +212,7 @@ describe('IntegrationsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Actions for tickets' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
     expect(screen.getByRole('combobox', { name: 'Type' }).hasAttribute('disabled') || screen.getByRole('combobox', { name: 'Type' }).getAttribute('aria-disabled') === 'true').toBe(true);
-    expect(screen.getByPlaceholderText('Leave empty to keep the stored secret')).toBeTruthy();
+    expect(screen.getByText(/Leave empty to keep it/)).toBeTruthy();
     const name = screen.getByLabelText('Name');
     await user.clear(name);
     await user.type(name, 'tickets2');
@@ -226,7 +226,7 @@ describe('IntegrationsPage', () => {
     // A new host: the secret is needed again and the form says so before anything is sent.
     await user.click(await screen.findByRole('button', { name: 'Actions for tickets' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
-    const url = screen.getByLabelText('Base URL');
+    const url = screen.getByLabelText('Address');
     await user.clear(url);
     await user.type(url, 'https://other.example.com/v1');
     expect(await screen.findByText(/Enter it again/)).toBeTruthy();
@@ -244,13 +244,13 @@ describe('IntegrationsPage', () => {
     const user = userEvent.setup();
     await user.click((await screen.findAllByRole('button', { name: 'Add service' }))[0]!);
     await user.type(await screen.findByLabelText('Name'), 'tickets');
-    await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com/v1');
+    await user.type(screen.getByLabelText('Address'), 'https://api.example.com/v1');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     const message = await screen.findByText(/must be an http\(s\) URL/);
-    expect(screen.getByLabelText('Base URL').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText('Address').getAttribute('aria-invalid')).toBe('true');
     expect(message.closest('[data-invalid="true"]')).toBeTruthy();
     // It is shown at the field, not as a form-level alert.
-    expect(screen.queryByText('Could not save the integration')).toBeNull();
+    expect(screen.queryByText('Could not save the service')).toBeNull();
   });
 
   it('shows the sentence naming the workflows when a delete is refused', async () => {
@@ -340,6 +340,33 @@ describe('adding a GitHub account from Integrations', () => {
     }
   });
 
+  it('adds a second account without replacing the App of the first', async () => {
+    const posted: string[] = [];
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
+      posted.push(this.action);
+    });
+    try {
+      const calls = render(
+        guided({
+          'GET /v1/connections': () => [connection()],
+          'POST /v1/connections/registration': () => ({ url: 'https://github.com/organizations/acme/settings/apps/new?state=s2', manifest: '{}' }),
+        }),
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: 'Add account' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.type(await within(dialog).findByLabelText('Organization'), 'acme');
+      expect(within(dialog).queryByText(/already uses the App/)).toBeNull();
+      await user.click(within(dialog).getByRole('button', { name: 'Create the GitHub App on GitHub' }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      const body = sent(calls, 'POST', '/v1/connections/registration')[0]?.body as Record<string, unknown>;
+      expect(body.org).toBe('acme');
+      expect('connection_id' in body && body.connection_id !== undefined).toBe(false);
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
   const returned = (state: string, over: FakeRoutes) => {
     function Search() {
       return <output aria-label="Search">{useLocation().search}</output>;
@@ -380,5 +407,36 @@ describe('adding a GitHub account from Integrations', () => {
     expect(await screen.findByText(/could not fetch its key/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
     expect(screen.getByLabelText('Search').textContent).toBe('?code=c0de&state=return-int-2');
+  });
+});
+
+describe('saving an account whose check cannot run', () => {
+  it('keeps the saved account, says so, and checks it again without saving twice', async () => {
+    let verifies = 0;
+    const calls = render({
+      ...common(),
+      // Two platforms, so the dialog offers the generic form.
+      'GET /v1/platforms': () => [githubPlatform(), tokenPlatform()],
+      'GET /v1/integrations': () => [],
+      'POST /v1/connections': () => json(connection({ id: 'c9', kind: 'faketoken', name: 'Access token' }), { status: 201 }),
+      'POST /v1/connections/c9/verify': () => {
+        verifies++;
+        return verifies === 1 ? errorResponse(502, 'unavailable', 'The code host did not answer.') : { checks: [{ id: 'auth', ok: true, message: 'The token works.' }] };
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Add account' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('combobox', { name: 'Platform' }));
+    await user.click(await screen.findByRole('option', { name: 'Fake' }));
+    await user.type(await dialog.findByLabelText('Access token'), 'secret-token');
+    await user.click(dialog.getByRole('button', { name: 'Save and check' }));
+    expect(await dialog.findByText('Access token is saved, but the check did not run.')).toBeTruthy();
+    expect(dialog.getByText('The code host did not answer.')).toBeTruthy();
+    expect(dialog.queryByLabelText('Access token')).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Check again' }));
+    expect(await dialog.findByText('The token works.')).toBeTruthy();
+    expect(sent(calls, 'POST', '/v1/connections')).toHaveLength(1);
+    expect(sent(calls, 'POST', '/v1/connections/c9/verify')).toHaveLength(2);
   });
 });

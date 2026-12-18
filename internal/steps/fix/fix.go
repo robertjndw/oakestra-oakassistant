@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -23,7 +22,7 @@ const (
 	PlanStep       = "fix.plan"
 	PostPlanStep   = "fix.post_plan"
 	ImplementStep  = "fix.implement"
-	FeedbackStep   = "fix.feedback"
+	FeedbackStep   = "fix.answer_feedback"
 	PushStep       = "fix.push_and_reply"
 	HandOverStep   = "fix.hand_over"
 	PostStatusStep = "fix.post_status"
@@ -31,39 +30,14 @@ const (
 
 // Sentences of steps that skip, as the run page shows them.
 const (
-	skipNotIssue  = "Fix issue works on issues, and this run is about a pull request."
-	skipNoCommits = "This forge connection cannot push branches or open pull requests, so nothing is built."
-	skipNoPlan    = "There is no approved plan for this issue any more."
+	skipNotIssue  = "This step works on issues, and this run is about a pull request."
+	skipNoCommits = "This account cannot push branches or open pull requests, so nothing is built."
+	skipNoPlan    = "There is no plan for this issue any more."
 	skipNoRun     = "This pull request is not one OakAssistant is working on any more."
-	skipPullGone  = "The pull request was merged or closed before the job started."
+	skipPullGone  = "The pull request was merged or closed before the step started."
 	skipNoItems   = "There is no review feedback left to answer."
 	skipOtherRepo = "The pull request is in another repository than the run's, and fix steps only act on the run's repository."
 )
-
-func strIn(in map[string]any, name string) string {
-	s, _ := in[name].(string)
-	return s
-}
-
-// intIn reads an integer input whatever number type the template data
-// carries.
-func intIn(in map[string]any, name string, def int) int {
-	switch n := in[name].(type) {
-	case int:
-		return n
-	case int64:
-		return int(n)
-	case float64:
-		if n == math.Trunc(n) {
-			return int(n)
-		}
-	case json.Number:
-		if i, err := n.Int64(); err == nil {
-			return int(i)
-		}
-	}
-	return def
-}
 
 // textOf flattens a fenced input ([]workflow.Part) or a plain string into
 // its text; the kit fences the result as untrusted data.
@@ -92,21 +66,6 @@ func textOf(v any) string {
 	return ""
 }
 
-func stringList(v any) []string {
-	var out []string
-	switch t := v.(type) {
-	case []any:
-		for _, e := range t {
-			if s, ok := e.(string); ok && strings.TrimSpace(s) != "" {
-				out = append(out, s)
-			}
-		}
-	case []string:
-		out = append(out, t...)
-	}
-	return out
-}
-
 // roundTrip turns a value into the plain JSON tree template data is made
 // of.
 func roundTrip[T any](v any) (T, bool) {
@@ -124,11 +83,11 @@ func toMap(v any) map[string]any {
 }
 
 // planOf reads a fix_plan value.
-func planOf(v any) *featurekit.FixPlan {
+func planOf(v any) *kit.FixPlan {
 	if v == nil {
 		return nil
 	}
-	p, ok := roundTrip[featurekit.FixPlan](v)
+	p, ok := roundTrip[kit.FixPlan](v)
 	if !ok {
 		return nil
 	}
@@ -138,36 +97,36 @@ func planOf(v any) *featurekit.FixPlan {
 // limits are the change limits every fix job hears about and every commit
 // is held to.
 func limits(env steps.Env) (maxFiles int, protected []string) {
-	maxFiles = intIn(env.Inputs, "max_changed_files", fixplan.DefaultMaxChangedFiles)
+	maxFiles = steps.WholeIntInput(env.Inputs, "max_changed_files", fixplan.DefaultMaxChangedFiles)
 	if maxFiles < 1 || maxFiles > fixplan.MaxChangedFilesLimit {
 		maxFiles = fixplan.DefaultMaxChangedFiles
 	}
 	protected = []string{fixplan.DefaultProtectedPath}
 	if v, ok := env.Inputs["protected_paths"]; ok && v != nil {
-		protected = stringList(v)
+		protected = steps.NonBlankStrings(v)
 	}
 	return maxFiles, protected
 }
 
 // baseInputs are what every fix job hears; def is the phase's built-in
 // task, which the step's prompt input replaces when the author changed it.
-func baseInputs(env steps.Env, def string) (featurekit.FixInputs, error) {
+func baseInputs(env steps.Env, def string) (kit.FixInputs, error) {
 	maxFiles, protected := limits(env)
-	task, err := featurekit.CustomTask(env.Inputs["prompt"], def)
+	task, err := kit.CustomTask(env.Inputs["prompt"], def)
 	if err != nil {
-		return featurekit.FixInputs{}, steps.Fail("The step's prompt could not be read.", err)
+		return kit.FixInputs{}, steps.Fail("The step's prompt could not be read.", err)
 	}
-	return featurekit.FixInputs{MaxChangedFiles: maxFiles, ProtectedPaths: protected,
-		Instructions: strings.TrimSpace(strIn(env.Inputs, "instructions")), Prompt: task}, nil
+	return kit.FixInputs{MaxChangedFiles: maxFiles, ProtectedPaths: protected,
+		Instructions: strings.TrimSpace(steps.StringInput(env.Inputs, "instructions")), Prompt: task}, nil
 }
 
-func prepared(in featurekit.FixInputs, subject jobapi.Subject, comments []jobapi.Comment, refs jobapi.Repo, toolSet string, checkout jobs.CheckoutRef) (jobs.Prepared, error) {
+func prepared(in kit.FixInputs, subject jobapi.Subject, comments []jobapi.Comment, refs jobapi.Repo, toolSet string, checkout jobs.CheckoutRef) (jobs.Prepared, error) {
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
 	return jobs.Prepared{Subject: subject, Comments: comments, Refs: refs, Inputs: raw, ToolSet: toolSet,
-		MaxChangedFiles: in.MaxChangedFiles, Checkout: checkout, Needs: featurekit.TaskNeeds(in.Prompt)}, nil
+		MaxChangedFiles: in.MaxChangedFiles, Checkout: checkout, Needs: kit.TaskNeeds(in.Prompt)}, nil
 }
 
 // pullOf reads a pull input: its number, the repository it names and the
@@ -177,7 +136,7 @@ func pullOf(env steps.Env) (number int, repo, headRef string, ok bool) {
 	if !isMap {
 		return 0, "", "", false
 	}
-	number = intIn(m, "number", 0)
+	number = steps.WholeIntInput(m, "number", 0)
 	repo, _ = m["repository"].(string)
 	headRef, _ = m["head_ref"].(string)
 	return number, repo, headRef, number > 0

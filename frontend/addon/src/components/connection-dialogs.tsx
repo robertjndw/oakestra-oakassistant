@@ -25,7 +25,7 @@ import {
 import { platformFor } from "../platforms";
 import { upperFirst, useWording } from "../platforms/wording";
 import { BackendErrorAlert } from "./backend-error";
-import { CheckDialog, CheckList, PendingStatus } from "./checks";
+import { CheckDialog, PendingStatus, SavedCheckResult } from "./checks";
 import { ConnectionForm } from "./connection-form";
 import { InstallLink } from "./install-link";
 
@@ -39,6 +39,7 @@ export function ConnectionDialog({
 }) {
   const { identity, name } = useWording(connection?.kind);
   const verify = useVerifyConnection();
+  const [saved, setSaved] = useState<Connection>();
   const [checks, setChecks] = useState<Check[]>();
   const platforms = usePlatforms();
   // A new account gets the platform's guided setup when there is one platform and it has one. With
@@ -48,8 +49,18 @@ export function ConnectionDialog({
       ? platformFor(platforms.data[0]?.kind, platforms.data)?.module
           ?.AccountSetup
       : undefined;
-  const afterSave = async (saved: Connection) =>
-    setChecks((await verify.mutateAsync(saved.id)).checks);
+  const check = async (target: Connection) => {
+    setChecks(undefined);
+    try {
+      setChecks((await verify.mutateAsync(target.id)).checks);
+    } catch {
+      // verify.error is shown in the result.
+    }
+  };
+  const afterSave = async (target: Connection) => {
+    setSaved(target);
+    await check(target);
+  };
   const Guided = connection ? undefined : only;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -63,38 +74,33 @@ export function ConnectionDialog({
             checks it with {name}.
           </DialogDescription>
         </DialogHeader>
-        {checks ? (
-          <Stack>
-            <CheckList checks={checks} />
-            <DialogFooter>
-              <Button onClick={onClose}>Close</Button>
-            </DialogFooter>
-          </Stack>
-        ) : (
+        {saved ? (
+          <SavedCheckResult
+            name={saved.name}
+            pendingText="Checking..."
+            pending={verify.isPending}
+            error={verify.error}
+            checks={checks}
+            onCheckAgain={() => void check(saved)}
+            onClose={onClose}
+          />
+        ) : Guided ? (
           <>
-            <BackendErrorAlert
-              title="Could not run the check"
-              error={verify.error}
-            />
-            {Guided ? (
-              <>
-                <Guided admin onSaved={afterSave} />
-                <DialogFooter>
-                  <Button variant="outline" onClick={onClose}>
-                    Cancel
-                  </Button>
-                </DialogFooter>
-              </>
-            ) : (
-              <ConnectionForm
-                idPrefix="conn"
-                connection={connection}
-                submitLabel="Save and check"
-                onSaved={afterSave}
-                onCancel={onClose}
-              />
-            )}
+            <Guided admin onSaved={afterSave} />
+            <DialogFooter>
+              <Button variant="outline" onClick={onClose}>
+                Cancel
+              </Button>
+            </DialogFooter>
           </>
+        ) : (
+          <ConnectionForm
+            idPrefix="conn"
+            connection={connection}
+            submitLabel="Save and check"
+            onSaved={afterSave}
+            onCancel={onClose}
+          />
         )}
       </DialogContent>
     </Dialog>
@@ -145,10 +151,10 @@ export function useConnectionDialogs(
         <Dialog open onOpenChange={(open) => !open && close()}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>What {connection.name} can see</DialogTitle>
+              <DialogTitle>Repositories {connection.name} can see</DialogTitle>
               <DialogDescription>
-                The accounts the {identity} is installed on and their
-                repositories.
+                The organizations and users the {identity} is installed on,
+                and the repositories it can read there.
               </DialogDescription>
             </DialogHeader>
             {sync.isPending ? (
@@ -162,8 +168,8 @@ export function useConnectionDialogs(
               <Stack gap="sm" className="oas:text-sm">
                 <p>
                   {sync.data.accounts.length > 0
-                    ? `Accounts: ${sync.data.accounts.join(", ")}`
-                    : `The ${identity} is not installed on any account yet. Install it on ${name} first.`}
+                    ? `Installed on ${sync.data.accounts.join(", ")}`
+                    : `The ${identity} is not installed on any organization or user yet. Install it on ${name} first.`}
                 </p>
                 {sync.data.accounts.length === 0 && connection.install_url ? (
                   <p>

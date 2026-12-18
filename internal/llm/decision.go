@@ -134,7 +134,7 @@ type DecisionCheck struct {
 }
 
 // The test decision. It is tiny on purpose: one choice and one yes/no
-// question, the two kinds the features ask most.
+// question, the two kinds the step types ask most.
 const sampleQuestion = "What kind of issue is this?"
 
 var sampleRequest = DecideRequest{
@@ -171,7 +171,7 @@ func (s *EndpointStore) VerifyDecision(ctx context.Context, id string) (Decision
 	switch {
 	case errors.Is(err, store.ErrUnseal):
 		res.Checks = []Check{{ID: CheckEndpoint, Message: "The saved API key cannot be decrypted, most likely because OAS_SECRET_KEY was changed.",
-			Hint: "Edit the endpoint and enter the API key again."},
+			Hint: "Edit the model server and enter the API key again."},
 			skipped(CheckModel), skipped(CheckDecision)}
 	case err != nil:
 		return DecisionCheck{}, err

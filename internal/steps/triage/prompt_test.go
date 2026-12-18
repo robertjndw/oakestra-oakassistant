@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 func TestPreparePrompt(t *testing.T) {
-	in := Block("").Type.Inputs[0]
-	if in.Name != "prompt" || in.Default != featurekit.TriagePrompt || !in.Fenced {
+	in := Block().Type.Inputs[0]
+	if in.Name != "prompt" || in.Default != kit.TriagePrompt || !in.Fenced {
 		t.Fatalf("first input = %+v", in)
 	}
 	f, repo := setup(t)
@@ -25,7 +25,7 @@ func TestPreparePrompt(t *testing.T) {
 		{`{}`, false},
 		{`{"prompt":"Label only security reports."}`, true},
 	} {
-		p, err := New("").Prepare(t.Context(), r.env(inputs(t, tt.opts)))
+		p, err := New().Prepare(t.Context(), r.env(inputs(t, tt.opts)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -33,7 +33,7 @@ func TestPreparePrompt(t *testing.T) {
 		if has != tt.custom || slices.Contains(p.Needs, jobapi.CapabilityCustomPrompt) != tt.custom {
 			t.Errorf("%s: inputs %s needs %v", tt.opts, p.Inputs, p.Needs)
 		}
-		var got featurekit.TriageInputs
+		var got kit.TriageInputs
 		if err := json.Unmarshal(p.Inputs, &got); err != nil {
 			t.Fatal(err)
 		}

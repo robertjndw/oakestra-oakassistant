@@ -15,7 +15,7 @@ const issues = (over: Partial<WorkflowDefinition> = {}): WorkflowDefinition => (
   name: 'Assist',
   triggers: [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }],
   steps: [
-    { id: 'sort', uses: 'triage' },
+    { id: 'sort', uses: 'triage.run' },
     { id: 'tell', uses: 'forge.comment', with: { body: 'Hi', marker: 'm' } },
   ],
   ...over,
@@ -56,7 +56,7 @@ describe('{{ suggestions', () => {
 
   it('opens on {{ in a text field, moves with the arrows, inserts with Enter and closes on Escape alone', async () => {
     const { last, user } = open(issues());
-    await pick('Comment tell');
+    await pick('Post comment tell');
     const body = screen.getByRole('textbox', { name: /^Body/ });
     await user.click(body);
     // user-event reads { as the start of a key name, so {{ types one brace.
@@ -81,7 +81,7 @@ describe('{{ suggestions', () => {
 });
 
 describe('the prompt', () => {
-  const builtIn = catalogFixture().steps.find((s) => s.id === 'triage')!.inputs.find((i) => i.name === 'prompt')!.default as string;
+  const builtIn = catalogFixture().steps.find((s) => s.id === 'triage.run')!.inputs.find((i) => i.name === 'prompt')!.default as string;
 
   it('stores nothing while it is the built-in text, as the server reads it', () => {
     expect(promptValue(builtIn, builtIn)).toBeUndefined();
@@ -93,7 +93,7 @@ describe('the prompt', () => {
 
   it('comes first, shows the built-in prompt, says when it was changed and goes back', async () => {
     const { last, seen, user } = open(issues());
-    await pick('Triage issue sort, runs in a container');
+    await pick('Triage issue sort, runs in its own container');
     const fields = screen.getAllByRole('textbox');
     const prompt = screen.getByRole('textbox', { name: /^Prompt/ });
     expect(fields[1]).toBe(prompt);
@@ -115,7 +115,7 @@ describe('the prompt', () => {
   it('keeps the rest under More options, which opens by itself on a problem', async () => {
     const def = issues();
     render(<Harness initial={def} problems={[{ path: 'steps[0].with.max_labels', message: 'Too many.' }]} />);
-    await pick('Triage issue sort, runs in a container');
+    await pick('Triage issue sort, runs in its own container');
     const more = screen.getByText(/^More options \(\d+\)$/).closest('details')!;
     expect(more).toHaveAttribute('open');
     expect(within(more).getByText('Too many.')).toBeInTheDocument();
@@ -127,14 +127,14 @@ describe('settings in inputs', () => {
     issues({
       settings: { approve: { value: false, type: 'boolean', label: 'Make the changes' }, depth: { value: 'fast', type: 'choice', label: 'How deep', options: [{ value: 'fast' }, { value: 'thorough' }] } },
       steps: [
-        { id: 'sort', uses: 'triage', with: { depth: '{{ settings.depth }}' } },
+        { id: 'sort', uses: 'triage.run', with: { depth: '{{ settings.depth }}' } },
         { id: 'tell', uses: 'forge.comment', with: { body: 'Hi', marker: 'm' } },
       ],
     });
 
   it('edits a setting in the input that uses it', async () => {
     const { last, user } = open(withSettings());
-    await pick('Triage issue sort, runs in a container');
+    await pick('Triage issue sort, runs in its own container');
     await choose(user, 'How deep', /thorough/i);
     expect(last().steps[0]!.with!.depth).toBe('{{ settings.depth }}');
     expect((last().settings as Record<string, { value: unknown }>).depth!.value).toBe('thorough');
@@ -143,9 +143,9 @@ describe('settings in inputs', () => {
 
   it('says which other steps share a setting and can give the input a value of its own', async () => {
     const def = withSettings();
-    def.steps.push({ id: 'again', uses: 'triage', with: { depth: '{{ settings.depth }}' } });
+    def.steps.push({ id: 'again', uses: 'triage.run', with: { depth: '{{ settings.depth }}' } });
     const { last, user } = open(def);
-    await pick('Triage issue sort, runs in a container');
+    await pick('Triage issue sort, runs in its own container');
     expect(screen.getByText(/^Shared with Triage issue\./)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Use a separate value here' }));
     expect(last().steps[0]!.with!.depth).toBe('fast');
@@ -179,7 +179,7 @@ describe('condition fields and values', () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.state', is: 'open' };
     const { last, seen, user } = open(def);
-    await pick('Comment tell');
+    await pick('Post comment tell');
     expect(row()).toHaveTextContent('Issue state is open');
     expect(screen.queryByRole('combobox', { name: 'Comparison' })).toBeNull();
     await user.click(within(row()).getByRole('button', { expanded: false }));
@@ -200,7 +200,7 @@ describe('condition fields and values', () => {
     const def = issues({ settings: { wanted: { value: 'x', type: 'text', label: 'Wanted state' } } });
     def.steps[1]!.if = { field: 'item.title', is: 'x' };
     const { last, user } = open(def);
-    await pick('Comment tell');
+    await pick('Post comment tell');
     await user.click(within(row()).getByRole('button', { expanded: false }));
     await user.click(screen.getByRole('button', { name: /^Field: item\.title/ }));
     await user.type(await screen.findByRole('textbox', { name: 'Search fields' }), 'wanted');
@@ -217,7 +217,7 @@ describe('condition fields and values', () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.nope', is: 'x' };
     const { seen } = open(def);
-    await pick('Comment tell');
+    await pick('Post comment tell');
     expect(screen.getByText('item.nope is not available to this step. It is kept as written.')).toBeInTheDocument();
     expect(seen).toHaveLength(0);
   });
@@ -226,7 +226,7 @@ describe('condition fields and values', () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.by_assistant', is: true };
     const { last, user } = open(def);
-    await pick('Comment tell');
+    await pick('Post comment tell');
     expect(row()).toHaveTextContent('is true');
     await user.click(within(row()).getByRole('button', { expanded: false }));
     expect(screen.queryByRole('combobox', { name: 'Value' })).toBeNull();

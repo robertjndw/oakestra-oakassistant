@@ -1,12 +1,12 @@
-import { Background, ConnectionLineType, Controls, type EdgeTypes, type NodeTypes, type OnConnectEnd, type OnInit, type OnNodesChange, Position, ReactFlow } from '@xyflow/react';
+import { Background, ConnectionLineType, Controls, type EdgeTypes, type NodeTypes, type OnConnectEnd, type OnInit, type OnNodesChange, Position, ReactFlow, type ReactFlowInstance } from '@xyflow/react';
 import baseCss from '@xyflow/react/dist/base.css?inline';
-import { type ReactNode, useMemo, useRef } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef } from 'react';
 
-import { runsInContainer, titleOf, triggerTitle } from './catalog';
+import { CONTAINER_TEXT, runsInContainer, titleOf, triggerTitle } from './catalog';
 import { useDesigner } from './context';
 import type { Layout } from './layout';
 import { triggerState } from './live';
-import { moveOnto, slotAfter, stepAt } from './model';
+import { moveOnto, slotAfter, stepAt, triggerIndexOf } from './model';
 import { stateText } from './run-overlay';
 import { ConditionNode, EndNode, FrameNode, JoinNode, SectionNode, SlotEdge, SlotNode, StepNode, TriggerNode, TriggerSlotNode } from './nodes';
 
@@ -51,7 +51,7 @@ const THEME_CSS = `
 }
 `;
 
-const START_NODES = 8;
+/** Below this the node text is too small to read, so a long flow starts at its top instead of shrinking further. */
 const MIN_START_ZOOM = 0.75;
 const MARGIN = 32;
 
@@ -84,15 +84,16 @@ export default function Canvas({ layout, tools }: { layout: Layout; tools?: Reac
   const editable = !readOnly && !run;
   const nodes = useMemo(() => {
     const triggerLabel = (path: string | undefined) => {
-      const t = def.triggers?.[Number(/\[(\d+)\]/.exec(path ?? '')?.[1])];
+      const index = triggerIndexOf(path) ?? -1;
+      const t = def.triggers?.[index];
       if (!t) return 'Trigger';
-      const state = triggerState(t, Number(/\[(\d+)\]/.exec(path ?? '')?.[1]), live);
+      const state = triggerState(t, index, live);
       return `${triggerTitle(catalog, t)} trigger${state ? `, ${state}` : ''}`;
     };
     return layout.nodes.map((n) => {
       const key = keyOf(n);
       const step = n.data.kind === 'step' || n.data.kind === 'repeat' || n.data.kind === 'branch' || n.data.kind === 'parallel' ? stepAt(def, n.data.path ?? '') : undefined;
-      const named = step ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}${runsInContainer(catalog, step) ? ', runs in a container' : ''}${run ? `, ${stateText(run.rowOf(n.data.path ?? '')?.state)}` : ''}` : n.data.kind === 'trigger' ? triggerLabel(n.data.path) : n.data.kind === 'condition' ? 'Condition' : undefined;
+      const named = step ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}${runsInContainer(catalog, step) ? `, ${CONTAINER_TEXT.toLowerCase()}` : ''}${run ? `, ${stateText(run.rowOf(n.data.path ?? '')?.state)}` : ''}` : n.data.kind === 'trigger' ? triggerLabel(n.data.path) : n.data.kind === 'condition' ? 'Only when' : undefined;
       const mark = key !== undefined ? marks?.get(key) : undefined;
       const ariaLabel = named && mark ? `${named}, ${mark} by the assistant` : named;
       const interactive = key !== undefined;
@@ -131,19 +132,30 @@ export default function Canvas({ layout, tools }: { layout: Layout; tools?: Reac
     if (moveOnto(def, path, slot)) actions.drop(path, slot);
   };
   const box = useRef<HTMLDivElement>(null);
-  // fitView gave no room above the first nodes, and a long flow fitted whole is unreadable. So the view starts at the
-  // top, on the first few nodes, centred, with a margin all round and never smaller than text can be read at.
-  const onInit: OnInit = (flow) => {
+  const flow = useRef<ReactFlowInstance>(undefined);
+  const fitted = useRef(false);
+  // The whole flow, centred, at most at full size. fitView gives no room above the first nodes, and a flow too long to
+  // read fitted whole starts at its top at the smallest readable zoom instead. Done once, when the box and the nodes
+  // first have a size: the lazy canvas can initialise before its box is laid out.
+  const fit = () => {
     const rect = box.current?.getBoundingClientRect();
-    const first = layout.nodes.slice(0, START_NODES);
-    if (!rect || rect.width === 0 || rect.height === 0 || first.length === 0) return;
-    const left = Math.min(...first.map((n) => n.position.x));
-    const top = Math.min(...first.map((n) => n.position.y));
-    const right = Math.max(...first.map((n) => n.position.x + (n.width ?? 0)));
-    const bottom = Math.max(...first.map((n) => n.position.y + (n.height ?? 0)));
+    const nodes = layout.nodes;
+    if (fitted.current || !flow.current || !rect || rect.width === 0 || rect.height === 0 || nodes.length === 0) return;
+    const left = Math.min(...nodes.map((n) => n.position.x));
+    const top = Math.min(...nodes.map((n) => n.position.y));
+    const right = Math.max(...nodes.map((n) => n.position.x + (n.width ?? 0)));
+    const bottom = Math.max(...nodes.map((n) => n.position.y + (n.height ?? 0)));
     const zoom = Math.max(MIN_START_ZOOM, Math.min(1, (rect.width - 2 * MARGIN) / (right - left), (rect.height - 2 * MARGIN) / (bottom - top)));
-    void flow.setViewport({ zoom, x: (rect.width - (right - left) * zoom) / 2 - left * zoom, y: MARGIN - top * zoom });
+    const height = (bottom - top) * zoom;
+    const y = height + 2 * MARGIN <= rect.height ? (rect.height - height) / 2 - top * zoom : MARGIN - top * zoom;
+    fitted.current = true;
+    void flow.current.setViewport({ zoom, x: (rect.width - (right - left) * zoom) / 2 - left * zoom, y });
   };
+  const onInit: OnInit = (instance) => {
+    flow.current = instance;
+    fit();
+  };
+  useEffect(fit, [layout.nodes]);
   return (
     <div ref={box} className="oas:size-full">
       <style>{baseCss}</style>

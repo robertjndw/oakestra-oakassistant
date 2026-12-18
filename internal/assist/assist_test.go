@@ -23,12 +23,12 @@ type endpoints struct {
 	err  error
 }
 
-func (e endpoints) Resolve(_ context.Context, endpointID, modelOverride, feature string) (llm.Resolved, error) {
+func (e endpoints) Resolve(_ context.Context, endpointID, modelOverride, kit string) (llm.Resolved, error) {
 	if e.err != nil {
 		return llm.Resolved{}, e.err
 	}
-	if endpointID != "" || modelOverride != "" || feature != Feature {
-		return llm.Resolved{}, fmt.Errorf("unexpected resolve %q %q %q", endpointID, modelOverride, feature)
+	if endpointID != "" || modelOverride != "" || kit != Kit {
+		return llm.Resolved{}, fmt.Errorf("unexpected resolve %q %q %q", endpointID, modelOverride, kit)
 	}
 	return llm.Resolved{Config: llm.Config{BaseURL: e.base, APIKey: testKey, Model: "fake-model", RetryDelay: 1},
 		Model: "fake-model", EndpointID: "llm_1"}, nil
@@ -69,9 +69,9 @@ func answer(message, def string, questions ...string) agenttest.Turn {
 }
 
 const validDef = `{"name": "Answer", "triggers": [{"id": "ask", "event": "manual.started", "with": {"fields": {"question": {"type": "longtext", "label": "Question", "required": true}}}}],
- "steps": [{"id": "answer", "uses": "agent", "with": {"workspace": "none", "prompt": "Answer: {{ event.inputs.question }}", "output": {"answer": "string"}}}]}`
+ "steps": [{"id": "answer", "uses": "agent.run", "with": {"workspace": "none", "prompt": "Answer: {{ event.inputs.question }}", "output": {"answer": "string"}}}]}`
 
-var invalidDef = strings.Replace(validDef, `"uses": "agent"`, `"uses": "agnet"`, 1)
+var invalidDef = strings.Replace(validDef, `"uses": "agent.run"`, `"uses": "agnet"`, 1)
 
 func lastUser(r agenttest.Request) string {
 	for _, m := range slices.Backward(r.Decoded()) {
@@ -176,7 +176,7 @@ func TestUndecodableKeepsQuestions(t *testing.T) {
 
 func TestParseReply(t *testing.T) {
 	obj := `{"message": "m", "definition": {"name": "x"}, "questions": []}`
-	yamlDef := "name: Answer\ntriggers:\n  - id: ask\n    event: manual.started\nsteps:\n  - id: answer\n    uses: agent\n    with: {workspace: none, prompt: hi}\n"
+	yamlDef := "name: Answer\ntriggers:\n  - id: ask\n    event: manual.started\nsteps:\n  - id: answer\n    uses: agent.run\n    with: {workspace: none, prompt: hi}\n"
 	for _, tc := range []struct {
 		name    string
 		content string
@@ -267,7 +267,7 @@ func TestQuestionCaps(t *testing.T) {
 
 func TestServerQuestionForRepositoryTrigger(t *testing.T) {
 	def := `{"name": "Triage", "triggers": [{"repository": {"repositories": [], "events": [{"event": "issue.opened"}]}}],
-	 "steps": [{"id": "triage", "uses": "triage"}, {"id": "comment", "uses": "triage.post", "with": {"draft": "{{ steps.triage.draft }}"}}]}`
+	 "steps": [{"id": "triage", "uses": "triage.run"}, {"id": "comment", "uses": "triage.post", "with": {"draft": "{{ steps.triage.draft }}"}}]}`
 	a, _ := newAssistant(t, nil, answer("Drafted.", def,
 		`{"question": "Which repo?", "path": "triggers[0]"}`, `{"question": "Labels?", "path": "steps[0]"}`))
 	r, err := a.Turn(t.Context(), ask("triage new issues"))
@@ -291,7 +291,7 @@ func TestServerQuestionForRepositoryTrigger(t *testing.T) {
 
 func TestServerQuestionForUnknownNames(t *testing.T) {
 	def := `{"name": "Alert", "triggers": [{"id": "alert", "event": "webhook.received"}],
-	 "steps": [{"id": "issue", "uses": "forge.create_issue", "with": {"repository": "github:oak/nope", "title": "Alert"}},
+	 "steps": [{"id": "issue", "uses": "forge.open_issue", "with": {"repository": "github:oak/nope", "title": "Alert"}},
 	           {"id": "tell", "uses": "notify.send", "with": {"integration": "slack", "text": "{{ steps.issue.url }}"}}]}`
 	if ps := workflow.Validate(mustDecode(t, def), catalog); len(ps) != 0 {
 		t.Fatalf("test definition invalid: %v", ps)
@@ -316,7 +316,7 @@ func TestServerQuestionForUnknownNames(t *testing.T) {
 	if q := r.Questions[0]; q.Path != "steps[0]" || q.Topic != "Repository" || len(q.Options) != 2 {
 		t.Fatalf("repository question = %+v", q)
 	}
-	if q := r.Questions[1]; q.Path != "steps[1]" || q.Topic != "Integration" || strings.Join(q.Options, ",") != "team-chat" {
+	if q := r.Questions[1]; q.Path != "steps[1]" || q.Topic != "Service" || strings.Join(q.Options, ",") != "team-chat" {
 		t.Fatalf("integration question = %+v", q)
 	}
 }
@@ -327,7 +327,7 @@ func TestServerQuestionThroughSetting(t *testing.T) {
 	d := mustDecode(t, def)
 	ps := workflow.Problems{{Path: "settings.chat.value", Message: "No integration is called \"nochat\"."}}
 	qs := serverQuestions(catalog, d, ps, testNames)
-	if len(qs) != 1 || qs[0].Path != "steps[0]" || qs[0].Topic != "Integration" {
+	if len(qs) != 1 || qs[0].Path != "steps[0]" || qs[0].Topic != "Service" {
 		t.Fatalf("questions = %+v", qs)
 	}
 }

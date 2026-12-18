@@ -10,7 +10,7 @@ import type { WorkflowDefinition } from '../api/types';
 
 stubFlowDom();
 
-describe.each(['review', 'triage', 'enrichment', 'plan-fix', 'fix-issue', 'fix-now', 'alert-to-issue', 'weekly-docs', 'question-to-chat'])('the %s template in the designer', (id) => {
+describe.each(['review', 'triage', 'enrichment', 'plan-fix', 'fix-with-approval', 'fix-now', 'alert-to-issue', 'weekly-docs', 'question-to-chat'])('the %s template in the designer', (id) => {
   it('is shown, every node can be opened, and nothing changes until the user edits', async () => {
     const def = templateDefinition(id);
     const original = structuredClone(def);

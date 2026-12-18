@@ -4,14 +4,9 @@ import { useState } from 'react';
 
 import { type TriggerInfo, useSetTriggerSecret, type Workflow } from '../api';
 import { errorFor, formatRelative, formatTime } from '../lib';
-import { triggerKey } from '../designer/live';
+import { definitionTrigger } from '../designer/live';
 import { curlExample, formatInZone, generateSecret } from '../workflows/secret';
 import { BackendErrorAlert } from './backend-error';
-
-/** The trigger of the definition that a server-side key names: its id, else its event and place. */
-export function definitionTrigger(workflow: Workflow, key: string) {
-  return workflow.definition.triggers.find((t, i) => triggerKey(t, i) === key);
-}
 
 const NO_URL = "The server does not know the address it is reachable at. Set OAS_WEBHOOK_URL (or OAS_PUBLIC_URL) and the address shows here; the path is /hooks/<address>.";
 
@@ -47,7 +42,8 @@ function WebhookSecret({ workflow, trigger, admin }: { workflow: Workflow; trigg
   const [revealed, setRevealed] = useState<string>();
   const [own, setOwn] = useState<string>();
   const [confirm, setConfirm] = useState<'generate' | 'own'>();
-  const min = trigger.min_secret ?? 32;
+  // The server's own minimum, which it sends; 24 is what it has always required.
+  const min = trigger.min_secret ?? 24;
 
   const apply = async (secret: string, show: boolean) => {
     if (await setSecret.set(workflow.id, trigger.key, secret)) {
@@ -97,12 +93,12 @@ function WebhookSecret({ workflow, trigger, admin }: { workflow: Workflow; trigg
                 <p className="oas:text-xs oas:text-muted-foreground">At least {min} characters. The sender uses it as a Bearer token or to sign the body.</p>
                 <FieldError>{error}</FieldError>
               </Field>
-              <div className="oas:flex oas:gap-2">
+              <div className="oas:flex oas:justify-end oas:gap-2">
+                <Button size="sm" type="button" variant="outline" onClick={() => setOwn(undefined)}>
+                  Cancel
+                </Button>
                 <Button size="sm" type="submit" loading={setSecret.pending}>
                   Set secret
-                </Button>
-                <Button size="sm" type="button" variant="ghost" onClick={() => setOwn(undefined)}>
-                  Cancel
                 </Button>
               </div>
             </form>
@@ -182,7 +178,7 @@ export function TriggerFacts({ workflow, trigger, admin }: { workflow: Workflow;
     <div className="oas:space-y-3" aria-label="Live facts of this trigger" role="group">
       {t.event === 'webhook.received' ? <Webhook workflow={workflow} trigger={t} admin={admin} /> : null}
       {t.event === 'schedule.due' ? <Schedule workflow={workflow} trigger={t} /> : null}
-      {t.event === 'manual.started' ? <p className="oas:text-sm oas:text-muted-foreground">Started by hand with Run now.</p> : null}
+      {t.event === 'manual.started' ? <p className="oas:text-sm oas:text-muted-foreground">Fill in the form with Run now.</p> : null}
       <p className="oas:text-sm oas:text-muted-foreground">{t.last_fired_at === undefined ? 'Never fired.' : `Last fired ${formatRelative(t.last_fired_at)}.`}</p>
       {t.last_error ? (
         <Alert variant="destructive">

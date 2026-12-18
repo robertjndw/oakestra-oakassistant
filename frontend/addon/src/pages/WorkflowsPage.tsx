@@ -1,5 +1,5 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { Button, EmptyState, Item, ItemActions, ItemContent, ItemTitle, MetaList, Page, QueryState, stretchedLinkClassName, StatusBadge, Switch } from '@oakestra/ui';
+import { Button, DisabledReason, EmptyState, Item, ItemActions, ItemContent, ItemTitle, MetaList, Page, QueryState, stretchedLinkClassName, StatusBadge, Switch } from '@oakestra/ui';
 import { DataList } from '@oakestra/ui/data-table';
 import { PlusIcon, WorkflowIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -9,9 +9,10 @@ import { type Catalog, useIsAdmin, useRepositories, useSetWorkflowEnabled, useWo
 import { NewWorkflowDialog, newWorkflowQuery } from '../components/new-workflow-dialog';
 import { SetupBanner } from '../components/setup-banner';
 import { triggerTitle } from '../designer/catalog';
-import { repositoryOf } from '../designer/model';
+import { repositoryOf, triggersWithoutRepository } from '../designer/model';
 import { plural } from '../lib';
 import { modeOf } from '../workflows/mode';
+import { SWITCH_ON_NEEDS_REPOSITORY } from '../workflows/templates';
 
 // Module scope: these feed the row model and must keep their identity.
 const searchValue = (workflow: Workflow) => `${workflow.name} ${workflow.description}`;
@@ -34,14 +35,18 @@ function whereText(workflow: Workflow, names: string[], catalog: Catalog | undef
 function EnabledSwitch({ workflow, admin }: { workflow: Workflow; admin: boolean }) {
   const set = useSetWorkflowEnabled();
   if (!admin) return <StatusBadge tone={workflow.enabled ? 'success' : 'neutral'}>{workflow.enabled ? 'On' : 'Off'}</StatusBadge>;
+  // Said before the server refuses, as the workflow's own page does.
+  const blocked = !workflow.enabled && triggersWithoutRepository(workflow.definition).length > 0;
   return (
-    <Switch
-      className="oas:relative oas:z-10"
-      checked={workflow.enabled}
-      disabled={set.isPending}
-      aria-label={`Run ${workflow.name}`}
-      onCheckedChange={(enabled) => set.mutate({ id: workflow.id, enabled })}
-    />
+    <DisabledReason className="oas:relative oas:z-10" reason={blocked ? SWITCH_ON_NEEDS_REPOSITORY : undefined}>
+      <Switch
+        className="oas:relative oas:z-10"
+        checked={workflow.enabled}
+        disabled={set.isPending || blocked}
+        aria-label={`Switch ${workflow.name} on or off`}
+        onCheckedChange={(enabled) => set.mutate({ id: workflow.id, enabled })}
+      />
+    </DisabledReason>
   );
 }
 

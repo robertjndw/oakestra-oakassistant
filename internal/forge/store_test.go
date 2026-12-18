@@ -41,7 +41,7 @@ func TestConnectionLifecycle(t *testing.T) {
 		t.Fatalf("created = %+v", c)
 	}
 	var sealed string
-	if err := db.QueryRowContext(ctx, `SELECT private_key FROM connections WHERE id = ?`, c.ID).Scan(&sealed); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT secret FROM connections WHERE id = ?`, c.ID).Scan(&sealed); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains([]byte(sealed), []byte("secret")) {
@@ -60,7 +60,7 @@ func TestConnectionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE connections SET private_key = ? WHERE id = ?`, sealed, other.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE connections SET secret = ? WHERE id = ?`, sealed, other.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.secret(ctx, other.ID); !errors.Is(err, store.ErrUnseal) {

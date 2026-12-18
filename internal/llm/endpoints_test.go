@@ -138,11 +138,11 @@ func TestEndpointErrors(t *testing.T) {
 func TestResolve(t *testing.T) {
 	s, _ := newStore(t)
 	ctx := t.Context()
-	if _, err := s.Resolve(ctx, "", "", "pr_review"); !errors.Is(err, llm.ErrNoEndpoint) {
+	if _, err := s.Resolve(ctx, "", "", "review"); !errors.Is(err, llm.ErrNoEndpoint) {
 		t.Fatalf("empty store: %v", err)
 	}
 	def := mustCreate(t, s, llm.EndpointInput{Name: "def", BaseURL: "http://def/v1", APIKey: "k1", DefaultModel: "base",
-		FeatureModels: map[string]string{"pr_review": "big"}})
+		KitModels: map[string]string{"review": "big"}})
 	other := mustCreate(t, s, llm.EndpointInput{Name: "other", BaseURL: "http://other/v1", DefaultModel: "small"})
 
 	tests := []struct {
@@ -151,11 +151,11 @@ func TestResolve(t *testing.T) {
 		wantEndpoint, wantModel  string
 		wantErr                  error
 	}{
-		{"default endpoint, default model", "", "", "issue_triage", def.ID, "base", nil},
-		{"feature model", "", "", "pr_review", def.ID, "big", nil},
-		{"override beats feature model", "", "custom", "pr_review", def.ID, "custom", nil},
-		{"named endpoint", other.ID, "", "pr_review", other.ID, "small", nil},
-		{"unknown endpoint", "l_nope", "", "pr_review", "", "", llm.ErrNoEndpoint},
+		{"default endpoint, default model", "", "", "triage", def.ID, "base", nil},
+		{"feature model", "", "", "review", def.ID, "big", nil},
+		{"override beats feature model", "", "custom", "review", def.ID, "custom", nil},
+		{"named endpoint", other.ID, "", "review", other.ID, "small", nil},
+		{"unknown endpoint", "l_nope", "", "review", "", "", llm.ErrNoEndpoint},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

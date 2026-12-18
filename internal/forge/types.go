@@ -314,7 +314,6 @@ type Reaction string
 const (
 	ReactionEyes     Reaction = "eyes"
 	ReactionThumbsUp Reaction = "+1"
-	ReactionRocket   Reaction = "rocket"
 	ReactionConfused Reaction = "confused"
 )
 
@@ -365,7 +364,7 @@ type NewCommit struct {
 	Created func(ctx context.Context, sha string) error `json:"-"`
 }
 
-// MaxCommitFiles bounds the files of one NewCommit; the features cap far
+// MaxCommitFiles bounds the files of one NewCommit; the step types cap far
 // lower, this only keeps one call from turning into thousands of requests.
 const MaxCommitFiles = 300
 
@@ -550,7 +549,7 @@ func (c CloneCredentials) String() string {
 	return fmt.Sprintf("{URL:%s Username:%s Token:[redacted] ExpiresAt:%s}", c.URL, c.Username, c.ExpiresAt.Format(time.RFC3339))
 }
 
-// Capabilities says what a forge supports, so callers branch on features
+// Capabilities says what a forge supports, so callers branch on capabilities
 // instead of on the forge's name.
 type Capabilities struct {
 	// InlineReviews: review comments can sit on diff lines.
@@ -558,18 +557,9 @@ type Capabilities struct {
 	// RequestChanges: a review can block merging (otherwise a
 	// request_changes verdict is posted as a comment).
 	RequestChanges bool
-	// HTMLMarkers: comment bodies keep HTML comments hidden, so UpsertComment
-	// markers are invisible.
-	HTMLMarkers bool
-	// RepoScopedTokens: tokens are minted per repository and per permission
-	// set, so a leaked token reaches one repository only.
-	RepoScopedTokens bool
 	// ConditionalRequests: polling honours ETags and a not-modified answer
 	// is cheap.
 	ConditionalRequests bool
-	// ReviewRequests: the bot can be asked for a review (itself or through
-	// Forge.Handle), so EventPullReviewRequested can happen.
-	ReviewRequests bool
 	// Reactions: AddReaction does something.
 	Reactions bool
 	// ReactionUsers: ListCommentReactions says who reacted, so a reaction

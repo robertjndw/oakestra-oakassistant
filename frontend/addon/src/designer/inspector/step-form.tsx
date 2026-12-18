@@ -3,10 +3,10 @@ import { ContainerIcon, ServerIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import type { WorkflowStep } from '../../api/types';
-import { isFilter, runsInContainer, stepType, titleOf } from '../catalog';
+import { CONTAINER_TEXT, isFilter, runsInContainer, stepType } from '../catalog';
 import { useDesigner } from '../context';
 import { dataAt } from '../data';
-import { ID_PATTERN, renameStep, stepAt, stepKind, updateStep } from '../model';
+import { ID_PATTERN, renameStep, stepAt, stepKind, updateStep, withKey } from '../model';
 import { fieldProblem } from '../problems';
 import { BranchForm, ParallelForm } from './container-forms';
 import { casesEditable, CasesEditor } from './cases-editor';
@@ -15,20 +15,34 @@ import { FieldRow, ReadOnlyValue, UnknownKeys } from './controls';
 import { InputsForm } from './inputs-form';
 import { InputControl } from './input-control';
 
+// on_failure only goes with uses: the server refuses it on control steps, so there it is listed as a key this form does not know.
 const KNOWN: Record<string, string[]> = {
   step: ['id', 'if', 'on_failure', 'uses', 'with'],
-  wait: ['id', 'if', 'on_failure', 'wait'],
-  repeat: ['id', 'if', 'on_failure', 'repeat'],
-  end: ['id', 'if', 'on_failure', 'end'],
-  branch: ['id', 'if', 'on_failure', 'branch'],
-  parallel: ['id', 'if', 'on_failure', 'parallel'],
+  wait: ['id', 'if', 'wait'],
+  repeat: ['id', 'if', 'repeat'],
+  end: ['id', 'if', 'end'],
+  branch: ['id', 'if', 'branch'],
+  parallel: ['id', 'if', 'parallel'],
 };
+
+const END_STATES = [
+  { value: 'done', label: 'Done' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
 
 function IdField({ path, step }: { path: string; step: WorkflowStep }) {
   const { def, readOnly, actions, problems } = useDesigner();
   const current = step.id ?? '';
   const [text, setText] = useState(current);
   const [error, setError] = useState<string>();
+  // Undo or the YAML can change the id under the field; then it shows the new one.
+  const [seen, setSeen] = useState(current);
+  if (current !== seen) {
+    setSeen(current);
+    setText(current);
+    setError(undefined);
+  }
   // Renaming rewrites every reference to the step, so it happens once the id is finished, not per keystroke.
   const commit = () => {
     if (text === current) return setError(undefined);
@@ -52,8 +66,6 @@ function IdField({ path, step }: { path: string; step: WorkflowStep }) {
             e.preventDefault();
             commit();
           } else if (e.key === 'Escape') {
-            // The designer's own Escape handling must not also run.
-            e.stopPropagation();
             setText(current);
             setError(undefined);
           }
@@ -77,16 +89,15 @@ export function StepInspector({ path }: { path: string }) {
   };
   const type = stepType(catalog, step);
   const unknown = Object.keys(step).filter((k) => !KNOWN[kind]!.includes(k));
-  const t = titleOf(catalog, step);
   const filter = isFilter(step);
 
   return (
-    <div key={path} className="oas:flex oas:flex-col oas:gap-4">
+    <div className="oas:flex oas:flex-col oas:gap-4">
       {type ? <p className="oas:text-sm oas:text-muted-foreground">{type.description}</p> : null}
       {kind !== 'step' || type ? (
         <p className="oas:-mt-2 oas:flex oas:items-center oas:gap-1.5 oas:text-xs oas:text-muted-foreground">
           {runsInContainer(catalog, step) ? <ContainerIcon aria-hidden className="oas:size-3.5 oas:shrink-0" /> : <ServerIcon aria-hidden className="oas:size-3.5 oas:shrink-0" />}
-          {runsInContainer(catalog, step) ? 'Runs in its own container on Oakestra.' : 'Runs inside the server, as part of the run.'}
+          {runsInContainer(catalog, step) ? `${CONTAINER_TEXT} on Oakestra.` : 'Runs inside the server, as part of the run.'}
         </p>
       ) : null}
       {step.uses && !type ? (
@@ -119,16 +130,17 @@ export function StepInspector({ path }: { path: string }) {
           />
           <ConditionEditor
             label="Stop when"
+            addLabel="Add a stop condition"
             value={step.repeat?.until}
             readOnly={readOnly}
             data={data}
             onChange={(c) => set((s) => ({ ...s, repeat: withKey(s.repeat!, 'until', c) }), `until:${path}`)}
           />
           {step.repeat?.cancel_on !== undefined && !casesEditable(step.repeat.cancel_on) ? (
-            <ReadOnlyValue label="Cancel on" value={step.repeat.cancel_on} />
+            <ReadOnlyValue label="Cancel the run when" value={step.repeat.cancel_on} />
           ) : (
             <CasesEditor
-              label="Stop the run when"
+              label="Cancel the run when"
               kind="cancel"
               def={def}
               catalog={catalog}
@@ -200,7 +212,7 @@ export function StepInspector({ path }: { path: string }) {
               id="end-state"
               disabled={readOnly}
               value={step.end?.state ?? 'done'}
-              options={['done', 'failed', 'cancelled'].map((v) => ({ value: v, label: v }))}
+              options={END_STATES}
               onValueChange={(v) => set((s) => ({ ...s, end: { ...s.end!, state: v } }))}
             />
           </FieldRow>
@@ -219,7 +231,7 @@ export function StepInspector({ path }: { path: string }) {
         </>
       ) : null}
       {kind === 'branch' ? <BranchForm step={step} readOnly={readOnly} data={data} onStep={(next, key) => set(() => next, key)} /> : null}
-      {kind === 'parallel' ? <ParallelForm step={step} readOnly={readOnly} data={data} onStep={(next, key) => set(() => next, key)} /> : null}
+      {kind === 'parallel' ? <ParallelForm step={step} readOnly={readOnly} onStep={(next, key) => set(() => next, key)} /> : null}
       {filter ? null : <ConditionEditor label="Run only if" value={step.if} readOnly={readOnly} data={data} onChange={(c) => set((s) => withKey(s, 'if', c), `if:${path}`)} />}
       {kind === 'step' ? (
         <div className="oas:flex oas:items-center oas:gap-2">
@@ -230,13 +242,6 @@ export function StepInspector({ path }: { path: string }) {
         </div>
       ) : null}
       <UnknownKeys keys={unknown} />
-      <span className="oas:sr-only">{t.title}</span>
     </div>
   );
-}
-
-/** A copy of `obj` with `key` set in place, or left out when the value is undefined, so nothing is written as null. */
-function withKey<T extends object>(obj: T, key: string, value: unknown): T {
-  if (value === undefined) return Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key)) as T;
-  return (key in obj ? Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, k === key ? value : v])) : { ...obj, [key]: value }) as T;
 }

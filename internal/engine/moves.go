@@ -328,7 +328,7 @@ func (e *Engine) settle(ctx context.Context, st *state, s *workflow.Step, row *s
 	}
 	if err != nil {
 		if forge.Transient(err) {
-			return e.retryRow(ctx, st, s, row, fmt.Sprintf("The step %s could not reach the forge.", label), err, finally)
+			return e.retryRow(ctx, st, s, row, fmt.Sprintf("The step %s could not reach the code host.", label), err, finally)
 		}
 		e.log.Warn("engine: step failed", "run", st.run.ID, "step", label, "err", err)
 		return e.failRow(ctx, st, s, row, fmt.Sprintf("The step %s could not finish; the server log has the details.", label), finally)
@@ -775,8 +775,8 @@ func (e *Engine) endRunTx(ctx context.Context, tx *sql.Tx, st *state, from []str
 func (e *Engine) finishFinally(ctx context.Context, st *state) error {
 	now := store.Millis(e.now())
 	return e.tx(ctx, "finish-finally", func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE runs SET finally_state = 'done', `+bumpRun+` WHERE id = ? AND finally_state = 'pending'`,
-			now, st.run.ID)
+		res, err := tx.ExecContext(ctx, `UPDATE runs SET finally_state = ?, `+bumpRun+` WHERE id = ? AND finally_state = ?`,
+			finallyDone, now, st.run.ID, finallyPending)
 		if err != nil {
 			return err
 		}

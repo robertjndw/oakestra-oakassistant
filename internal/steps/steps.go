@@ -19,7 +19,7 @@ type Env struct {
 	Run  Run
 	Step Info
 	// Repository is the run's repository and Forge its connection's forge.
-	// RepositoryRef names it as workflows do, connection:owner/name.
+	// RepositoryRef names it as workflows do, account:owner/name.
 	Repository    forge.Repository
 	RepositoryRef string
 	Forge         forge.Forge
@@ -32,7 +32,7 @@ type Env struct {
 	TargetForge forge.Forge
 	Item        Item
 	// Event is the forge event that started the run, nil for runs an admin
-	// started, a start_workflow step started or the watcher found.
+	// started, a workflow.start step started or the watcher found.
 	Event *forge.Event
 	// Inputs are the step's inputs resolved by workflow.ResolveInputs:
 	// defaults filled in, fenced inputs as []workflow.Part (a fenced input
@@ -220,7 +220,7 @@ type PreviewFile struct {
 }
 
 // AgentStep is a step that runs the model in a job. The engine queues the
-// job (owner "engine", the step type's kit as the job's feature), asks
+// job (owner "engine", the step type's kit as the job's kit), asks
 // Prepare for the spec when the runner fetches it, checks the result
 // against ResultSchema when it is posted and again before Finalize.
 type AgentStep interface {
@@ -238,7 +238,7 @@ type AgentStep interface {
 }
 
 // Phased is the optional part of an AgentStep whose kit has several kinds
-// of job (fix_issue's plan, implement and feedback).
+// of job (fix's plan, implement and feedback).
 type Phased interface {
 	Phase() string
 }

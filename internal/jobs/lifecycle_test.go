@@ -13,38 +13,6 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
-func TestRetryReusesRowAndBumpsAttempt(t *testing.T) {
-	h := newHarness(t, nil)
-	pr := h.addPull(forge.PullRequest{})
-	j := h.enqueue(pr, false)
-	j, _ = h.launch(j.ID)
-	if j.Attempt != 1 {
-		t.Fatalf("attempt = %d", j.Attempt)
-	}
-	firstService := j.ServiceID
-	if _, err := h.m.Retry(t.Context(), j.ID); !errors.Is(err, ErrState) {
-		t.Errorf("retry of a running job: %v, want ErrState", err)
-	}
-	if _, err := h.m.Cancel(t.Context(), j.ID, "stop"); err != nil {
-		t.Fatal(err)
-	}
-	h.tick() // deletes the service
-	if h.serviceExists(firstService) {
-		t.Error("service of the cancelled job still exists")
-	}
-	r, err := h.m.Retry(t.Context(), j.ID)
-	if err != nil || r.ID != j.ID || r.State != StateQueued {
-		t.Fatalf("retry: %+v %v", r.State, err)
-	}
-	j2, _ := h.launch(j.ID)
-	if j2.Attempt != 2 || j2.ServiceName == j.ServiceName || j2.ServiceID == firstService {
-		t.Errorf("second attempt: attempt=%d name=%s (first %s)", j2.Attempt, j2.ServiceName, j.ServiceName)
-	}
-	if _, err := h.m.Retry(t.Context(), "j_missing"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("retry of unknown job: %v", err)
-	}
-}
-
 // TestHappyPathEndsAndCleansUp follows a job of an owner that does not
 // publish from the queue to done: once its result is accepted the job is
 // done and its service and token are gone.
@@ -101,8 +69,8 @@ func TestHappyPathEndsAndCleansUp(t *testing.T) {
 	if !j.ServiceDeleted || h.serviceExists(j.ServiceID) {
 		t.Error("service not deleted after the result")
 	}
-	if string(j.Result) == "" || j.FinishedAt.IsZero() || len(j.Preview) != 0 {
-		t.Errorf("done job: result %q finished %v preview %q", j.Result, j.FinishedAt, j.Preview)
+	if string(j.Result) == "" || j.FinishedAt.IsZero() {
+		t.Errorf("done job: result %q finished %v", j.Result, j.FinishedAt)
 	}
 	if n := h.owner.notices(); len(n) != 1 || n[0] != (endNotice{j.ID, StateDone}) {
 		t.Errorf("owner notices = %+v", n)
@@ -388,7 +356,7 @@ func TestLaunchFailsWithoutLLMEndpointOrPublicURL(t *testing.T) {
 		h.llm.err = llm.ErrNoEndpoint
 		j := h.enqueue(h.addPull(forge.PullRequest{}), false)
 		h.tick()
-		if j = h.wantState(j.ID, StateFailed); !strings.Contains(j.Error, "No LLM endpoint") {
+		if j = h.wantState(j.ID, StateFailed); !strings.Contains(j.Error, "No model server") {
 			t.Errorf("error = %q", j.Error)
 		}
 	})
@@ -453,47 +421,5 @@ func TestStaleTimeoutKeepsDeliveredResult(t *testing.T) {
 		}
 		h.tick()
 		h.wantState(j.ID, StateDone)
-	}
-}
-
-func TestManualRetryResetsAutomaticRetryBudget(t *testing.T) {
-	h := newHarness(t, nil, withOptions(func(o *Options) { o.MaxAttempts = 2 }))
-	j := h.enqueue(h.addPull(forge.PullRequest{}), false)
-	transient := func() Job {
-		t.Helper()
-		j, tok := h.launch(j.ID)
-		env := jobapi.ResultEnvelope{Status: jobapi.StatusIncomplete, ErrorKind: jobapi.ErrorTransient, Stop: "llm_error"}
-		if err := h.client(j.ID, tok).PostResult(t.Context(), env); err != nil {
-			t.Fatal(err)
-		}
-		h.tick()
-		got := h.job(j.ID)
-		h.clock.Advance(10 * time.Minute) // past any backoff
-		return got
-	}
-	if got := transient(); got.State != StateQueued || got.Attempt != 1 {
-		t.Fatalf("first transient failure: %s attempt %d", got.State, got.Attempt)
-	}
-	if got := transient(); got.State != StateFailed || got.Attempt != 2 {
-		t.Fatalf("budget used up: %s attempt %d", got.State, got.Attempt)
-	}
-	r, err := h.m.Retry(t.Context(), j.ID)
-	if err != nil || r.RetryBase != 2 {
-		t.Fatalf("retry: base %d, %v", r.RetryBase, err)
-	}
-	// The manual retry gets the full automatic budget again.
-	if got := transient(); got.State != StateQueued || got.Attempt != 3 {
-		t.Fatalf("transient failure after the manual retry: %s attempt %d (error %q)", got.State, got.Attempt, got.Error)
-	}
-	if got := transient(); got.State != StateFailed || got.Attempt != 4 {
-		t.Fatalf("budget after the manual retry: %s attempt %d", got.State, got.Attempt)
-	}
-	// A comment command requeues through Enqueue and resets it the same way.
-	again := testJob{Repo: h.repo, Feature: j.Feature, Subject: forge.PullSubject(j.Number), HeadSHA: j.HeadSHA, Key: j.HeadSHA, Manual: true}
-	if _, created, err := h.queue(again); err != nil || !created {
-		t.Fatalf("manual requeue: created=%v err=%v", created, err)
-	}
-	if got := transient(); got.State != StateQueued || got.RetryBase != 4 {
-		t.Fatalf("after a command requeue: %s base %d", got.State, got.RetryBase)
 	}
 }

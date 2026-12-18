@@ -33,7 +33,7 @@ type Repositories interface {
 // implements it. It must return an error matching llm.ErrNoEndpoint when
 // nothing is configured.
 type LLMResolver interface {
-	Resolve(ctx context.Context, endpointID, modelOverride, feature string) (llm.Resolved, error)
+	Resolve(ctx context.Context, endpointID, modelOverride, kit string) (llm.Resolved, error)
 }
 
 // DecisionResolver is the optional part of an LLMResolver that hands out
@@ -48,8 +48,8 @@ type DecisionResolver interface {
 	DecisionTargetFor(ctx context.Context, endpointID, model string) (*llm.DecisionTarget, error)
 }
 
-// noLLM is the resolver for a server without LLM endpoint support: every
-// job fails at launch with "no LLM endpoint configured".
+// noLLM is the resolver for a server without model server support: every
+// job fails at launch with "no model server configured".
 type noLLM struct{}
 
 // Resolve implements LLMResolver.
@@ -119,7 +119,7 @@ type Manager struct {
 	// schemas holds compiled result schemas by the SHA-256 of their text.
 	schemas sync.Map
 
-	// windows caches the context window of each LLM endpoint's model for
+	// windows caches the context window of each model server's model for
 	// the proxy's output cap.
 	windows windowCache
 }
@@ -229,8 +229,6 @@ func (m *Manager) Tick(ctx context.Context) error {
 			m.stepLaunching(ctx, j, rt)
 		case StateRunning:
 			m.stepRunning(ctx, j, rt)
-		case StatePublishing:
-			m.stepPublishing(ctx, j)
 		case StateDone, StateFailed, StateCancelled:
 			m.cleanup(ctx, j)
 		}
@@ -256,26 +254,14 @@ func (m *Manager) GetByKey(ctx context.Context, key string) (Job, error) {
 	return getJob(ctx, m.o.DB, id)
 }
 
-// List returns jobs, newest first, without their event, result, preview
-// and transcript; Get has them.
+// List returns jobs, newest first, without their event, result and
+// transcript; Get has them.
 func (m *Manager) List(ctx context.Context, f Filter) ([]Job, error) { return listJobs(ctx, m.o.DB, f) }
 
 // Events returns a job's progress lines.
 func (m *Manager) Events(ctx context.Context, id string) ([]Event, error) {
 	return listEvents(ctx, m.o.DB, id)
 }
-
-// SuccessfulDryRun reports whether any dry run finished, for the setup
-// checklist.
-func (m *Manager) SuccessfulDryRun(ctx context.Context) (bool, error) {
-	var n int
-	err := m.o.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE dry_run = 1 AND state = 'done'`).Scan(&n)
-	return n > 0, err
-}
-
-// Note records a line on job id for the UI, as the server's. Owners use
-// it for what they did with a job; failing to record it is only logged.
-func (m *Manager) Note(ctx context.Context, id, msg string) { m.note(ctx, id, msg) }
 
 // note records a line on the job for the UI. Failing to record it is not
 // worth failing a step for.
@@ -340,7 +326,7 @@ func (m *Manager) setStateIf(ctx context.Context, j Job, to State, cond string, 
 // runner delivered after that read (the job API writes it at any time)
 // must not be wiped by a timeout or an exit the tick decided on before.
 func (m *Manager) failure(ctx context.Context, j Job, reason string, retryable bool) {
-	used := j.Attempt - j.RetryBase
+	used := j.Attempt
 	guard, guardArgs := `outcome = ?`, []any{j.Outcome}
 	if retryable && used < m.o.MaxAttempts {
 		wait := m.o.RetryBackoff << max(0, used-1)

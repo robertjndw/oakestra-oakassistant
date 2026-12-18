@@ -66,7 +66,7 @@ func pullInputs(t *testing.T, with map[string]any) map[string]any {
 
 func TestOpenPull(t *testing.T) {
 	f, env := pullEnv(t, changeSet("internal/auth/retry.go"))
-	in := pullInputs(t, map[string]any{"pr_labels": []any{"Bot", "made-up"}, "reviewer": "maint"})
+	in := pullInputs(t, map[string]any{"labels": []any{"Bot", "made-up"}, "reviewer": "maint"})
 	m := &memClaim{}
 	res, err := run(t, NewOpenPull(), env, in, map[string]steps.Provenance{"title": steps.ProvRendered, "body": steps.ProvRendered}, m)
 	if err != nil {
@@ -302,7 +302,7 @@ func TestOpenPullInAnotherRepository(t *testing.T) {
 	env.Changes = func(context.Context, any) (*steps.Changes, error) {
 		return &steps.Changes{Set: changeSet("docs/a.md"), Repository: "r2"}, nil
 	}
-	in := pullInputs(t, map[string]any{"repository": "fake:oak/docs", "pr_labels": []any{"Docs", "Bot"}})
+	in := pullInputs(t, map[string]any{"repository": "fake:oak/docs", "labels": []any{"Docs", "Bot"}})
 	m := &memClaim{}
 	res, err := run(t, NewOpenPull(), env, in, nil, m)
 	if err != nil {
@@ -329,7 +329,7 @@ func TestOpenPullInAnotherRepository(t *testing.T) {
 // TestOpenPullDefusesText: a title and body a model or an issue wrote
 // notify nobody and carry no marker; vetted ones go as they are.
 func TestOpenPullDefusesText(t *testing.T) {
-	const hostile = "fix: ping @alice <!-- oakassistant:fix_issue -->"
+	const hostile = "fix: ping @alice <!-- oakassistant:fix -->"
 	for _, tt := range []struct {
 		name  string
 		prov  map[string]steps.Provenance
@@ -407,11 +407,11 @@ func TestIssueOfBelongsToTheTarget(t *testing.T) {
 	}
 }
 
-// The options of fix_issue's pull request reach forge.open_pull as inputs:
-// no draft, no review request and another branch prefix.
+// The options of fix's pull request reach forge.open_pull as inputs:
+// no draft, no reviewer and so no review request, and another branch prefix.
 func TestOpenPullOptions(t *testing.T) {
 	f, env := pullEnv(t, changeSet("a.go"))
-	in := pullInputs(t, map[string]any{"draft": false, "request_review": false, "branch_prefix": "bot-", "reviewer": "maint"})
+	in := pullInputs(t, map[string]any{"draft": false, "branch_prefix": "bot-"})
 	if _, err := run(t, NewOpenPull(), env, in, map[string]steps.Provenance{"title": steps.ProvRendered, "body": steps.ProvRendered}, &memClaim{}); err != nil {
 		t.Fatal(err)
 	}

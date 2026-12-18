@@ -1,5 +1,7 @@
-import type { Problem, WorkflowDefinition } from '../api/types';
-import { formatPath, parsePath, stepAt } from './model';
+import type { Catalog, Problem, WorkflowDefinition } from '../api/types';
+import { wordsOf } from '../workflows/settings';
+import { titleOf, triggerTitle } from './catalog';
+import { formatPath, parsePath, stepAt, triggerIndexOf } from './model';
 
 export interface Placed {
   /** The node the problem belongs to: a step path, `triggers[0]`, `if`; empty for the workflow as a whole. */
@@ -44,4 +46,25 @@ export function mapProblems(def: WorkflowDefinition, problems: readonly Problem[
 /** The sentence for one field of a node: problems whose field is it or lies below it. */
 export function fieldProblem(placed: readonly Placed[] | undefined, field: string): string | undefined {
   return placed?.find((p) => p.field === field || p.field.startsWith(`${field}.`) || p.field.startsWith(`${field}[`))?.message;
+}
+
+/**
+ * Where a problem is, in the words the designer shows: the node's title and id, then the field below it
+ * ("Agent look, Prompt"). Raw paths stay in the YAML view, where they match the text.
+ */
+export function whereText(def: WorkflowDefinition, catalog: Catalog, placed: Placed): string {
+  const segs = parsePath(placed.field) ?? [];
+  const names = segs.filter((s): s is string => typeof s === 'string' && s !== 'with');
+  const field = names.length > 0 ? wordsOf(names[names.length - 1]!) : '';
+  const step = placed.key.startsWith('steps') || placed.key.startsWith('finally') ? stepAt(def, placed.key) : undefined;
+  const index = triggerIndexOf(placed.key);
+  const trigger = index !== undefined ? def.triggers?.[index] : undefined;
+  const node = step
+    ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}`
+    : trigger
+      ? `${triggerTitle(catalog, trigger)} trigger`
+      : placed.key === 'if'
+        ? 'Only when'
+        : 'Workflow';
+  return field ? `${node}, ${field}` : node;
 }

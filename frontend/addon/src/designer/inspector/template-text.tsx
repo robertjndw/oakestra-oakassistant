@@ -50,7 +50,6 @@ export function TemplateText({
   data,
   target,
   editorRef,
-  label,
 }: {
   id: string;
   value: string;
@@ -64,7 +63,6 @@ export function TemplateText({
   data: readonly DataGroup[];
   target: Target;
   editorRef?: RefObject<(HTMLInputElement & HTMLTextAreaElement) | null>;
-  label?: string;
 }) {
   const own = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const ref = editorRef ?? own;
@@ -112,9 +110,7 @@ export function TemplateText({
       e.preventDefault();
       choose(items[Math.min(active, items.length - 1)]!);
     } else if (e.key === 'Escape') {
-      // The designer's own Escape (leaving the selection) must not run as well.
       e.preventDefault();
-      e.stopPropagation();
       setOpen(undefined);
     }
   };
@@ -125,7 +121,6 @@ export function TemplateText({
     readOnly,
     maxLength,
     className,
-    'aria-label': label,
     'aria-autocomplete': 'list' as const,
     'aria-controls': shown ? listId : undefined,
     'aria-activedescendant': shown ? optionId(Math.min(active, items.length - 1)) : undefined,

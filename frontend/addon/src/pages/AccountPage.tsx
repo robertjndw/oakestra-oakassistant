@@ -30,7 +30,7 @@ import { useConnectionDialogs } from '../components/connection-dialogs';
 import { InstallLink } from '../components/install-link';
 import { RepositoryStatus } from '../components/repository-status';
 
-/** One account out of the connections list, `null` when there is none with this id. */
+/** One account out of the accounts list, `null` when there is none with this id. */
 const useConnection = (id: string | undefined) => {
   const query = useConnections();
   return { ...query, data: query.data?.find((c) => c.id === id) ?? null };
@@ -108,7 +108,7 @@ function Facts({ connection }: { connection: Connection }) {
   const { fields, identity } = useAccountFacts(connection);
   const { accounts } = connection;
   return (
-    <SectionCard title="State">
+    <SectionCard title="Status">
       <FactList labelWidth="md">
         <Fact label="Status">
           <AccountStatus connection={connection} />
@@ -119,7 +119,7 @@ function Facts({ connection }: { connection: Connection }) {
             {connection.config[f.key]}
           </Fact>
         ))}
-        {connection.handle ? <Fact label="Reviewer account">@{connection.handle}</Fact> : null}
+        {connection.handle ? <Fact label="Reviewer login">@{connection.handle}</Fact> : null}
         <Fact label="Installed on">
           {accounts.length > 0 ? (
             accounts.join(', ')
@@ -199,7 +199,7 @@ function AccountActions({ connection, onDeleted }: { connection: Connection; onD
       </Button>
       <RowMenu label="More actions" size="icon">
         <DropdownMenuItem onSelect={() => open('sync')}>
-          <SearchIcon aria-hidden /> List what it can see
+          <SearchIcon aria-hidden /> Repositories it can see
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => open('delete')}>

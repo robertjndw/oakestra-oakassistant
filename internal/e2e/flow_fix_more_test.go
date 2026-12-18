@@ -8,9 +8,9 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
@@ -31,7 +31,7 @@ func planned(t *testing.T, f *flow, template string) forge.Issue {
 // approval by command and returns both.
 func approvedPull(t *testing.T, f *flow) (forge.Issue, forge.PullRequest) {
 	t.Helper()
-	is := planned(t, f, "fix-issue")
+	is := planned(t, f, "fix-with-approval")
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak approve")
 	f.poll()
 	f.settle()
@@ -46,7 +46,7 @@ func approvedPull(t *testing.T, f *flow) (forge.Issue, forge.PullRequest) {
 // ends and the comment says so; a thumbs-up after that builds nothing.
 func TestFlowFixExpiry(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	is := planned(t, f, "fix-issue")
+	is := planned(t, f, "fix-with-approval")
 	f.skew.Store(int64(13 * 24 * time.Hour))
 	f.poll()
 	f.settle()
@@ -62,7 +62,7 @@ func TestFlowFixExpiry(t *testing.T) {
 	f.fake.React(repoA, f.planComment(is.Number).ID, "maintainer", forge.ReactionThumbsUp)
 	f.poll()
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhaseImplement]); n != 0 {
+	if n := len(f.fixJobs()[kit.PhaseImplement]); n != 0 {
 		t.Errorf("an expired plan was approved: %d implement jobs", n)
 	}
 }
@@ -71,7 +71,7 @@ func TestFlowFixExpiry(t *testing.T) {
 // written: the run ends without a status line.
 func TestFlowFixCloseWhilePlanning(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue"))
+	f.save(fixFlowDef(t, "fix-with-approval"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -133,7 +133,7 @@ func TestFlowFixStopEveryPhase(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
-			f.save(fixFlowDef(t, "fix-issue"))
+			f.save(fixFlowDef(t, "fix-with-approval"))
 			is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 			f.assign(is.Number)
 			s := tt.at(t, f, is)
@@ -175,8 +175,8 @@ func TestFlowFixStopEveryPhase(t *testing.T) {
 // so and how to retry, and nothing waits.
 func TestFlowFixCannotPlan(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.llm.Respond = demoBut(featurekit.PhasePlan, 1, `{"phase":"plan","plan":{"summary":"","steps":[],"cannot_plan":"The issue does not say what should happen."}}`)
-	f.save(fixFlowDef(t, "fix-issue"))
+	f.llm.Respond = demoBut(kit.PhasePlan, 1, `{"phase":"plan","plan":{"summary":"","steps":[],"cannot_plan":"The issue does not say what should happen."}}`)
+	f.save(fixFlowDef(t, "fix-with-approval"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -185,7 +185,7 @@ func TestFlowFixCannotPlan(t *testing.T) {
 	if r.Outcome != "cannot_plan" || r.Reason != "The issue does not say what should happen." {
 		t.Errorf("run = %+v", r)
 	}
-	want := forge.WithMarker(fixMarker, fixplan.NoPlanComment("", "The issue does not say what should happen."))
+	want := forge.WithMarker(fixMarker, fixplan.NoPlanComment("The issue does not say what should happen."))
 	if body := f.planComment(is.Number).Body; body != want {
 		t.Errorf("comment:\n%s\nwant:\n%s", body, want)
 	}
@@ -208,7 +208,7 @@ func TestFlowFixNoPullRequest(t *testing.T) {
 			want:    "No pull request: The plan could not be implemented as written: main.go has no function to change. `/oak fix <change>` to try again.",
 			outcome: "blocked"},
 		{name: "no change", respond: `{"phase":"implement","change":{"title":"fix: x","summary":"Done.","bullets":["x"],"tests":{"status":"not_run"}}}`,
-			want: "No pull request: The job ended without changing a file. `/oak fix <change>` to try again.", outcome: "failed"},
+			want: "No pull request: The step ended without changing a file. `/oak fix <change>` to try again.", outcome: "failed"},
 		// Only the pull request step's cap: with the setting the implement job
 		// would be told the cap too and stop before the step that checks it.
 		{name: "too many files", def: withInput("pr", "max_changed_files", int64(1)), want: "No pull request: The change touches 2 files, more than the 1 allowed here. `/oak fix <change>` to try again.", outcome: "failed"},
@@ -223,12 +223,12 @@ func TestFlowFixNoPullRequest(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
 			if tt.respond != "" {
-				f.llm.Respond = demoBut(featurekit.PhaseImplement, 1, tt.respond)
+				f.llm.Respond = demoBut(kit.PhaseImplement, 1, tt.respond)
 			}
 			if tt.edit != nil {
 				tt.edit(f)
 			}
-			d := fixFlowDef(t, "fix-issue")
+			d := fixFlowDef(t, "fix-with-approval")
 			if tt.def != nil {
 				tt.def(d)
 			}
@@ -308,13 +308,13 @@ func failIn(phase string) func(agenttest.Request, int) agenttest.Turn {
 func TestFlowFixJobFails(t *testing.T) {
 	t.Run("first plan", func(t *testing.T) {
 		f := newFixFlow(t, flowOpts{})
-		f.llm.Respond = failIn(featurekit.PhasePlan)
-		f.save(fixFlowDef(t, "fix-issue"))
+		f.llm.Respond = failIn(kit.PhasePlan)
+		f.save(fixFlowDef(t, "fix-with-approval"))
 		is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 		f.assign(is.Number)
 		f.poll()
 		f.settle()
-		j := f.fixJobs()[featurekit.PhasePlan][0]
+		j := f.fixJobs()[kit.PhasePlan][0]
 		j, _ = f.m.Get(t.Context(), j.ID)
 		f.wantRun(f.only(), engine.StateFailed)
 		want := "No plan: " + fixplan.EndReason(j.Error) + " `/oak fix` to try again."
@@ -324,12 +324,12 @@ func TestFlowFixJobFails(t *testing.T) {
 	})
 	t.Run("revision", func(t *testing.T) {
 		f := newFixFlow(t, flowOpts{})
-		is := planned(t, f, "fix-issue")
-		f.llm.Respond = failIn(featurekit.PhasePlan)
+		is := planned(t, f, "fix-with-approval")
+		f.llm.Respond = failIn(kit.PhasePlan)
 		f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak fix keep the metrics")
 		f.poll()
 		f.settle()
-		js := f.fixJobs()[featurekit.PhasePlan]
+		js := f.fixJobs()[kit.PhasePlan]
 		j, _ := f.m.Get(t.Context(), js[len(js)-1].ID)
 		f.wantRun(f.only(), engine.StateFailed)
 		body := f.planComment(is.Number).Body
@@ -340,12 +340,12 @@ func TestFlowFixJobFails(t *testing.T) {
 	})
 	t.Run("implement", func(t *testing.T) {
 		f := newFixFlow(t, flowOpts{})
-		f.llm.Respond = failIn(featurekit.PhaseImplement)
-		is := planned(t, f, "fix-issue")
+		f.llm.Respond = failIn(kit.PhaseImplement)
+		is := planned(t, f, "fix-with-approval")
 		f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak approve")
 		f.poll()
 		f.settle()
-		j, _ := f.m.Get(t.Context(), f.fixJobs()[featurekit.PhaseImplement][0].ID)
+		j, _ := f.m.Get(t.Context(), f.fixJobs()[kit.PhaseImplement][0].ID)
 		f.wantRun(f.only(), engine.StateFailed)
 		f.endsWith(is.Number, "No pull request: "+fixplan.EndReason(j.Error)+" `/oak fix <change>` to try again.")
 		// The advertised command starts over; approve no longer applies.

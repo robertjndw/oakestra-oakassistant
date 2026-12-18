@@ -9,7 +9,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
-	"github.com/robertjndw/oakestra-oakassistant/internal/steps/createissue"
+	"github.com/robertjndw/oakestra-oakassistant/internal/steps/forgeact"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps/httpreq"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps/notify"
 )
@@ -60,7 +60,7 @@ steps:
           if: {field: steps.call.ok, is: true}
           steps:
             - id: open
-              uses: forge.create_issue
+              uses: forge.open_issue
               with:
                 title: "Ticket for {{ item.title }}"
                 body: "Ticket {{ steps.call.body.ticket }}"
@@ -72,12 +72,12 @@ steps:
 `
 
 // outsideHarness is a harness whose http.request, notify.send and
-// forge.create_issue are the real step types.
+// forge.open_issue are the real step types.
 func outsideHarness(t *testing.T) (*harness, *countingIntegrations) {
 	h := newHarness(t)
 	ci := &countingIntegrations{}
 	h.integrations = ci
-	for id, impl := range map[string]any{httpreq.Step: httpreq.Request{}, notify.Step: notify.Send{}, createissue.Step: createissue.CreateIssue{}} {
+	for id, impl := range map[string]any{httpreq.Step: httpreq.Request{}, notify.Step: notify.Send{}, forgeact.OpenIssueStep: forgeact.NewOpenIssue()} {
 		if err := h.reg.Register(id, impl); err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +150,7 @@ func TestCrashAtEveryPointOutside(t *testing.T) {
 	for _, p := range points {
 		kinds[p] = true
 	}
-	for _, want := range []string{"db:claim", "db:start-branch", "step:http.request:ran", "step:notify.send:ran", "step:forge.create_issue:ran"} {
+	for _, want := range []string{"db:claim", "db:start-branch", "step:http.request:ran", "step:notify.send:ran", "step:forge.open_issue:ran"} {
 		if !kinds[want] {
 			t.Errorf("the scenario never reaches %s", want)
 		}

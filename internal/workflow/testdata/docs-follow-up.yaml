@@ -1,4 +1,4 @@
-# The plan's custom example: a pull request that changes documented
+# Example: a pull request that changes documented
 # behaviour gets a docs pull request in another repository and a link to it.
 name: Docs follow-up
 triggers:
@@ -15,7 +15,7 @@ if:
     - ask: Does this pull request change behaviour that the Oakestra docs describe?
 steps:
   - id: write
-    uses: agent
+    uses: agent.run
     with:
       repository: github:oakestra/docs
       tools: edit
@@ -33,7 +33,6 @@ steps:
       changes: "{{ steps.write.changes }}"
       title: "{{ steps.write.output.title }}"
       body: "{{ steps.write.output.summary }}"
-      request_review: false
   - id: link
     uses: forge.comment
     with:

@@ -1,9 +1,11 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { cn, DropdownMenuItem, Item, ItemActions, ItemContent, ItemTitle, MetaList, RelativeTime, RowMenu, stretchedLinkClassName } from '@oakestra/ui';
+import { cn, ConfirmDialog, DropdownMenuItem, Item, ItemActions, ItemContent, ItemTitle, MetaList, RelativeTime, RowMenu, stretchedLinkClassName } from '@oakestra/ui';
 import { ArrowRightIcon, ExternalLinkIcon, RotateCcwIcon, SquareIcon } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { isLiveRun, type Run, useCancelRun, useIsAdmin, useRetryRun } from '../api';
+import { errorText, isLiveRun, type Run, useCancelRun, useIsAdmin, useRetryRun, useWorkflowCatalog } from '../api';
+import { eventOf } from '../designer/catalog';
 import { RunStateBadge, safeHref, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
@@ -17,14 +19,31 @@ export function runReason(run: Run): string | undefined {
   return run.state === 'running' || run.state === 'waiting' || run.state === 'done' ? undefined : run.reason || undefined;
 }
 
+/** Asks before a run is cancelled: its finally steps still run, but the rest of it cannot be resumed. */
+export function CancelRunDialog({ name, ...props }: { name: string; open: boolean; onOpenChange: (open: boolean) => void; pending: boolean; error?: string; onConfirm: () => void }) {
+  return (
+    <ConfirmDialog
+      {...props}
+      title={`Cancel the run of ${name}?`}
+      description="The step that is running is stopped and no further step starts; only the steps the workflow runs after a run (finally) still run. A cancelled run can be retried."
+      confirmLabel="Cancel run"
+      cancelLabel="Keep running"
+      pendingLabel="Cancelling..."
+      destructive
+    />
+  );
+}
+
 /**
- * A run row, shared by the Runs page, a workflow's Runs tab and the repository page. Pass `repository`
- * only when the list mixes repositories, and `workflow` where the workflow is not obvious.
+ * A run row, shared by the Runs page and a workflow's Runs tab. Pass `repository` only when the list
+ * mixes repositories, and `showWorkflow={false}` where the workflow is obvious.
  */
 export function RunRow({ run, repository, showWorkflow = true }: { run: Run; repository?: string; showWorkflow?: boolean }) {
   const admin = useIsAdmin();
   const retry = useRetryRun();
   const cancel = useCancelRun();
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const catalog = useWorkflowCatalog().data;
   const path = useAddonPath();
   const { name: forge } = useRepositoryWording(run.repository_id || undefined);
   const href = safeHref(run.item?.url);
@@ -43,7 +62,7 @@ export function RunRow({ run, repository, showWorkflow = true }: { run: Run; rep
           {repository ? <span>{repository}</span> : null}
           <RelativeTime value={run.created_at} />
           {run.dry_run ? <span>Dry run</span> : null}
-          {!run.item && run.trigger_event ? <span>{run.trigger_event}</span> : null}
+          {!run.item && run.trigger_event ? <span>{(catalog && eventOf(catalog, run.trigger_event)?.title) || run.trigger_event}</span> : null}
           {run.automatic ? <span>Automatic</span> : null}
         </MetaList>
         {reason ? <p className={cn('oas:truncate oas:text-xs', run.state === 'failed' || run.problem ? 'oas:text-destructive' : 'oas:text-muted-foreground')}>{reason}</p> : null}
@@ -67,7 +86,7 @@ export function RunRow({ run, repository, showWorkflow = true }: { run: Run; rep
             </DropdownMenuItem>
           ) : null}
           {admin && canCancel(run) ? (
-            <DropdownMenuItem onSelect={() => cancel.mutate(run.id)}>
+            <DropdownMenuItem onSelect={() => setConfirmCancel(true)}>
               <SquareIcon aria-hidden /> Cancel run
             </DropdownMenuItem>
           ) : null}
@@ -78,6 +97,17 @@ export function RunRow({ run, repository, showWorkflow = true }: { run: Run; rep
           ) : null}
         </RowMenu>
       </ItemActions>
+      <CancelRunDialog
+        name={name}
+        open={confirmCancel}
+        onOpenChange={(open) => {
+          setConfirmCancel(open);
+          if (!open) cancel.reset();
+        }}
+        pending={cancel.isPending}
+        error={cancel.error ? errorText(cancel.error) : undefined}
+        onConfirm={() => cancel.mutate(run.id, { onSuccess: () => setConfirmCancel(false) })}
+      />
     </Item>
   );
 }

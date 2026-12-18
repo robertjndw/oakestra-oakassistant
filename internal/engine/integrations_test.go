@@ -131,10 +131,10 @@ func TestSaveWarnsOfPrivateToIntegration(t *testing.T) {
 
 func TestStartWorkflowRefusesATargetWithoutItem(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.trySave("name: Hook\ntriggers:\n  - id: hook\n    event: webhook.received\nsteps:\n  - id: a\n    uses: agent\n    with:\n      workspace: none\n      prompt: Go.\n"); err != nil {
+	if _, err := h.trySave("name: Hook\ntriggers:\n  - id: hook\n    event: webhook.received\nsteps:\n  - id: a\n    uses: agent.run\n    with:\n      workspace: none\n      prompt: Go.\n"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := h.trySave("name: Caller\ntriggers:\n  - repository: {repositories: [fake:oak/app], events: [{command: go, on: issue}]}\nsteps:\n  - id: start\n    uses: start_workflow\n    with:\n      workflow: Hook\n")
+	_, err := h.trySave("name: Caller\ntriggers:\n  - repository: {repositories: [fake:oak/app], events: [{command: go, on: issue}]}\nsteps:\n  - id: start\n    uses: workflow.start\n    with:\n      workflow: Hook\n")
 	if got := problemPaths(err); !slices.Equal(got, []string{"steps[0].with.workflow"}) {
 		t.Errorf("save: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestWorkflowsCannotStartEachOtherThroughIssues(t *testing.T) {
 	h.handle(issueEvent(forge.EventIssueOpened, is))
 	h.settle()
 	seen := map[string]bool{}
-	// Each run opens an issue, as forge.create_issue would.
+	// Each run opens an issue, as forge.open_issue would.
 	for range 6 {
 		for _, r := range h.runs() {
 			if seen[r.ID] {

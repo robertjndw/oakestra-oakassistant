@@ -82,7 +82,7 @@ func (f *docsFlow) gitShowIn(dir, rev, path string) string {
 	return out
 }
 
-// TestDocsFollowUpYes runs the plan's example end to end over two
+// TestDocsFollowUpYes runs the docs follow-up example end to end over two
 // repositories on two connections: the decision model says yes, the agent
 // edits a checkout of oak/docs, forge.open_pull commits that change to a
 // claimed branch of oak/docs and the link lands on the source pull request.
@@ -104,7 +104,7 @@ func TestDocsFollowUpYes(t *testing.T) {
 		t.Errorf("%d decide requests", n)
 	}
 	js := f.jobs()
-	if len(js) != 1 || js[0].CheckoutRepositoryID != f.docsRepo.ID || js[0].Feature != "agent" {
+	if len(js) != 1 || js[0].CheckoutRepositoryID != f.docsRepo.ID || js[0].Kit != "agent" {
 		t.Fatalf("jobs %+v", js)
 	}
 	// The job saw the docs checkout and the source pull request as data.
@@ -347,7 +347,7 @@ triggers:
         - event: workflow.started
 steps:
   - id: explain
-    uses: agent
+    uses: agent.run
     with:
       prompt: Explain in two sentences where the code for "{{ item.title }}" lives.
       context: [item, item.comments]
@@ -418,13 +418,13 @@ steps:
   - uses: forge.add_labels
     with:
       labels: [Bug]
-  - uses: start_workflow
+  - uses: workflow.start
     with:
       workflow: Explain
 `
 
 // TestCustomAskLabelAndStart runs a hand-written workflow with an ask
-// condition, a label and start_workflow: a yes labels the issue and starts
+// condition, a label and workflow.start: a yes labels the issue and starts
 // Explain on it, a no stores a skipped run and does neither.
 func TestCustomAskLabelAndStart(t *testing.T) {
 	f := newDocsFlow(t, flowOpts{judge: "judge", decide: func(req agenttest.DecideRequest) agenttest.DecideTurn {

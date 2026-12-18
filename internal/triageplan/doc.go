@@ -9,6 +9,6 @@
 // says when a comment posted only when needed has nothing to add. Inputs
 // builds the prompt inputs (labels with their rules, recent issues, label
 // history, code owners). OutcomeOf, Summarize and SummarizeOutcomes read what
-// came of a triage some days later. The package imports forge, featurekit,
+// came of a triage some days later. The package imports forge, kit,
 // issuekit and safetext, and no step or engine.
 package triageplan

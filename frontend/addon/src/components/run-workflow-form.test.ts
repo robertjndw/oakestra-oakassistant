@@ -25,7 +25,7 @@ describe('runTargets', () => {
   it.each([
     ['triage', ['issue']],
     ['enrichment', ['issue', 'pull']],
-    ['fix-issue', ['issue']],
+    ['fix-with-approval', ['issue']],
     ['review', ['pull']],
     ['issue-assistant', ['issue']],
   ])('the %s template', (id, kinds) => {

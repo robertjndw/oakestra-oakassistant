@@ -1,7 +1,7 @@
-// Package forgeact holds the generic action step types that write to an
-// issue or pull request: forge.comment, forge.add_labels, forge.assign,
-// forge.set_issue_type, forge.open_pull and forge.unassign_assistant. Each
-// is safe on its own, whatever feeds it:
+// Package forgeact holds the generic action step types that write to a
+// repository, an issue or a pull request: forge.comment, forge.add_labels,
+// forge.assign, forge.set_issue_type, forge.open_issue, forge.open_pull and
+// forge.unassign_assistant. Each is safe on its own, whatever feeds it:
 //
 //   - A label or issue type is checked against the repository's list at
 //     write time (never created), an assignee against its assignable users
@@ -25,7 +25,7 @@
 //     and a cancelled run (ErrStopped) writes nothing. In a dry run nothing
 //     is written, and the preview shows what would be.
 //   - The on input may name only an item of the run's repository.
-//   - forge.open_pull commits an editing agent's change set as fix_issue
+//   - forge.open_pull commits an editing agent's change set as fix
 //     does, whatever step made it: the files are checked again
 //     (fixplan.CheckChanges: safe paths, protected prefixes, .github/ when
 //     the input is left out, the file limit, regular files only), the
@@ -42,7 +42,7 @@
 //     and reviewer, so a retry continues where the last try stopped.
 //   - forge.open_pull opens its pull request in its target repository (its
 //     repository input, else the run's), which may be on another
-//     connection. Before anything else it refuses a change set unless
+//     account. Before anything else it refuses a change set unless
 //     steps.Changes.Repository, the repository the job checked out by the
 //     job's own record, is that target; an unknown one is refused too. The
 //     branch is named after the issue input only when that issue belongs to
@@ -50,9 +50,21 @@
 //     reviewer, default branch, preview and watch all belong to the target.
 //   - forge.unassign_assistant only takes the assistant's own account and
 //     its handle off an issue.
+//   - forge.open_issue opens an issue in its target repository (its
+//     repository input, else the run's), so it works in runs without an
+//     item too. Text that is not the author's own or a rendered output
+//     goes through safetext.SafeText, and no text keeps an HTML comment of
+//     its own; the title is one line of at most MaxIssueTitle, the body
+//     capped for the code host. The issue carries a marker derived from the
+//     run, the step's place and its iteration (steps.CreatedMarker), saved
+//     in the claim before the issue is opened: a retry after a crash finds
+//     that issue instead of opening another. The marker also names the
+//     run, so the engine never lets an issue the assistant opened in a run
+//     start that run's workflow again (no loop through issue.opened);
+//     commands are only read from comments, never from an issue's text.
 //
 // CommentBlock, AddLabelsBlock, AssignBlock, UnassignBlock,
-// SetIssueTypeBlock and OpenPullBlock return the six step types as
+// SetIssueTypeBlock, OpenIssueBlock and OpenPullBlock return the seven step types as
 // steps.Block values: each catalog entry (inputs, outputs, title, category,
 // icon, what a run needs) beside its implementation; internal/blocks lists
 // them.

@@ -142,7 +142,7 @@ func (c *Client) Do(ctx context.Context, in Integration, req Request) (Response,
 		return Response{}, openError(in, err)
 	}
 	if it.Kind != KindHTTP {
-		return Response{}, invalid(it, "is a %s integration, which takes messages, not requests", it.Kind)
+		return Response{}, invalid(it, "is a %s service, which takes messages, not requests", it.Kind)
 	}
 	method := strings.ToUpper(cmp.Or(req.Method, http.MethodGet))
 	if !slices.Contains(allowedMethods, method) {
@@ -198,13 +198,13 @@ func (c *Client) Do(ctx context.Context, in Integration, req Request) (Response,
 
 func openError(in Integration, err error) *Error {
 	if errors.Is(err, ErrNotFound) {
-		return newError(NotSent, ErrInvalidRequest, "Integration %q does not exist any more.", in.Name)
+		return newError(NotSent, ErrInvalidRequest, "The service %q does not exist any more.", in.Name)
 	}
-	return newError(NotSent, ErrInvalidRequest, "Integration %q could not be read; nothing was sent.", in.Name)
+	return newError(NotSent, ErrInvalidRequest, "The service %q could not be read; nothing was sent.", in.Name)
 }
 
 func invalid(it Integration, format string, args ...any) *Error {
-	return newError(NotSent, ErrInvalidRequest, "Integration %q "+format+".", append([]any{it.Name}, args...)...)
+	return newError(NotSent, ErrInvalidRequest, "The service %q "+format+".", append([]any{it.Name}, args...)...)
 }
 
 // clip keeps a caller's value short and printable inside a message.
@@ -249,7 +249,7 @@ func encodeJSON(v any) ([]byte, error) {
 func buildURL(base, p string, q url.Values) (*url.URL, error) {
 	u, err := url.Parse(base)
 	if err != nil {
-		return nil, errors.New("the integration's address is invalid")
+		return nil, errors.New("the service's address is invalid")
 	}
 	if len(p) > maxPathLen {
 		return nil, fmt.Errorf("it is longer than %d characters", maxPathLen)
@@ -302,7 +302,7 @@ func buildURL(base, p string, q url.Values) (*url.URL, error) {
 	back, err := url.Parse(s)
 	if err != nil || back.Scheme != u.Scheme || back.Host != u.Host || back.User != nil ||
 		(back.Path != basePath && !strings.HasPrefix(back.Path, basePath+"/")) {
-		return nil, errors.New("it would leave the integration's base path")
+		return nil, errors.New("it would leave the service's base path")
 	}
 	return out, nil
 }
@@ -376,7 +376,7 @@ func (c *Client) send(ctx context.Context, it Integration, req *http.Request) (R
 
 	out := Response{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type")}
 	if resp.ContentLength > MaxResponseBytes {
-		e := newError(Unknown, ErrResponseTooLarge, "Integration %q answered with status %d, but the answer is over the %d byte limit, so it was not read.",
+		e := newError(Unknown, ErrResponseTooLarge, "The service %q answered with status %d, but the answer is over the %d byte limit, so it was not read.",
 			it.Name, resp.StatusCode, MaxResponseBytes)
 		e.Status = resp.StatusCode
 		return Response{}, e
@@ -388,7 +388,7 @@ func (c *Client) send(ctx context.Context, it Integration, req *http.Request) (R
 		return Response{}, e
 	}
 	if len(body) > MaxResponseBytes {
-		e := newError(Unknown, ErrResponseTooLarge, "Integration %q answered with status %d, but the answer is over the %d byte limit, so it was not read.",
+		e := newError(Unknown, ErrResponseTooLarge, "The service %q answered with status %d, but the answer is over the %d byte limit, so it was not read.",
 			it.Name, resp.StatusCode, MaxResponseBytes)
 		e.Status = resp.StatusCode
 		return Response{}, e
@@ -401,7 +401,7 @@ func (c *Client) send(ctx context.Context, it Integration, req *http.Request) (R
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		e := newError(Answered, ErrStatus, "Integration %q answered with status %d%s.", it.Name, resp.StatusCode, statusText(resp.StatusCode))
+		e := newError(Answered, ErrStatus, "The service %q answered with status %d%s.", it.Name, resp.StatusCode, statusText(resp.StatusCode))
 		e.Status = resp.StatusCode
 		e.RetryAfter = parseRetryAfter(resp.Header, c.now())
 		return out, e
@@ -430,28 +430,28 @@ func (c *Client) transportError(parent, call context.Context, it Integration, er
 	switch {
 	case isRefused(err):
 		if it.AllowPrivateNetwork {
-			return newError(NotSent, ErrAddressRefused, "Integration %q points to a link-local or cloud metadata address, which is never allowed; nothing was sent.", it.Name)
+			return newError(NotSent, ErrAddressRefused, "The service %q points to a link-local or cloud metadata address, which is never allowed; nothing was sent.", it.Name)
 		}
-		return newError(NotSent, ErrAddressRefused, "Integration %q points to a private, loopback or reserved address, which it does not allow; nothing was sent.", it.Name)
+		return newError(NotSent, ErrAddressRefused, "The service %q points to a private, loopback or reserved address, which it does not allow; nothing was sent.", it.Name)
 	case errors.As(err, new(resolveError)) && !connected:
-		return newError(NotSent, ErrUnreachable, "The address of integration %q could not be looked up; nothing was sent.", it.Name)
+		return newError(NotSent, ErrUnreachable, "The address of the service %q could not be looked up; nothing was sent.", it.Name)
 	}
 	if perr := parent.Err(); perr != nil {
 		if connected {
-			return newError(Unknown, perr, "The call to integration %q was stopped before it answered; the request may have been carried out.", it.Name)
+			return newError(Unknown, perr, "The call to the service %q was stopped before it answered; the request may have been carried out.", it.Name)
 		}
-		return newError(NotSent, perr, "The call to integration %q was stopped before anything was sent.", it.Name)
+		return newError(NotSent, perr, "The call to the service %q was stopped before anything was sent.", it.Name)
 	}
 	timedOut := call.Err() != nil || isTimeout(err)
 	switch {
 	case connected && timedOut:
-		return newError(Unknown, ErrTimeout, "Integration %q did not answer within %s; the request may have been carried out.", it.Name, c.timeout)
+		return newError(Unknown, ErrTimeout, "The service %q did not answer within %s; the request may have been carried out.", it.Name, c.timeout)
 	case connected:
-		return newError(Unknown, ErrConnection, "The connection to integration %q broke before it answered; the request may have been carried out.", it.Name)
+		return newError(Unknown, ErrConnection, "The connection to the service %q broke before it answered; the request may have been carried out.", it.Name)
 	case timedOut:
-		return newError(NotSent, ErrTimeout, "Integration %q could not be reached within %s; nothing was sent.", it.Name, c.timeout)
+		return newError(NotSent, ErrTimeout, "The service %q could not be reached within %s; nothing was sent.", it.Name, c.timeout)
 	default:
-		return newError(NotSent, ErrUnreachable, "Integration %q could not be reached; nothing was sent.", it.Name)
+		return newError(NotSent, ErrUnreachable, "The service %q could not be reached; nothing was sent.", it.Name)
 	}
 }
 

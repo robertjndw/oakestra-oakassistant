@@ -1,8 +1,10 @@
+import { plural } from '@oakestra/ui';
+
 import type { AssistMessage, AssistQuestion, AssistReply, WorkflowDefinition } from '../api/types';
 import { listSteps } from '../designer/model';
 
 /** The server refuses a request past these, so the client trims instead of failing a long conversation. */
-export const MAX_MESSAGES = 20;
+const MAX_MESSAGES = 20;
 export const MAX_BYTES = 32 * 1024;
 
 /** One request and what came back. Neither a reply nor an error means the turn is still running. */
@@ -60,6 +62,5 @@ export const definitionToSend = (proposal: WorkflowDefinition | undefined, draft
 
 /** "Proposed a workflow with 2 triggers and 5 steps": steps are counted through branches, lanes and repeats, the finally steps too. */
 export function describeProposal(def: WorkflowDefinition): string {
-  const n = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-  return `Proposed a workflow with ${n(def.triggers?.length ?? 0, 'trigger')} and ${n(listSteps(def).length, 'step')}`;
+  return `Proposed a workflow with ${plural(def.triggers?.length ?? 0, 'trigger')} and ${plural(listSteps(def).length, 'step')}`;
 }

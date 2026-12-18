@@ -117,7 +117,7 @@ func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
 	c, err := a.opts.Forges.CreateConnection(r.Context(), in)
 	if err != nil {
 		if errors.Is(err, forge.ErrDuplicate) {
-			err = httpx.Conflict("a connection named %q exists already", in.Name)
+			err = httpx.Conflict("An account named %q exists already.", in.Name)
 		}
 		httpx.WriteError(w, r, storeError(err))
 		return
@@ -193,7 +193,7 @@ func (a *API) updateConnection(w http.ResponseWriter, r *http.Request) {
 	c, err := a.opts.Forges.UpdateConnection(r.Context(), cur.ID, patch)
 	if err != nil {
 		if errors.Is(err, forge.ErrDuplicate) {
-			err = httpx.Conflict("a connection named %q exists already", name)
+			err = httpx.Conflict("An account named %q exists already.", name)
 		}
 		httpx.WriteError(w, r, storeError(err))
 		return
@@ -275,7 +275,7 @@ func (a *API) validateConnection(p forge.Platform, name, baseURL string, cfg map
 	}
 	for _, k := range slices.Sorted(maps.Keys(cfg)) {
 		if !known[k] {
-			return fieldError(k, "is not a setting of %s connections", p.Name)
+			return fieldError(k, "is not a setting of %s accounts", p.Name)
 		}
 	}
 	if !withSecret {
@@ -313,7 +313,7 @@ func normalizeHandle(s string) string { return strings.TrimPrefix(strings.TrimSp
 
 func validateHandle(p forge.Platform, handle string) error {
 	if handle != "" && !p.Handle {
-		return fieldError("handle", "is not used for %s connections", p.Name)
+		return fieldError("handle", "is not used for %s accounts", p.Name)
 	}
 	if handle != "" && !handleRe.MatchString(handle) {
 		return fieldError("handle", "must be the login of one account, such as OakAssistant")

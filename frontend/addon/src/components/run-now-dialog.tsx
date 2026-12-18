@@ -20,7 +20,7 @@ import { useState } from 'react';
 
 import { type RunDetail, useRepositories, useWorkflows } from '../api';
 import { BulkRun } from './bulk-run';
-import { RunWorkflowForm, runTargets } from './run-workflow-form';
+import { RunWorkflowForm, runTargets, usableRepositoriesOf } from './run-workflow-form';
 
 type Scope = 'one' | 'many';
 
@@ -34,30 +34,27 @@ export function RunNowDialog({
   open,
   onOpenChange,
   workflowId,
-  repositoryId,
-  title = 'Run now',
+  enabled,
   onStarted,
   onViewRuns,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Fixes the workflow, as on a workflow's own page. */
-  workflowId?: string;
-  /** Fixes the repository, as on a repository's own page. */
-  repositoryId?: string;
-  title?: string;
+  workflowId: string;
+  /** Whether the workflow is switched on; the server only accepts a dry run for one that is off. */
+  enabled: boolean;
   onStarted: (run: RunDetail) => void;
   /** After a batch was started: show the runs of that workflow and repository. */
   onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
   const [chosen, setScope] = useState<Scope>();
   const workflows = useWorkflows();
-  const fixed = workflowId ? workflows.data?.find((w) => w.id === workflowId) : undefined;
-  const kinds = fixed ? runTargets(fixed.definition).kinds : undefined;
+  const current = workflows.data?.find((w) => w.id === workflowId);
+  const kinds = current ? runTargets(current.definition).kinds : undefined;
   // Which view opens depends on the workflow, so nothing is shown before it is known: a form that turns into a list would jump.
-  const loading = !!workflowId && !workflows.data && !workflows.isError;
+  const loading = !workflows.data && !workflows.isError;
   // The list holds open issues, so a workflow that can only be about pull requests has nothing to offer it.
-  const canList = workflowId ? !!kinds?.includes('issue') : true;
+  const canList = !!kinds?.includes('issue');
   const scope: Scope = canList ? (chosen ?? 'many') : 'one';
   const byNumber = kinds?.length === 1 ? 'Run on an issue by its number instead' : 'Run on an issue or pull request by its number instead';
   // Every open starts with the list again.
@@ -72,7 +69,7 @@ export function RunNowDialog({
         className={scope === 'many' && !loading ? 'oas:flex oas:max-h-[min(46rem,calc(100dvh-2rem))] oas:flex-col' : undefined}
       >
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle>{current ? `Run ${current.name} now` : 'Run now'}</DialogTitle>
           <DialogDescription>
             {scope === 'one'
               ? kinds?.length === 1
@@ -91,7 +88,7 @@ export function RunNowDialog({
               idPrefix="run-now"
               autoFocusNumber
               workflowId={workflowId}
-              repositoryId={repositoryId}
+              enabled={enabled}
               onStarted={(run) => {
                 setScope(undefined);
                 onStarted(run);
@@ -108,7 +105,7 @@ export function RunNowDialog({
           <>
             <ManyIssues
               workflowId={workflowId}
-              repositoryId={repositoryId}
+              enabled={enabled}
               onCancel={close}
               onViewRuns={(w, r) => {
                 setScope(undefined);
@@ -125,70 +122,40 @@ export function RunNowDialog({
   );
 }
 
-function ManyIssues({ workflowId, repositoryId, onCancel, onViewRuns }: { workflowId?: string; repositoryId?: string; onCancel: () => void; onViewRuns: (workflowId: string, repositoryId: string) => void }) {
+function ManyIssues({ workflowId, enabled, onCancel, onViewRuns }: { workflowId: string; enabled: boolean; onCancel: () => void; onViewRuns: (workflowId: string, repositoryId: string) => void }) {
   const repositories = useRepositories();
   const workflows = useWorkflows();
-  const usableWorkflows = workflows.data?.filter((w) => w.enabled && w.repository_ids.length > 0) ?? [];
-  const [pickedWorkflow, setWorkflow] = useState('');
-  // Derived rather than initial state: the lists may still be loading when the scope is chosen.
-  const workflow = workflowId ?? (pickedWorkflow || (usableWorkflows.length === 1 ? (usableWorkflows[0]?.id ?? '') : ''));
-  const current = workflows.data?.find((w) => w.id === workflow);
-  const usable = repositories.data?.filter((r) => r.enabled && (!current || current.repository_ids.includes(r.id))) ?? [];
+  const current = workflows.data?.find((w) => w.id === workflowId);
+  const usable = usableRepositoriesOf(repositories.data ?? [], current);
   const [picked, setRepository] = useState('');
-  const repository = repositoryId ?? (picked || (usable.length === 1 ? (usable[0]?.id ?? '') : ''));
+  // Derived rather than initial state: the list may still be loading when the scope is chosen.
+  const repository = picked || (usable.length === 1 ? (usable[0]?.id ?? '') : '');
 
   return (
     <>
       <div className="oas:flex oas:shrink-0 oas:flex-wrap oas:gap-4">
-        {workflowId ? null : (
-          <Field className="oas:min-w-56 oas:flex-1">
-            <FieldLabel htmlFor="run-many-workflow">Workflow</FieldLabel>
-            <Select
-              value={workflow}
-              onValueChange={(next) => {
-                setWorkflow(next);
-                setRepository('');
-              }}
-            >
-              <SelectTrigger id="run-many-workflow" className="oas:w-full">
-                <SelectValue placeholder="Choose a workflow" />
-              </SelectTrigger>
-              <SelectContent>
-                {usableWorkflows.map((w) => (
-                  <SelectItem key={w.id} value={w.id}>
-                    {w.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        )}
-        {repositoryId ? null : (
-          <Field className="oas:min-w-56 oas:flex-1">
-            <FieldLabel htmlFor="run-many-repository">Repository</FieldLabel>
-            <Select value={repository} onValueChange={setRepository}>
-              <SelectTrigger id="run-many-repository" className="oas:w-full">
-                <SelectValue placeholder="Choose a repository" />
-              </SelectTrigger>
-              <SelectContent>
-                {usable.map((r) => (
-                  <SelectItem key={r.id} value={r.id}>
-                    {r.full_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        )}
+        <Field className="oas:min-w-56 oas:flex-1">
+          <FieldLabel htmlFor="run-many-repository">Repository</FieldLabel>
+          <Select value={repository} onValueChange={setRepository}>
+            <SelectTrigger id="run-many-repository" className="oas:w-full">
+              <SelectValue placeholder="Choose a repository" />
+            </SelectTrigger>
+            <SelectContent>
+              {usable.map((r) => (
+                <SelectItem key={r.id} value={r.id}>
+                  {r.full_name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
       </div>
-      {repository && workflow ? (
-        <BulkRun key={`${workflow}/${repository}`} workflowId={workflow} repositoryId={repository} workflowName={current?.name} onCancel={onCancel} onViewRuns={onViewRuns} />
+      {repository ? (
+        <BulkRun key={repository} workflowId={workflowId} repositoryId={repository} enabled={enabled} onCancel={onCancel} onViewRuns={onViewRuns} />
       ) : (
         <>
           <DialogBody>
-            <p className="oas:text-sm oas:text-muted-foreground">
-              {usableWorkflows.length === 0 ? 'No workflow with a Repository trigger is switched on yet.' : 'Choose a workflow and a repository to list its open issues.'}
-            </p>
+            <p className="oas:text-sm oas:text-muted-foreground">{usable.length === 0 ? 'Every repository of this workflow is paused. Resume one on its page under Integrations to run here.' : 'Choose a repository to list its open issues.'}</p>
           </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={onCancel}>

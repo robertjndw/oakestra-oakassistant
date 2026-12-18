@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/reviewfmt"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
@@ -68,12 +68,12 @@ func stepEnv(f forge.Forge, repo forge.Repository, pr forge.PullRequest, uses st
 // valueMap is the review output of a review step for raw, about head.
 func valueMap(t *testing.T, raw, head string) map[string]any {
 	t.Helper()
-	var r featurekit.ReviewResult
+	var r kit.ReviewResult
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
 		t.Fatal(err)
 	}
 	if r.Findings == nil {
-		r.Findings = []featurekit.ReviewFinding{}
+		r.Findings = []kit.ReviewFinding{}
 	}
 	b, err := json.Marshal(Value{Verdict: r.Verdict, Summary: r.Summary, Findings: r.Findings, HeadSHA: head})
 	if err != nil {
@@ -105,7 +105,7 @@ func (c *claims) claim() *steps.Claim {
 }
 
 // post runs review.post on pr with the review value rv and the inputs
-// with; request_changes is on unless with says otherwise, as in the
+// with; request_changes is off unless with says otherwise, as in the
 // catalog.
 func post(t *testing.T, f forge.Forge, repo forge.Repository, pr forge.PullRequest, rv any, with map[string]any, dry bool) (steps.Result, error) {
 	t.Helper()
@@ -145,7 +145,7 @@ func TestPrepare(t *testing.T) {
 	f, repo := setup(t)
 	pr := addPull(f, forge.PullRequest{IsFork: true, Body: "Fixes the thing."})
 	prevResult := `{"verdict":"comment","summary":"old round","findings":[]}`
-	env := stepEnv(f, repo, pr, ReviewStep, inputs(t, ReviewStep, map[string]any{"instructions": "  Focus on error handling.\n  "}, nil))
+	env := stepEnv(f, repo, pr, ReviewStep, inputs(t, ReviewStep, map[string]any{"instructions": "  Focus on error handling.\n  ", "request_changes": true}, nil))
 	env.Previous = &steps.Previous{RunID: "run0", Outputs: map[string]any{"result": valueMap(t, prevResult, "older")}}
 	p, err := NewReview().Prepare(t.Context(), env)
 	if err != nil {
@@ -160,7 +160,7 @@ func TestPrepare(t *testing.T) {
 	if !p.Subject.Fork || p.Subject.Body != "Fixes the thing." || p.Refs.BaseSHA != pr.BaseSHA || p.Refs.HeadSHA != pr.HeadSHA {
 		t.Errorf("prepared = %+v", p)
 	}
-	var in featurekit.ReviewInputs
+	var in kit.ReviewInputs
 	if err := json.Unmarshal(p.Inputs, &in); err != nil {
 		t.Fatal(err)
 	}
@@ -196,11 +196,11 @@ func TestPrepareVariants(t *testing.T) {
 		posted   bool
 		prevHead string // "" for no previous review in the prompt
 	}{
-		{"own branch, request_changes on", forge.PullRequest{}, nil, nil, jobs.CheckoutOwnHead, true, ""},
-		{"request_changes off tells the model it only comments", forge.PullRequest{}, map[string]any{"request_changes": false}, nil,
+		{"own branch, request_changes on", forge.PullRequest{}, map[string]any{"request_changes": true}, nil, jobs.CheckoutOwnHead, true, ""},
+		{"request_changes off by default tells the model it only comments", forge.PullRequest{}, nil, nil,
 			jobs.CheckoutOwnHead, false, ""},
-		{"fork", forge.PullRequest{IsFork: true}, nil, nil, jobs.CheckoutForkHead, true, ""},
-		{"previous review of the same head is not shown", forge.PullRequest{}, nil, &steps.Previous{Outputs: map[string]any{}}, jobs.CheckoutOwnHead, true, ""},
+		{"fork", forge.PullRequest{IsFork: true}, map[string]any{"request_changes": true}, nil, jobs.CheckoutForkHead, true, ""},
+		{"previous review of the same head is not shown", forge.PullRequest{}, map[string]any{"request_changes": true}, &steps.Previous{Outputs: map[string]any{}}, jobs.CheckoutOwnHead, true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,7 +215,7 @@ func TestPrepareVariants(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var in featurekit.ReviewInputs
+			var in kit.ReviewInputs
 			if err := json.Unmarshal(p.Inputs, &in); err != nil {
 				t.Fatal(err)
 			}
@@ -237,7 +237,7 @@ func TestPrepareNeedsAPullRequest(t *testing.T) {
 
 func TestResultSchemaAndWording(t *testing.T) {
 	got, err := NewReview().ResultSchema(steps.Env{})
-	if err != nil || string(got) != string(featurekit.PRReviewSchema()) {
+	if err != nil || string(got) != string(kit.ReviewSchema()) {
 		t.Errorf("schema differs from the kit's: %v", err)
 	}
 	what, setting := NewReview().StepsWording()
@@ -294,11 +294,10 @@ func TestPost(t *testing.T) {
 		wantVerdict forge.Verdict
 		wantPosted  bool
 	}{
-		{"apply requests changes", nil, false, forge.VerdictRequestChanges, true},
-		{"apply with option off comments", map[string]any{"request_changes": false}, false, forge.VerdictComment, true},
-		// The suggest template is the same step with request_changes off.
-		{"suggest never requests changes", map[string]any{"request_changes": false}, false, forge.VerdictComment, true},
-		{"dry run writes nothing", nil, true, forge.VerdictRequestChanges, false},
+		{"request_changes on requests changes", map[string]any{"request_changes": true}, false, forge.VerdictRequestChanges, true},
+		{"request_changes off comments", map[string]any{"request_changes": false}, false, forge.VerdictComment, true},
+		{"the default never requests changes", nil, false, forge.VerdictComment, true},
+		{"dry run writes nothing", map[string]any{"request_changes": true}, true, forge.VerdictRequestChanges, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -312,7 +311,7 @@ func TestPost(t *testing.T) {
 			if len(prev.Comments) != 2 || prev.Comments[1].StartLine != 1 {
 				t.Errorf("inline comments = %+v", prev.Comments)
 			}
-			if !strings.Contains(prev.Body, "Elsewhere") || !strings.Contains(prev.Body, "<!-- oakassistant:pr_review:"+pr.HeadSHA) {
+			if !strings.Contains(prev.Body, "Elsewhere") || !strings.Contains(prev.Body, "<!-- oakassistant:review:"+pr.HeadSHA) {
 				t.Errorf("body misses the folded finding or the marker:\n%s", prev.Body)
 			}
 			if !strings.Contains(prev.Comments[0].Body, "```suggestion\nfunc a() { return }\n```") {
@@ -514,12 +513,12 @@ func TestPostCapsAndRejects(t *testing.T) {
 	with := map[string]any{"inline_min_severity": "nit", "max_inline_comments": int64(25)}
 
 	var many []string
-	for range featurekit.MaxFindings + 5 {
+	for range kit.MaxFindings + 5 {
 		many = append(many, `{"path":"main.go","line":1,"severity":"nit","title":"t","body":"b"}`)
 	}
-	raw := `{"verdict":"comment","summary":"` + strings.Repeat("s", featurekit.MaxSummaryLen+50) + `","findings":[` + strings.Join(many, ",") + `]}`
+	raw := `{"verdict":"comment","summary":"` + strings.Repeat("s", kit.MaxSummaryLen+50) + `","findings":[` + strings.Join(many, ",") + `]}`
 	res := mustPost(t, f, repo, pr, valueMap(t, raw, pr.HeadSHA), with, true)
-	if len(res.Preview.Comments) != featurekit.MaxFindings || len(res.Preview.Notes) < 2 {
+	if len(res.Preview.Comments) != kit.MaxFindings || len(res.Preview.Notes) < 2 {
 		t.Errorf("comments = %d, notes = %q", len(res.Preview.Comments), res.Preview.Notes)
 	}
 
@@ -565,10 +564,10 @@ func TestPostDefusesModelText(t *testing.T) {
 	const zw = "@\u200b"
 	f, repo := setup(t)
 	pr := addPull(f, forge.PullRequest{})
-	res := featurekit.ReviewResult{Verdict: "comment", Summary: "cc @summary <!-- oakassistant:issue_triage -->",
-		Findings: []featurekit.ReviewFinding{
+	res := kit.ReviewResult{Verdict: "comment", Summary: "cc @summary <!-- oakassistant:triage -->",
+		Findings: []kit.ReviewFinding{
 			{Path: "main.go", Line: 2, Severity: "major", Title: "ping @title", Body: "cc @body\n```\nopen fence",
-				Suggestion: "@keep(x)\n<!-- oakassistant:pr_review:other -->"},
+				Suggestion: "@keep(x)\n<!-- oakassistant:review:other -->"},
 			{Path: "main.go", Line: 2, Severity: "minor", Title: "t", Body: "b", Suggestion: "x\n```\n@escaped"},
 			{Path: "docs/a`b.md\n@path", Line: 9, Severity: "nit", Title: "folded @folded", Body: "cc @foldedbody"},
 		}}
@@ -582,7 +581,7 @@ func TestPostDefusesModelText(t *testing.T) {
 		present          bool
 	}{
 		{"summary mention", prev.Body, zw + "summary", true},
-		{"summary marker", prev.Body, "<!-- oakassistant:issue_triage", false},
+		{"summary marker", prev.Body, "<!-- oakassistant:triage", false},
 		{"folded title", prev.Body, zw + "folded", true},
 		{"folded body", prev.Body, zw + "foldedbody", true},
 		{"folded path is code", prev.Body, "``docs/a`b.md " + zw + "path:9``", false},
@@ -590,7 +589,7 @@ func TestPostDefusesModelText(t *testing.T) {
 		{"title", prev.Comments[0].Body, zw + "title", true},
 		{"body", prev.Comments[0].Body, zw + "body", true},
 		{"suggestion kept intact", prev.Comments[0].Body, "```suggestion\n@keep(x)\n", true},
-		{"suggestion cannot carry the review marker", prev.Comments[0].Body, "<!-- oakassistant:pr_review:other", false},
+		{"suggestion cannot carry the review marker", prev.Comments[0].Body, "<!-- oakassistant:review:other", false},
 		{"fence-like suggestion is not a suggestion", prev.Comments[1].Body, "suggestion\n", false},
 		{"fence-like suggestion is defused", prev.Comments[1].Body, zw + "escaped", true},
 	}
@@ -620,9 +619,9 @@ func setupTwoHunks(t *testing.T) (*forgetest.Fake, forge.Repository, forge.PullR
 	return f, repo, pr
 }
 
-func postFindings(t *testing.T, f forge.Forge, repo forge.Repository, pr forge.PullRequest, with map[string]any, dry bool, fs ...featurekit.ReviewFinding) *steps.Preview {
+func postFindings(t *testing.T, f forge.Forge, repo forge.Repository, pr forge.PullRequest, with map[string]any, dry bool, fs ...kit.ReviewFinding) *steps.Preview {
 	t.Helper()
-	raw, err := json.Marshal(featurekit.ReviewResult{Verdict: "comment", Summary: "Summary.", Findings: fs})
+	raw, err := json.Marshal(kit.ReviewResult{Verdict: "comment", Summary: "Summary.", Findings: fs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,10 +629,10 @@ func postFindings(t *testing.T, f forge.Forge, repo forge.Repository, pr forge.P
 }
 
 func TestPlacement(t *testing.T) {
-	long := strings.Repeat("x", featurekit.MaxSuggestionLen+10)
+	long := strings.Repeat("x", kit.MaxSuggestionLen+10)
 	tests := []struct {
 		name    string
-		finding featurekit.ReviewFinding
+		finding kit.ReviewFinding
 		// inline is the expected comment's line and start line; line 0
 		// means the finding must land in the body under section.
 		line, start int
@@ -643,29 +642,29 @@ func TestPlacement(t *testing.T) {
 		in, out []string
 		note    string
 	}{
-		{name: "line on the diff", finding: featurekit.ReviewFinding{Path: "main.go", Line: 2, Suggestion: "func a() { return }"},
+		{name: "line on the diff", finding: kit.ReviewFinding{Path: "main.go", Line: 2, Suggestion: "func a() { return }"},
 			line: 2, in: []string{"```suggestion\nfunc a() { return }\n```"}},
-		{name: "range in one hunk", finding: featurekit.ReviewFinding{Path: "./main.go", StartLine: 2, Line: 3, Suggestion: "func a() {}\nfunc b() {}\n"},
+		{name: "range in one hunk", finding: kit.ReviewFinding{Path: "./main.go", StartLine: 2, Line: 3, Suggestion: "func a() {}\nfunc b() {}\n"},
 			line: 3, start: 2, in: []string{"```suggestion\nfunc a() {}\nfunc b() {}\n```"}},
-		{name: "range across hunks is demoted", finding: featurekit.ReviewFinding{Path: "main.go", StartLine: 3, Line: 13, Suggestion: "y"},
+		{name: "range across hunks is demoted", finding: kit.ReviewFinding{Path: "main.go", StartLine: 3, Line: 13, Suggestion: "y"},
 			line: 13, in: []string{"Suggested replacement for lines 3-13:\n\n```\ny\n```"}, out: []string{"```suggestion"}, note: "separate parts of the diff"},
-		{name: "range ending off the diff", finding: featurekit.ReviewFinding{Path: "main.go", StartLine: 2, Line: 8, Suggestion: "y"},
+		{name: "range ending off the diff", finding: kit.ReviewFinding{Path: "main.go", StartLine: 2, Line: 8, Suggestion: "y"},
 			section: "Outside the diff", in: []string{"`main.go:2-8`", "Suggested replacement for lines 2-8:"}, out: []string{"```suggestion"}},
-		{name: "start line not before line", finding: featurekit.ReviewFinding{Path: "main.go", StartLine: 3, Line: 3, Suggestion: "y"},
+		{name: "start line not before line", finding: kit.ReviewFinding{Path: "main.go", StartLine: 3, Line: 3, Suggestion: "y"},
 			line: 3, in: []string{"```suggestion\ny\n```"}},
-		{name: "whole file", finding: featurekit.ReviewFinding{Path: "main.go"},
+		{name: "whole file", finding: kit.ReviewFinding{Path: "main.go"},
 			section: "Files", in: []string{"`main.go`"}},
-		{name: "general", finding: featurekit.ReviewFinding{Line: 4},
+		{name: "general", finding: kit.ReviewFinding{Line: 4},
 			section: "General", out: []string{"`:4`"}},
-		{name: "line not on the diff", finding: featurekit.ReviewFinding{Path: "main.go", Line: 7, Suggestion: "y"},
+		{name: "line not on the diff", finding: kit.ReviewFinding{Path: "main.go", Line: 7, Suggestion: "y"},
 			section: "Outside the diff", in: []string{"`main.go:7`", "Suggested replacement:\n\n```\ny\n```"}, out: []string{"```suggestion"},
 			note: "not on a changed line"},
-		{name: "file without patch", finding: featurekit.ReviewFinding{Path: "gen.bin", Line: 1},
+		{name: "file without patch", finding: kit.ReviewFinding{Path: "gen.bin", Line: 1},
 			section: "Outside the diff", in: []string{"`gen.bin:1`"}},
-		{name: "below the threshold", finding: featurekit.ReviewFinding{Path: "main.go", Line: 2, Severity: "nit", Suggestion: "y"},
+		{name: "below the threshold", finding: kit.ReviewFinding{Path: "main.go", Line: 2, Severity: "nit", Suggestion: "y"},
 			section: "<details>", in: []string{"`main.go:2`", "**Nit: Problem**", "</details>", "Suggested replacement:\n\n```\ny\n```"},
 			out: []string{"```suggestion"}, note: "below the inline severity threshold"},
-		{name: "clipped suggestion", finding: featurekit.ReviewFinding{Path: "main.go", Line: 2, Suggestion: long},
+		{name: "clipped suggestion", finding: kit.ReviewFinding{Path: "main.go", Line: 2, Suggestion: long},
 			line: 2, in: []string{"(shortened to the length limit):\n\n```\nxxx"}, out: []string{"```suggestion"}, note: "cut at the length limit"},
 	}
 	for _, tt := range tests {
@@ -719,7 +718,7 @@ func TestPlacement(t *testing.T) {
 			if tt.note != "" && !strings.Contains(strings.Join(prev.Notes, " "), tt.note) {
 				t.Errorf("notes = %q, want one about %q", prev.Notes, tt.note)
 			}
-			if !strings.HasSuffix(prev.Body, "<!-- oakassistant:pr_review:"+pr.HeadSHA+" -->") {
+			if !strings.HasSuffix(prev.Body, "<!-- oakassistant:review:"+pr.HeadSHA+" -->") {
 				t.Errorf("the marker is not last:\n%s", prev.Body)
 			}
 		})
@@ -729,10 +728,10 @@ func TestPlacement(t *testing.T) {
 func TestPostPostsWhatThePreviewShows(t *testing.T) {
 	f, repo, pr := setupTwoHunks(t)
 	prev := postFindings(t, f, repo, pr, nil, false,
-		featurekit.ReviewFinding{Path: "main.go", Line: 13, Severity: "minor", Title: "Later", Body: "b"},
-		featurekit.ReviewFinding{Path: "main.go", StartLine: 2, Line: 3, Severity: "critical", Title: "Range", Body: "b", Suggestion: "a\nb"},
-		featurekit.ReviewFinding{Path: "gen.bin", Line: 4, Severity: "major", Title: "Off", Body: "b"},
-		featurekit.ReviewFinding{Severity: "nit", Title: "General", Body: "b"},
+		kit.ReviewFinding{Path: "main.go", Line: 13, Severity: "minor", Title: "Later", Body: "b"},
+		kit.ReviewFinding{Path: "main.go", StartLine: 2, Line: 3, Severity: "critical", Title: "Range", Body: "b", Suggestion: "a\nb"},
+		kit.ReviewFinding{Path: "gen.bin", Line: 4, Severity: "major", Title: "Off", Body: "b"},
+		kit.ReviewFinding{Severity: "nit", Title: "General", Body: "b"},
 	)
 	reviews := f.Reviews(repoA, pr.Number)
 	if len(reviews) != 1 {
@@ -772,8 +771,8 @@ func (s staleDiff) GetPullDiff(ctx context.Context, r forge.Repo, n int) (forge.
 func TestPostPreviewAfterForgeFallback(t *testing.T) {
 	f, repo, pr := setupTwoHunks(t)
 	prev := postFindings(t, staleDiff{f}, repo, pr, nil, false,
-		featurekit.ReviewFinding{Path: "main.go", Line: 2, Severity: "major", Title: "Kept", Body: "b"},
-		featurekit.ReviewFinding{Path: "extra.go", Line: 1, Severity: "major", Title: "Refused", Body: "b"},
+		kit.ReviewFinding{Path: "main.go", Line: 2, Severity: "major", Title: "Kept", Body: "b"},
+		kit.ReviewFinding{Path: "extra.go", Line: 1, Severity: "major", Title: "Refused", Body: "b"},
 	)
 	rv := f.Reviews(repoA, pr.Number)[0]
 	if rv.Body != prev.Body || len(prev.Comments) != 1 || len(rv.Comments) != 1 || prev.Comments[0].Line != 2 {
@@ -785,7 +784,7 @@ func TestPostPreviewAfterForgeFallback(t *testing.T) {
 }
 
 func TestInlineThresholdAndCap(t *testing.T) {
-	findings := []featurekit.ReviewFinding{
+	findings := []kit.ReviewFinding{
 		{Path: "main.go", Line: 13, Severity: "minor", Title: "Minor13", Body: "b"},
 		{Path: "main.go", Line: 12, Severity: "major", Title: "Major12", Body: "b"},
 		{Path: "main.go", Line: 3, Severity: "major", Title: "Major3", Body: "b"},
@@ -842,13 +841,13 @@ func TestDefaultLayout(t *testing.T) {
 		{"path":"docs/a.md","line":9,"severity":"minor","title":"Off diff","body":"Not changed here."},
 		{"path":"main.go","line":3,"severity":"nit","title":"Small","body":"Rename."}]}`
 	prev := mustPost(t, f, repo, pr, valueMap(t, raw, pr.HeadSHA), map[string]any{"request_changes": false}, true).Preview
-	wantBody := "**OakAssistant review** of " + featurekit.ShortSHA(pr.HeadSHA) + " · Findings: 1 major, 3 minor, 1 nit\n\nAdds a and b.\n\n" +
-		"_The reviewer asked for changes before merging. This repository only lets OakAssistant comment, so the review does not block the merge._\n\n" +
+	wantBody := "**OakAssistant review** of " + kit.ShortSHA12(pr.HeadSHA) + " · Findings: 1 major, 3 minor, 1 nit\n\nAdds a and b.\n\n" +
+		"_The reviewer asked for changes before merging. OakAssistant only comments here, so this review does not block the merge._\n\n" +
 		"#### General\n\n**Minor: General point**\n\nAdd a migration.\n\n" +
 		"#### Files\n\n`main.go`\n\n**Minor: File point**\n\nSplit the file.\n\n" +
 		"#### Outside the diff\n\n`docs/a.md:9`\n\n**Minor: Off diff**\n\nNot changed here.\n\n" +
 		"<details>\n<summary>1 more finding (lower severity or over the inline limit)</summary>\n\n`main.go:3`\n\n**Nit: Small**\n\nRename.\n\n</details>\n\n" +
-		"<!-- oakassistant:pr_review:" + pr.HeadSHA + " -->"
+		"<!-- oakassistant:review:" + pr.HeadSHA + " -->"
 	if prev.Body != wantBody {
 		t.Errorf("body =\n%s\nwant\n%s", prev.Body, wantBody)
 	}
@@ -862,8 +861,8 @@ func TestCustomTemplates(t *testing.T) {
 	prev := postFindings(t, f, repo, pr, map[string]any{
 		"comment_template": "[{{severity}}] {{title}} ({{lines}} of {{path}})\n\n{{body}}",
 		"summary_template": "Review of {{sha}}: {{stats}}\n\n\n\n{{verdict_note}}\n\n{{summary}}"}, true,
-		featurekit.ReviewFinding{Path: "main.go", StartLine: 2, Line: 3, Severity: "major", Title: "T {{body}}", Body: "B", Suggestion: "s"},
-		featurekit.ReviewFinding{Path: "docs/a.md", Line: 9, Severity: "minor", Title: "Off", Body: "b"},
+		kit.ReviewFinding{Path: "main.go", StartLine: 2, Line: 3, Severity: "major", Title: "T {{body}}", Body: "B", Suggestion: "s"},
+		kit.ReviewFinding{Path: "docs/a.md", Line: 9, Severity: "minor", Title: "Off", Body: "b"},
 	)
 	if len(prev.Comments) != 1 {
 		t.Fatalf("comments = %+v", prev.Comments)
@@ -871,7 +870,7 @@ func TestCustomTemplates(t *testing.T) {
 	if got, want := prev.Comments[0].Body, "[Major] T {{body}} (lines 2-3 of `main.go`)\n\nB\n\n```suggestion\ns\n```"; got != want {
 		t.Errorf("comment =\n%q\nwant\n%q", got, want)
 	}
-	wantStart := "Review of " + featurekit.ShortSHA(pr.HeadSHA) + ": Findings: 1 major, 1 minor\n\nSummary.\n\n#### Outside the diff\n\n[Minor] Off (line 9 of `docs/a.md`)\n\nb\n\n<!--"
+	wantStart := "Review of " + kit.ShortSHA12(pr.HeadSHA) + ": Findings: 1 major, 1 minor\n\nSummary.\n\n#### Outside the diff\n\n[Minor] Off (line 9 of `docs/a.md`)\n\nb\n\n<!--"
 	if !strings.HasPrefix(prev.Body, wantStart) {
 		t.Errorf("body =\n%q\nwant prefix\n%q", prev.Body, wantStart)
 	}
@@ -882,7 +881,7 @@ func TestCustomTemplates(t *testing.T) {
 func TestInvalidTemplateFallsBack(t *testing.T) {
 	f, repo, pr := setupTwoHunks(t)
 	prev := postFindings(t, f, repo, pr, map[string]any{"comment_template": "{{nope}}", "summary_template": "<!-- oakassistant:x {{findings}}"}, true,
-		featurekit.ReviewFinding{Path: "main.go", Line: 2, Severity: "major", Title: "T", Body: "B"})
+		kit.ReviewFinding{Path: "main.go", Line: 2, Severity: "major", Title: "T", Body: "B"})
 	if len(prev.Comments) != 1 || !strings.HasPrefix(prev.Comments[0].Body, "**Major: T**") ||
 		!strings.HasPrefix(prev.Body, "**OakAssistant review**") {
 		t.Errorf("did not fall back to the defaults: %+v", prev)
@@ -948,7 +947,7 @@ func TestCheckInputs(t *testing.T) {
 		{map[string]any{"summary_template": "{{title}}"}, "summary_template uses the unknown placeholder(s) {{title}}"},
 		{map[string]any{"summary_template": strings.Repeat("a", reviewfmt.MaxSummaryTemplate+1)}, "summary_template may be at most 4000 characters"},
 		{map[string]any{"comment_template": "Fix: {{suggestion}}"}, "must have {{suggestion}} on a line of its own"},
-		{map[string]any{"summary_template": "x <!-- oakassistant:pr_review:abc -->"}, "must not contain"},
+		{map[string]any{"summary_template": "x <!-- oakassistant:review:abc -->"}, "must not contain"},
 	}
 	for _, tt := range tests {
 		got := NewPost().CheckInputs(tt.with)
@@ -962,17 +961,17 @@ func TestCheckInputs(t *testing.T) {
 // bounds.
 func TestDefaultInputs(t *testing.T) {
 	in := inputs(t, PostStep, nil, nil)
-	if in["request_changes"] != true || in["inline_min_severity"] != reviewfmt.DefaultInlineMinSeverity ||
-		intInput(in, "max_inline_comments", -1) != reviewfmt.DefaultMaxInlineComments ||
+	if in["request_changes"] != false || in["inline_min_severity"] != reviewfmt.DefaultInlineMinSeverity ||
+		steps.IntInput(in, "max_inline_comments", -1) != reviewfmt.DefaultMaxInlineComments ||
 		in["comment_template"] != "" || in["summary_template"] != "" {
 		t.Errorf("defaults = %v", in)
 	}
 	typ, _ := testCatalog(t).Step(PostStep)
-	if mi, _ := typ.Input("max_inline_comments"); mi.Max == nil || int(*mi.Max) != featurekit.MaxFindings {
-		t.Errorf("max_inline_comments bound = %+v, want %d", mi.Max, featurekit.MaxFindings)
+	if mi, _ := typ.Input("max_inline_comments"); mi.Max == nil || int(*mi.Max) != kit.MaxFindings {
+		t.Errorf("max_inline_comments bound = %+v, want %d", mi.Max, kit.MaxFindings)
 	}
 	r := inputs(t, ReviewStep, nil, nil)
-	if r["instructions"] != "" || r["request_changes"] != true {
+	if r["instructions"] != "" || r["request_changes"] != false {
 		t.Errorf("review defaults = %v", r)
 	}
 	rt, _ := testCatalog(t).Step(ReviewStep)

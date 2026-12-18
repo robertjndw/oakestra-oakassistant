@@ -9,7 +9,7 @@ import { TemplateText } from './template-text';
 import { templateOf, ValuePicker } from './value-picker';
 
 /** The built-in prompt of a step type, when its catalog entry gives one. */
-export const builtInPrompt = (input: CatalogInput): string | undefined => (typeof input.default === 'string' && input.default !== '' ? input.default : undefined);
+const builtInPrompt = (input: CatalogInput): string | undefined => (typeof input.default === 'string' && input.default !== '' ? input.default : undefined);
 
 /**
  * What the prompt becomes when its text is edited: nothing is stored while it equals the built-in

@@ -97,7 +97,7 @@ func (f *docsFlow) respond(req agenttest.Request, _ int) agenttest.Turn {
 	return agenttest.FinishTurn(f.finish)
 }
 
-// docsDef is the plan's example (workflow/testdata/docs-follow-up.yaml) on
+// docsDef is the docs follow-up example (workflow/testdata/docs-follow-up.yaml) on
 // the flow's repositories.
 func docsDef(t *testing.T) *workflow.Definition {
 	t.Helper()

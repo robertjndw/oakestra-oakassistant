@@ -12,11 +12,11 @@ import (
 //go:embed templates/*.yaml
 var templateFS embed.FS
 
-// Template is a built-in workflow: today's features as definitions, in
+// Template is a built-in workflow: the workflows the assistant ships with, in
 // the YAML they are written in (comments included, which explain the
 // variants and which options became structure).
 type Template struct {
-	// ID is the file name without .yaml, such as "fix-issue".
+	// ID is the file name without .yaml, such as "fix-with-approval".
 	ID   string
 	YAML []byte
 	// Category is the domain a builder lists the template under, one of
@@ -39,17 +39,17 @@ func TemplateCategories() []string {
 // templateCategories keeps the category out of the YAML, which is the
 // definition itself; a test fails for a template with no entry.
 var templateCategories = map[string]string{
-	"review":           TemplateCode,
-	"plan-fix":         TemplateCode,
-	"fix-issue":        TemplateCode,
-	"fix-now":          TemplateCode,
-	"weekly-docs":      TemplateCode,
-	"triage":           TemplateIssues,
-	"enrichment":       TemplateIssues,
-	"issue-assistant":  TemplateIssues,
-	"alert-to-issue":   TemplateMessages,
-	"question-to-chat": TemplateMessages,
-	"scheduled-report": TemplateMessages,
+	"review":            TemplateCode,
+	"plan-fix":          TemplateCode,
+	"fix-with-approval": TemplateCode,
+	"fix-now":           TemplateCode,
+	"weekly-docs":       TemplateCode,
+	"triage":            TemplateIssues,
+	"enrichment":        TemplateIssues,
+	"issue-assistant":   TemplateIssues,
+	"alert-to-issue":    TemplateMessages,
+	"question-to-chat":  TemplateMessages,
+	"scheduled-report":  TemplateMessages,
 }
 
 // Definition decodes the template.

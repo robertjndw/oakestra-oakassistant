@@ -5,13 +5,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 func TestPreparePrompt(t *testing.T) {
 	in := Block().Type.Inputs[0]
-	if in.Name != "prompt" || in.Default != featurekit.EnrichPrompt || !in.Fenced {
+	if in.Name != "prompt" || in.Default != kit.EnrichPrompt || !in.Fenced {
 		t.Fatalf("first input = %+v", in)
 	}
 	f, repo := setup(t)

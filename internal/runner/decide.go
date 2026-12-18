@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // DecideTimeout bounds the one decide request of a job. A decision model
@@ -19,18 +19,18 @@ const DecideTimeout = 30 * time.Second
 
 // decision is what the decision model settled for a job.
 type decision struct {
-	featurekit.Decided
-	block featurekit.Decisions
+	kit.Decided
+	block kit.Decisions
 }
 
 // decide asks the job's decision model when the spec gives it one and the
 // kit can use it. It returns nil when nothing was decided; every failure
 // becomes an event and the agent runs as if there were no decision model.
-func decide(ctx context.Context, api *jobapi.Client, spec jobapi.Spec, kit featurekit.Kit, event func(string)) *decision {
+func decide(ctx context.Context, api *jobapi.Client, spec jobapi.Spec, k kit.Kit, event func(string)) *decision {
 	if spec.Decisions == nil {
 		return nil
 	}
-	dk, ok := kit.(featurekit.Decider)
+	dk, ok := k.(kit.Decider)
 	if !ok {
 		return nil
 	}
@@ -73,9 +73,9 @@ func decide(ctx context.Context, api *jobapi.Client, spec jobapi.Spec, kit featu
 	block := d.Decisions
 	block.Model = spec.Decisions.Model
 	block.DurationMillis = took.Milliseconds()
-	block.Depth = featurekit.DepthThorough
+	block.Depth = kit.DepthThorough
 	if d.Complete {
-		block.Depth = featurekit.DepthFast
+		block.Depth = kit.DepthFast
 	}
 	return &decision{Decided: d, block: block}
 }
@@ -101,7 +101,7 @@ func decideFailure(err error) string {
 // result is the decided result over base (the agent's, or nothing for a
 // fast job), checked against the full schema.
 func (d *decision) result(base, schema json.RawMessage) (json.RawMessage, error) {
-	out, err := featurekit.Overlay(featurekit.StripDecisions(base), d.Fields, d.block)
+	out, err := kit.Overlay(kit.StripDecisions(base), d.Fields, d.block)
 	if err != nil {
 		return nil, err
 	}

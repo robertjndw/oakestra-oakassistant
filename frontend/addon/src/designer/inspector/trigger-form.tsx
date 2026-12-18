@@ -1,13 +1,13 @@
 import { Alert, AlertDescription, Button, Input } from '@oakestra/ui';
 import { Trash2Icon } from 'lucide-react';
 
-import type { Json, Trigger } from '../../api/types';
+import type { Json, Trigger, WorkflowDefinition } from '../../api/types';
 import { eventOf, ITEMLESS_SOURCES } from '../catalog';
 import { useDesigner } from '../context';
+import { settingsGroup } from '../data';
 import { savedTrigger } from '../live';
-import { removeTrigger, updateTrigger } from '../model';
+import { removeTrigger, updateTrigger, withKey } from '../model';
 import { fieldProblem } from '../problems';
-import { settingsData } from './cases-editor';
 import { FieldRow, UnknownKeys } from './controls';
 import { FieldsEditor } from './fields-editor';
 import { InputControl } from './input-control';
@@ -15,14 +15,13 @@ import { ScheduleForm } from './schedule-form';
 
 const KNOWN = ['id', 'event', 'with'];
 
-/** Sets or drops one key and keeps the others where they were, so the YAML view does not reorder them. */
-export function withKey<T extends Record<string, unknown>>(m: T, key: string, value: unknown): T {
-  if (value === undefined) return Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) as T;
-  return (key in m ? Object.fromEntries(Object.entries(m).map(([k, v]) => [k, k === key ? value : v])) : { ...m, [key]: value }) as T;
-}
+/** The settings as the one group of values a trigger input may take. */
+const settingsOf = (def: WorkflowDefinition) => {
+  const g = settingsGroup(def);
+  return g ? [g] : [];
+};
 
 /** An event trigger: a webhook, a schedule or a form. Events with an item live inside a Repository trigger. */
-
 export function TriggerInspector({ index }: { index: number }) {
   const { def, catalog, readOnly, actions, problems, live, triggerExtra } = useDesigner();
   const trigger = def.triggers?.[index];
@@ -45,7 +44,7 @@ export function TriggerInspector({ index }: { index: number }) {
       return withKey(m, 'with', Object.keys(next).length === 0 ? undefined : next);
     }, edit);
   return (
-    <div className="oas:flex oas:flex-col oas:gap-4" key={key}>
+    <div className="oas:flex oas:flex-col oas:gap-4">
       <p className="oas:text-sm oas:text-muted-foreground">{event?.description ?? 'This server does not know this event.'}</p>
       {(placed ?? [])
         .filter((p) => p.field === '')
@@ -78,7 +77,7 @@ export function TriggerInspector({ index }: { index: number }) {
             input={input}
             value={withValues[input.name]}
             readOnly={readOnly}
-            data={settingsData(def)}
+            data={settingsOf(def)}
             error={fieldProblem(placed, `with.${input.name}`)}
             onChange={(v) => setWith(input.name, v, `with:${key}:${input.name}`)}
           />
@@ -112,7 +111,7 @@ export function TriggerInspector({ index }: { index: number }) {
             }
           }}
         >
-          <Trash2Icon aria-hidden /> Remove this trigger
+          <Trash2Icon aria-hidden /> Delete this trigger
         </Button>
       )}
     </div>

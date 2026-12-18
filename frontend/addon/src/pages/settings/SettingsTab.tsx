@@ -23,7 +23,7 @@ import {
 } from './specs';
 import { SettingsFrame } from './SettingsFrame';
 
-/** A card of fields. `STEPS_KEY` stands for one steps counter per runner kit. */
+/** A card of fields. `STEPS_KEY` stands for one turns counter per step type. */
 export interface SectionDef {
   id: string;
   title: string;
@@ -136,7 +136,7 @@ function SettingsEditor({ saved, kits, sections, other, admin }: EditorProps) {
           {section.keys.map((key) =>
             key === STEPS_KEY ? (
               kits.map((f) => (
-                <DefaultNumberField key={f.id} name={`steps.${f.id}`} label={`Steps for ${f.label.toLowerCase()}`} description={STEPS_HELP} unit="steps" def={f.default_max_steps} />
+                <DefaultNumberField key={f.id} name={`steps.${f.id}`} label={`Turns for ${f.label.toLowerCase()}`} description={STEPS_HELP} unit="turns" def={f.default_max_steps} />
               ))
             ) : (
               <KnownField key={key} name={key} spec={SPECS[key] as Spec} />

@@ -25,7 +25,7 @@ triggers:
           on: issue
 steps:
   - id: ask
-    uses: agent
+    uses: agent.run
     with:
       prompt: Is it a bug?
       output: {answer: string}
@@ -87,7 +87,7 @@ func TestBranchTakesTheFirstMatchingCase(t *testing.T) {
 	} {
 		t.Run(tc.answer, func(t *testing.T) {
 			h := newHarness(t)
-			h.results["agent"] = func(int) string { return fmt.Sprintf(`{"outputs":{"output":{"answer":%q}}}`, tc.answer) }
+			h.results["agent.run"] = func(int) string { return fmt.Sprintf(`{"outputs":{"output":{"answer":%q}}}`, tc.answer) }
 			h.save(yamlDef(t, branchFlow))
 			runID := h.goCommand()
 			h.wantRun(runID, StateDone, StateDone)
@@ -117,7 +117,7 @@ func TestBranchArmIsKeptOnRetry(t *testing.T) {
 	h.wantStep(runID, "route", StateCancelled, "bug")
 	h.mu.Lock()
 	delete(h.behave, "forge.comment")
-	h.results["agent"] = func(int) string { return `{"outputs":{"output":{"answer":"no"}}}` }
+	h.results["agent.run"] = func(int) string { return `{"outputs":{"output":{"answer":"no"}}}` }
 	h.mu.Unlock()
 	h.do(func(e *Engine) error { _, err := e.Retry(h.t.Context(), runID); return err })
 	h.settle()
@@ -145,7 +145,7 @@ steps:
         - name: slow
           steps:
             - id: think
-              uses: agent
+              uses: agent.run
               with:
                 prompt: Think long.
                 output: {answer: string}
@@ -268,7 +268,7 @@ steps:
               - name: a
                 steps:
                   - id: ask
-                    uses: agent
+                    uses: agent.run
                     with:
                       prompt: Which?
                       output: {answer: string}
@@ -297,7 +297,7 @@ steps:
 `
 
 func nestedScenario(h *harness) string {
-	h.results["agent"] = func(it int) string {
+	h.results["agent.run"] = func(it int) string {
 		if it == 0 {
 			return `{"outputs":{"output":{"answer":"yes"}}}`
 		}
@@ -375,7 +375,7 @@ func randomFlow(seed uint64) string {
 	leaf := func(indent string) {
 		n++
 		if r.IntN(2) == 0 {
-			fmt.Fprintf(&b, "%s- id: s%d\n%s  uses: agent\n%s  with:\n%s    prompt: Go.\n", indent, n, indent, indent, indent)
+			fmt.Fprintf(&b, "%s- id: s%d\n%s  uses: agent.run\n%s  with:\n%s    prompt: Go.\n", indent, n, indent, indent, indent)
 			return
 		}
 		fmt.Fprintf(&b, "%s- id: s%d\n%s  uses: forge.add_labels\n%s  with:\n%s    labels: [l%d]\n", indent, n, indent, indent, indent, n)

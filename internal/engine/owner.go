@@ -117,8 +117,8 @@ func (o owner) ResultSchema(j jobs.Job) (json.RawMessage, error) {
 }
 
 // StepsWording implements jobs.Wording through the step type of the job's
-// row, so the sentence of a job out of steps names its work as the fixed
-// features did.
+// row, so the sentence of a job out of steps names its work in the step type's
+// words.
 func (o owner) StepsWording(j jobs.Job) (what, setting string) {
 	var uses string
 	// The interface carries no context; the lookup is one indexed row.
@@ -127,7 +127,7 @@ func (o owner) StepsWording(j jobs.Job) (what, setting string) {
 			return w.StepsWording()
 		}
 	}
-	return "job", j.Feature
+	return "job", j.Kit
 }
 
 // JobEnded implements jobs.Owner. It only wakes the run; the run reads

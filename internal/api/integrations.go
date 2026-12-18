@@ -18,7 +18,7 @@ import (
 const integrationTestTimeout = 20 * time.Second
 
 // integrationTestMessage is what the test route sends to a chat service.
-const integrationTestMessage = "Test message from OakAssistant: this integration works."
+const integrationTestMessage = "Test message from OakAssistant: this service works."
 
 // integrationJSON is an integration as the UI sees it. The secret is never
 // part of it; has_secret says whether one is stored.
@@ -53,11 +53,11 @@ func integrationError(err error) error {
 	}
 	switch {
 	case errors.Is(err, integrations.ErrNotFound):
-		return httpx.NotFound("integration not found")
+		return httpx.NotFound("That service does not exist.")
 	case errors.Is(err, integrations.ErrExists):
-		return httpx.Conflict("an integration with this name exists already")
+		return httpx.Conflict("A service with this name exists already.")
 	case errors.Is(err, store.ErrUnseal):
-		return httpx.Unprocessable("the stored secret cannot be decrypted (was OAS_SECRET_KEY changed?); enter the secret again")
+		return httpx.Unprocessable("The stored secret cannot be decrypted (was OAS_SECRET_KEY changed?). Enter the secret again.")
 	}
 	return err
 }
@@ -72,7 +72,7 @@ func (a *API) integrationUsers(ctx context.Context, name string) ([]string, erro
 }
 
 func errIntegrationInUse(name string, users []string) error {
-	return httpx.Conflict("workflows still use the integration %q: %s; change them first", name, strings.Join(users, ", "))
+	return httpx.Conflict("Workflows still use the service %q: %s. Change them first.", name, strings.Join(users, ", "))
 }
 
 func (a *API) integrationRoutes(mux *http.ServeMux, write func(string, http.HandlerFunc)) {
@@ -89,7 +89,7 @@ func (a *API) integrationRoutes(mux *http.ServeMux, write func(string, http.Hand
 func (a *API) guardIntegrations(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.opts.Integrations == nil || a.opts.IntegrationClient == nil {
-			httpx.WriteError(w, r, httpx.Unavailable("integrations are not available"))
+			httpx.WriteError(w, r, httpx.Unavailable("Services are not available."))
 			return
 		}
 		h(w, r)

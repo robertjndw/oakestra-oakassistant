@@ -7,23 +7,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/triageplan"
 )
 
 func triageResult(t *testing.T, labels []string, dups int, fast bool) map[string]any {
 	t.Helper()
-	r := featurekit.TriageResult{Type: featurekit.TypeBug, Confidence: 0.9, Summary: "s", Labels: labels,
-		Duplicates: []featurekit.TriageDuplicate{}, SuspectedArea: []string{}, AssigneeCandidates: []featurekit.AssigneeCandidate{},
+	r := kit.TriageResult{Type: kit.TypeBug, Confidence: 0.9, Summary: "s", Labels: labels,
+		Duplicates: []kit.TriageDuplicate{}, SuspectedArea: []string{}, AssigneeCandidates: []kit.AssigneeCandidate{},
 		MissingInformation: []string{}}
 	for i := range dups {
-		r.Duplicates = append(r.Duplicates, featurekit.TriageDuplicate{Number: 100 + i, Reason: "same"})
+		r.Duplicates = append(r.Duplicates, kit.TriageDuplicate{Number: 100 + i, Reason: "same"})
 	}
 	if fast {
-		r.Decisions = &featurekit.Decisions{Model: "judge", Depth: featurekit.DepthFast}
+		r.Decisions = &kit.Decisions{Model: "judge", Depth: kit.DepthFast}
 	}
 	raw, err := json.Marshal(r)
 	if err != nil {
@@ -184,7 +184,7 @@ func TestCheckOutcome(t *testing.T) {
 			r := run{t: t, f: f, repo: repo, number: is.Number}
 			done := steps.Done{Outputs: map[string]any{"result": triageResult(t, tt.labels, tt.dups, tt.fast)},
 				FinishedAt: published.Add(-time.Second), Writes: writes(tt.w.labels, tt.w.assignees, tt.w.issueType, tt.w.noComment, published)}
-			raw, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, tt.options)), done)
+			raw, err := New().CheckOutcome(t.Context(), r.env(inputs(t, tt.options)), done)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -206,20 +206,20 @@ func TestCheckOutcomeGone(t *testing.T) {
 	f, repo := setup(t)
 	r := run{t: t, f: f, repo: repo, number: 42}
 	done := steps.Done{Outputs: map[string]any{"result": triageResult(t, nil, 0, false)}}
-	_, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, ``)), done)
+	_, err := New().CheckOutcome(t.Context(), r.env(inputs(t, ``)), done)
 	if !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("err = %v, want not found", err)
 	}
 	f.FailNext("IssueLabelEvents", forge.ErrForbidden)
 	is := f.AddIssue(repoA, "alice", "Crash", "boom")
 	r.number = is.Number
-	if _, err := New("").CheckOutcome(t.Context(), r.env(inputs(t, ``)), done); !errors.Is(err, forge.ErrForbidden) {
+	if _, err := New().CheckOutcome(t.Context(), r.env(inputs(t, ``)), done); !errors.Is(err, forge.ErrForbidden) {
 		t.Fatalf("err = %v, want the forge's error", err)
 	}
 	// A pull request is gone as far as triage is concerned.
 	env := r.env(inputs(t, ``))
 	env.Item.Subject = forge.PullSubject(is.Number)
-	if _, err := New("").CheckOutcome(t.Context(), env, done); !errors.Is(err, forge.ErrNotFound) {
+	if _, err := New().CheckOutcome(t.Context(), env, done); !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("a pull request: %v", err)
 	}
 }
@@ -230,7 +230,7 @@ func TestSummarizeOutcomes(t *testing.T) {
 	apply := triageplan.Outcome{Depth: "fast", Mode: "apply",
 		Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelKept}}, Missed: []string{}, Assignee: triageplan.FieldKept}
 	raw, _ := json.Marshal(apply)
-	got, err := New("").SummarizeOutcomes([]json.RawMessage{raw, json.RawMessage(`{"gone":true}`), json.RawMessage(`not json`)})
+	got, err := New().SummarizeOutcomes([]json.RawMessage{raw, json.RawMessage(`{"gone":true}`), json.RawMessage(`not json`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestSummarizeOutcomes(t *testing.T) {
 	if err := json.Unmarshal(got, &s); err != nil || s.Jobs != 1 || s.Labels.Set != 1 || s.Labels.Kept != 1 || s.Assignee.Kept != 1 {
 		t.Errorf("summary = %s (%v)", got, err)
 	}
-	none, err := New("").SummarizeOutcomes(nil)
+	none, err := New().SummarizeOutcomes(nil)
 	if err != nil || string(none) != "null" {
 		t.Errorf("no outcomes: %s %v", none, err)
 	}

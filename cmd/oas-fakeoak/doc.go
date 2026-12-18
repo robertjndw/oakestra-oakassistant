@@ -29,6 +29,11 @@
 // oas-runner, the server's jobs run end to end without containers; the
 // runner then runs without privilege separation, so the run tool is off.
 //
+// The simulated cluster comes from -nodes (2 by default), -clusters (1,
+// nodes are spread round-robin), -node-mem-mb and -node-used-mb (total and
+// used memory per node), -vcpus, -arch and -node-ip. -user and -password
+// make it accept only that login, and every other credential is refused.
+//
 // Every flag can also be set through the environment as OAS_FAKEOAK_<FLAG>
 // with dashes turned into underscores (OAS_FAKEOAK_NODE_IP); flags win.
 //

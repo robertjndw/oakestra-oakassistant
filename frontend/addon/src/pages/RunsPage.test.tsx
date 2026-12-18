@@ -3,7 +3,7 @@ import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
-import { NavLink } from 'react-router';
+import { NavLink, useLocation } from 'react-router';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
@@ -18,6 +18,10 @@ stubFlowDom();
 
 function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
   return <NavLink to={href} {...props} />;
+}
+
+function Search() {
+  return <output aria-label="Search">{useLocation().search}</output>;
 }
 
 const base = (admin: boolean): FakeRoutes => ({
@@ -35,6 +39,7 @@ const renderRuns = (routes: FakeRoutes = {}, { admin = true, search = '' } = {})
     <TooltipProvider>
       <PageChromeProvider Link={RouterLink}>
         <RunsPage />
+        <Search />
       </PageChromeProvider>
     </TooltipProvider>,
     { addon: { addonId: ADDON_ID }, backend, route: `/addons/${ADDON_ID}/runs${search}` },
@@ -98,6 +103,36 @@ describe('RunsPage', () => {
     await waitFor(() => expect(backend.calls.some((c) => c.path === '/v1/runs?repository_id=r2&workflow_id=w2&state=failed')).toBe(true));
   });
 
+  it('keeps the filters in the address', async () => {
+    const { user } = renderRuns({ 'GET /v1/runs': () => [run()] }, { search: '?workflow=w1' });
+    await screen.findByRole('link', { name: '#42 Fix the scheduler' });
+    await user.click(screen.getByRole('combobox', { name: 'Filter by state' }));
+    await user.click(await screen.findByRole('option', { name: 'Failed' }));
+    await waitFor(() => expect(screen.getByLabelText('Search').textContent).toBe('?workflow=w1&state=failed'));
+    await user.click(screen.getByRole('combobox', { name: 'Filter by workflow' }));
+    await user.click(await screen.findByRole('option', { name: 'All workflows' }));
+    await waitFor(() => expect(screen.getByLabelText('Search').textContent).toBe('?state=failed'));
+  });
+
+  it('says when the list stops at the newest runs the server returns', async () => {
+    const many = Array.from({ length: 200 }, (_, i) => run({ id: `run${i}`, item: { kind: 'issue', number: i + 1, title: `Item ${i + 1}`, url: '' } }));
+    const { unmount } = renderRuns({ 'GET /v1/runs': () => many });
+    expect(await screen.findByText(/Showing the newest 200 runs/)).toBeInTheDocument();
+    unmount();
+    renderRuns({ 'GET /v1/runs': () => many.slice(0, 3) });
+    await screen.findByRole('link', { name: '#1 Item 1' });
+    expect(screen.queryByText(/Showing the newest/)).toBeNull();
+  });
+
+  it('names the repository on each row only while the list mixes repositories', async () => {
+    const { unmount } = renderRuns({ 'GET /v1/runs': () => [run(), run({ id: 'run2', repository_id: 'r2', item: { kind: 'issue', number: 7, title: 'Docs', url: '' } })] });
+    expect(await screen.findByText('oakestra/docs')).toBeInTheDocument();
+    unmount();
+    renderRuns({ 'GET /v1/runs': () => [run()] }, { search: '?repository=r1' });
+    const row = (await screen.findByRole('link', { name: '#42 Fix the scheduler' })).closest('[data-slot="item"]') as HTMLElement;
+    expect(within(row).queryByText('oakestra/oakestra')).toBeNull();
+  });
+
   it('starts filtered when linked from a repository or a workflow', async () => {
     const { backend } = renderRuns({ 'GET /v1/runs': () => [] }, { search: '?repository=r2&workflow=w1' });
     await screen.findByText('No runs match these filters');
@@ -113,6 +148,9 @@ describe('RunsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Actions for #42 Fix the scheduler' }));
     expect(screen.queryByRole('menuitem', { name: /Retry run/ })).toBeNull();
     await user.click(await screen.findByRole('menuitem', { name: /Cancel run/ }));
+    // A cancel is asked first: one click on a menu item must not stop a run.
+    expect(backend.calls.filter((c) => c.path === '/v1/runs/live/cancel')).toHaveLength(0);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel run' }));
     await waitFor(() => expect(backend.calls.filter((c) => c.path === '/v1/runs/live/cancel')).toHaveLength(1));
     await user.click(screen.getByRole('button', { name: 'Actions for #7 Crash on start' }));
     expect(screen.queryByRole('menuitem', { name: /Cancel run/ })).toBeNull();
@@ -133,7 +171,8 @@ describe('RunPage', () => {
   it('names the item, its workflow and state, and lists the steps', async () => {
     renderRun({ 'GET /v1/runs/run1': () => runDetail() });
     expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeInTheDocument();
-    expect(screen.getByText('Pull request review, pull request')).toBeInTheDocument();
+    expect(screen.getByText('Pull request review, started by the command /oak review')).toBeInTheDocument();
+    expect(screen.getByText('2 steps')).toBeInTheDocument();
     const steps = await screen.findByRole('list', { name: 'Steps' });
     expect(within(steps).getByText('review')).toBeInTheDocument();
     expect(within(steps).getByText('post')).toBeInTheDocument();
@@ -261,6 +300,59 @@ describe('RunPage', () => {
     expect(screen.getAllByText(/tokens/)).toHaveLength(1);
   });
 
+  it('names steps and events by their catalog titles, with the step id beside the title', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({
+          state: 'waiting',
+          started_by: { kind: 'event', name: 'pull.opened' },
+          author: 'alice',
+          steps: [
+            runStep(),
+            runStep({ id: 'w', path: 'steps[1]', step_id: 'approval', kind: 'wait', uses: undefined, state: 'waiting', waits_for: { cases: { closed: [{ event: 'issue.opened' }] }, timeout: '1d', on_timeout: 'expired' } }),
+          ],
+        }),
+      'GET /v1/workflow-catalog': () => catalogFixture(),
+    });
+    const steps = await screen.findByRole('list', { name: 'Steps' });
+    const review = catalogFixture().steps.find((s) => s.id === 'review.run')?.title ?? '';
+    const opened = catalogFixture().events.find((e) => e.name === 'pull.opened')?.title ?? '';
+    const issueOpened = catalogFixture().events.find((e) => e.name === 'issue.opened')?.title ?? '';
+    expect(await within(steps).findByText(review)).toBeInTheDocument();
+    expect(within(steps).getByText('review', { selector: 'code' })).toBeInTheDocument();
+    expect(within(steps).getByText('Wait')).toBeInTheDocument();
+    expect(screen.getByLabelText('What Wait waits for')).toHaveTextContent(`closed: ${issueOpened}`);
+    expect(screen.getByText(`Pull request review, started by the event ${opened} from alice`)).toBeInTheDocument();
+    expect(screen.getByText('2 steps so far')).toBeInTheDocument();
+  });
+
+  it('reads the label colours of a step for an administrator only', async () => {
+    const routes = {
+      'GET /v1/runs/run1': () => runDetail({ steps: [runStep({ uses: 'forge.add_labels', step_id: 'label', preview: { kind: 'comment', body: '', posted: true, labels: ['bug'] } })] }),
+      'GET /v1/repositories/r1/labels': () => ({ labels: [{ name: 'bug', color: 'd73a4a', description: '' }] }),
+    };
+    const member = renderRun(routes, { admin: false });
+    expect(await screen.findByText('bug')).toBeInTheDocument();
+    expect(member.calls('GET', '/v1/repositories/r1/labels')).toHaveLength(0);
+    member.unmount();
+    const admin = renderRun(routes);
+    await screen.findByText('bug');
+    await waitFor(() => expect(admin.calls('GET', '/v1/repositories/r1/labels')).toHaveLength(1));
+  });
+
+  it('shows a dry run notice once per step', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({
+          dry_run: true,
+          steps: [runStep({ uses: 'forge.comment', step_id: 'say', note: 'Dry run: rendered the comment, nothing was posted.', preview: { kind: 'comment', body: 'Hello', posted: false, notes: ['Dry run: the comment is only shown, nothing was posted.', 'Clipped to 64 KiB.'] } })],
+        }),
+    });
+    expect(await screen.findByText('Nothing was posted')).toBeInTheDocument();
+    expect(screen.queryByText(/^Dry run:/)).toBeNull();
+    expect(screen.getByText('Clipped to 64 KiB.')).toBeInTheDocument();
+  });
+
   it('links the repository of the run to its settings under Integrations', async () => {
     renderRun({ 'GET /v1/runs/run1': () => runDetail() });
     expect(await screen.findByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r1`);
@@ -282,6 +374,8 @@ describe('RunPage', () => {
     });
     expect(screen.queryByRole('button', { name: /Retry run/ })).toBeNull();
     await live.user.click(await screen.findByRole('button', { name: /Cancel run/ }));
+    expect(live.calls('POST', '/v1/runs/run1/cancel')).toHaveLength(0);
+    await live.user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel run' }));
     await waitFor(() => expect(live.calls('POST', '/v1/runs/run1/cancel')).toHaveLength(1));
   });
 
@@ -298,19 +392,19 @@ const pinned = (): WorkflowDefinition => ({
   repositories: [],
   triggers: [{ command: 'review', on: 'pull' }],
   steps: [
-    { id: 'plan', uses: 'agent', with: { prompt: 'Plan' } },
-    { id: 'loop', repeat: { max: 3, steps: [{ id: 'attempt', uses: 'agent', with: { prompt: 'Try' } }] } },
-    { id: 'fork', branch: { cases: [{ name: 'big', if: { field: 'item.state', is: 'open' }, steps: [{ id: 'inside', uses: 'agent', with: { prompt: 'Big' } }] }], else: [{ id: 'other', uses: 'agent', with: { prompt: 'Other' } }] } },
+    { id: 'plan', uses: 'agent.run', with: { prompt: 'Plan' } },
+    { id: 'loop', repeat: { max: 3, steps: [{ id: 'attempt', uses: 'agent.run', with: { prompt: 'Try' } }] } },
+    { id: 'fork', branch: { cases: [{ name: 'big', if: { field: 'item.state', is: 'open' }, steps: [{ id: 'inside', uses: 'agent.run', with: { prompt: 'Big' } }] }], else: [{ id: 'other', uses: 'agent.run', with: { prompt: 'Other' } }] } },
   ],
 });
 
 const diagramSteps = () => [
-  runStep({ id: 'a', path: 'steps[0]', step_id: 'plan', uses: 'agent' }),
+  runStep({ id: 'a', path: 'steps[0]', step_id: 'plan', uses: 'agent.run' }),
   runStep({ id: 'b', path: 'steps[1]', step_id: 'loop', kind: 'repeat', uses: undefined }),
-  runStep({ id: 'c', path: 'steps[1].repeat.steps[0]', iteration: '0', step_id: 'attempt', uses: 'agent', note: 'The first round went fine.' }),
-  runStep({ id: 'd', path: 'steps[1].repeat.steps[0]', iteration: '1', step_id: 'attempt', uses: 'agent', state: 'failed', error: 'The model gave up.' }),
+  runStep({ id: 'c', path: 'steps[1].repeat.steps[0]', iteration: '0', step_id: 'attempt', uses: 'agent.run', note: 'The first round went fine.' }),
+  runStep({ id: 'd', path: 'steps[1].repeat.steps[0]', iteration: '1', step_id: 'attempt', uses: 'agent.run', state: 'failed', error: 'The model gave up.' }),
   runStep({ id: 'e', path: 'steps[2]', step_id: 'fork', kind: 'branch', uses: undefined, outcome: 'else' }),
-  runStep({ id: 'f', path: 'steps[2].branch.else[0]', step_id: 'other', uses: 'agent', state: 'running' }),
+  runStep({ id: 'f', path: 'steps[2].branch.else[0]', step_id: 'other', uses: 'agent.run', state: 'running' }),
 ];
 
 describe('RunPage diagram', () => {
@@ -327,11 +421,11 @@ describe('RunPage diagram', () => {
     // The timeline reads the pinned version too, for the names of branch cases; the diagram shares the query.
     expect(calls('GET', '/v1/workflows/w1/versions/3')).toHaveLength(1);
     await user.click(screen.getByRole('tab', { name: 'Diagram' }));
-    expect(await screen.findByRole('group', { name: 'Agent plan, runs in a container, Done' })).toHaveTextContent('Done');
+    expect(await screen.findByRole('group', { name: 'Agent plan, runs in its own container, Done' })).toHaveTextContent('Done');
     // The last round of the repeat is shown first.
-    expect(screen.getByRole('group', { name: 'Agent attempt, runs in a container, Failed' })).toHaveTextContent('Failed');
-    expect(screen.getByRole('group', { name: 'Agent other, runs in a container, Running' })).toHaveTextContent('Running');
-    expect(screen.getByRole('group', { name: 'Agent inside, runs in a container, Not reached' })).toHaveTextContent('Not reached');
+    expect(screen.getByRole('group', { name: 'Agent attempt, runs in its own container, Failed' })).toHaveTextContent('Failed');
+    expect(screen.getByRole('group', { name: 'Agent other, runs in its own container, Running' })).toHaveTextContent('Running');
+    expect(screen.getByRole('group', { name: 'Agent inside, runs in its own container, Not reached' })).toHaveTextContent('Not reached');
     expect(screen.getByRole('group', { name: 'Repeat loop, Done' })).toHaveTextContent('2x');
     expect(calls('GET', '/v1/workflows/w1/versions/3')).toHaveLength(1);
   });
@@ -339,25 +433,25 @@ describe('RunPage diagram', () => {
   it('looks at another round of a repeat and shows the details of the selected step', async () => {
     const { user } = open();
     await user.click(await screen.findByRole('tab', { name: 'Diagram' }));
-    const failed = await screen.findByRole('group', { name: 'Agent attempt, runs in a container, Failed' });
+    const failed = await screen.findByRole('group', { name: 'Agent attempt, runs in its own container, Failed' });
     fireEvent.click(failed);
     expect(await screen.findByText('The model gave up.')).toBeInTheDocument();
     await user.click(screen.getByRole('combobox', { name: 'Round of loop' }));
     await user.click(await screen.findByRole('option', { name: 'Round 1 of 2' }));
-    expect(await screen.findByRole('group', { name: 'Agent attempt, runs in a container, Done' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Agent attempt, runs in its own container, Done' })).toBeInTheDocument();
     expect(await screen.findByText('The first round went fine.')).toBeInTheDocument();
   });
 
   it('says which arm a branch took', async () => {
     const { user } = open();
     await user.click(await screen.findByRole('tab', { name: 'Diagram' }));
-    fireEvent.click(await screen.findByRole('group', { name: 'Branch fork, Done' }));
+    fireEvent.click(await screen.findByRole('group', { name: 'If / else fork, Done' }));
     expect(await screen.findByText('Took the else arm')).toBeInTheDocument();
   });
 });
 
 describe('a run without a repository or item', () => {
-  const bare = (over = {}) => ({ repository_id: null, item: null, ...over });
+  const bare = (over = {}) => ({ repository_id: '', item: null, ...over });
 
   it('is listed by its workflow', async () => {
     renderRuns({ 'GET /v1/runs': () => [run(bare({ automatic: true }))] });

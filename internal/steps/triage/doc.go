@@ -16,7 +16,7 @@
 // triage.post words the comment from. What Finalize dropped and why is in
 // the step's preview.
 //
-// triage.post posts the one triage comment (marker oakassistant:issue_triage)
+// triage.post posts the one triage comment (marker oakassistant:triage)
 // and edits it in place on later runs. It reads the issue just before it
 // writes and words the comment from the draft and that state: a label is
 // listed as set only when it is on the issue (the others as suggested), "Assigned"
@@ -42,7 +42,7 @@
 // otherwise. CheckStart refuses an automatic trigger on an issue that carries
 // the assistant's triage comment before any run or model call.
 //
-// The prompt input holds the model's task, featurekit.TriagePrompt by
+// The prompt input holds the model's task, kit.TriagePrompt by
 // default (steps.PromptInput). A changed task goes to the runner as
 // TriageInputs.Prompt and needs a runner that announces it can use it
 // (Prepared.Needs); with it the decision model is not asked, so depth fast
@@ -53,5 +53,5 @@
 // its implementation; internal/blocks lists them.
 //
 // The package imports steps, workflow, triageplan, issuekit, forge, jobs,
-// safetext and featurekit, and no engine or adapter.
+// safetext and kit, and no engine or adapter.
 package triage

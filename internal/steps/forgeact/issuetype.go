@@ -62,7 +62,7 @@ func (*SetIssueType) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 		}
 		if name == "" {
 			notes = append(notes, fmt.Sprintf("The repository has no issue type %s, so none was set.", safetext.Code(safetext.OneLine(want))))
-		} else if boolInput(env.Inputs, "only_if_unset", true) {
+		} else if steps.BoolInput(env.Inputs, "only_if_unset", true) {
 			is, err := fg.GetIssue(ctx, repo, s.Number)
 			if err != nil {
 				return steps.Result{}, err
@@ -88,9 +88,9 @@ func (*SetIssueType) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 	err = fg.SetIssueType(ctx, repo, s.Number, name)
 	switch {
 	case errors.Is(err, forge.ErrInvalid) || errors.Is(err, forge.ErrForbidden):
-		pv.Notes = append(pv.Notes, fmt.Sprintf("The forge did not accept the issue type %q, so it was not set.", name))
+		pv.Notes = append(pv.Notes, fmt.Sprintf("The code host did not accept the issue type %q, so it was not set.", name))
 		pv.IssueType = ""
-		return steps.Result{Preview: &pv, Note: "The forge did not accept the issue type."}, nil
+		return steps.Result{Preview: &pv, Note: "The code host did not accept the issue type."}, nil
 	case err != nil:
 		return steps.Result{}, err
 	}
@@ -102,7 +102,7 @@ func (*SetIssueType) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 func SetIssueTypeBlock() steps.Block {
 	return steps.Block{Impl: NewSetIssueType(), Type: workflow.StepType{ID: SetIssueTypeStep, Kind: workflow.KindAction,
 		Title: "Set issue type", Category: workflow.CategoryRepository, Icon: "shapes", Needs: workflow.NeedsItem, Writes: true, Changes: true,
-		Description: "Gives an issue one of the forge's issue types.",
+		Description: "Gives an issue one of the code host's issue types.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),
 			{Name: "issue_type", Type: workflow.TypeString, Required: true, MaxLength: workflow.MaxLabelLength, Description: "The type's name."},

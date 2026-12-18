@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 )
 
@@ -38,7 +38,6 @@ type Draft struct {
 	IssueType string  `json:"issue_type"`
 	Confident bool    `json:"confident"`
 	Threshold float64 `json:"threshold"`
-	Trigger   string  `json:"trigger"`
 }
 
 // Duplicate is a possible duplicate the triage kept.
@@ -52,11 +51,11 @@ type Duplicate struct {
 func (p Plan) Draft() Draft {
 	d := Draft{Type: p.Res.Type, Confidence: p.Res.Confidence, Labels: nonNil(p.Labels), Areas: nonNil(p.Areas),
 		Missing: nonNil(p.Missing), Duplicates: []Duplicate{}, Candidates: []Candidate{}, NeedsInfo: p.NeedsInfo,
-		Assignee: p.Assign, IssueType: p.IssueType, Confident: p.Confident, Threshold: p.Threshold, Trigger: p.Trigger}
-	if dec := p.Res.Decisions; dec != nil && dec.Depth == featurekit.DepthFast {
+		Assignee: p.Assign, IssueType: p.IssueType, Confident: p.Confident, Threshold: p.Threshold}
+	if dec := p.Res.Decisions; dec != nil && dec.Depth == kit.DepthFast {
 		d.Fast = true
 	} else {
-		d.Summary, _ = safetext.Clip(strings.TrimSpace(p.Res.Summary), featurekit.MaxTriageSummary)
+		d.Summary, _ = safetext.Clip(strings.TrimSpace(p.Res.Summary), kit.MaxTriageSummary)
 	}
 	for _, x := range p.Duplicates {
 		d.Duplicates = append(d.Duplicates, Duplicate{Number: x.Number, Reason: x.Reason, Closed: p.Closed[x.Number]})
@@ -102,16 +101,16 @@ func DecodeDraft(v any) (Draft, error) {
 		return d, errors.New("the triage draft lists too much")
 	}
 	short := func(s string, n int) bool { return len([]rune(s)) <= n }
-	ok := short(d.Summary, featurekit.MaxTriageSummary) && short(d.NeedsInfo, featurekit.MaxLabelLen) &&
-		short(d.Assignee, featurekit.MaxLoginLen) && short(d.IssueType, featurekit.MaxLabelLen) && short(d.Trigger, 40)
+	ok := short(d.Summary, kit.MaxTriageSummary) && short(d.NeedsInfo, kit.MaxLabelLen) &&
+		short(d.Assignee, kit.MaxLoginLen) && short(d.IssueType, kit.MaxLabelLen)
 	for _, l := range d.Labels {
-		ok = ok && short(l, featurekit.MaxLabelLen)
+		ok = ok && short(l, kit.MaxLabelLen)
 	}
 	for _, a := range d.Areas {
 		ok = ok && short(a, 500)
 	}
 	for _, c := range d.Candidates {
-		ok = ok && short(c.Login, featurekit.MaxLoginLen)
+		ok = ok && short(c.Login, kit.MaxLoginLen)
 	}
 	if !ok {
 		return d, errors.New("the triage draft has a text that is too long")
@@ -172,19 +171,19 @@ func (d Draft) Unneeded(is forge.Issue) string {
 }
 
 var reasonText = map[string]string{
-	featurekit.ReasonCodeowner:    "code owner",
-	featurekit.ReasonRecentAuthor: "recent author",
-	featurekit.ReasonAreaExpert:   "knows the area",
-	featurekit.ReasonOther:        "other",
+	kit.ReasonCodeowner:    "code owner",
+	kit.ReasonRecentAuthor: "recent author",
+	kit.ReasonAreaExpert:   "knows the area",
+	kit.ReasonOther:        "other",
 }
 
 var typeText = map[string]string{
-	featurekit.TypeBug:      "Bug",
-	featurekit.TypeFeature:  "Feature request",
-	featurekit.TypeQuestion: "Question",
-	featurekit.TypeDocs:     "Documentation",
-	featurekit.TypeChore:    "Chore",
-	featurekit.TypeOther:    "Other",
+	kit.TypeBug:      "Bug",
+	kit.TypeFeature:  "Feature request",
+	kit.TypeQuestion: "Question",
+	kit.TypeDocs:     "Documentation",
+	kit.TypeChore:    "Chore",
+	kit.TypeOther:    "Other",
 }
 
 // Render writes the comment for the issue as it is now. Model text goes
@@ -206,7 +205,7 @@ func Render(d Draft, is forge.Issue) string {
 	}
 	b.WriteString("\n")
 	if !d.Fast {
-		summary, _ := safetext.Clip(strings.TrimSpace(d.Summary), featurekit.MaxTriageSummary)
+		summary, _ := safetext.Clip(strings.TrimSpace(d.Summary), kit.MaxTriageSummary)
 		b.WriteString("\n" + safetext.SafeText(summary) + "\n")
 	}
 
@@ -223,7 +222,7 @@ func Render(d Draft, is forge.Issue) string {
 			if x.Closed {
 				state = " (closed)"
 			}
-			fmt.Fprintf(&b, "- #%d%s: %s\n", x.Number, state, safetext.Line(x.Reason, featurekit.MaxReasonLen))
+			fmt.Fprintf(&b, "- #%d%s: %s\n", x.Number, state, safetext.Line(x.Reason, kit.MaxReasonLen))
 		}
 	}
 	if len(d.Areas) > 0 {
@@ -240,7 +239,7 @@ func Render(d Draft, is forge.Issue) string {
 			if why == "" {
 				why = "other"
 			}
-			if dt := safetext.Line(c.Detail, featurekit.MaxReasonLen); dt != "" {
+			if dt := safetext.Line(c.Detail, kit.MaxReasonLen); dt != "" {
 				why += ": " + dt
 			}
 			fmt.Fprintf(&b, "- %s (%s)\n", safetext.Code(c.Login), why)
@@ -249,7 +248,7 @@ func Render(d Draft, is forge.Issue) string {
 	if len(d.Missing) > 0 {
 		b.WriteString("\n**Missing information.** It would help if the reporter added:\n")
 		for _, m := range d.Missing {
-			fmt.Fprintf(&b, "- [ ] %s\n", safetext.Line(m, featurekit.MaxReasonLen))
+			fmt.Fprintf(&b, "- [ ] %s\n", safetext.Line(m, kit.MaxReasonLen))
 		}
 		if s.needsInfo {
 			fmt.Fprintf(&b, "\nLabeled %s until the report is complete.\n", safetext.Code(d.NeedsInfo))
@@ -257,7 +256,7 @@ func Render(d Draft, is forge.Issue) string {
 	}
 	if d.Fast {
 		fmt.Fprintf(&b, "\n<sub>Quick triage by a decision model. Comment %s for a look at the code.</sub>\n",
-			safetext.Code(d.Trigger+" "+CommandName+" "+ArgThorough))
+			safetext.Code(forge.DefaultTrigger+" "+CommandName+" "+ArgThorough))
 	}
 	if !d.Confident {
 		fmt.Fprintf(&b, "\n<sub>The confidence is below this workflow's threshold of %s.</sub>\n", issuekit.Percent(d.Threshold))

@@ -1,14 +1,15 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, InlineCode, RelativeTime } from '@oakestra/ui';
 import { ChevronDownIcon } from 'lucide-react';
-import { createContext, useContext } from 'react';
+import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { Link } from 'react-router';
 
-import { type Preview, type RunStep, useJob, type WorkflowDefinition } from '../api';
-import { formatPath, listSteps, parsePath } from '../designer/model';
+import { type Catalog, type Preview, type RunStep, useIsAdmin, useJob, useWorkflowCatalog, useWorkflowVersion, type WorkflowDefinition, type WorkflowStep } from '../api';
+import { eventOf, titleOf } from '../designer/catalog';
+import { formatPath, listSteps, parsePath, stepAt } from '../designer/model';
 import { describeCases, formatCount, formatDuration, formatTime, formatTimeout, isSent, StepStateBadge, usageLine } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
-import { JobPreview } from './job-preview';
+import { isDryRunNote, JobPreview } from './job-preview';
 import { LabelsRepository } from './label-picker';
 
 /** One round of a repeat: the steps it ran. */
@@ -130,7 +131,45 @@ export function caseNamesOf(definition: WorkflowDefinition): CaseNames {
   return out;
 }
 
-const CaseNamesContext = createContext<CaseNames>({});
+/**
+ * How the run views name steps and events: the titles the designer shows, from the catalog and the
+ * version the run pinned, so the timeline, the diagram and the step page agree. Without the catalog
+ * the ids stand in.
+ */
+export interface RunNames {
+  caseNames: CaseNames;
+  step: (step: Pick<RunStep, 'path' | 'kind' | 'uses' | 'step_id'>) => string;
+  event: (name: string) => string;
+}
+
+export function runNames(catalog: Catalog | undefined, definition: WorkflowDefinition | undefined): RunNames {
+  return {
+    caseNames: definition ? caseNamesOf(definition) : {},
+    step: (row) => {
+      if (!catalog) return row.step_id || row.uses || row.kind;
+      // The row's own kind and type stand in for a step the pinned version does not have (yet).
+      const own: WorkflowStep = row.uses ? { uses: row.uses } : { [row.kind]: {} };
+      const step = (definition && stepAt(definition, row.path)) || own;
+      return titleOf(catalog, step).title;
+    },
+    event: (name) => (catalog && eventOf(catalog, name)?.title) || name,
+  };
+}
+
+const NamesContext = createContext<RunNames>(runNames(undefined, undefined));
+
+export const useRunNames = () => useContext(NamesContext);
+
+/** The names of one run's steps and events; the catalog and versions are cached, so this costs no request after the first. */
+export function useRunNamesOf(run: { workflow_id: string; version: number } | undefined): RunNames {
+  const catalog = useWorkflowCatalog().data;
+  const definition = useWorkflowVersion(run?.workflow_id, run?.version).data?.definition;
+  return useMemo(() => runNames(catalog, definition), [catalog, definition]);
+}
+
+export function RunNamesProvider({ names, children }: { names: RunNames; children: ReactNode }) {
+  return <NamesContext value={names}>{children}</NamesContext>;
+}
 
 /** A case by the name its author gave it, "Case 2" only while the version is not at hand. */
 export const armLabel = (arm: Pick<Arm, 'kind' | 'index'>, branchPath?: string, names?: CaseNames) =>
@@ -144,14 +183,13 @@ export const failedInside = (node: Node): RunStep | undefined => everyone(node).
 /** An arm whose steps were all skipped was not taken. */
 export const armNotTaken = (arm: Arm): boolean => arm.steps.length > 0 && arm.steps.every((n) => everyone(n).every((m) => m.step.state === 'skipped'));
 
-const label = (step: RunStep) => step.step_id || step.uses || step.kind;
-
 /**
  * What a step that ran an agent cost: the time it took, its tokens and which model answered. Read from
- * the step's own record.
+ * the step's own record once the step has ended: the record carries the whole log, so a list of rows
+ * must not fetch and poll one per running step; a running step's cost is on its own page.
  */
-function StepUsage({ jobId }: { jobId: string }) {
-  const job = useJob(jobId).data;
+function StepUsage({ jobId, ended }: { jobId: string; ended: boolean }) {
+  const job = useJob(jobId, { enabled: ended, poll: false }).data;
   if (!job) return null;
   const tokens = job.llm_usage.prompt_tokens + job.llm_usage.completion_tokens;
   // A running step's time is on its own page, which ticks; a list of rows should not re-render every second.
@@ -188,9 +226,13 @@ function previewHeading(preview: Preview, dryRun: boolean): string {
 
 /** One step with what it did. `bare` leaves out its rounds and arms, for a view that shows them elsewhere. */
 export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { node: Node; repositoryId: string | null; dryRun: boolean; runId?: string; bare?: boolean }) {
-  const names = useContext(CaseNamesContext);
+  const { caseNames: names, step: title, event } = useRunNames();
+  const label = (row: RunStep) => title(row);
   const { step } = node;
   const path = useAddonPath();
+  // Only admins may read a repository's labels (and their colours) from the code host.
+  const admin = useIsAdmin();
+  const ended = step.state !== 'running' && step.state !== 'waiting' && step.state !== 'pending';
   const { name: forge } = useRepositoryWording(repositoryId);
   const waiting = step.state === 'waiting' && step.waits_for;
   const skipped = step.state === 'skipped';
@@ -201,7 +243,7 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
       <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-x-2 oas:gap-y-1">
         <StepStateBadge state={step.state} />
         <span className={skipped ? 'oas:text-sm oas:text-muted-foreground' : 'oas:text-sm oas:font-medium'}>{label(step)}</span>
-        {step.uses && step.step_id && step.uses !== step.step_id ? <InlineCode>{step.uses}</InlineCode> : null}
+        {step.step_id && step.step_id !== label(step) ? <InlineCode className="oas:text-xs oas:text-muted-foreground">{step.step_id}</InlineCode> : null}
         {step.kind === 'wait' ? <span className="oas:text-xs oas:text-muted-foreground">waits for an event</span> : null}
         {step.kind === 'branch' && step.state === 'done' ? (
           <span className="oas:text-xs oas:text-muted-foreground">{step.outcome ? (step.outcome === 'else' ? 'Took the else arm' : `Took the case ${step.outcome.replaceAll('_', ' ')}`) : 'No case matched'}</span>
@@ -217,12 +259,12 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
                 <span className="oas:sr-only"> of {label(step)}</span>
               </Link>
             ) : null}
-            <StepUsage jobId={step.job_id} />
+            <StepUsage jobId={step.job_id} ended={ended} />
           </>
         ) : null}
       </div>
       {step.state === 'cancelled' && failedInside(node) ? <p className="oas:text-sm oas:text-muted-foreground">Stopped because {label(failedInside(node)!)} inside it failed.</p> : null}
-      {step.note ? <p className="oas:text-sm oas:text-muted-foreground">{step.note}</p> : null}
+      {step.note && !(dryRun && preview && isDryRunNote(step.note)) ? <p className="oas:text-sm oas:text-muted-foreground">{step.note}</p> : null}
       {step.error ? <p className={skipped ? 'oas:text-sm oas:text-muted-foreground' : 'oas:text-sm oas:text-destructive'}>{step.error}</p> : null}
       {waiting && step.waits_for ? (
         <div className="oas:text-sm" aria-label={`What ${label(step)} waits for`}>
@@ -240,7 +282,7 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
             for:
           </p>
           <ul className="oas:list-disc oas:pl-5 oas:text-muted-foreground">
-            {describeCases(step.waits_for.cases).map((line) => (
+            {describeCases(step.waits_for.cases, event).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
@@ -253,7 +295,7 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
             <ChevronDownIcon className="oas:size-4 oas:transition-transform oas:group-data-[state=open]:rotate-180" aria-hidden />
           </CollapsibleTrigger>
           <CollapsibleContent className="oas:border-t oas:p-3">
-            <LabelsRepository value={repositoryId ?? undefined}>
+            <LabelsRepository value={admin ? repositoryId || undefined : undefined}>
               <JobPreview preview={preview} dryRun={dryRun} headingLevel={4} forge={forge} />
             </LabelsRepository>
           </CollapsibleContent>
@@ -289,10 +331,10 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
 }
 
 /** The steps a run took so far, in order, with the rounds of a repeat nested under it. */
-export function RunSteps({ steps, repositoryId, dryRun, runId, caseNames = {} }: { steps: RunStep[]; repositoryId: string | null; dryRun: boolean; runId?: string; caseNames?: CaseNames }) {
+export function RunSteps({ steps, repositoryId, dryRun, runId, names }: { steps: RunStep[]; repositoryId: string | null; dryRun: boolean; runId?: string; names: RunNames }) {
   const { main, after } = buildTimeline(steps);
   return (
-    <CaseNamesContext value={caseNames}>
+    <RunNamesProvider names={names}>
     <div className="oas:space-y-4">
       {main.length > 0 ? (
         <StepList nodes={main} repositoryId={repositoryId} dryRun={dryRun} runId={runId} aria-label="Steps" className="oas:divide-y" />
@@ -304,6 +346,6 @@ export function RunSteps({ steps, repositoryId, dryRun, runId, caseNames = {} }:
         </div>
       ) : null}
     </div>
-    </CaseNamesContext>
+    </RunNamesProvider>
   );
 }

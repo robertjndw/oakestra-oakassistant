@@ -256,7 +256,7 @@ func TestDoRefusesHeadersAndRequests(t *testing.T) {
 			wantErr(t, err, NotSent, ErrInvalidRequest)
 		})
 	}
-	if err := c.SendMessage(t.Context(), it, "hi"); OutcomeOf(err) != NotSent {
+	if err := c.SendMessage(t.Context(), it, "hi"); outcomeOf(err) != NotSent {
 		t.Fatalf("SendMessage to an http integration: %v", err)
 	}
 	if n := rec.hits.Load(); n != 0 {
@@ -419,7 +419,7 @@ func TestDoTransportOutcomes(t *testing.T) {
 		cctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		_, err := c.Do(cctx, it, Request{Method: http.MethodPost})
-		if OutcomeOf(err) != NotSent || rec.hits.Load() != 0 {
+		if outcomeOf(err) != NotSent || rec.hits.Load() != 0 {
 			t.Fatalf("err %v, hits %d", err, rec.hits.Load())
 		}
 	})
@@ -581,4 +581,13 @@ func TestDefaultDialerControlRefuses(t *testing.T) {
 		t.Fatalf("allowed dial = %v", err)
 	}
 	_ = conn.Close()
+}
+
+// outcomeOf is the outcome of an error from this package, Unknown for any
+// other error.
+func outcomeOf(err error) Outcome {
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e.Outcome
+	}
+	return Unknown
 }

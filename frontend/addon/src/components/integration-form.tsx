@@ -4,6 +4,7 @@ import {
   AlertTitle,
   Button,
   Checkbox,
+  DialogFooter,
   Field,
   FieldDescription,
   FieldError,
@@ -55,7 +56,7 @@ function originOf(address: string): string {
 }
 
 /**
- * Create or edit an integration. The kind is chosen once; the fields follow it. A chat service is
+ * Create or edit a service (an integration on the wire). The kind is chosen once; the fields follow it. A chat service is
  * only a webhook URL, which is the credential and so entered as the secret (the address shown is
  * derived from it by the backend).
  */
@@ -106,7 +107,7 @@ export function IntegrationForm({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setLocalError(undefined);
-    if (!name.trim()) return fail('name', 'Enter a name. Workflows use it to refer to the integration.');
+    if (!name.trim()) return fail('name', 'Enter a name. Workflows use it to refer to the service.');
     if (!chat && !/^https?:\/\/\S+$/.test(baseUrl.trim())) {
       return fail('base_url', 'Enter the address, starting with http:// or https://, for example https://api.example.com/v1');
     }
@@ -142,7 +143,7 @@ export function IntegrationForm({
     <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-4">
       <FieldGroup className="oas:gap-4">
         <BackendErrorAlert
-          title="Could not save the integration"
+          title="Could not save the service"
           error={formLevelError(save.error, 'name', 'kind', 'base_url', 'auth', 'username', 'header_name', 'secret')}
         />
         <Field data-invalid={!!error('kind')}>
@@ -167,7 +168,7 @@ export function IntegrationForm({
             </SelectContent>
           </Select>
           <FieldDescription>
-            {integration ? 'The type cannot be changed after the integration was created.' : 'Choose the kind of service. This cannot be changed later.'}
+            {integration ? 'The type cannot be changed after the service was created.' : 'Choose the kind of service. This cannot be changed later.'}
           </FieldDescription>
           <FieldError>{error('kind')}</FieldError>
         </Field>
@@ -204,13 +205,14 @@ export function IntegrationForm({
               }}
               autoComplete="new-password"
               spellCheck={false}
-              placeholder={integration?.has_secret ? 'Leave empty to keep the stored webhook' : WEBHOOK_EXAMPLES[kind]}
+              placeholder={WEBHOOK_EXAMPLES[kind]}
               aria-invalid={!!error('secret')}
               aria-describedby={id('secret-hint')}
             />
             <FieldDescription id={id('secret-hint')}>
               The incoming webhook of your {KIND_LABELS[kind]} channel. The URL itself is the credential, so it is stored encrypted and never shown
               again.
+              {integration?.has_secret ? ' A webhook is stored already. Leave this empty to keep it.' : ''}
               {integration ? ` The address ${integration.base_url} is taken from it.` : ''}
             </FieldDescription>
             <FieldError>{error('secret')}</FieldError>
@@ -218,7 +220,7 @@ export function IntegrationForm({
         ) : (
           <>
             <Field data-invalid={!!error('base_url')}>
-              <FieldLabel htmlFor={id('base_url')}>Base URL</FieldLabel>
+              <FieldLabel htmlFor={id('base_url')}>Address</FieldLabel>
               <Input
                 id={id('base_url')}
                 value={baseUrl}
@@ -303,7 +305,6 @@ export function IntegrationForm({
                   }}
                   autoComplete="new-password"
                   spellCheck={false}
-                  placeholder={integration?.has_secret && !secretStale ? 'Leave empty to keep the stored secret' : undefined}
                   aria-invalid={!!error('secret')}
                   aria-describedby={id('secret-hint')}
                 />
@@ -341,7 +342,7 @@ export function IntegrationForm({
                 <TriangleAlertIcon aria-hidden />
                 <AlertTitle>Reaches into your network</AlertTitle>
                 <AlertDescription>
-                  Workflows will be able to send requests to services inside your network through this integration, including ones that were never
+                  Workflows will be able to send requests to systems inside your network through this service, including ones that were never
                   meant to be reachable from a workflow. Turn this on only for a service you trust workflows with.
                 </AlertDescription>
               </Alert>
@@ -349,14 +350,14 @@ export function IntegrationForm({
           </>
         ) : null}
       </FieldGroup>
-      <div className="oas:flex oas:gap-2">
-        <SubmitButton pending={save.isPending} pendingLabel="Saving...">
-          Save
-        </SubmitButton>
+      <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel} disabled={save.isPending}>
           Cancel
         </Button>
-      </div>
+        <SubmitButton pending={save.isPending} pendingLabel="Saving...">
+          Save
+        </SubmitButton>
+      </DialogFooter>
     </form>
   );
 }

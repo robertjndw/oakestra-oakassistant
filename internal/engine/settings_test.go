@@ -29,7 +29,7 @@ func TestSaveRefusesASwitch(t *testing.T) {
 // started after the change uses the new value.
 func TestRunKeepsItsVersionSettings(t *testing.T) {
 	h := newHarness(t)
-	_, r := h.startFix("fix-issue")
+	_, r := h.startFix("fix-with-approval")
 	h.wantRun(r.ID, StateWaiting, "")
 	w, err := h.e.Workflow(t.Context(), r.WorkflowID)
 	if err != nil {
@@ -87,7 +87,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       repository: "{{ settings.target }}"
       prompt: Look.

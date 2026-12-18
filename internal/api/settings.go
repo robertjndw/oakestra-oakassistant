@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
@@ -71,8 +71,8 @@ var settingDefs = []setting{
 	// Oakestra only filters scheduling by it; below 128 MB no runner fits.
 	intSetting(store.SettingJobMemoryMB, 128, 1<<20, store.DefaultJobMemoryMB),
 	{key: store.SettingRunnerImageOverrides, def: "{}", parse: parseImageOverrides},
-	intSetting(store.SettingMaxAutoJobsPerRepo, 1, 1000, store.DefaultMaxAutoJobsPerRepo),
-	intSetting(store.SettingMaxAutoJobsPerAuthorHour, 1, 1000, store.DefaultMaxAutoJobsPerAuthorHour),
+	intSetting(store.SettingMaxAutoRunsPerRepo, 1, 1000, store.DefaultMaxAutoRunsPerRepo),
+	intSetting(store.SettingMaxAutoRunsPerAuthorHour, 1, 1000, store.DefaultMaxAutoRunsPerAuthorHour),
 	intSetting(store.SettingMaxAutoRunsPerWorkflow, 1, 1000, store.DefaultMaxAutoRunsPerWorkflow),
 }
 
@@ -90,12 +90,12 @@ const (
 )
 
 // parseMaxSteps validates job_max_steps, a JSON object from a runner kit
-// id (pr_review, issue_triage, bug_enrichment, fix_issue, agent) to steps,
+// id (review, triage, enrich, fix, agent) to steps,
 // in a string or as an object like runner_image_overrides. Every agent
 // step of a workflow runs one of these kits; a kit it does not name gets
 // its default.
 func parseMaxSteps(raw string) (any, error) {
-	const want = `must be a JSON object mapping a kit id to its steps, such as {"pr_review":120}`
+	const want = `must be a JSON object mapping a kit id to its steps, such as {"review":120}`
 	m := map[string]json.Number{}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()
@@ -104,7 +104,7 @@ func parseMaxSteps(raw string) (any, error) {
 	}
 	out := make(map[string]int, len(m))
 	for id, v := range m {
-		if _, ok := featurekit.Lookup(id); !ok {
+		if _, ok := kit.Lookup(id); !ok {
 			return nil, fmt.Errorf("%q is not a kit id; %s", id, want)
 		}
 		n, err := strconv.Atoi(v.String())

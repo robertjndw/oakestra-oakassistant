@@ -3,13 +3,13 @@ package e2e
 import (
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // withApprovers narrows every command, thumbs-up and feedback matcher of a
-// fix template to logins, which is how fix_issue's approvers option reads
+// fix template to logins, which is how fix's approvers option reads
 // as a workflow. The assignment trigger names nobody, so it stays open.
 func withApprovers(logins ...string) func(*workflow.Definition) {
 	narrow := func(ms []workflow.Match) {
@@ -70,7 +70,7 @@ func TestFlowFixWhoStarts(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
-			d := fixFlowDef(t, "fix-issue")
+			d := fixFlowDef(t, "fix-with-approval")
 			if tt.approvers != nil {
 				withApprovers(tt.approvers...)(d)
 			}
@@ -95,7 +95,7 @@ func TestFlowFixWhoStarts(t *testing.T) {
 // on a closed one, and none while a run of the issue is live.
 func TestFlowFixAssignment(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue"))
+	f.save(fixFlowDef(t, "fix-with-approval"))
 	assigned := func(n int) forge.Event {
 		is := f.fake.UpdateIssue(repoA, n, func(i *forge.Issue) { i.Assignees = []string{fixHandle} })
 		return forge.Event{Kind: forge.EventIssueAssigned, Subject: forge.IssueSubject(n), Issue: &is}
@@ -133,14 +133,14 @@ func TestFlowFixWhoApproves(t *testing.T) {
 		{"approver", nil, map[string]forge.Reaction{"maintainer": forge.ReactionThumbsUp}, []string{"maintainer"}, true},
 		{"reader", nil, map[string]forge.Reaction{"reader": forge.ReactionThumbsUp}, []string{"reader"}, false},
 		{"stranger", nil, map[string]forge.Reaction{"nobody": forge.ReactionThumbsUp}, []string{"nobody"}, false},
-		{"another reaction", nil, map[string]forge.Reaction{"maintainer": forge.ReactionRocket}, []string{"maintainer"}, false},
+		{"another reaction", nil, map[string]forge.Reaction{"maintainer": forge.Reaction("rocket")}, []string{"maintainer"}, false},
 		{"writer not on the list", []string{"maintainer"}, map[string]forge.Reaction{"writer": forge.ReactionThumbsUp}, []string{"writer"}, false},
 		{"reader first, approver second", nil,
 			map[string]forge.Reaction{"reader": forge.ReactionThumbsUp, "writer": forge.ReactionThumbsUp}, []string{"reader", "writer"}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
-			d := fixFlowDef(t, "fix-issue")
+			d := fixFlowDef(t, "fix-with-approval")
 			if tt.approvers != nil {
 				withApprovers(tt.approvers...)(d)
 			}
@@ -155,7 +155,7 @@ func TestFlowFixWhoApproves(t *testing.T) {
 			}
 			f.poll()
 			f.settle()
-			if got := len(f.fixJobs()[featurekit.PhaseImplement]) == 1; got != tt.want {
+			if got := len(f.fixJobs()[kit.PhaseImplement]) == 1; got != tt.want {
 				t.Errorf("approved %v, want %v", got, tt.want)
 			}
 		})

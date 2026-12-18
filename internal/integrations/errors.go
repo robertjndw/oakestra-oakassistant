@@ -88,15 +88,6 @@ func newError(o Outcome, cause error, format string, args ...any) *Error {
 	return &Error{Outcome: o, cause: cause, msg: fmt.Sprintf(format, args...)}
 }
 
-// OutcomeOf returns the outcome of an error from this package. Any other
-// error counts as Unknown, the outcome that never invites a second send.
-func OutcomeOf(err error) Outcome {
-	if e, ok := errors.AsType[*Error](err); ok {
-		return e.Outcome
-	}
-	return Unknown
-}
-
 // maxRetryAfter bounds what a service can ask for, so a hostile or broken
 // answer cannot park a caller for days.
 const maxRetryAfter = time.Hour

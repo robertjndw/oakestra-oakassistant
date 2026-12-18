@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import { catalogFixture } from '../../test/designer';
 import { workflowTemplates } from '../../test/fixtures';
-import { draftOf, listensToRepositories, startsWithoutItem, uniqueName } from './templates';
+import { lacksItem } from '../designer/catalog';
+import { draftOf, listensToRepositories, uniqueName } from './templates';
 
-const all = workflowTemplates().filter((t) => !startsWithoutItem(t.definition));
+const all = workflowTemplates().filter((t) => !lacksItem(t.definition, catalogFixture()));
 const pick = (id: string) => all.find((t) => t.id === id)!;
 
 describe('uniqueName', () => {
@@ -17,7 +19,7 @@ describe('uniqueName', () => {
 
 describe('the templates', () => {
   it('are the ones the server has, and only those with shared values have settings', () => {
-    expect(all.map((t) => t.id)).toEqual(['review', 'triage', 'enrichment', 'plan-fix', 'fix-issue', 'fix-now']);
+    expect(all.map((t) => t.id)).toEqual(['review', 'triage', 'enrichment', 'plan-fix', 'fix-with-approval', 'fix-now']);
     const names = (id: string) => Object.keys(pick(id).definition.settings ?? {});
     expect(names('triage')).toEqual([]);
     expect(names('enrichment')).toEqual([]);
@@ -50,12 +52,5 @@ describe('listensToRepositories', () => {
   it('is true only with a Repository trigger', () => {
     expect(listensToRepositories({ name: 'x', triggers: [{ repository: { repositories: [], events: [] } }], steps: [] })).toBe(true);
     expect(listensToRepositories({ name: 'x', triggers: [{ id: 'hook', event: 'webhook.received' }], steps: [] })).toBe(false);
-  });
-});
-
-describe('startsWithoutItem', () => {
-  it('tells the three templates that start from outside the forge', () => {
-    const itemless = workflowTemplates().filter((t) => startsWithoutItem(t.definition)).map((t) => t.id);
-    expect(itemless).toEqual(['alert-to-issue', 'weekly-docs', 'question-to-chat']);
   });
 });

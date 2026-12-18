@@ -39,7 +39,7 @@ func SafeText(s string) string {
 // NoMarkers breaks every HTML comment opener in s with a zero width
 // space. Comment upserts find the bot's comment by a marker string in the
 // raw body, code blocks included, so model text quoting a marker could
-// otherwise make another feature edit the wrong comment.
+// otherwise make another step edit the wrong comment.
 func NoMarkers(s string) string { return strings.ReplaceAll(s, "<!--", "<\u200b!--") }
 
 // OneLine collapses whitespace, for list items and titles.
@@ -113,7 +113,7 @@ func CommentLimit(caps forge.Capabilities) int {
 func CapComment(s string, caps forge.Capabilities) string {
 	out, cut := Clip(NoMarkers(s), CommentLimit(caps))
 	if cut {
-		out += "\n\n[comment shortened to fit the forge's size limit]"
+		out += "\n\n[comment shortened to fit the code host's size limit]"
 	}
 	return out
 }

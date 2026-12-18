@@ -30,7 +30,7 @@ const definition = (): WorkflowDefinition => ({
     { id: 'nightly', event: 'schedule.due', with: { cron: '0 6 * * *', timezone: 'Europe/Berlin' } },
     { id: 'by_hand', event: 'manual.started', with: { fields: { reason: { type: 'text', label: 'Reason', required: true }, count: { type: 'integer', min: 1, max: 5 } } } },
   ],
-  steps: [{ id: 'think', uses: 'agent', with: { workspace: 'none', prompt: 'Look at {{ event.name }}' } }],
+  steps: [{ id: 'think', uses: 'agent.run', with: { workspace: 'none', prompt: 'Look at {{ event.name }}' } }],
 });
 
 const itemless = (over: Partial<Workflow> = {}): Workflow =>
@@ -41,7 +41,7 @@ const itemless = (over: Partial<Workflow> = {}): Workflow =>
     repositories: [],
     repository_ids: [],
     triggers: [
-      { key: 'alerts', event: 'webhook.received', url: SECRET_URL, has_secret: false, needs_secret: true, min_secret: 32 },
+      { key: 'alerts', event: 'webhook.received', url: SECRET_URL, has_secret: false, needs_secret: true, min_secret: 24 },
       { key: 'nightly', event: 'schedule.due', has_secret: false, needs_secret: false, next_due_at: Date.UTC(2030, 0, 1, 5, 0), last_fired_at: Date.now() - 60_000, last_error: 'The agent was unreachable.' },
       { key: 'by_hand', event: 'manual.started', has_secret: false, needs_secret: false },
     ],
@@ -114,7 +114,7 @@ describe('Triggers of a workflow without an item', () => {
   it('shows every trigger as off while the workflow is switched off', async () => {
     renderPage({ 'GET /v1/workflows/w9': () => itemless({ enabled: false }) });
     expect(await screen.findByRole('group', { name: 'Schedule trigger, off' })).toHaveTextContent('Off');
-    expect(screen.getByRole('group', { name: 'Started by hand trigger, off' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Form trigger, off' })).toBeInTheDocument();
   });
 
   it('shows the next run of a schedule in its zone and what went wrong last, and has no repositories card', async () => {
@@ -129,8 +129,8 @@ describe('Triggers of a workflow without an item', () => {
 
   it('asks the person who wants to start a manual trigger by hand to use Run now', async () => {
     renderPage();
-    const panel = await select('Started by hand trigger, active');
-    expect(within(panel).getByText('Started by hand with Run now.')).toBeInTheDocument();
+    const panel = await select('Form trigger, active');
+    expect(within(panel).getByText('Fill in the form with Run now.')).toBeInTheDocument();
     expect(within(panel).getByText('Never fired.')).toBeInTheDocument();
   });
 
@@ -146,7 +146,7 @@ describe('Triggers of a workflow without an item', () => {
     expect(await within(panel).findByText(`POST ${SECRET_URL}`)).toBeInTheDocument();
   });
 
-  it('generates a secret of at least 32 bytes, sends it once, shows it once, and keeps it out of every cache and the URL', async () => {
+  it('generates a secret well above the minimum, sends it once, shows it once, and keeps it out of every cache and the URL', async () => {
     const { user, backend, queryClient, calls } = renderPage({ 'PUT /v1/workflows/w9/triggers/alerts/secret': () => json({ ok: true }) });
     await select('Webhook trigger');
     await user.click(await screen.findByRole('button', { name: 'Generate secret' }));
@@ -189,13 +189,13 @@ describe('Triggers of a workflow without an item', () => {
 
   it('sets a secret of the owner, reports the server\'s refusal at the field and never puts it in the URL', async () => {
     const { user, backend } = renderPage({
-      'PUT /v1/workflows/w9/triggers/alerts/secret': () => json({ error: { code: 'invalid', message: 'secret: Use at least 32 characters.', details: { field: 'secret' } } }, { status: 422 }),
+      'PUT /v1/workflows/w9/triggers/alerts/secret': () => json({ error: { code: 'invalid', message: 'secret: Use at least 24 characters.', details: { field: 'secret' } } }, { status: 422 }),
     });
     await select('Webhook trigger');
     await user.click(await screen.findByRole('button', { name: 'Set your own' }));
     await user.type(screen.getByLabelText('Your secret'), 'short-secret-value');
     await user.click(screen.getByRole('button', { name: 'Set secret' }));
-    expect((await screen.findAllByText(/at least 32/i)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/at least 24/i)).length).toBeGreaterThan(0);
     expect(backend.calls.some((c) => c.path.includes('short-secret-value'))).toBe(false);
   });
 });
@@ -214,7 +214,7 @@ describe('Run now without an item', () => {
     // Two triggers can be started by hand, so one is chosen.
     expect(within(dialog).getByText('Start it as')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('combobox', { name: 'Start it as' }));
-    await user.click(await screen.findByRole('option', { name: /manual\.started/ }));
+    await user.click(await screen.findByRole('option', { name: 'Form' }));
     await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
     expect(await within(dialog).findByText('Reason is required.')).toBeInTheDocument();
     expect(calls('POST', '/v1/workflows/w9/runs')).toHaveLength(0);
@@ -274,7 +274,7 @@ describe('RunPage without an item', () => {
       </TooltipProvider>,
       { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/runs/:runId`, route: `/addons/${ADDON_ID}/runs/run9` },
     );
-    expect(await screen.findByText('A schedule (nightly)')).toBeInTheDocument();
+    expect(await screen.findByText('Pull request review, started by a schedule (nightly)')).toBeInTheDocument();
     expect(screen.getByText('schedule.due, no issue or pull request')).toBeInTheDocument();
     expect(screen.getByText('None')).toBeInTheDocument();
   });

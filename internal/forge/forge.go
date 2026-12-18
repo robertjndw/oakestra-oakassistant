@@ -14,9 +14,6 @@ import (
 // Errors wrap the sentinels in this package (ErrNotFound, ...) and
 // *RateLimitError, so callers never inspect forge-specific errors.
 type Forge interface {
-	// Kind is the implementation, for logs and the admin API only. Branch
-	// on Capabilities, never on Kind.
-	Kind() Kind
 	Capabilities() Capabilities
 
 	// Self is the account the connection acts as. Its comments, reviews
@@ -24,7 +21,7 @@ type Forge interface {
 	Self(ctx context.Context) (User, error)
 	// Handle is the login of the ordinary account that stands in for Self
 	// where the forge only accepts accounts, "" for none: a review request
-	// or a "@handle" command naming it reaches the bot. The connection
+	// or a "@handle" command naming it reaches the bot. The account
 	// never acts as it.
 	Handle() string
 	// Discover lists the accounts and repositories the connection can see,
@@ -108,7 +105,7 @@ type Forge interface {
 	// request number. It succeeds when login was not requested.
 	RemoveReviewRequest(ctx context.Context, repo Repo, number int, login string) error
 	// UpsertComment edits the bot's comment carrying marker on s, or posts
-	// a new one. marker is a short key such as "oakassistant:pr_review";
+	// a new one. marker is a short key such as "oakassistant:review";
 	// see MarkerText.
 	UpsertComment(ctx context.Context, repo Repo, s Subject, marker, body string) (Comment, error)
 	// CreateIssue opens an issue carrying n.Marker as a hidden line in its

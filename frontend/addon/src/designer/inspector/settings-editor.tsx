@@ -3,11 +3,11 @@ import { PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Json, WorkflowDefinition } from '../../api/types';
-import { EDITABLE_TYPES, inferType, readSettings, type Setting } from '../../workflows/settings';
-import { settingHome } from '../../workflows/setting-uses';
+import { EDITABLE_TYPES, inferType, readSettings, type Setting, TYPE_WORDS } from '../../workflows/settings';
+import { renameSetting, settingHome } from '../../workflows/setting-uses';
 import { titleOf } from '../catalog';
 import { useDesigner } from '../context';
-import { stepAt } from '../model';
+import { stepAt, withKey } from '../model';
 import { FieldRow, ListRows, MapRows, ReadOnlyValue } from './controls';
 import { SettingField } from './setting-field';
 
@@ -39,9 +39,35 @@ function tidy(entry: Block): unknown {
   return keys.length === 0 ? entry.value : entry;
 }
 
-export function put(entry: Block, key: string, value: unknown): Block {
-  if (value === undefined || value === '') return Object.fromEntries(Object.entries(entry).filter(([k]) => k !== key));
-  return key in entry ? Object.fromEntries(Object.entries(entry).map(([k, v]) => [k, k === key ? value : v])) : { ...entry, [key]: value };
+// An empty text clears a key just like undefined: a setting's label or group is either written or absent.
+export const put = (entry: Block, key: string, value: unknown): Block => withKey(entry, key, value === '' ? undefined : value);
+
+/**
+ * A number value that may be emptied while typing: the field keeps its text and only a number is passed on,
+ * so clearing it to type another does not write 0. A change from outside (undo, YAML) replaces the text.
+ */
+function NumberValue({ id, value, min, max, readOnly, onChange }: { id: string; value: number | undefined; min?: number; max?: number; readOnly: boolean; onChange: (v: number) => void }) {
+  const [text, setText] = useState(value === undefined ? '' : String(value));
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    setText(value === undefined ? '' : String(value));
+  }
+  return (
+    <Input
+      id={id}
+      type="number"
+      min={min}
+      max={max}
+      value={text}
+      readOnly={readOnly}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value !== '' && Number.isFinite(n)) onChange(n);
+      }}
+    />
+  );
 }
 
 export function ValueControl({ setting, id, readOnly, onChange, label = 'Default value' }: { setting: Setting; id: string; label?: string; readOnly: boolean; onChange: (v: Json) => void }) {
@@ -51,12 +77,12 @@ export function ValueControl({ setting, id, readOnly, onChange, label = 'Default
       return <Switch id={id} aria-label={label} checked={v === true} disabled={readOnly} onCheckedChange={onChange} />;
     case 'number':
     case 'integer':
-      return <Input id={id} type="number" min={setting.min} max={setting.max} value={typeof v === 'number' ? v : 0} readOnly={readOnly} onChange={(e) => onChange(e.target.value === '' ? 0 : Number(e.target.value))} />;
+      return <NumberValue id={id} min={setting.min} max={setting.max} value={typeof v === 'number' ? v : undefined} readOnly={readOnly} onChange={onChange} />;
     case 'longtext':
       return <Textarea id={id} rows={3} value={typeof v === 'string' ? v : ''} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />;
     case 'choice':
       return setting.options.length > 0 ? (
-        <OptionSelect id={id} disabled={readOnly} value={typeof v === 'string' ? v : ''} emptyOption={{ label: 'None' }} options={setting.options.map((o) => ({ value: o.value, label: o.label }))} onValueChange={onChange} />
+        <OptionSelect id={id} disabled={readOnly} value={typeof v === 'string' ? v : ''} emptyOption={{ label: 'Not set' }} options={setting.options.map((o) => ({ value: o.value, label: o.label }))} onValueChange={onChange} />
       ) : (
         <Input id={id} value={typeof v === 'string' ? v : ''} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
       );
@@ -79,10 +105,17 @@ export function numberField(label: string, id: string, value: unknown, readOnly:
   );
 }
 
-function SettingEditor({ setting, raw, block, readOnly, onBlock }: { setting: Setting; raw: unknown; block: Block; readOnly: boolean; onBlock: (next: Block) => void }) {
-  const [text, setText] = useState(setting.name);
-  const [error, setError] = useState<string>();
+function SettingEditor({ setting, raw, block, readOnly, onBlock, onRename }: { setting: Setting; raw: unknown; block: Block; readOnly: boolean; onBlock: (next: Block) => void; onRename: (from: string, to: string) => void }) {
   const { name } = setting;
+  const [text, setText] = useState(name);
+  const [error, setError] = useState<string>();
+  // Undo or the YAML can rename the setting under the field; then the field shows the new name.
+  const [seen, setSeen] = useState(name);
+  if (name !== seen) {
+    setSeen(name);
+    setText(name);
+    setError(undefined);
+  }
   const id = `setting-${name}`;
   const entry = longOf(raw, setting.type);
   const patch = (key: string, value: unknown) => onBlock({ ...block, [name]: tidy(put(entry, key, value)) });
@@ -91,7 +124,7 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock }: { setting: Se
     if (!NAME.test(text)) return setError('Use lowercase letters, digits and underscores, starting with a letter.');
     if (text in block) return setError('Another setting has this name.');
     setError(undefined);
-    onBlock(Object.fromEntries(Object.entries(block).map(([k, v]) => [k === name ? text : k, v])));
+    onRename(name, text);
   };
   const meta = isRecord(raw) ? raw : {};
   const options = Array.isArray(meta.options) ? (meta.options as { value: string; label?: string }[]) : [];
@@ -110,7 +143,7 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock }: { setting: Se
   }
   return (
     <div className="oas:flex oas:flex-col oas:gap-3">
-      <FieldRow label="Setting name" htmlFor={`${id}-name`} description={`Read as {{ settings.${name} }}. Renaming does not rewrite those references.`} error={error}>
+      <FieldRow label="Setting name" htmlFor={`${id}-name`} description={`Read as {{ settings.${name} }}. Renaming it rewrites those references too.`} error={error}>
         <Input
           id={`${id}-name`}
           value={text}
@@ -123,7 +156,6 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock }: { setting: Se
               e.preventDefault();
               commit();
             } else if (e.key === 'Escape') {
-              e.stopPropagation();
               setText(name);
               setError(undefined);
             }
@@ -135,7 +167,7 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock }: { setting: Se
           id={`${id}-type`}
           disabled={readOnly}
           value={setting.type}
-          options={EDITABLE_TYPES.map((t) => ({ value: t, label: t }))}
+          options={EDITABLE_TYPES.map((t) => ({ value: t, label: TYPE_WORDS[t] ?? t }))}
           onValueChange={(t) => {
             if (t === setting.type) return;
             // Bounds and options belong to the old type, so they go with it; the label and help stay.
@@ -192,12 +224,12 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock }: { setting: Se
   );
 }
 
-function Declaration({ setting, raw, readOnly, onBlock }: { setting: Setting; raw: Block; readOnly: boolean; onBlock: (next: Block) => void }) {
+function Declaration({ setting, raw, readOnly, onBlock, onRename }: { setting: Setting; raw: Block; readOnly: boolean; onBlock: (next: Block) => void; onRename: (from: string, to: string) => void }) {
   return (
     <details className="oas:text-sm">
       <summary className="oas:cursor-pointer oas:text-xs oas:text-muted-foreground">Name, type and limits</summary>
       <div className="oas:mt-2 oas:border-l-2 oas:pl-3">
-        <SettingEditor setting={setting} raw={raw[setting.name]} block={raw} readOnly={readOnly} onBlock={onBlock} />
+        <SettingEditor setting={setting} raw={raw[setting.name]} block={raw} readOnly={readOnly} onBlock={onBlock} onRename={onRename} />
       </div>
     </details>
   );
@@ -212,6 +244,7 @@ export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefin
   const settings = readSettings(def);
   const raw = isRecord(def.settings) ? (def.settings as Block) : {};
   const set = (next: Block) => onChange(Object.keys(next).length === 0 ? undefined : next);
+  const rename = (from: string, to: string) => actions.change(renameSetting(def, from, to));
   const placed = settings.map((setting) => ({ setting, home: settingHome(def, setting.name) }));
   const shared = placed.filter((p) => p.home === undefined);
   const inSteps = placed.filter((p): p is { setting: Setting; home: string } => p.home !== undefined);
@@ -224,7 +257,7 @@ export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefin
       {shared.map(({ setting }) => (
         <div key={setting.name} className="oas:flex oas:flex-col oas:gap-2 oas:border-b oas:pb-3">
           <SettingField setting={setting} id={`setting-${setting.name}-value`} />
-          <Declaration setting={setting} raw={raw} readOnly={readOnly} onBlock={set} />
+          <Declaration setting={setting} raw={raw} readOnly={readOnly} onBlock={set} onRename={rename} />
         </div>
       ))}
       {inSteps.length > 0 ? (
@@ -236,7 +269,7 @@ export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefin
                 <button type="button" className="oas:text-left oas:underline-offset-2 oas:hover:underline" onClick={() => actions.select(home)}>
                   {setting.label} <span className="oas:text-muted-foreground">in {titleOf(catalog, stepAt(def, home)!).title}</span>
                 </button>
-                <Declaration setting={setting} raw={raw} readOnly={readOnly} onBlock={set} />
+                <Declaration setting={setting} raw={raw} readOnly={readOnly} onBlock={set} onRename={rename} />
               </li>
             ))}
           </ul>

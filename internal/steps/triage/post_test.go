@@ -17,7 +17,7 @@ import (
 func postEnv(t *testing.T, r run) steps.Env {
 	t.Helper()
 	env := r.env(inputs(t, `{}`))
-	res, err := New("").Finalize(t.Context(), env, steps.AgentResult{Result: json.RawMessage(result(0.9))})
+	res, err := New().Finalize(t.Context(), env, steps.AgentResult{Result: json.RawMessage(result(0.9))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestPostRefuses(t *testing.T) {
 	for name, draft := range map[string]any{
 		"missing":       nil,
 		"text":          "**OakAssistant triage**",
-		"unknown field": map[string]any{"type": "bug", "body": "<!-- oakassistant:fix_issue -->"},
+		"unknown field": map[string]any{"type": "bug", "body": "<!-- oakassistant:fix -->"},
 		"too many":      map[string]any{"labels": make([]any, 21)},
 		"too long":      map[string]any{"assignee": strings.Repeat("a", 101)},
 	} {
@@ -132,7 +132,7 @@ func TestPostWhenNeededSkipsWithASentence(t *testing.T) {
 	env := r.env(inputs(t, `{}`))
 	raw := `{"type":"bug","confidence":0.9,"summary":"s","labels":["bug"],"duplicates":[],"suspected_area":[],` +
 		`"assignee_candidates":[],"missing_information":[]}`
-	res, err := New("").Finalize(t.Context(), env, steps.AgentResult{Result: json.RawMessage(raw)})
+	res, err := New().Finalize(t.Context(), env, steps.AgentResult{Result: json.RawMessage(raw)})
 	if err != nil {
 		t.Fatal(err)
 	}

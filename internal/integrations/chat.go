@@ -39,7 +39,7 @@ func (c *Client) SendMessage(ctx context.Context, in Integration, text string) e
 		return openError(in, err)
 	}
 	if !it.Kind.IsChat() {
-		return invalid(it, "is an http integration, which takes requests, not messages")
+		return invalid(it, "is an HTTP service, which takes requests, not messages")
 	}
 	u, err := checkWebhookURL(string(secret))
 	if err != nil {
@@ -98,7 +98,7 @@ func slackResult(it Integration, resp Response, secret []byte) error {
 		}
 		body = v.Error
 	}
-	e := newError(Answered, ErrRejected, "Integration %q did not post the message", it.Name)
+	e := newError(Answered, ErrRejected, "The service %q did not post the message", it.Name)
 	e.Status = resp.Status
 	e.Code = cleanCode(body)
 	if e.Code != "" && strings.Contains(string(secret), e.Code) {
@@ -162,9 +162,9 @@ func chatPayload(kind Kind, text string) ([]byte, error) {
 			"allowed_mentions": map[string]any{"parse": []string{}},
 		}
 	case KindHTTP:
-		return nil, errors.New("it is not a chat integration")
+		return nil, errors.New("it is not a chat service")
 	default:
-		return nil, errors.New("it is not a chat integration")
+		return nil, errors.New("it is not a chat service")
 	}
 	return json.Marshal(v)
 }

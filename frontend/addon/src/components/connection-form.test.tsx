@@ -28,9 +28,9 @@ describe('ConnectionForm with the GitHub descriptor', () => {
     await user.upload(screen.getByLabelText('Private key'), new File([PEM], 'app.pem'));
     // The only platform needs no picker, and the handle belongs to GitHub.
     expect(screen.queryByLabelText('Platform')).toBeNull();
-    expect(screen.getByLabelText('Assistant account (optional)')).toBeTruthy();
+    expect(screen.getByLabelText('Reviewer login (optional)')).toBeTruthy();
     expect(screen.getByText('Using GitHub Enterprise Server?')).toBeTruthy();
-    await user.type(screen.getByLabelText('Assistant account (optional)'), 'oak-bot');
+    await user.type(screen.getByLabelText('Reviewer login (optional)'), 'oak-bot');
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -70,9 +70,9 @@ describe('ConnectionForm with a token-style descriptor', () => {
     const token = await screen.findByLabelText('Access token');
     expect(token.getAttribute('type')).toBe('password');
     expect(screen.queryByLabelText('Private key')).toBeNull();
-    expect(screen.queryByLabelText('Assistant account (optional)')).toBeNull();
+    expect(screen.queryByLabelText('Reviewer login (optional)')).toBeNull();
     // No default address: the field is plain, not a disclosure.
-    expect(screen.getByLabelText('API address')).toBeTruthy();
+    expect(screen.getByLabelText('Address')).toBeTruthy();
     expect(screen.queryByText(/Enterprise Server/)).toBeNull();
 
     await user.type(token, 'secret-token');

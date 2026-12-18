@@ -8,7 +8,7 @@ describe('the data on an edge', () => {
   const catalog = catalogFixture();
 
   it('names the changes and the fields asked of a model before the rest, and never state', () => {
-    const names = outputNames(outputsOf(catalog, { id: 'a', uses: 'agent', with: { tools: 'edit', output: { summary: 'string', risky: 'boolean' } } }));
+    const names = outputNames(outputsOf(catalog, { id: 'a', uses: 'agent.run', with: { tools: 'edit', output: { summary: 'string', risky: 'boolean' } } }));
     expect(names.slice(0, 3)).toEqual(['changes', 'summary', 'risky']);
     expect(names).not.toContain('state');
     expect(names).not.toContain('output');

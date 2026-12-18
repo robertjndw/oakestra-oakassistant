@@ -10,9 +10,12 @@ const CHAT: readonly IntegrationKind[] = ['slack', 'mattermost', 'discord'];
 /** Whether an input names an integration, by its format (what the server checks) or, failing that, by the name `integration`. */
 export const isIntegrationInput = (input: CatalogInput): boolean => input.format === 'integration' || input.format === 'chat_integration' || input.name === 'integration';
 
-/** Which kinds an integration input accepts: chat services where the format or the step says so, else the HTTP ones. */
-export function kindsFor(input: CatalogInput, uses: string | undefined): readonly IntegrationKind[] {
-  const chat = input.format === 'chat_integration' || (input.format !== 'integration' && (uses ?? '').startsWith('notify.'));
+/**
+ * Which kinds of service an integration input accepts: chat services where its format or the step says so, else
+ * the HTTP ones. Without the input (a template's open choice) the step alone decides.
+ */
+export function integrationKinds(uses: string | undefined, format?: string): readonly IntegrationKind[] {
+  const chat = format === 'chat_integration' || (format !== 'integration' && (uses ?? '').startsWith('notify.'));
   return chat ? CHAT : ['http'];
 }
 
@@ -20,7 +23,7 @@ export function kindsFor(input: CatalogInput, uses: string | undefined): readonl
 export function IntegrationSelect({ id, input, uses, value, readOnly, onChange }: { id: string; input: CatalogInput; uses?: string; value: string; readOnly: boolean; onChange: (next: string | undefined) => void }) {
   const integrations = useIntegrations();
   const path = useAddonPath();
-  const kinds = kindsFor(input, uses);
+  const kinds = integrationKinds(uses, input.format);
   const fitting = (integrations.data ?? []).filter((i) => kinds.includes(i.kind));
   const known = fitting.some((i) => i.name === value);
   const options = [...fitting.map((i) => ({ value: i.name, label: `${i.name} (${i.kind})` })), ...(value !== '' && !known ? [{ value, label: `${value} (not found)` }] : [])];
@@ -33,12 +36,12 @@ export function IntegrationSelect({ id, input, uses, value, readOnly, onChange }
         value={value}
         options={options}
         emptyOption={input.required ? undefined : { label: 'Not set' }}
-        placeholder={options.length === 0 ? 'No integration yet' : 'Choose an integration'}
+        placeholder={options.length === 0 ? 'No service yet' : 'Choose a service'}
         onValueChange={(v) => onChange(v === '' ? undefined : v)}
       />
       {integrations.isSuccess && fitting.length === 0 ? (
         <p className="oas:text-xs oas:text-muted-foreground">
-          There is no {kinds.length > 1 ? 'chat' : 'HTTP'} integration yet.{' '}
+          There is no {kinds.length > 1 ? 'chat' : 'HTTP'} service yet.{' '}
           <Link to={path('integrations')} className="oas:underline oas:underline-offset-2">
             Add one under Integrations
           </Link>

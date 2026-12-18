@@ -4,11 +4,13 @@ import type { ReactNode } from 'react';
 
 import type { Json } from '../../api/types';
 
-export function FieldRow({ label, htmlFor, description, error, children, action }: { label: string; htmlFor?: string; description?: string; error?: string; children: ReactNode; action?: ReactNode }) {
+export function FieldRow({ label, htmlFor, labelId, description, error, children, action }: { label: string; htmlFor?: string; /** For a control that is named with aria-labelledby rather than a for attribute. */ labelId?: string; description?: string; error?: string; children: ReactNode; action?: ReactNode }) {
   return (
     <Field className="oas:gap-1.5">
       <div className="oas:flex oas:items-center oas:justify-between oas:gap-2">
-        <FieldLabel htmlFor={htmlFor}>{label}</FieldLabel>
+        <FieldLabel id={labelId} htmlFor={htmlFor}>
+          {label}
+        </FieldLabel>
         {action}
       </div>
       {children}
@@ -34,12 +36,12 @@ export function isScalar(v: unknown): v is string | number | boolean {
 }
 
 /** Rows of one text each, for a list of strings. */
-export function ListRows({ label, value, onChange, max, readOnly, placeholder }: { label: string; value: string[]; onChange: (next: string[]) => void; max?: number; readOnly: boolean; placeholder?: string }) {
+export function ListRows({ label, value, onChange, max, readOnly }: { label: string; value: string[]; onChange: (next: string[]) => void; max?: number; readOnly: boolean }) {
   return (
     <div role="group" aria-label={label} className="oas:flex oas:flex-col oas:gap-1.5">
       {value.map((v, i) => (
         <div key={i} className="oas:flex oas:gap-1.5">
-          <Input aria-label={`${label} ${i + 1}`} value={v} readOnly={readOnly} placeholder={placeholder} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
+          <Input aria-label={`${label} ${i + 1}`} value={v} readOnly={readOnly} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
           {readOnly ? null : (
             <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${label} ${i + 1}`} onClick={() => onChange(value.filter((_x, j) => j !== i))}>
               <Trash2Icon aria-hidden />

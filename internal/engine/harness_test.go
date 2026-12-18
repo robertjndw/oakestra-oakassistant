@@ -262,9 +262,9 @@ var variants = map[string]struct {
 	settings map[string]any
 	edit     func(*workflow.Definition)
 }{
-	"review-apply":     {"review", map[string]any{"request_changes": true}, nil},
-	"triage-apply":     {"triage", nil, withTriageWrites},
-	"enrichment-apply": {"enrichment", nil, withVerdictLabel},
+	"review-request-changes":   {"review", map[string]any{"request_changes": true}, nil},
+	"triage-with-writes":       {"triage", nil, withTriageWrites},
+	"enrichment-verdict-label": {"enrichment", nil, withVerdictLabel},
 }
 
 // withTriageWrites adds the steps the triage template's comment shows
@@ -590,13 +590,13 @@ func (h *harness) command(s forge.Subject, author, body string) forge.Event {
 // ---- fake steps ----
 
 var defaultResults = map[string]string{
-	"agent":         `{"outputs":{"output":{"answer":"yes"}}}`,
-	"review":        `{"outputs":{"result":{"verdict":"comment"},"verdict":"comment","findings":1}}`,
-	"triage":        `{"outputs":{"result":{"type":"bug"},"type":"bug","confidence":0.9,"labels":["bug"],"assignee":"maint","issue_type":"Bug","draft":{"type":"bug"}}}`,
-	"enrich":        `{"outputs":{"result":{},"comment":"Enriched.","verdict":"reproduced","verdict_label":"reproduced","severity":"low"}}`,
-	"fix.plan":      `{"outcome":"planned","outputs":{"plan":{"summary":"Change main.go."},"summary":"Change main.go."}}`,
-	"fix.implement": `{"outcome":"done","changes":true,"outputs":{"title":"Fix it","body":"Fixed."}}`,
-	"fix.feedback":  `{"changes":true,"outputs":{"replies":[{"id":1,"body":"Done."}]}}`,
+	"agent.run":           `{"outputs":{"output":{"answer":"yes"}}}`,
+	"review.run":          `{"outputs":{"result":{"verdict":"comment"},"verdict":"comment","findings":1}}`,
+	"triage.run":          `{"outputs":{"result":{"type":"bug"},"type":"bug","confidence":0.9,"labels":["bug"],"assignee":"maint","issue_type":"Bug","draft":{"type":"bug"}}}`,
+	"enrich.run":          `{"outputs":{"result":{},"comment":"Enriched.","verdict":"reproduced","verdict_label":"reproduced","severity":"low"}}`,
+	"fix.plan":            `{"outcome":"planned","outputs":{"plan":{"summary":"Change main.go."},"summary":"Change main.go."}}`,
+	"fix.implement":       `{"outcome":"done","changes":true,"outputs":{"title":"Fix it","body":"Fixed."}}`,
+	"fix.answer_feedback": `{"changes":true,"outputs":{"replies":[{"id":1,"body":"Done."}]}}`,
 }
 
 // noPin as harness.checkout stands for an agent that names no commit.

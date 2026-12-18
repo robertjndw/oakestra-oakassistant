@@ -53,7 +53,7 @@ if:
       is: open
 steps:
   - id: triage
-    uses: triage
+    uses: triage.run
   - id: comment
     uses: triage.post
     with:
@@ -62,6 +62,6 @@ steps:
     if:
       field: steps.triage.type
       is: bug
-    uses: start_workflow
+    uses: workflow.start
     with:
       workflow: Bug enrichment

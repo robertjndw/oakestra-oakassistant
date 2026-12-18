@@ -35,8 +35,8 @@ func StepGroups() []StepGroup {
 	return []StepGroup{
 		{ID: "ai", Title: "AI", Categories: []string{CategoryAI}},
 		{ID: "flow", Title: "Flow control", Categories: []string{CategoryFlow}},
-		{ID: "code", Title: "Code and repositories", Categories: []string{CategoryRepository, CategoryReview, CategoryIssues, CategoryFix}},
-		{ID: "messages", Title: "Messages and HTTP", Categories: []string{CategoryMessages}},
+		{ID: "code", Title: "Code", Categories: []string{CategoryRepository, CategoryReview, CategoryIssues, CategoryFix}},
+		{ID: "messages", Title: "Messages and alerts", Categories: []string{CategoryMessages}},
 	}
 }
 
@@ -112,7 +112,7 @@ type StepType struct {
 	// it acts on the run's issue or pull request, NeedsRepository when it
 	// only needs a repository, which it may name itself; "" for neither.
 	Needs string `json:"needs,omitempty"`
-	// Kit is the runner kit of an agent step (featurekit id).
+	// Kit is the runner kit of an agent step (kit id).
 	Kit string `json:"kit,omitempty"`
 	// Reads and Writes say whether the step reads repository content and
 	// writes to the forge; Repositories uses them.
@@ -182,7 +182,7 @@ const (
 // repositories and code.
 const (
 	CategoryAI         = "AI"
-	CategoryMessages   = "Messages and HTTP"
+	CategoryMessages   = "Messages and alerts"
 	CategoryFlow       = "Flow control"
 	CategoryRepository = "Repository"
 	CategoryReview     = "Code review"

@@ -1,6 +1,6 @@
 import { Input, Kbd } from '@oakestra/ui';
 import { type LucideIcon, SearchIcon } from 'lucide-react';
-import { type ComponentProps, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { type ComponentProps, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 
 // The pieces the step picker and the new workflow dialog share, so the two read as one family: same
 // search field, rail, icon tile and key hints. Each dialog keeps its own rows and keyboard model.
@@ -32,7 +32,6 @@ export function PickerRail({
   railRef,
   onSelect,
   onLeave,
-  className = 'oas:w-56',
 }: {
   groups: readonly RailGroup[];
   selected: string;
@@ -41,7 +40,6 @@ export function PickerRail({
   railRef?: Ref<HTMLDivElement>;
   onSelect: (id: string) => void;
   onLeave: () => void;
-  className?: string;
 }) {
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const list = e.currentTarget;
@@ -69,7 +67,7 @@ export function PickerRail({
       aria-orientation="vertical"
       aria-label="Groups"
       onKeyDown={onKey}
-      className={`oas:flex oas:shrink-0 oas:flex-col oas:gap-0.5 oas:overflow-y-auto oas:border-r oas:p-2 ${className}`}
+      className="oas:flex oas:w-56 oas:shrink-0 oas:flex-col oas:gap-0.5 oas:overflow-y-auto oas:border-r oas:p-2"
     >
       {groups.map((g) => {
         const Icon = g.icon;
@@ -114,4 +112,44 @@ export function KeyHint({ keys, children, className = '' }: { keys: readonly str
       {children}
     </span>
   );
+}
+
+/** The id of a row in the list its search field drives (`aria-activedescendant`). */
+export const rowId = (base: string, id: string) => `${base}-${id.replace(/[^\w-]/g, '_')}`;
+
+/**
+ * How well a found row answers the query, lowest first: the search decides what is found, this only orders
+ * it, so a title that starts with the words beats one that merely mentions them.
+ */
+export function rankMatch(title: string, query: string, keywords: readonly string[] = []): number {
+  const q = query.trim().toLowerCase();
+  const t = title.toLowerCase();
+  if (t.startsWith(q)) return 0;
+  if (t.split(/\W+/).some((w) => w.startsWith(q))) return 1;
+  if (t.includes(q) || keywords.some((k) => k.toLowerCase().includes(q))) return 2;
+  return 3;
+}
+
+/** The keys of a picker's search field: arrows and pages move the highlight, Enter opens it, Left (when given) goes to the rail. */
+export function onSearchKeys(e: KeyboardEvent<HTMLInputElement>, { move, open, toRail }: { move: (by: number) => void; open: () => void; toRail?: () => void }) {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    move(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+    e.preventDefault();
+    move(e.key === 'PageDown' ? 8 : -8);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    open();
+  } else if (e.key === 'ArrowLeft' && toRail) {
+    e.preventDefault();
+    toRail();
+  }
+}
+
+/** Typing anywhere in a picker searches: the field takes focus before the key lands, so the character goes into it. */
+export function focusSearchOnType(e: KeyboardEvent<HTMLElement>, search: RefObject<HTMLInputElement | null>) {
+  if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.target === search.current) return;
+  if (e.key === ' ' && e.target instanceof HTMLButtonElement) return;
+  search.current?.focus();
 }

@@ -11,10 +11,10 @@ import (
 )
 
 // enqueue puts a job straight into the job system, as an owner would.
-func (e *flowEnv) enqueue(key string, s forge.Subject, mode string) jobs.Job {
+func (e *flowEnv) enqueue(key string, s forge.Subject) jobs.Job {
 	e.t.Helper()
-	j, _, err := e.m.Enqueue(e.t.Context(), jobs.Enqueue{Owner: "features", Key: key, RepositoryID: e.repo.ID,
-		Feature: "pr_review", Subject: s, Title: "Add things", Mode: mode})
+	j, _, err := e.m.Enqueue(e.t.Context(), jobs.Enqueue{Owner: "engine", Key: key, RepositoryID: e.repo.ID,
+		Kit: "review", Subject: s, Title: "Add things"})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -23,8 +23,8 @@ func (e *flowEnv) enqueue(key string, s forge.Subject, mode string) jobs.Job {
 
 func TestJobRoutes(t *testing.T) {
 	e := newFlowEnv(t)
-	first := e.enqueue("k1", forge.PullSubject(1), "suggest")
-	e.enqueue("k2", forge.PullSubject(2), "")
+	first := e.enqueue("k1", forge.PullSubject(1))
+	e.enqueue("k2", forge.PullSubject(2))
 
 	var list []jobJSON
 	e.call(http.MethodGet, Prefix+"/jobs?repository_id="+e.repo.ID+"&state=queued", "", http.StatusOK, &list)
@@ -36,10 +36,9 @@ func TestJobRoutes(t *testing.T) {
 		t.Errorf("other repository listed %d jobs", len(list))
 	}
 
-	// An old job of the fixed features still shows the mode it ran in.
 	var detail jobDetailJSON
 	e.call(http.MethodGet, Prefix+"/jobs/"+first.ID, "", http.StatusOK, &detail)
-	if detail.ID != first.ID || detail.Events == nil || detail.Mode != "suggest" || detail.Subject.Kind != "pull" {
+	if detail.ID != first.ID || detail.Events == nil || detail.Subject == nil || detail.Subject.Kind != "pull" {
 		t.Errorf("detail = %+v", detail)
 	}
 
@@ -59,10 +58,10 @@ func TestJobRoutes(t *testing.T) {
 	}{
 		{"unknown job", http.MethodGet, Prefix + "/jobs/j_missing", "", http.StatusNotFound},
 		{"bad state filter", http.MethodGet, Prefix + "/jobs?state=sleeping", "", http.StatusUnprocessableEntity},
-		// A job of a workflow is retried through its run, so the job
-		// route and the manual feature run are gone.
+		// A step is retried through its run, so the job route and the
+		// manual job start are gone.
 		{"retry is gone", http.MethodPost, Prefix + "/jobs/" + first.ID + "/retry", "", http.StatusNotFound},
-		{"manual feature run is gone", http.MethodPost, Prefix + "/jobs", `{"repository_id":"r","feature":"pr_review","number":1}`, http.StatusNotFound},
+		{"manual job start is gone", http.MethodPost, Prefix + "/jobs", `{"repository_id":"r","feature":"review","number":1}`, http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,11 +74,11 @@ func TestJobRoutes(t *testing.T) {
 
 func TestJobViewLimitsAndErrorKind(t *testing.T) {
 	e := newFlowEnv(t)
-	j := e.enqueue("k1", forge.PullSubject(1), "")
+	j := e.enqueue("k1", forge.PullSubject(1))
 	if code, raw := e.do(http.MethodGet, Prefix+"/jobs/"+j.ID, "", ""); code != http.StatusOK ||
 		strings.Contains(string(raw), `"limits"`) || strings.Contains(string(raw), `"error_kind"`) ||
-		strings.Contains(string(raw), `"phase"`) || strings.Contains(string(raw), `"mode"`) {
-		t.Fatalf("a queued job shows limits, an error kind, a phase or a mode: %d %s", code, raw)
+		strings.Contains(string(raw), `"phase"`) {
+		t.Fatalf("a queued job shows limits, an error kind or a phase: %d %s", code, raw)
 	}
 
 	if _, err := e.db.ExecContext(t.Context(), `UPDATE jobs SET state = 'failed', error_kind = 'steps', phase = 'implement',
@@ -106,5 +105,14 @@ func TestJobRoutesWithoutJobSystem(t *testing.T) {
 	}
 	if code, _ := e.do(http.MethodGet, Prefix+"/workflows", "", ""); code != http.StatusServiceUnavailable {
 		t.Errorf("workflows without an engine = %d", code)
+	}
+}
+
+func TestJobWithoutItemHasNoSubject(t *testing.T) {
+	e := newFlowEnv(t)
+	j := e.enqueue("k1", forge.Subject{})
+	if code, raw := e.do(http.MethodGet, Prefix+"/jobs/"+j.ID, "", ""); code != http.StatusOK ||
+		!strings.Contains(string(raw), `"subject":null`) {
+		t.Fatalf("a job without an item: %d %s", code, raw)
 	}
 }

@@ -3,9 +3,9 @@ package jobs
 import (
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -31,7 +31,7 @@ func TestEnrichmentSpec(t *testing.T) {
 			is := h.forge.AddIssue(repoA, "alice", "Crash on start", "Steps: run it.")
 			h.forge.AddComment(repoA, forge.IssueSubject(is.Number), "bob", "same here")
 			h.forge.AddComment(repoA, forge.IssueSubject(is.Number), "oak-bot[bot]", "earlier bot output")
-			j, created, err := h.queue(testJob{Repo: h.repo, Feature: featurekit.BugEnrichmentID, Subject: forge.IssueSubject(is.Number), Key: "k"})
+			j, created, err := h.queue(testJob{Repo: h.repo, Kit: kit.EnrichID, Subject: forge.IssueSubject(is.Number), Key: "k"})
 			if err != nil || !created {
 				t.Fatal(created, err)
 			}

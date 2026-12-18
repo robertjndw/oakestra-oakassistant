@@ -38,7 +38,7 @@
   "steps": [
     {
       "id": "triage",
-      "uses": "triage"
+      "uses": "triage.run"
     },
     {
       "id": "comment",
@@ -53,7 +53,7 @@
         "field": "steps.triage.type",
         "is": "bug"
       },
-      "uses": "start_workflow",
+      "uses": "workflow.start",
       "with": {
         "workflow": "Bug enrichment"
       }

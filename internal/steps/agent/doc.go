@@ -17,11 +17,11 @@
 // The prompt input is the only instruction: the engine resolves it to
 // workflow parts, and every value a template placed into it travels apart
 // from the author's text to the runner, which fences each one
-// (featurekit.AgentID). The context input names what Prepare reads about
+// (kit.AgentID). The context input names what Prepare reads about
 // the run's item from the run's repository (item, item.diff,
 // item.comments), cut to the kit's caps with a record of what was cut.
 //
-// The result schema is built from the output input (featurekit.CustomSchema);
+// The result schema is built from the output input (kit.CustomSchema);
 // the job API checks a result against it when it is posted, the engine
 // before Finalize and Finalize once more. The output output is model text
 // and never rendered. With tools edit or edit_run a non-empty change set
@@ -36,6 +36,6 @@
 // common tasks (classify, summarize, extract, answer, draft a reply, review
 // changes, change files), which name no other step or trigger.
 //
-// The package imports steps, workflow, featurekit, jobs, jobapi and forge, and
+// The package imports steps, workflow, kit, jobs, jobapi and forge, and
 // no engine or adapter.
 package agent

@@ -16,6 +16,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  UnsavedChangesGuard,
 } from '@oakestra/ui';
 import { ArrowRightIcon, ListChecksIcon, PlayIcon, Trash2Icon } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -34,23 +35,22 @@ import {
 import { RunRow } from '../components/run-row';
 import { RunItemLessDialog } from '../components/run-itemless-form';
 import { RunNowDialog } from '../components/run-now-dialog';
-import { SetupBanner } from '../components/setup-banner';
 import { TriageOutcomesSection } from '../components/triage-outcomes';
 import { DefinitionEditor } from '../components/workflow-editor';
 import { WorkflowVersions } from '../components/workflow-versions';
 import { triggersWithoutRepository } from '../designer/model';
-import { useUnsavedWarning } from '../workflows/baseline';
 import { modeOf } from '../workflows/mode';
+import { SWITCH_ON_NEEDS_REPOSITORY } from '../workflows/templates';
 
 /** The server lists triggers only for a workflow whose triggers have no issue or pull request. */
 const isItemLess = (w: Workflow) => (w.triggers?.length ?? 0) > 0;
 
-const DEFINITION = 'definition';
+const WORKFLOW = 'workflow';
 const VERSIONS = 'versions';
 const RUNS = 'runs';
-// The id stays `definition` because links elsewhere carry `?tab=definition`; a tab id that is gone (the old overview) falls back to the first.
+// An unknown tab id falls back to the first, so a link with `?tab=definition` still opens the editor.
 const TABS = [
-  { id: DEFINITION, label: 'Workflow' },
+  { id: WORKFLOW, label: 'Workflow' },
   { id: RUNS, label: 'Runs' },
   { id: VERSIONS, label: 'Versions' },
 ];
@@ -60,7 +60,7 @@ export function WorkflowCrumb({ params }: AddonCrumbProps) {
   return useWorkflow(params.workflowId).data?.name ?? 'Workflow';
 }
 
-const MISSING = 'To switch it on, choose at least one repository in its Repository trigger.';
+const NO_REPOSITORY = 'A run needs a repository. Choose one in the Repository trigger and save.';
 
 /**
  * On or off, in the header beside Run now. The reason it cannot be switched on is read from the
@@ -86,7 +86,7 @@ function EnabledSwitch({ workflow, admin, blocked }: { workflow: Workflow; admin
       </label>
     </span>
   );
-  if (cannot) return <DisabledReason reason={MISSING}>{control}</DisabledReason>;
+  if (cannot) return <DisabledReason reason={SWITCH_ON_NEEDS_REPOSITORY}>{control}</DisabledReason>;
   return (
     <Tooltip>
       <TooltipTrigger asChild>{control}</TooltipTrigger>
@@ -99,7 +99,7 @@ function WorkflowRuns({ workflow, admin }: { workflow: Workflow; admin: boolean 
   const runs = useRuns({ workflowId: workflow.id });
   const repositories = useRepositories();
   const path = useAddonPath();
-  const attached = (repositories.data ?? []).filter((r) => workflow.repository_ids.includes(r.id));
+  const listened = (repositories.data ?? []).filter((r) => workflow.repository_ids.includes(r.id));
   return (
     <>
       <SectionCard
@@ -121,14 +121,14 @@ function WorkflowRuns({ workflow, admin }: { workflow: Workflow; admin: boolean 
             ) : (
               <ItemGroup aria-label="Runs of this workflow">
                 {list.slice(0, 10).map((run) => (
-                  <RunRow key={run.id} run={run} showWorkflow={false} repository={attached.length > 1 ? repositories.data?.find((r) => r.id === run.repository_id)?.full_name : undefined} />
+                  <RunRow key={run.id} run={run} showWorkflow={false} repository={listened.length > 1 ? repositories.data?.find((r) => r.id === run.repository_id)?.full_name : undefined} />
                 ))}
               </ItemGroup>
             )
           }
         </QueryState>
       </SectionCard>
-      <TriageOutcomesSection workflow={workflow} repositories={attached} />
+      <TriageOutcomesSection workflow={workflow} repositories={listened} />
     </>
   );
 }
@@ -150,7 +150,6 @@ export function WorkflowPage() {
   const [tab, setTab] = useTabParam(tabIds);
   const [dialog, setDialog] = useState<'run' | 'delete'>();
   const [dirty, setDirty] = useState(false);
-  useUnsavedWarning(dirty);
   const close = () => setDialog(undefined);
   const mode = workflow ? modeOf(workflow.definition, catalog.data) : undefined;
   const missing = workflow ? triggersWithoutRepository(workflow.definition).length > 0 : false;
@@ -161,15 +160,14 @@ export function WorkflowPage() {
       fallbackTitle="Workflow"
       pending={query.isPending}
       // Only the editor fills the screen; Runs and Versions are lists that scroll the page.
-      fill={tab === DEFINITION && workflow !== undefined}
-      description={workflow?.description || undefined}
+      fill={tab === WORKFLOW && workflow !== undefined}
       meta={workflow ? [<span key="version">Version {workflow.version}</span>, ...(mode ? [<span key="mode" data-testid="workflow-mode">{mode.text}</span>] : [])] : null}
       tabs={
         workflow ? (
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList variant="underline" aria-label="Workflow sections">
               {TABS.map((t) => {
-                const unsaved = t.id === DEFINITION && dirty;
+                const unsaved = t.id === WORKFLOW && dirty;
                 return (
                   <TabsTrigger key={t.id} value={t.id}>
                     {t.label}
@@ -189,9 +187,11 @@ export function WorkflowPage() {
             <EnabledSwitch workflow={workflow} admin={admin} blocked={missing} />
             {admin ? (
               <>
-                <Button onClick={() => setDialog('run')} disabled={workflow.repository_ids.length === 0 && !isItemLess(workflow)}>
-                  <PlayIcon aria-hidden /> Run now
-                </Button>
+                <DisabledReason reason={workflow.repository_ids.length === 0 && !isItemLess(workflow) ? NO_REPOSITORY : undefined}>
+                  <Button onClick={() => setDialog('run')} disabled={workflow.repository_ids.length === 0 && !isItemLess(workflow)}>
+                    <PlayIcon aria-hidden /> Run now
+                  </Button>
+                </DisabledReason>
                 <Button variant="outline" onClick={() => setDialog('delete')}>
                   <Trash2Icon aria-hidden /> Delete
                 </Button>
@@ -201,7 +201,7 @@ export function WorkflowPage() {
         ) : null
       }
     >
-      <SetupBanner />
+      <UnsavedChangesGuard when={dirty} />
       <QueryState
         query={query}
         errorTitle="Could not load the workflow"
@@ -217,14 +217,14 @@ export function WorkflowPage() {
             <div className="oas:flex oas:min-w-0 oas:flex-col oas:gap-6">
               {missing && !found.enabled ? (
                 <p className="oas:text-sm oas:text-destructive" data-testid="workflow-missing">
-                  {MISSING}
+                  {SWITCH_ON_NEEDS_REPOSITORY}
                 </p>
               ) : null}
               {/* Hidden rather than unmounted, so an unsaved draft survives a look at another tab. */}
-              <div hidden={tab !== DEFINITION} className={tab === DEFINITION ? 'oas:flex oas:min-h-0 oas:flex-1 oas:flex-col' : undefined}>
-                <DefinitionEditor workflow={found} admin={admin} visible={tab === DEFINITION} onDirty={setDirty} />
+              <div hidden={tab !== WORKFLOW} className={tab === WORKFLOW ? 'oas:flex oas:min-h-0 oas:flex-1 oas:flex-col' : undefined}>
+                <DefinitionEditor workflow={found} admin={admin} visible={tab === WORKFLOW} onDirty={setDirty} />
               </div>
-              {tab === VERSIONS ? <WorkflowVersions workflow={found} admin={admin} /> : null}
+              {tab === VERSIONS ? <WorkflowVersions workflow={found} admin={admin} unsaved={dirty} /> : null}
               {tab === RUNS ? <WorkflowRuns workflow={found} admin={admin} /> : null}
 
               <ConfirmDialog
@@ -243,23 +243,24 @@ export function WorkflowPage() {
                   open={dialog === 'run'}
                   onOpenChange={(open) => !open && close()}
                   workflow={found}
+                  enabled={found.enabled}
                   onStarted={(run) => {
                     close();
                     void navigate(path('runs', run.id));
                   }}
                 />
               ) : (
-              <RunNowDialog
-                open={dialog === 'run'}
-                onOpenChange={(open) => !open && close()}
-                workflowId={found.id}
-                title={`Run ${found.name} now`}
-                onStarted={(run) => {
-                  close();
-                  void navigate(path('runs', run.id));
-                }}
-                onViewRuns={(workflow, repository) => void navigate(`${path('runs')}?workflow=${encodeURIComponent(workflow)}&repository=${encodeURIComponent(repository)}`)}
-              />
+                <RunNowDialog
+                  open={dialog === 'run'}
+                  onOpenChange={(open) => !open && close()}
+                  workflowId={found.id}
+                  enabled={found.enabled}
+                  onStarted={(run) => {
+                    close();
+                    void navigate(path('runs', run.id));
+                  }}
+                  onViewRuns={(workflow, repository) => void navigate(`${path('runs')}?workflow=${encodeURIComponent(workflow)}&repository=${encodeURIComponent(repository)}`)}
+                />
               )}
             </div>
           );

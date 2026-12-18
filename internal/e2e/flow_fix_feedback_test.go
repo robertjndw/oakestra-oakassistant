@@ -8,9 +8,9 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	fixstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/fix"
 )
@@ -87,7 +87,7 @@ func TestFlowFixMovedBranch(t *testing.T) {
 	f.poll()
 	f.settle()
 	run := f.only()
-	if n := len(f.fixJobs()[featurekit.PhaseFeedback]); n != 2 {
+	if n := len(f.fixJobs()[kit.PhaseFeedback]); n != 2 {
 		t.Fatalf("feedback jobs = %d, want the round and its repeat\nlog:\n%s", n, f.logs.String())
 	}
 	pushes := f.rows(run, "push")
@@ -123,7 +123,7 @@ func TestFlowFixFailedRound(t *testing.T) {
 	demo := agenttest.Demo(agenttest.DemoOptions{AreaFile: "main.go"})
 	var failed atomic.Bool
 	f.llm.Respond = func(req agenttest.Request, i int) agenttest.Turn {
-		if fixPhaseOf(req) == featurekit.PhaseFeedback && !failed.Load() {
+		if fixPhaseOf(req) == kit.PhaseFeedback && !failed.Load() {
 			if toolCalls(req) >= 1 {
 				failed.Store(true)
 				return agenttest.FinishTurn(`{"phase":"plan","plan":{"summary":"x","steps":[{"path":"a","change":"b"}]}}`)
@@ -148,7 +148,7 @@ func TestFlowFixFailedRound(t *testing.T) {
 	if f.botReplies(first.ID) != 1 || f.botReplies(second.ID) != 1 {
 		t.Errorf("replies = %+v", f.fake.Replies(repoA))
 	}
-	ps := f.prompts(featurekit.PhaseFeedback)
+	ps := f.prompts(kit.PhaseFeedback)
 	last := ps[len(ps)-1]
 	if !strings.Contains(last, "Review: first") || !strings.Contains(last, "Review: second") {
 		t.Errorf("the second round's prompt lacks an item:\n%s", last)
@@ -172,7 +172,7 @@ func TestFlowFixFailedRound(t *testing.T) {
 // still ends the run with its status.
 func TestFlowFixHandOver(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue", withInput("hand_over", "max_rounds", int64(1))))
+	f.save(fixFlowDef(t, "fix-with-approval", withInput("hand_over", "max_rounds", int64(1))))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -187,7 +187,7 @@ func TestFlowFixHandOver(t *testing.T) {
 	f.review(pr.Number, "two")
 	f.poll()
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhaseFeedback]); n != 1 {
+	if n := len(f.fixJobs()[kit.PhaseFeedback]); n != 1 {
 		t.Fatalf("feedback jobs = %d", n)
 	}
 	var handed []forge.Comment
@@ -206,7 +206,7 @@ func TestFlowFixHandOver(t *testing.T) {
 	f.review(pr.Number, "three")
 	f.poll()
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhaseFeedback]); n != 1 {
+	if n := len(f.fixJobs()[kit.PhaseFeedback]); n != 1 {
 		t.Errorf("feedback jobs after the hand-over = %d", n)
 	}
 	if n := len(f.rows(run, "hand_over")); n != 2 {
@@ -258,7 +258,7 @@ func TestFlowFixPullGone(t *testing.T) {
 // waits for approval: the run ends quietly and nothing posts it again.
 func TestFlowFixDeletedPlanComment(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	is := planned(t, f, "fix-issue")
+	is := planned(t, f, "fix-with-approval")
 	f.fake.DeleteComment(repoA, f.planComment(is.Number).ID)
 	f.poll()
 	f.settle()
@@ -271,18 +271,18 @@ func TestFlowFixDeletedPlanComment(t *testing.T) {
 
 // TestFlowFixNewRequestAfterStop asks again after a stop: the new plan
 // revises the stopped run's plan, with the note as the change and the
-// stop as how the last attempt ended, as fix_runs had it. After a merge a
+// stop as how the last attempt ended. After a merge a
 // new request plans afresh.
 func TestFlowFixNewRequestAfterStop(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	is := planned(t, f, "fix-issue")
+	is := planned(t, f, "fix-with-approval")
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak stop")
 	f.poll()
 	f.settle()
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak fix try a smaller change")
 	f.poll()
 	f.settle()
-	ps := f.prompts(featurekit.PhasePlan)
+	ps := f.prompts(kit.PhasePlan)
 	last := ps[len(ps)-1]
 	if !strings.Contains(last, "try a smaller change") || !strings.Contains(last, "Scripted plan by the fake model") ||
 		!strings.Contains(last, "Stopped by `maintainer`. `/oak fix` starts over.") {
@@ -298,7 +298,7 @@ func TestFlowFixNewRequestAfterStop(t *testing.T) {
 // plan is shown, nothing reaches the forge, and the wait ends the run.
 func TestFlowFixDryRun(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	w := f.save(fixFlowDef(t, "fix-issue"))
+	w := f.save(fixFlowDef(t, "fix-with-approval"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	run, err := f.eng.Start(t.Context(), engine.StartRequest{WorkflowID: w.ID, RepositoryID: f.repo.ID,
 		Subject: forge.IssueSubject(is.Number), DryRun: true, By: "admin"})
@@ -326,7 +326,7 @@ func TestFlowFixDryRun(t *testing.T) {
 // nor gives feedback a round answers; the approver does.
 func TestFlowFixApprovers(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue", withSetting("approvers", []string{"maintainer"})))
+	f.save(fixFlowDef(t, "fix-with-approval", withSetting("approvers", []string{"maintainer"})))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -336,7 +336,7 @@ func TestFlowFixApprovers(t *testing.T) {
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "writer", "/oak approve")
 	f.poll()
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhaseImplement]); n != 0 {
+	if n := len(f.fixJobs()[kit.PhaseImplement]); n != 0 {
 		t.Fatalf("a writer outside the approvers approved: %d implement jobs", n)
 	}
 	f.fake.React(repoA, plan.ID, "maintainer", forge.ReactionThumbsUp)
@@ -348,13 +348,13 @@ func TestFlowFixApprovers(t *testing.T) {
 	f.fake.AddFeedback(repoA, 2, forge.Feedback{Kind: forge.FeedbackReview, Author: "writer", State: forge.ReviewChangesRequested, Body: "No."})
 	f.poll()
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhaseFeedback]); n != 0 {
+	if n := len(f.fixJobs()[kit.PhaseFeedback]); n != 0 {
 		t.Errorf("feedback outside the approvers started a round")
 	}
 	_, rev := f.review(2, "yes")
 	f.poll()
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhaseFeedback]); n != 1 || f.botReplies(rev.ID) != 1 {
+	if n := len(f.fixJobs()[kit.PhaseFeedback]); n != 1 || f.botReplies(rev.ID) != 1 {
 		t.Errorf("feedback jobs %d, replies %+v", n, f.fake.Replies(repoA))
 	}
 }

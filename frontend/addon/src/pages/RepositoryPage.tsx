@@ -24,7 +24,7 @@ import { ListChecksIcon, ShieldCheckIcon, Trash2Icon, WorkflowIcon } from 'lucid
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { type Repository, useConnections, useDeleteRepository, useIsAdmin, useLLMEndpoints, useRepository, useVerifyRepository } from '../api';
+import { errorText, type Repository, useConnections, useDeleteRepository, useIsAdmin, useLLMEndpoints, useRepository, useVerifyRepository } from '../api';
 import { CheckDialog } from '../components/checks';
 import { RepositorySettings } from '../components/repository-settings';
 import { RepositoryStatus } from '../components/repository-status';
@@ -63,10 +63,10 @@ function UsedBy({ repository }: { repository: Repository }) {
   );
 }
 
-function Health({ repository, accountName }: { repository: Repository; accountName?: string }) {
+function StatusFacts({ repository, accountName }: { repository: Repository; accountName?: string }) {
   const path = useAddonPath();
   return (
-    <SectionCard title="Health">
+    <SectionCard title="Status">
       <FactList labelWidth="md">
         <Fact label="Status">
           <RepositoryStatus repository={repository} />
@@ -87,7 +87,21 @@ function Health({ repository, accountName }: { repository: Repository; accountNa
 }
 
 /**
- * One repository: its health, the workflows that use it, and its own settings. Which
+ * What removing does, as the server does it: the repository leaves every workflow's Repository
+ * trigger in the same transaction as the delete (a new version of each), or nothing changes at all
+ * when one of them could not be saved without it.
+ */
+function removeText(repository: Repository, forge: string): string {
+  const base = `OakAssistant stops checking this repository and its runs are deleted. Comments it already posted stay on ${forge}.`;
+  const { workflows } = repository;
+  if (workflows.length === 0) return base;
+  const names = workflows.map((w) => w.name).join(', ');
+  const which = workflows.length === 1 ? `the workflow ${names}` : `${workflows.length} workflows (${names})`;
+  return `${base} It is also taken out of the Repository trigger of ${which}, as a new version. If a workflow cannot be saved without it, nothing is removed and the reason shows here.`;
+}
+
+/**
+ * One repository: its status, the workflows that use it, and its own settings. Which
  * workflows use it is decided in their Repository triggers.
  */
 export function RepositoryPage() {
@@ -110,7 +124,7 @@ export function RepositoryPage() {
       title={repository?.full_name}
       fallbackTitle="Repository"
       pending={query.isPending}
-      description="Changes apply from the next check of the repository."
+      description="Its status, the workflows whose Repository trigger names it, and its own settings."
       meta={repository ? <RepositoryStatus repository={repository} /> : null}
       actions={
         repository ? (
@@ -128,9 +142,15 @@ export function RepositoryPage() {
                     verify.mutate(repository.id);
                   }}
                 >
-                  <ShieldCheckIcon aria-hidden /> Check access
+                  <ShieldCheckIcon aria-hidden /> Check
                 </DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" onSelect={() => setDialog('remove')}>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => {
+                    remove.reset();
+                    setDialog('remove');
+                  }}
+                >
                   <Trash2Icon aria-hidden /> Remove repository
                 </DropdownMenuItem>
               </RowMenu>
@@ -157,7 +177,7 @@ export function RepositoryPage() {
                 <AlertDescription>{found.last_error}</AlertDescription>
               </Alert>
             ) : null}
-            <Health repository={found} accountName={connections.data?.find((c) => c.id === found.connection_id)?.name} />
+            <StatusFacts repository={found} accountName={connections.data?.find((c) => c.id === found.connection_id)?.name} />
             <UsedBy repository={found} />
             {/* The servers only fill a drop-down, so the form does not wait for them. */}
             <RepositorySettings repository={found} endpoints={endpoints.data ?? []} admin={admin} />
@@ -176,12 +196,20 @@ export function RepositoryPage() {
               open={dialog === 'remove'}
               onOpenChange={(open) => !open && close()}
               title={`Remove ${found.full_name}?`}
-              description={`OakAssistant stops watching this repository and its runs are deleted. Comments it already posted stay on ${forge}. A workflow that still names it adds it again when it is saved.`}
-              confirmLabel="Remove"
+              description={removeText(found, forge)}
+              error={remove.error ? errorText(remove.error) : undefined}
+              confirmLabel="Remove repository"
               pendingLabel="Removing..."
               destructive
               pending={remove.isPending}
-              onConfirm={() => remove.mutate(found, { onSuccess: () => void navigate(path('integrations')), onSettled: close })}
+              onConfirm={() =>
+                remove.mutate(found, {
+                  onSuccess: () => {
+                    close();
+                    void navigate(path('integrations', 'accounts', found.connection_id));
+                  },
+                })
+              }
             />
           </>
         )}

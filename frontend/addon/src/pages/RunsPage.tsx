@@ -1,7 +1,6 @@
-import { Button, EmptyState, Inline, Page, QueryState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@oakestra/ui';
+import { Alert, AlertDescription, Button, EmptyState, Inline, Page, QueryState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Stack } from '@oakestra/ui';
 import { DataList, type DataListSortOption } from '@oakestra/ui/data-table';
-import { ListChecksIcon, RefreshCwIcon } from 'lucide-react';
-import { useState } from 'react';
+import { InfoIcon, ListChecksIcon, RefreshCwIcon } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
 import { type Run, type RunState, useRepositories, useRuns, useWorkflows } from '../api';
@@ -19,12 +18,29 @@ const SORT_OPTIONS: readonly DataListSortOption<Run>[] = [
 
 const ALL = '__all';
 
+/** The most runs the backend lists at once (`maxRuns` in internal/api/runs.go); older ones are left out. */
+export const MAX_RUNS = 200;
+
 export function RunsPage() {
-  const [params] = useSearchParams();
-  // Links from a repository or a workflow hand over what to filter by.
-  const [repositoryId, setRepositoryId] = useState(params.get('repository') ?? ALL);
-  const [workflowId, setWorkflowId] = useState(params.get('workflow') ?? ALL);
-  const [state, setState] = useState(ALL);
+  // The filters live in the address, so a filtered list can be linked, reloaded and gone back to; links
+  // from a repository or a workflow hand them over the same way.
+  const [params, setParams] = useSearchParams();
+  const repositoryId = params.get('repository') ?? ALL;
+  const workflowId = params.get('workflow') ?? ALL;
+  const state = params.get('state') ?? ALL;
+  const setFilter = (name: string) => (value: string) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value === ALL) next.delete(name);
+        else next.set(name, value);
+        return next;
+      },
+      { replace: true },
+    );
+  const setRepositoryId = setFilter('repository');
+  const setWorkflowId = setFilter('workflow');
+  const setState = setFilter('state');
   const query = useRuns({
     repositoryId: repositoryId === ALL ? undefined : repositoryId,
     workflowId: workflowId === ALL ? undefined : workflowId,
@@ -85,10 +101,17 @@ export function RunsPage() {
   );
 
   return (
-    <Page title="Runs" description="Every run of every workflow, newest first. Open one to see its steps, what each one did and what it cost.">
+    <Page title="Runs" description="Runs of the workflows, newest first. Open one to see its steps and what each one did.">
       <SetupBanner />
       <QueryState query={query} skeleton="list" errorTitle="Could not load the runs">
         {(rows) => (
+          <Stack>
+          {rows.length >= MAX_RUNS ? (
+            <Alert variant="info">
+              <InfoIcon aria-hidden />
+              <AlertDescription>Showing the newest {MAX_RUNS} runs. Filter by repository, workflow or state to find older ones.</AlertDescription>
+            </Alert>
+          ) : null}
           <DataList
             label="Runs"
             noun="run"
@@ -111,6 +134,7 @@ export function RunsPage() {
             }
             renderItem={(run) => <RunRow run={run} repository={showRepository ? repositories.data?.find((r) => r.id === run.repository_id)?.full_name : undefined} />}
           />
+          </Stack>
         )}
       </QueryState>
     </Page>

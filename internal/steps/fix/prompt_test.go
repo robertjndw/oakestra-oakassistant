@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -16,9 +16,9 @@ func TestPromptInputs(t *testing.T) {
 		block steps.Block
 		def   string
 	}{
-		{PlanBlock(), featurekit.FixPlanPrompt},
-		{ImplementBlock(""), featurekit.FixImplementPrompt},
-		{FeedbackBlock(), featurekit.FixFeedbackPrompt},
+		{PlanBlock(), kit.FixPlanPrompt},
+		{ImplementBlock(), kit.FixImplementPrompt},
+		{FeedbackBlock(), kit.FixFeedbackPrompt},
 	} {
 		in := tt.block.Type.Inputs[0]
 		if in.Name != "prompt" || in.Default != tt.def || !in.Fenced {
@@ -34,7 +34,7 @@ func TestPlanPreparePrompt(t *testing.T) {
 		custom bool
 	}{
 		{"left out", nil, false},
-		{"as built in", featurekit.FixPlanPrompt, false},
+		{"as built in", kit.FixPlanPrompt, false},
 		{"own", []workflow.Part{{Kind: workflow.PartText, Text: "Plan the smallest change for "},
 			{Kind: workflow.PartValue, Path: "item.title", Value: "Retry loops forever"}}, true},
 	} {

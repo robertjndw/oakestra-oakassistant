@@ -62,7 +62,7 @@ describe('insert, update and remove', () => {
   it('inserts into every kind of list without touching the rest', () => {
     const def = sample();
     const before = structuredClone(def);
-    const step = { id: 'new', uses: 'agent' };
+    const step = { id: 'new', uses: 'agent.run' };
     for (const [list, index] of [['steps', 0], ['steps', 4], ['steps[1].branch.else', 1], ['steps[2].parallel.lanes[0].steps', 0], ['steps[3].repeat.steps', 1], ['finally', 1]] as const) {
       const out = insertStep(def, list, index, step)!;
       expect(listAt(out, list)![index]).toEqual(step);
@@ -181,7 +181,7 @@ describe('slotAfter and moveOnto', () => {
   const nested = (): WorkflowDefinition => {
     const def = sample();
     const route = def.steps[1]!.branch!;
-    route.cases[0]!.steps.push({ id: 'inner', repeat: { max: 2, steps: [{ id: 'deep', uses: 'agent' }] } });
+    route.cases[0]!.steps.push({ id: 'inner', repeat: { max: 2, steps: [{ id: 'deep', uses: 'agent.run' }] } });
     route.else!.push({ id: 'stop', end: { state: 'failed' } });
     return def;
   };
@@ -218,7 +218,7 @@ describe('slotAfter and moveOnto', () => {
   });
 
   it('reaches the first step from each of several triggers, with or without a condition', () => {
-    const def: WorkflowDefinition = { name: 'Two', triggers: [{ event: 'manual.started' }, { event: 'webhook.received' }], steps: [{ id: 'a', uses: 'agent' }] };
+    const def: WorkflowDefinition = { name: 'Two', triggers: [{ event: 'manual.started' }, { event: 'webhook.received' }], steps: [{ id: 'a', uses: 'agent.run' }] };
     expect(slotAfter(def, layoutDefinition(def).edges, 'triggers[1]')).toEqual({ list: 'steps', index: 0 });
     const gated = { ...def, if: { field: 'event.name', is: 'manual' } };
     expect(slotAfter(gated, layoutDefinition(gated).edges, 'triggers[0]')).toEqual({ list: 'steps', index: 0 });
@@ -320,7 +320,7 @@ describe('stepsBefore', () => {
     const def: WorkflowDefinition = {
       name: 'x',
       triggers: [],
-      steps: [{ id: 'a', uses: 'agent' }, { id: 'r', repeat: { max: 2, steps: [] } }, { id: 'b', uses: 'agent' }],
+      steps: [{ id: 'a', uses: 'agent.run' }, { id: 'r', repeat: { max: 2, steps: [] } }, { id: 'b', uses: 'agent.run' }],
       finally: [],
     };
     const at = (path: string) => stepsBefore(def, path).map((r) => r.id);
@@ -345,7 +345,7 @@ describe('stepsBefore', () => {
 
   it('leaves out sibling lanes of a parallel and the repeat a step is in', () => {
     const def = sample();
-    const out = insertStep(def, 'steps[2].parallel.lanes[1].steps', 1, { id: 'lane_b2', uses: 'agent' })!;
+    const out = insertStep(def, 'steps[2].parallel.lanes[1].steps', 1, { id: 'lane_b2', uses: 'agent.run' })!;
     expect(stepsBefore(out, 'steps[2].parallel.lanes[1].steps[1]').map((r) => r.id)).toEqual(['look', 'route', 'ping', 'ping2', 'ping_b', 'issue', 'lane_b']);
     expect(idsAt('steps[3].repeat.steps[1]')).toEqual(['look', 'route', 'ping', 'ping2', 'ping_b', 'issue', 'both', 'lane_a', 'lane_b', 'check']);
   });
@@ -383,11 +383,11 @@ describe('referencesTo and removalImpact', () => {
   });
 });
 
-describe('the four built-in templates', () => {
+describe('the built-in templates the backend writes as test data', () => {
   const dir = resolve(process.cwd(), '../../internal/workflow/testdata');
   const load = (name: string) => JSON.parse(readFileSync(resolve(dir, `template-${name}.json`), 'utf8')) as WorkflowDefinition;
 
-  for (const name of ['review', 'triage', 'enrichment', 'fix-issue']) {
+  for (const name of ['review', 'triage', 'enrichment', 'fix-with-approval']) {
     it(`${name}: an identity move, a duplicate and a rename keep the rest as it was`, () => {
       const def = load(name);
       const first = listSteps(def)[0]!;

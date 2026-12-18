@@ -64,14 +64,14 @@
   "steps": [
     {
       "id": "enrich",
-      "uses": "enrich"
+      "uses": "enrich.run"
     },
     {
       "id": "comment",
       "uses": "forge.comment",
       "with": {
         "body": "{{ steps.enrich.comment }}",
-        "marker": "bug_enrichment"
+        "marker": "enrich"
       }
     }
   ]

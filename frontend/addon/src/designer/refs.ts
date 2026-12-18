@@ -1,7 +1,7 @@
 import type { WorkflowDefinition, WorkflowStep } from '../api/types';
 
 /** Maps a step id to its new id, or to undefined to leave a reference alone. */
-export type IdMap = (id: string) => string | undefined;
+type IdMap = (id: string) => string | undefined;
 
 type Obj = Record<string, unknown>;
 

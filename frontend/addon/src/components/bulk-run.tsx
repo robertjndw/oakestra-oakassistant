@@ -13,12 +13,10 @@ import {
   DialogFooter,
   EmptyState,
   FilterChips,
-  Label,
   plural,
   RelativeTime,
   Skeleton,
   StatusBadge,
-  Switch,
 } from '@oakestra/ui';
 import { ArrowRightIcon, ChevronDownIcon, CircleCheckIcon, ExternalLinkIcon, InboxIcon, InfoIcon, TriangleAlertIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -29,6 +27,7 @@ import { safeHref } from '../lib';
 import { upperFirst, useRepositoryWording } from '../platforms';
 import { BackendErrorAlert } from './backend-error';
 import { LabelNames, LabelsRepository } from './label-picker';
+import { DryRunSwitch } from './run-workflow-form';
 
 type Filter = 'todo' | 'unlabeled';
 
@@ -46,13 +45,14 @@ const QUICK_PICKS = [10, 25, 50] as const;
 export function BulkRun({
   workflowId,
   repositoryId,
-  workflowName,
+  enabled,
   onCancel,
   onViewRuns,
 }: {
   workflowId: string;
   repositoryId: string;
-  workflowName?: string;
+  /** Whether the workflow is switched on; the server only accepts a dry run for one that is off. */
+  enabled: boolean;
   onCancel: () => void;
   onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
@@ -74,7 +74,7 @@ export function BulkRun({
         </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
-            Close
+            Cancel
           </Button>
           <Button onClick={() => void plan.refetch()} loading={plan.isFetching}>
             Try again
@@ -90,7 +90,7 @@ export function BulkRun({
         // A fresh plan (after a retry) starts a fresh selection, so nothing stale is queued.
         key={plan.dataUpdatedAt}
         plan={plan.data}
-        workflowName={workflowName}
+        locked={!enabled}
         pending={backfill.isPending}
         error={backfill.error}
         onCancel={onCancel}
@@ -125,7 +125,7 @@ function PlanSkeleton({ forge }: { forge: string }) {
 function BulkPicker({
   forge,
   plan,
-  workflowName,
+  locked,
   pending,
   error,
   onCancel,
@@ -133,7 +133,7 @@ function BulkPicker({
 }: {
   forge: string;
   plan: BackfillPlan;
-  workflowName?: string;
+  locked: boolean;
   pending: boolean;
   error: unknown;
   onCancel: () => void;
@@ -142,7 +142,7 @@ function BulkPicker({
   const settings = useSettings();
   const [filter, setFilter] = useState<Filter | null>('todo');
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
-  const [dryRun, setDryRun] = useState(false);
+  const [dryRun, setDryRun] = useState(true);
 
   const counts = useMemo(() => {
     const todo = plan.items.filter(queueable);
@@ -183,7 +183,7 @@ function BulkPicker({
   const pickNewest = (n: number) => setSelected(new Set(pickable.slice(0, Math.min(n, plan.max_batch)).map((i) => i.number)));
 
   const concurrency = settings.data?.max_concurrent_jobs;
-  const verb = dryRun ? 'Dry-run' : 'Run on';
+  const verb = dryRun || locked ? 'Dry-run' : 'Run on';
 
   if (plan.items.length === 0) {
     return (
@@ -192,7 +192,7 @@ function BulkPicker({
           <EmptyState icon={<InboxIcon />} title="No open issues" description="There is nothing to catch up on in this repository." framed />
         </DialogBody>
         <DialogFooter>
-          <Button onClick={onCancel}>Close</Button>
+          <Button onClick={onCancel}>Done</Button>
         </DialogFooter>
       </>
     );
@@ -259,23 +259,13 @@ function BulkPicker({
         <BackendErrorAlert title="Could not start the runs" error={error} />
       </DialogBody>
       <DialogFooter className="oas:flex-col oas:items-stretch oas:gap-3 oas:sm:flex-row oas:sm:items-center oas:sm:justify-between">
-        <div className="oas:flex oas:items-start oas:gap-3">
-          <Switch id="backfill-dry-run" checked={dryRun} onCheckedChange={setDryRun} className="oas:mt-0.5" />
-          <div className="oas:space-y-0.5">
-            <Label htmlFor="backfill-dry-run">Dry run</Label>
-            <p className="oas:text-xs oas:text-muted-foreground">
-              {dryRun
-                ? 'Nothing is posted. Each run shows what it would have written.'
-                : `${workflowName ?? 'The workflow'} writes to ${forge} on every issue, as its steps say.`}
-            </p>
-          </div>
-        </div>
+        <DryRunSwitch id="backfill-dry-run" checked={dryRun} onCheckedChange={setDryRun} locked={locked} />
         <div className="oas:flex oas:flex-col oas:items-stretch oas:gap-1 oas:sm:items-end">
           <div className="oas:flex oas:gap-2">
             <Button variant="outline" onClick={onCancel} disabled={pending}>
               Cancel
             </Button>
-            <Button onClick={() => onSubmit(orderOf(plan.items, selected), dryRun)} disabled={selected.size === 0} loading={pending}>
+            <Button onClick={() => onSubmit(orderOf(plan.items, selected), dryRun || locked)} disabled={selected.size === 0} loading={pending}>
               {selected.size === 0 ? `${verb} issues` : `${verb} ${plural(selected.size, 'issue')}`}
             </Button>
           </div>

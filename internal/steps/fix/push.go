@@ -9,9 +9,9 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 )
@@ -45,7 +45,7 @@ func history(env steps.Env) (answered []string, rounds int) {
 		if e.State != "done" {
 			continue
 		}
-		answered = addUnique(answered, stringList(e.Outputs["answered"])...)
+		answered = addUnique(answered, steps.NonBlankStrings(e.Outputs["answered"])...)
 		if e.Outcome == "pushed" || e.Outcome == "nothing" {
 			rounds++
 		}
@@ -59,11 +59,11 @@ func (*PushAndReply) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 	if err != nil {
 		return steps.Result{}, err
 	}
-	if b := strIn(env.Inputs, "branch"); b != "" {
+	if b := steps.StringInput(env.Inputs, "branch"); b != "" {
 		branch = b
 	}
 	fg, repo := env.Forge, env.Repository.Repo
-	replies, ok := roundTrip[[]featurekit.FixReply](env.Inputs["replies"])
+	replies, ok := roundTrip[[]kit.FixReply](env.Inputs["replies"])
 	if !ok {
 		return steps.Result{}, steps.Fail("The answers to post could not be read.", nil)
 	}
@@ -87,7 +87,7 @@ func (*PushAndReply) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 		pv.Notes = append(pv.Notes, fixplan.ReasonConflict)
 		pv.Body = "No feedback was answered.\n"
 		return steps.Result{Outcome: "moved", Preview: &pv, Note: fixplan.ReasonConflict,
-			Outputs: map[string]any{"answered": anyList(earlier), "rounds": int64(rounds)}}
+			Outputs: map[string]any{"answered": steps.AnyList(earlier), "rounds": int64(rounds)}}
 	}
 	if cl.Moved {
 		return moved(), nil
@@ -188,14 +188,15 @@ func (*PushAndReply) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 		pv.Body = "No feedback was answered.\n"
 	}
 	outcome := "nothing"
-	out := map[string]any{"answered": anyList(addUnique(slices.Clone(earlier), cl.Answered...)), "rounds": int64(rounds + 1)}
+	out := map[string]any{"answered": steps.AnyList(addUnique(slices.Clone(earlier), cl.Answered...)), "rounds": int64(rounds + 1)}
 	if sha != "" {
 		outcome, out["commit"] = "pushed", sha
 	}
+	var note string
 	if env.Run.DryRun {
-		pv.Notes = append(pv.Notes, "Dry run: nothing was committed or answered.")
+		note = "Dry run: nothing was committed or answered."
 	}
-	return steps.Result{Outcome: outcome, Outputs: out, Preview: &pv}, nil
+	return steps.Result{Outcome: outcome, Outputs: out, Preview: &pv, Note: note}, nil
 }
 
 var errMoved = errors.New("fix: the branch moved")
@@ -318,14 +319,6 @@ func feedbackByID(ctx context.Context, fg forge.Forge, repo forge.Repo, pull int
 		out[fixplan.ItemID(string(fb.Kind), fb.ID)] = fb
 	}
 	return out, nil
-}
-
-func anyList(in []string) []any {
-	out := make([]any, 0, len(in))
-	for _, s := range in {
-		out = append(out, s)
-	}
-	return out
 }
 
 // PushBlock is the catalog entry and implementation of the step type fix.push_and_reply.

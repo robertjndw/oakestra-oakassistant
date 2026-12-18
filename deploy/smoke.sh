@@ -29,7 +29,7 @@
 # the triage workflow, saved again with the writing steps before its comment, sets the type, the
 # label and one assignee through the language model after the fake decision model was switched
 # off (the fallback), and its comment then lists the label as set. The fix with approval
-# workflow (template fix-issue) then runs: assigning the connection's handle gets a plan, a
+# workflow (template fix-with-approval) then runs: assigning the connection's handle gets a plan, a
 # thumbs-up by a user without write access does nothing and one by a writer gets a pull request
 # from a real commit on oakassistant/issue-N, an inline comment and a review get a feedback
 # commit, a thumbs-up and a reply, and "/oak stop" ends the run; a second run by "/oak fix" and
@@ -42,7 +42,7 @@
 # forge's recorder standing in for outside services (an HTTP integration and a Mattermost one, on
 # the private network): the four templates without an item are refused at their placeholder
 # settings; a webhook workflow (an agent with workspace none, whose result the scripted model
-# fills, a branch on it, forge.create_issue, a parallel of http.request and notify.send, the other
+# fills, a branch on it, forge.open_issue, a parallel of http.request and notify.send, the other
 # arm skipped) answers 404 without a secret, 401 for a wrong bearer token or signature, 202 for a
 # signed call (HMAC, X-Hub-Signature-256) and 202 again for the same delivery id without a second
 # run; the run ends done and started by the webhook, exactly one issue is opened and each
@@ -210,13 +210,13 @@ expect 404 "POST /jobs (jobs are started through POST /workflows/{id}/runs)"
 acall GET /workflow-templates
 expect 200 "GET /workflow-templates"
 printf '%s' "$body" >"$tmp/templates.json"
-[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","enrichment","fix-issue","fix-now","issue-assistant","plan-fix","question-to-chat","review","scheduled-report","triage","weekly-docs"]' ] ||
+[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","enrichment","fix-now","fix-with-approval","issue-assistant","plan-fix","question-to-chat","review","scheduled-report","triage","weekly-docs"]' ] ||
   fail "unexpected workflow templates: $(jq -c '[.[].id]' "$tmp/templates.json")"
 jq -e 'all(.[]; (.name | length > 0) and (.description | length > 0) and (.yaml | length > 0) and (.definition.steps | length > 0))' "$tmp/templates.json" >/dev/null ||
   fail "a template lacks a name, description, YAML or steps: $body"
 acall GET /workflow-catalog
 expect 200 "GET /workflow-catalog"
-jq -e '([.steps[].id] | index("agent") != null and index("review.post") != null and index("forge.open_pull") != null)
+jq -e '([.steps[].id] | index("agent.run") != null and index("review.post") != null and index("forge.open_pull") != null)
   and ([.events[].name] | index("issue.assigned_to_assistant") != null)' <<<"$body" >/dev/null ||
   fail "the catalog lacks the agent step or the assignment event: $(jq -c '{steps: [.steps[].id], events: [.events[].name]}' <<<"$body")"
 jq -e '[.triggers[].id] == ["repository", "webhook", "schedule", "manual"]
@@ -229,7 +229,7 @@ expect 200 "GET /settings"
 settings_before=$body
 for key in max_concurrent_jobs max_concurrent_jobs_per_repo default_poll_interval runner_image \
   runner_image_overrides job_timeout job_launch_timeout job_token_budget job_max_steps job_memory_mb \
-  max_auto_jobs_per_repo max_auto_jobs_per_author_hour; do
+  max_auto_runs_per_repo max_auto_runs_per_author_hour; do
   jq -e --arg k "$key" 'has($k)' <<<"$body" >/dev/null || fail "settings lack $key: $body"
 done
 acall PATCH /settings '{"max_concurrent_jobs":"3","job_timeout":"10s"}'
@@ -406,7 +406,7 @@ acall POST /workflows "$(jq -nc --argjson d "$(tdef triage)" '{definition: $d, e
 expect 201 "POST /workflows switched off without a repository"
 triage_wf=$(jq -r .id <<<"$body")
 jq -e '.version == 1 and (.enabled | not) and .repositories == [] and (.warnings | any(contains("Bug enrichment")))' <<<"$body" >/dev/null ||
-  fail "unexpected new workflow (the start_workflow step should warn that no Bug enrichment exists): $body"
+  fail "unexpected new workflow (the workflow.start step should warn that no Bug enrichment exists): $body"
 acall POST "/workflows/$triage_wf/enable"
 expect 422 "enabling a workflow whose repository trigger names no repository"
 
@@ -606,7 +606,7 @@ fref="smoke-forge:$full_name"
 # Every template is a definition the server accepts, as its definition and as its YAML, before
 # any workflow listens to the repository (two fix workflows on one repository are refused later).
 # The ones without an item are checked below, with the placeholders they need.
-for id in enrichment fix-issue fix-now issue-assistant plan-fix review triage; do
+for id in enrichment fix-with-approval fix-now issue-assistant plan-fix review triage; do
   acall POST /workflows/validate "$(jq -nc --argjson d "$(tdef "$id" "$fref")" '{definition: $d}')"
   expect 200 "validating template $id"
   [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template $id has problems: $body"
@@ -644,7 +644,7 @@ expect 200 "validating the docs follow-up"
 acall POST /workflows "$(jq -nc --rawfile y "$tmp/docs-follow-up.yaml" '{yaml: $y, enabled: false}')"
 expect 201 "saving the docs follow-up"
 docs_wf=$(jq -r .id <<<"$body")
-jq -e '.enabled == false and (.definition.if.all | any(.ask != null)) and .definition.steps[0].uses == "agent"' <<<"$body" >/dev/null ||
+jq -e '.enabled == false and (.definition.if.all | any(.ask != null)) and .definition.steps[0].uses == "agent.run"' <<<"$body" >/dev/null ||
   fail "unexpected docs follow-up: $body"
 acall DELETE "/workflows/$docs_wf"
 expect 204 "removing the docs follow-up"
@@ -664,7 +664,7 @@ job_terminal() {
 wait_job() { wait_for "job $1 to finish" job_terminal "$1"; }
 
 # ---- Workflows without an item: webhook, form and schedule triggers, an agent without a
-# repository, branch, parallel, integrations and forge.create_issue ----
+# repository, branch, parallel, integrations and forge.open_issue ----
 #
 # Nothing listens to the repository yet, and two polls see the issue this section opens before the
 # item workflows below exist, so it is history to them.
@@ -743,7 +743,7 @@ triggers:
     event: webhook.received
 steps:
   - id: assess
-    uses: agent
+    uses: agent.run
     with:
       workspace: none
       prompt: |-
@@ -759,7 +759,7 @@ steps:
           if: {field: steps.assess.output.actionable, is: true}
           steps:
             - id: issue
-              uses: forge.create_issue
+              uses: forge.open_issue
               with:
                 repository: $fref
                 title: "{{ steps.assess.output.title }}"
@@ -986,7 +986,7 @@ expect 204 "clearing the fake's recorded calls"
 two_polls
 step "webhook, form and schedule workflows and both integrations removed"
 
-# Bug enrichment first: triage's start_workflow step names it, and the warning goes away.
+# Bug enrichment first: triage's workflow.start step names it, and the warning goes away.
 save_workflow "$(tdef enrichment "$fref")"
 enrich_wf=$workflow
 save_workflow "$(tdef triage "$fref")"
@@ -1070,7 +1070,7 @@ jq -e --arg a "$head1" --arg b "$head2" '(.reviews | length) == 2 and ([.reviews
   and all(.reviews[]; (.comments | length) >= 1)' <<<"$body" >/dev/null ||
   fail "pull request #$pr should have one review per head: $(jq -c '[.reviews[] | {commit_id, comments: (.comments | length)}]' <<<"$body")"
 acall GET "/jobs?repository_id=$frepo"
-[ "$(jq --argjson n "$pr" '[.[] | select(.feature == "pr_review" and .subject.number == $n)] | length' <<<"$body")" = 2 ] ||
+[ "$(jq --argjson n "$pr" '[.[] | select(.kit == "review" and .subject.number == $n)] | length' <<<"$body")" = 2 ] ||
   fail "expected two review jobs for #$pr: $body"
 acall GET "/runs?workflow_id=$review_wf&kind=pull&number=$pr"
 expect 200 "GET /runs of the review workflow on #$pr"
@@ -1101,18 +1101,18 @@ marked() {
 fcall POST /issues '{"title":"Add gives wrong results","body":"Add(2, 2) returns 5 on my machine.","user":"erin"}'
 expect 201 "opening an issue on the fake"
 issue=$(jq -r .number <<<"$body")
-wait_for "the triage comment on issue #$issue" marked "$issue" issue_triage
-jq -e '.comments[] | select(.body | contains("<!-- oakassistant:issue_triage")) | .body | contains("/oak triage thorough")' <<<"$body" >/dev/null ||
+wait_for "the triage comment on issue #$issue" marked "$issue" triage
+jq -e '.comments[] | select(.body | contains("<!-- oakassistant:triage")) | .body | contains("/oak triage thorough")' <<<"$body" >/dev/null ||
   fail "the triage comment of a Fast triage does not offer a thorough one: $body"
 # The template only comments and words the comment from the issue as it is, so it claims no label
 # or assignee.
-jq -e '.comments[] | select(.body | contains("<!-- oakassistant:issue_triage")) | .body | (contains("**Labels:**") or contains("Assigned ")) | not' <<<"$body" >/dev/null ||
+jq -e '.comments[] | select(.body | contains("<!-- oakassistant:triage")) | .body | (contains("**Labels:**") or contains("Assigned ")) | not' <<<"$body" >/dev/null ||
   fail "the comment of the default triage claims a label or an assignee that was never set: $(jq -c '[.comments[].body]' <<<"$body")"
 # triage_job N: the last body is the detail of issue N's triage job.
 triage_job() {
   acall GET "/jobs?repository_id=$frepo"
   local id
-  id=$(jq -r --argjson n "$1" '[.[] | select(.feature == "issue_triage" and .subject.number == $n)][0].id // empty' <<<"$body")
+  id=$(jq -r --argjson n "$1" '[.[] | select(.kit == "triage" and .subject.number == $n)][0].id // empty' <<<"$body")
   [ -n "$id" ] || fail "no triage job for issue #$1"
   wait_job "$id"
 }
@@ -1122,7 +1122,7 @@ jq -e --arg m "$judge" '.decision_model == $m and .result.decisions.depth == "fa
   and (any(.events[]; .message | startswith("runner: Agent started")) | not)' <<<"$body" >/dev/null ||
   fail "issue #$issue was not triaged Fast by the decision model: $(jq -c '{decision_model, decisions: .result.decisions, events: [.events[].message]}' <<<"$body")"
 step "issue #$issue: Fast triage by $judge, comment posted without an agent run"
-wait_for "the bug enrichment comment on issue #$issue" marked "$issue" bug_enrichment
+wait_for "the bug enrichment comment on issue #$issue" marked "$issue" enrich
 jq -e '(.labels | length) == 0 and (.assignees | length) == 0 and .type == null' <<<"$body" >/dev/null ||
   fail "a triage workflow with the default settings changed labels, assignees or the issue type: $body"
 wait_for "the jobs and runs of $full_name to settle" settled
@@ -1142,7 +1142,7 @@ step "issue #$issue: bug enrichment posted by a run its triage run started, labe
 # What the triage workflow did is counted (read from the database) and the backlog can be listed.
 acall GET "/workflows/$triage_wf/outcomes?repository_id=$frepo"
 expect 200 "GET outcomes"
-jq -e '.days == 30 and (.windows | type == "array") and (.windows | any(.step_id == "triage" and .uses == "triage"))' <<<"$body" >/dev/null ||
+jq -e '.days == 30 and (.windows | type == "array") and (.windows | any(.step_id == "triage" and .uses == "triage.run"))' <<<"$body" >/dev/null ||
   fail "unexpected outcomes: $body"
 acall GET "/workflows/$triage_wf/backfill?repository_id=$frepo"
 expect 200 "GET backfill"
@@ -1158,7 +1158,7 @@ expect 200 "saving the triage workflow with its writing steps"
 [ "$(jq -r .version <<<"$body")" = $((triage_version + 1)) ] || fail "saving should make a new version: $body"
 # labelled N: issue N has a label and its triage comment.
 labelled() {
-  marked "$1" issue_triage && jq -e '(.labels | length) > 0' <<<"$body" >/dev/null
+  marked "$1" triage && jq -e '(.labels | length) > 0' <<<"$body" >/dev/null
 }
 # The decision model stops answering (501, like a vLLM without decision support): the next
 # triage falls back to the language model and still finishes.
@@ -1173,7 +1173,7 @@ fcall GET "/issues/$issue2"
 jq -e '(.labels | index("bug")) != null and (.assignees | length) <= 1 and .type == "Bug"' <<<"$body" >/dev/null ||
   fail "triage with its writing steps: unexpected labels, assignees or issue type: $(jq -c '{labels, assignees, type}' <<<"$body")"
 # The comment reads the issue when it posts, so it lists the label as set.
-jq -e '.comments[] | select(.body | contains("<!-- oakassistant:issue_triage")) | .body | contains("**Labels:**")' <<<"$body" >/dev/null ||
+jq -e '.comments[] | select(.body | contains("<!-- oakassistant:triage")) | .body | contains("**Labels:**")' <<<"$body" >/dev/null ||
   fail "the triage comment on #$issue2 does not list the label the workflow set: $(jq -c '[.comments[].body]' <<<"$body")"
 step "issue #$issue2 with the writing steps: labels $(jq -c .labels <<<"$body"), assignees $(jq -c .assignees <<<"$body"), type $(jq -c .type <<<"$body")"
 triage_job "$issue2"
@@ -1189,7 +1189,7 @@ acall GET "/runs?workflow_id=$triage_wf&kind=issue&number=$issue"
 jq -e 'all(.[]; .version == 1)' <<<"$body" >/dev/null || fail "the first run lost its version: $body"
 step "issue #$issue2: the decision model did not answer, the language model triaged instead; its run pinned the new version"
 
-# ---- Fix with approval (fix-issue): plan, approval, pull request, review feedback, stop; a merge ends a second run ----
+# ---- Fix with approval (fix-with-approval): plan, approval, pull request, review feedback, stop; a merge ends a second run ----
 
 handle=$(jq -r .handle <<<"$app")
 acall PATCH "/connections/$fconn" "$(jq -nc --arg h "$handle" '{handle: $h}')"
@@ -1200,7 +1200,7 @@ for id in "$triage_wf" "$enrich_wf"; do
   acall POST "/workflows/$id/disable"
   expect 200 "disabling workflow $id"
 done
-save_workflow "$(tdef fix-issue "$fref")"
+save_workflow "$(tdef fix-with-approval "$fref")"
 fix_wf=$workflow
 # Only one enabled workflow per repository may listen to the assignment of the assistant, whichever
 # of the fix templates it is made from.
@@ -1209,13 +1209,13 @@ for other in fix-now plan-fix; do
   expect 422 "a second workflow ($other) on issue.assigned_to_assistant"
   jq -e '.error.message | contains("issue.assigned_to_assistant")' <<<"$body" >/dev/null || fail "the 422 for $other does not name the trigger: $body"
 done
-step "fix with approval: workflow made from fix-issue saved for handle $handle, a second one on the assignment (fix-now, plan-fix) is refused"
+step "fix with approval: workflow made from fix-with-approval saved for handle $handle, a second one on the assignment (fix-now, plan-fix) is refused"
 
 # plan_body N: the last body is issue N and plan is its fix issue comment ("" without one).
 plan_body() {
   fcall GET "/issues/$1"
-  plan=$(jq -r '[.comments[] | select(.body | contains("<!-- oakassistant:fix_issue"))][0] // {} | .body // ""' <<<"$body")
-  plan_id=$(jq -r '[.comments[] | select(.body | contains("<!-- oakassistant:fix_issue"))][0] // {} | .id // ""' <<<"$body")
+  plan=$(jq -r '[.comments[] | select(.body | contains("<!-- oakassistant:fix"))][0] // {} | .body // ""' <<<"$body")
+  plan_id=$(jq -r '[.comments[] | select(.body | contains("<!-- oakassistant:fix"))][0] // {} | .id // ""' <<<"$body")
   [ "$status" = 200 ]
 }
 # plan_says N TEXT: issue N's plan comment contains TEXT.
@@ -1223,7 +1223,7 @@ plan_says() { plan_body "$1" && grep -qF -- "$2" <<<"$plan"; }
 # fix_jobs PHASE: the number of fix issue jobs of that phase.
 fix_jobs() {
   acall GET "/jobs?repository_id=$frepo"
-  jq --arg p "$1" '[.[] | select(.feature == "fix_issue" and .phase == $p)] | length' <<<"$body"
+  jq --arg p "$1" '[.[] | select(.kit == "fix" and .phase == $p)] | length' <<<"$body"
 }
 # fix_run N: the last body is the list of the fix workflow's runs on issue N.
 fix_run() { acall GET "/runs?workflow_id=$fix_wf&kind=issue&number=$1"; }
@@ -1317,14 +1317,14 @@ wait_run "$fix_run_2"
 step "issue #$fissue2: \"/oak fix\" and \"/oak approve\" got #$fpr2, and its merge ended the run"
 wait_for "the jobs and runs of $full_name to settle" settled
 [ "$(fix_jobs plan) $(fix_jobs implement) $(fix_jobs feedback)" = "2 2 1" ] ||
-  fail "expected 2 plan, 2 implement and 1 feedback jobs: $(jq -c '[.[] | select(.feature == "fix_issue") | {phase, state, number: .subject.number}]' <<<"$body")"
+  fail "expected 2 plan, 2 implement and 1 feedback jobs: $(jq -c '[.[] | select(.kit == "fix") | {phase, state, number: .subject.number}]' <<<"$body")"
 acall POST "/runs/$fix_run_2/retry"
 expect 409 "retrying a finished run"
 jq -e '.error.code == "invalid_state"' <<<"$body" >/dev/null || fail "retrying a done run should be invalid_state: $body"
 
 acall GET "/jobs?repository_id=$frepo"
 jq -e 'all(.[]; .state == "done")' <<<"$body" >/dev/null ||
-  fail "a job of the full run did not finish well: $(jq -c '[.[] | select(.state != "done") | {feature, number: .subject.number, state, error}]' <<<"$body")"
+  fail "a job of the full run did not finish well: $(jq -c '[.[] | select(.state != "done") | {kit, number: .subject.number, state, error}]' <<<"$body")"
 njobs=$(jq length <<<"$body")
 acall GET "/runs?repository_id=$frepo"
 jq -e 'all(.[]; .state | IN("done", "cancelled"))' <<<"$body" >/dev/null ||

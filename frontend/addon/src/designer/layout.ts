@@ -12,7 +12,7 @@ export interface Slot {
   index: number;
 }
 
-export type NodeKind =
+type NodeKind =
   | 'trigger'
   | 'trigger_slot'
   | 'condition'
@@ -32,8 +32,6 @@ export interface FlowData {
   path?: string;
   /** Where a step added at this placeholder goes. */
   slot?: Slot;
-  /** What a step node is: step, wait or end, to tell them apart without reading the step. */
-  stepKind?: ReturnType<typeof stepKind>;
   [key: string]: unknown;
 }
 
@@ -47,13 +45,6 @@ export type FlowEdge = Edge<{
 export interface Layout {
   nodes: FlowNode[];
   edges: FlowEdge[];
-  width: number;
-  height: number;
-}
-
-export interface LayoutOptions {
-  /** Show the finally section when the definition has none, so steps can be added. Default true. */
-  emptyFinally?: boolean;
 }
 
 // One card size for everything a person reads on the canvas (triggers, the condition, steps and
@@ -61,10 +52,8 @@ export interface LayoutOptions {
 const CARD = { width: 264, height: 64 } as const;
 
 export const SIZE = {
-  card: CARD,
   step: CARD,
   trigger: CARD,
-  repositoryTrigger: CARD,
   condition: CARD,
   slot: { width: CARD.width, height: 44 },
   section: { width: CARD.width, height: 32 },
@@ -96,21 +85,12 @@ const listBelow = (n: number, list: string): string => `${list}[${n}]`;
 
 const isContainer = (step: WorkflowStep): boolean => stepKind(step) === 'repeat' || stepKind(step) === 'branch' || stepKind(step) === 'parallel';
 
-interface Placed {
-  step: WorkflowStep;
-  index: number;
-  path: string;
-}
-
-const placed = (steps: WorkflowStep[], list: string): Placed[] => steps.map((step, index) => ({ step, index, path: listBelow(index, list) }));
-
 function sizeList(steps: WorkflowStep[], list: string): Size {
-  const shown = placed(steps, list);
-  if (shown.length === 0) return SIZE.slot;
-  const sizes = shown.map((p) => sizeStep(p.step, p.path));
+  if (steps.length === 0) return SIZE.slot;
+  const sizes = steps.map((step, i) => sizeStep(step, listBelow(i, list)));
   return {
     width: Math.max(...sizes.map((s) => s.width)),
-    height: sizes.reduce((sum, s) => sum + s.height, 0) + SIZE.gapY * (shown.length - 1),
+    height: sizes.reduce((sum, s) => sum + s.height, 0) + SIZE.gapY * (steps.length - 1),
   };
 }
 
@@ -151,8 +131,7 @@ function edge(source: string, target: string, slot?: Slot, label?: string, from?
 // Lays out one list centred on cx from y downwards. The edge into the first step and out of the
 // last are the caller's, because they differ by container; the ones between steps carry their slot.
 function buildList(steps: WorkflowStep[], list: string, cx: number, y: number): Built & { height: number } {
-  const shown = placed(steps, list);
-  if (shown.length === 0) {
+  if (steps.length === 0) {
     const id = `slot:${list}`;
     return { nodes: [node(id, 'slot', cx, y, SIZE.slot, { slot: { list, index: 0 } })], edges: [], entry: id, exit: id, height: SIZE.slot.height };
   }
@@ -161,35 +140,27 @@ function buildList(steps: WorkflowStep[], list: string, cx: number, y: number): 
   let top = y;
   let entry = '';
   let exit = '';
-  shown.forEach(({ step, path }, i) => {
+  steps.forEach((step, i) => {
+    const path = listBelow(i, list);
     const b = buildStep(step, path, cx, top);
     nodes.push(...b.nodes);
     edges.push(...b.edges);
     if (i === 0) entry = b.entry;
-    else edges.push(edge(exit, b.entry, { list, index: slotAfter(shown, i - 1) }, undefined, shown[i - 1]!.path));
+    else edges.push(edge(exit, b.entry, { list, index: i }, undefined, listBelow(i - 1, list)));
     exit = b.exit;
     top += b.height + SIZE.gapY;
   });
   return { nodes, edges, entry, exit, height: top - SIZE.gapY - y };
 }
 
-/** Where a step added below the i-th step goes: right after it. */
-const slotAfter = (shown: readonly Placed[], i: number): number => (shown[i]?.index ?? -1) + 1;
-
 /** The last step in a list, which the edge out of the list names. */
-const lastPath = (steps: WorkflowStep[], list: string): string | undefined => placed(steps, list).at(-1)?.path;
-
-/** The slot at the end of a list: after its last step. */
-const endSlot = (steps: WorkflowStep[], list: string): number => {
-  const shown = placed(steps, list);
-  return slotAfter(shown, shown.length - 1);
-};
+const lastPath = (steps: WorkflowStep[], list: string): string | undefined => (steps.length > 0 ? listBelow(steps.length - 1, list) : undefined);
 
 function buildStep(step: WorkflowStep, path: string, cx: number, y: number): Built & { height: number } {
   const kind = stepKind(step);
   if (!isContainer(step)) {
     const id = `step:${path}`;
-    return { nodes: [node(id, 'step', cx, y, SIZE.step, { path, stepKind: kind })], edges: [], entry: id, exit: id, height: SIZE.step.height };
+    return { nodes: [node(id, 'step', cx, y, SIZE.step, { path })], edges: [], entry: id, exit: id, height: SIZE.step.height };
   }
   const head = `step:${path}`;
   const join = `join:${path}`;
@@ -199,16 +170,16 @@ function buildStep(step: WorkflowStep, path: string, cx: number, y: number): Bui
 
   if (kind === 'repeat') {
     const frame = node(`frame:${path}`, 'frame', cx, y, size, { path });
-    nodes.push(frame, node(head, 'repeat', cx, y + SIZE.pad, SIZE.step, { path, stepKind: kind }));
+    nodes.push(frame, node(head, 'repeat', cx, y + SIZE.pad, SIZE.step, { path }));
     const inner = step.repeat?.steps ?? [];
     const list = `${path}.repeat.steps`;
     const body = buildList(inner, list, cx, y + SIZE.pad + SIZE.step.height + SIZE.gapY);
     nodes.push(...body.nodes, node(join, 'join', cx, y + size.height - SIZE.pad - SIZE.join.height, SIZE.join, { path }));
-    edges.push(...body.edges, edge(head, body.entry, { list, index: 0 }), edge(body.exit, join, { list, index: endSlot(inner, list) }, undefined, lastPath(inner, list)));
+    edges.push(...body.edges, edge(head, body.entry, { list, index: 0 }), edge(body.exit, join, { list, index: inner.length }, undefined, lastPath(inner, list)));
     return { nodes, edges, entry: head, exit: join, height: size.height };
   }
 
-  nodes.push(node(head, kind === 'branch' ? 'branch' : 'parallel', cx, y, SIZE.step, { path, stepKind: kind }));
+  nodes.push(node(head, kind === 'branch' ? 'branch' : 'parallel', cx, y, SIZE.step, { path }));
   const lists = childLists(step, path);
   const widths = lists.map((l) => sizeList(l.steps, l.path).width);
   let left = cx - (widths.reduce((a, b) => a + b, 0) + SIZE.gapX * Math.max(0, lists.length - 1)) / 2;
@@ -219,7 +190,7 @@ function buildStep(step: WorkflowStep, path: string, cx: number, y: number): Bui
     const col = buildList(l.steps, l.path, colCx, columnsY);
     nodes.push(...col.nodes);
     // A case or lane shows its name on the edge into it; the else of a branch is just "else".
-    edges.push(...col.edges, edge(head, col.entry, { list: l.path, index: 0 }, l.name || undefined), edge(col.exit, join, { list: l.path, index: endSlot(l.steps, l.path) }, undefined, lastPath(l.steps, l.path)));
+    edges.push(...col.edges, edge(head, col.entry, { list: l.path, index: 0 }, l.name || undefined), edge(col.exit, join, { list: l.path, index: l.steps.length }, undefined, lastPath(l.steps, l.path)));
   });
   if (lists.length === 0) edges.push(edge(head, join));
   nodes.push(node(join, 'join', cx, y + size.height - SIZE.join.height, SIZE.join, { path }));
@@ -232,14 +203,13 @@ function buildStep(step: WorkflowStep, path: string, cx: number, y: number): Bui
  * frame node behind its children. Every edge that stands for a gap between steps carries the slot
  * a step added there would take, and an empty list is one placeholder node holding its slot.
  */
-export function layoutDefinition(def: WorkflowDefinition, options: LayoutOptions = {}): Layout {
+export function layoutDefinition(def: WorkflowDefinition): Layout {
   const triggers = def.triggers ?? [];
   const steps = def.steps ?? [];
-  const showFinally = def.finally !== undefined || options.emptyFinally !== false;
   const finallySteps = def.finally ?? [];
   
   const triggersWidth = Math.max(1, triggers.length) * SIZE.trigger.width + SIZE.gapX * Math.max(0, triggers.length - 1);
-  const width = Math.max(triggersWidth, sizeList(steps, 'steps').width, showFinally ? sizeList(finallySteps, 'finally').width : 0, SIZE.step.width);
+  const width = Math.max(triggersWidth, sizeList(steps, 'steps').width, sizeList(finallySteps, 'finally').width, SIZE.step.width);
   const cx = width / 2;
 
   const nodes: FlowNode[] = [];
@@ -284,21 +254,20 @@ export function layoutDefinition(def: WorkflowDefinition, options: LayoutOptions
   edges.push(...main.edges, ...tail.map((s) => edge(s, main.entry, { list: 'steps', index: 0 }, undefined, entering)));
   y += main.height + SIZE.gapY;
   nodes.push(node('end:steps', 'end', cx, y, SIZE.end));
-  edges.push(edge(main.exit, 'end:steps', { list: 'steps', index: endSlot(steps, 'steps') }, undefined, lastPath(steps, 'steps')));
+  edges.push(edge(main.exit, 'end:steps', { list: 'steps', index: steps.length }, undefined, lastPath(steps, 'steps')));
   y += SIZE.end.height;
 
-  if (showFinally) {
-    y += SIZE.sectionGap;
-    nodes.push(node('section:finally', 'section', cx, y, SIZE.section, { path: 'finally' }));
-    y += SIZE.section.height + SIZE.gapY;
-    const fin = buildList(finallySteps, 'finally', cx, y);
-    nodes.push(...fin.nodes);
-    edges.push(...fin.edges, edge('section:finally', fin.entry, { list: 'finally', index: 0 }, undefined, 'run'));
-    y += fin.height + SIZE.gapY;
-    nodes.push(node('end:finally', 'end', cx, y, SIZE.end));
-    edges.push(edge(fin.exit, 'end:finally', { list: 'finally', index: endSlot(finallySteps, 'finally') }, undefined, lastPath(finallySteps, 'finally')));
-    y += SIZE.end.height;
-  }
+  // The finally section always shows, empty too, so its steps can be added.
+  y += SIZE.sectionGap;
+  nodes.push(node('section:finally', 'section', cx, y, SIZE.section, { path: 'finally' }));
+  y += SIZE.section.height + SIZE.gapY;
+  const fin = buildList(finallySteps, 'finally', cx, y);
+  nodes.push(...fin.nodes);
+  edges.push(...fin.edges, edge('section:finally', fin.entry, { list: 'finally', index: 0 }, undefined, 'run'));
+  y += fin.height + SIZE.gapY;
+  nodes.push(node('end:finally', 'end', cx, y, SIZE.end));
+  edges.push(edge(fin.exit, 'end:finally', { list: 'finally', index: finallySteps.length }, undefined, lastPath(finallySteps, 'finally')));
+  y += SIZE.end.height;
 
-  return { nodes, edges, width, height: y };
+  return { nodes, edges };
 }

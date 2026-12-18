@@ -321,6 +321,7 @@ export function ConditionEditor({
   removable = true,
   data,
   label,
+  addLabel = 'Add a condition',
   headed = true,
 }: {
   value: Condition | undefined;
@@ -331,6 +332,8 @@ export function ConditionEditor({
   removable?: boolean;
   data: readonly DataGroup[];
   label: string;
+  /** The add button's words while there is no condition; the label reads as a heading, not as an action. */
+  addLabel?: string;
   /** False where the label is already the heading above. */
   headed?: boolean;
 }) {
@@ -351,7 +354,7 @@ export function ConditionEditor({
           setOpen('0');
         }}
       >
-        <PlusIcon aria-hidden /> Add {label.toLowerCase()}
+        <PlusIcon aria-hidden /> {addLabel}
       </Button>
     );
   }

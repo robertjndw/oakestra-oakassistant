@@ -50,5 +50,5 @@
 // again, modes are ModeFile or ModeExecutable, and a job over
 // Limits.MaxChangedFiles or the runner's size caps ends as incomplete with
 // ErrorChanges instead of posting part of its work. Spec.Phase names the
-// step of a feature that runs as several jobs.
+// step of a step type that runs as several jobs.
 package jobapi

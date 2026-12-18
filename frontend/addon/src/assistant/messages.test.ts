@@ -76,9 +76,9 @@ describe('definitionToSend and describeProposal', () => {
     const def = {
       name: 'x',
       triggers: [{ id: 'a', event: 'webhook.received' }, { id: 'b', event: 'manual.started' }],
-      steps: [{ id: 'one', uses: 'agent' }, { id: 'two', branch: { cases: [{ if: 'x', steps: [{ id: 'in', uses: 'agent' }] }] } }],
+      steps: [{ id: 'one', uses: 'agent.run' }, { id: 'two', branch: { cases: [{ if: 'x', steps: [{ id: 'in', uses: 'agent.run' }] }] } }],
     };
     expect(describeProposal(def as never)).toBe('Proposed a workflow with 2 triggers and 3 steps');
-    expect(describeProposal({ name: 'y', triggers: [{ id: 'a', event: 'e' }], steps: [{ id: 's', uses: 'agent' }] })).toBe('Proposed a workflow with 1 trigger and 1 step');
+    expect(describeProposal({ name: 'y', triggers: [{ id: 'a', event: 'e' }], steps: [{ id: 's', uses: 'agent.run' }] })).toBe('Proposed a workflow with 1 trigger and 1 step');
   });
 });

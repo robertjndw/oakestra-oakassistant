@@ -1,9 +1,11 @@
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Field, FieldDescription, FieldError, FieldGroup, FieldLabel, Input, OptionSelect, SubmitButton, Switch, Textarea } from '@oakestra/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DisabledReason, Field, FieldDescription, FieldError, FieldGroup, FieldLabel, Input, OptionSelect, SubmitButton, Switch, Textarea } from '@oakestra/ui';
 import { useState } from 'react';
 
-import { fieldProblemsOf, type FieldProblem, type Json, type RunDetail, useStartItemLessRun, type Workflow } from '../api';
+import { type Catalog, fieldProblemsOf, type FieldProblem, type Json, type RunDetail, useStartItemLessRun, useWorkflowCatalog, type Workflow } from '../api';
+import { triggerTitle } from '../designer/catalog';
 import { BackendErrorAlert } from './backend-error';
-import { definitionTrigger } from './trigger-facts';
+import { DryRunSwitch } from './run-workflow-form';
+import { definitionTrigger } from '../designer/live';
 
 interface FormField {
   name: string;
@@ -20,7 +22,7 @@ interface FormField {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The fields a manual trigger declares, in the order written. */
-export function fieldsOfTrigger(workflow: Workflow, key: string): FormField[] {
+function fieldsOfTrigger(workflow: Workflow, key: string): FormField[] {
   const declared = definitionTrigger(workflow, key)?.with?.fields;
   if (!isRecord(declared)) return [];
   return Object.entries(declared).flatMap(([name, d]): FormField[] => {
@@ -44,7 +46,7 @@ export function fieldsOfTrigger(workflow: Workflow, key: string): FormField[] {
 type Values = Record<string, string | boolean>;
 
 /** The values as the server wants them: numbers as numbers, empty fields left out so their defaults apply. */
-export function inputsOf(fields: FormField[], values: Values): { inputs: Record<string, Json>; problems: FieldProblem[] } {
+function inputsOf(fields: FormField[], values: Values): { inputs: Record<string, Json>; problems: FieldProblem[] } {
   const inputs: Record<string, Json> = {};
   const problems: FieldProblem[] = [];
   for (const f of fields) {
@@ -67,8 +69,23 @@ export function inputsOf(fields: FormField[], values: Values): { inputs: Record<
   return { inputs, problems };
 }
 
+const NO_MANUAL_TRIGGER = 'Schedules start on their own and cannot be started by hand here.';
+
+/** What each trigger is called in the designer, with a counter when two share a name; the key is not words anyone reads. */
+function triggerLabels(catalog: Catalog | undefined, triggers: { key: string; event: string }[]): { value: string; label: string }[] {
+  const titles = triggers.map((t) => (catalog ? triggerTitle(catalog, { event: t.event }) : t.event));
+  const seen = new Map<string, number>();
+  return triggers.map((t, i) => {
+    const title = titles[i] ?? t.event;
+    const n = (seen.get(title) ?? 0) + 1;
+    seen.set(title, n);
+    return { value: t.key, label: titles.filter((x) => x === title).length > 1 ? `${title} ${n}` : title };
+  });
+}
+
 /** Starts one run of a workflow that has no issue or pull request: a form of the declared fields, or a JSON body for a webhook. */
-export function RunItemLessForm({ workflow, onStarted, onCancel }: { workflow: Workflow; onStarted: (run: RunDetail) => void; onCancel: () => void }) {
+function RunItemLessForm({ workflow, enabled, onStarted, onCancel }: { workflow: Workflow; enabled: boolean; onStarted: (run: RunDetail) => void; onCancel: () => void }) {
+  const catalog = useWorkflowCatalog().data;
   const triggers = (workflow.triggers ?? []).filter((t) => t.event === 'manual.started' || t.event === 'webhook.received');
   const [key, setKey] = useState(triggers[0]?.key ?? '');
   const trigger = triggers.find((t) => t.key === key);
@@ -86,7 +103,7 @@ export function RunItemLessForm({ workflow, onStarted, onCancel }: { workflow: W
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const base = { workflowId: workflow.id, trigger: triggers.length > 1 ? key : undefined, dry_run: dryRun };
+    const base = { workflowId: workflow.id, trigger: triggers.length > 1 ? key : undefined, dry_run: !enabled || dryRun };
     if (trigger?.event === 'webhook.received') {
       let parsed: Json;
       try {
@@ -117,11 +134,11 @@ export function RunItemLessForm({ workflow, onStarted, onCancel }: { workflow: W
             ))}
           </ul>
         ) : null}
-        {triggers.length === 0 ? <p className="oas:text-sm oas:text-muted-foreground">This workflow has no trigger that can be started by hand.</p> : null}
+        {triggers.length === 0 ? <p className="oas:text-sm oas:text-muted-foreground">This workflow has no trigger that can be started by hand. {NO_MANUAL_TRIGGER}</p> : null}
         {triggers.length > 1 ? (
           <Field data-invalid={!!at('trigger')}>
             <FieldLabel htmlFor="run-trigger">Start it as</FieldLabel>
-            <OptionSelect id="run-trigger" value={key} options={triggers.map((t) => ({ value: t.key, label: `${t.event} (${t.key})` }))} onValueChange={(v) => setKey(v)} />
+            <OptionSelect id="run-trigger" value={key} options={triggerLabels(catalog, triggers)} onValueChange={(v) => setKey(v)} />
             <FieldError>{at('trigger')}</FieldError>
           </Field>
         ) : null}
@@ -162,9 +179,10 @@ export function RunItemLessForm({ workflow, onStarted, onCancel }: { workflow: W
                       options={f.options.map((o) => ({ value: o, label: o }))}
                       emptyOption={f.required ? undefined : { label: f.def !== undefined ? `Default (${String(f.def)})` : 'Not set' }}
                       onValueChange={(o) => set(f.name, o)}
+                      aria-required={f.required}
                     />
                   ) : f.type === 'longtext' ? (
-                    <Textarea id={id} rows={4} value={typeof v === 'string' ? v : ''} onChange={(e) => set(f.name, e.target.value)} aria-invalid={!!err} />
+                    <Textarea id={id} rows={4} value={typeof v === 'string' ? v : ''} onChange={(e) => set(f.name, e.target.value)} aria-invalid={!!err} aria-required={f.required} />
                   ) : (
                     <Input
                       id={id}
@@ -176,6 +194,7 @@ export function RunItemLessForm({ workflow, onStarted, onCancel }: { workflow: W
                       value={typeof v === 'string' ? v : ''}
                       onChange={(e) => set(f.name, e.target.value)}
                       aria-invalid={!!err}
+                      aria-required={f.required}
                     />
                   )}
                   {f.description ? <FieldDescription>{f.description}</FieldDescription> : null}
@@ -185,27 +204,23 @@ export function RunItemLessForm({ workflow, onStarted, onCancel }: { workflow: W
             </Field>
           );
         })}
-        <Field orientation="horizontal">
-          <Switch id="run-itemless-dry" checked={dryRun} onCheckedChange={setDryRun} />
-          <div className="oas:space-y-1">
-            <FieldLabel htmlFor="run-itemless-dry">Dry run</FieldLabel>
-            <FieldDescription>{dryRun ? 'Nothing is written anywhere. You only see what would have been done.' : 'The workflow acts as its steps say.'}</FieldDescription>
-          </div>
-        </Field>
+        <DryRunSwitch id="run-itemless-dry" checked={dryRun} onCheckedChange={setDryRun} locked={!enabled} />
       </FieldGroup>
-      <div className="oas:flex oas:gap-2">
-        <SubmitButton pending={start.isPending} pendingLabel="Starting...">
-          Start run
-        </SubmitButton>
+      <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel} disabled={start.isPending}>
           Cancel
         </Button>
-      </div>
+        <DisabledReason className="oas:w-fit" reason={triggers.length === 0 ? NO_MANUAL_TRIGGER : undefined}>
+          <SubmitButton pending={start.isPending} pendingLabel="Starting..." disabled={triggers.length === 0}>
+            Start run
+          </SubmitButton>
+        </DisabledReason>
+      </DialogFooter>
     </form>
   );
 }
 
-export function RunItemLessDialog({ open, onOpenChange, workflow, onStarted }: { open: boolean; onOpenChange: (open: boolean) => void; workflow: Workflow; onStarted: (run: RunDetail) => void }) {
+export function RunItemLessDialog({ open, onOpenChange, workflow, enabled, onStarted }: { open: boolean; onOpenChange: (open: boolean) => void; workflow: Workflow; /** Whether the workflow is switched on; the server only accepts a dry run for one that is off. */ enabled: boolean; onStarted: (run: RunDetail) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -213,7 +228,7 @@ export function RunItemLessDialog({ open, onOpenChange, workflow, onStarted }: {
           <DialogTitle>Run {workflow.name} now</DialogTitle>
           <DialogDescription>Start one run by hand, as its manual or webhook trigger would.</DialogDescription>
         </DialogHeader>
-        <RunItemLessForm workflow={workflow} onStarted={onStarted} onCancel={() => onOpenChange(false)} />
+        <RunItemLessForm workflow={workflow} enabled={enabled} onStarted={onStarted} onCancel={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );

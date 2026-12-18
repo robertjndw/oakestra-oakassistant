@@ -5,7 +5,7 @@
 // # Workflows and versions
 //
 // Save validates a definition (workflow.Validate, plus what only the
-// server knows: step types it implements, repositories and connections
+// server knows: step types it implements, repositories and accounts
 // that exist, a private repository never feeding a public one unless
 // allow_private_to_public, judged per run: for each listened repository,
 // what a run on it reads, itself and the repositories its steps name,
@@ -13,48 +13,47 @@
 // enabled workflow per repository listening to
 // issue.assigned_to_assistant) and stores it as a new immutable version. A
 // run pins the version it started with; editing a workflow never changes
-// a run in progress. Versions stored in the older form (repositories at the
-// top) decode through workflow's lift, so runs pinned to them go on.
+// a run in progress.
 //
 // Each repository trigger listens only on the repositories it names: Save
 // resolves them to ids and stores, per repository, the indexes of the
 // repository triggers that name it (workflow_repositories.triggers) and
 // whether one of those listens to the assignment, never matching on
-// reference text at run time, since connections can be renamed. An event on
+// reference text at run time, since accounts can be renamed. An event on
 // a repository is matched only against those triggers' matchers, and
-// start_workflow, a manual run and a backfill need the repository to be
-// listened to (start_workflow by a trigger with workflow.started). A
+// workflow.start, a manual run and a backfill need the repository to be
+// listened to (workflow.start by a trigger with workflow.started). A
 // repository the definition names (a trigger's or a step's) that nobody
-// added yet but its connection can see (in its discovery, or, where the
+// added yet but its account can see (in its discovery, or, where the
 // discovery stopped at its cap, by the repository's own checks) is added on
 // the way by SaveRequest.Repositories, the admin API's way of adding one,
 // only once every other check passed, and taken back when the save fails
 // after all unless a workflow listens to it by then (the delete itself
 // decides); Validate accepts it and adds nothing, and a definition naming
-// one the connection cannot see is refused. An enabled workflow (Save and
+// one the account cannot see is refused. An enabled workflow (Save and
 // SetEnabled, judged again inside their transactions) with a repository
 // trigger without repositories is refused at
 // triggers[i].repository.repositories; switched off it saves.
 // DetachRepository takes a repository out of every workflow and deletes it
 // in one transaction, or changes nothing.
 //
-// Disabling stops new runs only: live runs go on with
+// Switching a workflow off stops new runs only: live runs go on with
 // their version. Deleting is soft (the name is free again, the runs stay
 // readable) and cancels live runs like a person's cancel, finally
-// included. start_workflow names its target; a target that is missing,
-// disabled or lacks the workflow.started trigger is a warning when saving
+// included. workflow.start names its target; a target that is missing,
+// switched off or lacks the workflow.started trigger is a warning when saving
 // and a skipped step at run time, never a crash; a target that exists and
 // has no item (a webhook, schedule or form workflow) is refused, since
-// start_workflow hands on the run's item.
+// workflow.start hands on the run's item.
 //
-// Integrations: Save refuses an integration input (FormatIntegration,
-// FormatChat) naming no integration or one of the wrong kind
+// Services: Save refuses an integration input (FormatIntegration,
+// FormatChat) naming no service or one of the wrong kind
 // (Options.Integrations.Lookup), and warns, unless allow_private_to_public,
 // when a run reads a private repository or one of unknown visibility and
-// also sends to an integration. The steps check the name and kind again at
+// also sends to a service. The steps check the name and kind again at
 // run time and fail with a sentence. IntegrationUsers names the workflows
-// whose current version (expanded, deleted ones left out) uses an
-// integration, for the API's rename and delete guard.
+// whose current version (expanded, deleted ones left out) uses a
+// service, for the API's rename and delete guard.
 //
 // A version is stored as written, settings and references included
 // (workflow_versions); the engine runs its expansion (workflow.Expand,
@@ -65,12 +64,12 @@
 // No setting decides whether a step or trigger exists, so a step whose if is
 // false shows as skipped with SkipCondition.
 //
-// # Tables (owner engine, migration 00016)
+// # Tables (owner engine)
 //
 //   - workflows: one row per workflow, its current version and enabled.
 //   - workflow_versions: the canonical JSON of every version.
 //   - workflow_repositories: where each workflow listens, with the indexes
-//     of the repository triggers naming the repository (triggers, 00021)
+//     of the repository triggers naming the repository (triggers)
 //     and a flag for the assignment trigger among them (checked inside the
 //     save's transaction).
 //   - runs: one per run, with the dedupe key (unique), state, the
@@ -97,7 +96,7 @@
 //     steps opened pull requests in.
 //   - run_targets: pull requests a run's steps opened, in whatever
 //     repository, so events there reach the run.
-//   - workflow_triggers (migration 00019): one row per trigger without an
+//   - workflow_triggers: one row per trigger without an
 //     item of a workflow's current version, kept in step by Save,
 //     SetEnabled and Delete in their transactions and matched by trigger
 //     key (workflow.TriggerKey), so a webhook's public id and sealed
@@ -162,7 +161,7 @@
 // names, else the run's. Its Env carries both repositories with their
 // forges (read-only in dry runs); what it watches (steps.Watch) is stored
 // with the target's id, matched against events of that repository and
-// read by the poll of that repository through its own connection.
+// read by the poll of that repository through its own account.
 //
 // # Crash safety
 //
@@ -218,9 +217,9 @@
 // replace cancels the live one in the transaction that inserts the new.
 // Commands need write access (narrowed by from; from never widens), and
 // runs they start are manual. Runs from other events are automatic and
-// capped by the settings max_auto_jobs_per_repo (automatic runs running
+// capped by the settings max_auto_runs_per_repo (automatic runs running
 // on the repository; waiting runs do not count) and
-// max_auto_jobs_per_author_hour, checked in the transaction that inserts
+// max_auto_runs_per_author_hour, checked in the transaction that inserts
 // the run and before any model call. A trigger over a cap comes back to
 // the poller as forge.SkippedEvent.
 //
@@ -236,7 +235,7 @@
 // item an earlier step produced; Env.Repository, Forge and Item stay zero
 // (steps.Run.ItemLess). An agent job belongs to the repository its step
 // checks out, or to none for workspace: none, and then takes the default
-// LLM endpoint and model, the default runner image and no placement.
+// model server and model, the default runner image and no placement.
 // Triggers start such runs through TriggerHost (see package triggers);
 // their dedupe key is wf|<workflow>|-|trigger:<key>|<scope>. if_running
 // defaults to allow: runs go side by side unless the workflow says skip
@@ -311,23 +310,23 @@
 // InputChecker (Save refuses the inputs it judges bad, with the path of the
 // input).
 //
-// An issue the assistant opened with forge.create_issue carries a marker
+// An issue the assistant opened with forge.open_issue carries a marker
 // naming the run (steps.CreatedMarker); an automatic trigger on it never
 // starts the workflow of that run again, nor one further back in the chain
-// of issues and start_workflow steps that led to it, so issue.opened cannot
+// of issues and workflow.start steps that led to it, so issue.opened cannot
 // loop, not through a second workflow either. A marker in somebody else's
 // issue counts for nothing.
 //
 // StartedByOf derives what started a run (event, command, webhook,
 // schedule, manual, workflow, backfill) from the stored event and dedupe
-// key, so it also reads runs stored before it existed.
+// key.
 //
 // StartChecker (CheckStart) is asked before an automatic trigger starts a
 // run, once per step type of the workflow; a refusal starts nothing and is
 // logged. if_running: replace lets a command take the place of the live
 // automatic run of the item, while an automatic trigger (or a follow-up from
-// start_workflow) never replaces or doubles a run a person started.
-// start_workflow does not supersede a failed or cancelled run under its key.
+// workflow.start) never replaces or doubles a run a person started.
+// workflow.start does not supersede a failed or cancelled run under its key.
 //
 // Outcome checks: when a step that wrote for real finishes, the producers
 // whose outputs it used (the triage behind triage.post, labels, assignee and
@@ -335,8 +334,9 @@
 // type reads the forge with the writes in Done.Writes. A check that fails is
 // tried at most five times with a backoff, one that meets a rate limit uses
 // no try, an item that is gone stores {"gone":true}, and nothing older than
-// 60 days is checked. OutcomeWindows and OutcomeSummaries read the stored
-// outcomes of a workflow on a repository (database only).
+// 60 days is checked. OutcomeWindows reads the stored outcomes of a
+// workflow on a repository (database only), and SummarizeOutcomes has the
+// step type aggregate them.
 //
 // Backfill starts a workflow on open issues nobody handled (not the
 // assistant's own, no live or finished real run, nothing a step type refuses),

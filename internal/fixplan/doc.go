@@ -8,7 +8,7 @@
 // claim (BranchNames), decides who may steer a run (Approvers) and which
 // review feedback waits for an answer (Pending).
 //
-// The package imports forge, featurekit, jobapi and safetext, and no
-// feature, step or engine, so the two callers cannot drift apart on
+// The package imports forge, kit, jobapi and safetext, and no
+// step type or engine, so the two callers cannot drift apart on
 // anything that decides what reaches a repository.
 package fixplan

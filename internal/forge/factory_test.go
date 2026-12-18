@@ -41,7 +41,7 @@ func TestFactoryDiscoversOptionalInterfaces(t *testing.T) {
 	if p, ok := f.Platform("zapp"); !ok || p.Name != "zapp" {
 		t.Fatalf("Platform(zapp) = %+v, %v", p, ok)
 	}
-	if _, ok := f.Platform("nope"); ok || f.HasKind("nope") {
+	if _, ok := f.Platform("nope"); ok {
 		t.Fatal("an unknown kind has a platform")
 	}
 	if _, ok := f.Registrar("zapp"); !ok {

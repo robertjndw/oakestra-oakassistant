@@ -11,10 +11,10 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps/review"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
@@ -47,7 +47,7 @@ func reviewsScript(answer string, n int) func(base, _ string) []agenttest.Turn {
 // asserting on what reached the forge.
 func TestWorkflowPullRequestReviewEndToEnd(t *testing.T) {
 	f := newFlow(t, reviewScript(reviewAnswer), flowOpts{})
-	f.save(reviewFlow(t, "review-apply", true))
+	f.save(reviewFlow(t, "review-request-changes", true))
 
 	pr := f.pullOnFeature(forge.PullRequest{})
 	f.poll()
@@ -79,7 +79,7 @@ func TestWorkflowPullRequestReviewEndToEnd(t *testing.T) {
 	if general < 0 || outside < general ||
 		!strings.Contains(rv.Body[general:outside], "Add a changelog entry.") ||
 		!strings.Contains(rv.Body[outside:], "`README.md:1`") || !strings.Contains(rv.Body[outside:], "Mention the new functions.") ||
-		!strings.HasSuffix(rv.Body, "<!-- oakassistant:pr_review:"+f.head+" -->") {
+		!strings.HasSuffix(rv.Body, "<!-- oakassistant:review:"+f.head+" -->") {
 		t.Errorf("body = %s", rv.Body)
 	}
 
@@ -106,8 +106,8 @@ func TestWorkflowPullRequestReviewEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j.Feature != featurekit.PRReviewID || j.Owner != engine.OwnerName || j.State != jobs.StateDone {
-		t.Errorf("job feature %s owner %s state %s", j.Feature, j.Owner, j.State)
+	if j.Kit != kit.ReviewID || j.Owner != engine.OwnerName || j.State != jobs.StateDone {
+		t.Errorf("job kit %s owner %s state %s", j.Kit, j.Owner, j.State)
 	}
 	// The post step's row holds the preview.
 	post := f.step(r, "post")
@@ -121,12 +121,12 @@ func TestWorkflowPullRequestReviewEndToEnd(t *testing.T) {
 // setting.
 func TestWorkflowReviewOutOfStepsSaysWhichLimit(t *testing.T) {
 	f := newFlow(t, func(string, string) []agenttest.Turn { return nil }, flowOpts{})
-	f.save(reviewFlow(t, "review-apply", true))
+	f.save(reviewFlow(t, "review-request-changes", true))
 	// A model that keeps reading and never finishes.
 	f.llm.Respond = func(_ agenttest.Request, i int) agenttest.Turn {
 		return agenttest.ToolTurn("read_file", fmt.Sprintf(`{"path":"main.go","start_line":%d}`, i+1))
 	}
-	if err := store.PutSetting(t.Context(), f.db, store.SettingJobMaxSteps, map[string]int{featurekit.PRReviewID: 5}); err != nil {
+	if err := store.PutSetting(t.Context(), f.db, store.SettingJobMaxSteps, map[string]int{kit.ReviewID: 5}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -221,7 +221,7 @@ func TestWorkflowReviewRequest(t *testing.T) {
 // the head again starts nothing.
 func TestWorkflowReviewCommand(t *testing.T) {
 	f := newFlow(t, reviewScript(quickReview), flowOpts{})
-	f.save(reviewFlow(t, "review-apply", false))
+	f.save(reviewFlow(t, "review-request-changes", false))
 	pr := f.pullOnFeature(forge.PullRequest{Draft: true})
 	f.poll()
 	if len(f.runs()) != 0 {
@@ -259,7 +259,7 @@ func TestWorkflowReviewCommand(t *testing.T) {
 // review of the new head; only that one is posted.
 func TestWorkflowNewHeadReplacesRunningReview(t *testing.T) {
 	f := newFlow(t, reviewsScript(quickReview, 2), flowOpts{})
-	f.save(reviewFlow(t, "review-apply", true))
+	f.save(reviewFlow(t, "review-request-changes", true))
 	pr := f.pullOnFeature(forge.PullRequest{})
 	f.poll()
 	first := f.only()
@@ -313,7 +313,7 @@ func TestWorkflowNewHeadReplacesRunningReview(t *testing.T) {
 // untrusted and no way to run it.
 func TestWorkflowForkPullRequest(t *testing.T) {
 	f := newFlow(t, reviewScript(quickReview), flowOpts{})
-	f.save(reviewFlow(t, "review-apply", true))
+	f.save(reviewFlow(t, "review-request-changes", true))
 	pr := f.pullOnFeature(forge.PullRequest{IsFork: true})
 	f.poll()
 	f.settle()
@@ -338,7 +338,7 @@ func TestWorkflowForkPullRequest(t *testing.T) {
 func TestWorkflowReviewDryRun(t *testing.T) {
 	f := newFlow(t, reviewsScript(reviewAnswer, 2), flowOpts{})
 	f.fake.SetHandle("OakAssistant")
-	w := f.save(reviewFlow(t, "review-apply", true))
+	w := f.save(reviewFlow(t, "review-request-changes", true))
 	pr := f.pullOnFeature(forge.PullRequest{})
 	f.poll()
 	f.settle()
@@ -397,7 +397,7 @@ func TestWorkflowCrashBetweenPostAndRecord(t *testing.T) {
 		return crash
 	}})
 	f.fake.SetHandle("OakAssistant")
-	f.save(reviewFlow(t, "review-apply", true))
+	f.save(reviewFlow(t, "review-request-changes", true))
 	pr := f.pullOnFeature(forge.PullRequest{RequestedReviewers: []string{"OakAssistant"}})
 	f.poll()
 
@@ -622,7 +622,7 @@ func TestWorkflowReviewCommand_Who(t *testing.T) {
 // checked when the workflow is saved.
 func TestWorkflowSaveRefusesABadReviewLayout(t *testing.T) {
 	f := newFlow(t, reviewScript(quickReview), flowOpts{})
-	d := reviewFlow(t, "review-apply", false)
+	d := reviewFlow(t, "review-request-changes", false)
 	d.Steps[1].With["comment_template"] = "{{nope}} {{title}}"
 	d.Steps[1].With["summary_template"] = "Fix: {{findings}}"
 	_, err := f.eng.Save(t.Context(), engine.SaveRequest{Definition: d, By: "admin"})
@@ -656,7 +656,7 @@ func TestWorkflowSaveRefusesReviewInputsOutOfBounds(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := reviewFlow(t, "review-apply", false)
+			d := reviewFlow(t, "review-request-changes", false)
 			d.Steps[tt.step].With[tt.input] = tt.value
 			if _, err := f.eng.Save(t.Context(), engine.SaveRequest{Definition: d, By: "admin"}); err == nil {
 				t.Error("saved a workflow whose review input is out of bounds")
@@ -664,7 +664,7 @@ func TestWorkflowSaveRefusesReviewInputsOutOfBounds(t *testing.T) {
 		})
 	}
 	// The limits themselves are fine.
-	d := reviewFlow(t, "review-apply", false)
+	d := reviewFlow(t, "review-request-changes", false)
 	d.Steps[0].With["instructions"] = strings.Repeat("a", 4000)
 	d.Steps[1].With["max_inline_comments"] = int64(25)
 	d.Steps[1].With["inline_min_severity"] = "critical"

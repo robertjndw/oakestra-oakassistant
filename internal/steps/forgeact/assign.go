@@ -63,7 +63,7 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 			return steps.Result{}, err
 		}
 		bot := []string{self.Login, fg.Handle()}
-		for _, l := range stringList(env.Inputs["assignees"]) {
+		for _, l := range steps.DistinctStrings(env.Inputs["assignees"]) {
 			canon := ""
 			for _, u := range users {
 				if strings.EqualFold(u.Login, l) {
@@ -79,7 +79,7 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 				add = append(add, canon)
 			}
 		}
-		if len(add) > 0 && len(is.Assignees) > 0 && boolInput(env.Inputs, "only_if_unassigned", true) {
+		if len(add) > 0 && len(is.Assignees) > 0 && steps.BoolInput(env.Inputs, "only_if_unassigned", true) {
 			notes = append(notes, "The issue is assigned already, so nobody else was assigned.")
 			add = nil
 		}
@@ -89,7 +89,7 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 		return steps.Result{Outputs: map[string]any{"assigned": []any{}}, Preview: &pv, Note: "Nobody was assigned."}, nil
 	}
 	if env.Run.DryRun {
-		return steps.Result{Outputs: map[string]any{"assigned": strList(add)}, Preview: &pv, Note: "Dry run: nobody was assigned."}, nil
+		return steps.Result{Outputs: map[string]any{"assigned": steps.AnyList(add)}, Preview: &pv, Note: "Dry run: nobody was assigned."}, nil
 	}
 	if !tried {
 		if err := claim.Save(ctx, assignClaim{Assignees: add}); err != nil {
@@ -108,7 +108,7 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 		return steps.Result{}, err
 	}
 	pv.Posted = true
-	return steps.Result{Outputs: map[string]any{"assigned": strList(add)}, Preview: &pv, Note: "Assigned the issue."}, nil
+	return steps.Result{Outputs: map[string]any{"assigned": steps.AnyList(add)}, Preview: &pv, Note: "Assigned the issue."}, nil
 }
 
 // AssignBlock is the catalog entry and implementation of the step type forge.assign.

@@ -37,7 +37,7 @@ func (*AddLabels) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (s
 	if err != nil {
 		return steps.Result{}, err
 	}
-	want := stringList(env.Inputs["labels"])
+	want := steps.DistinctStrings(env.Inputs["labels"])
 	fg, repo := env.Forge, env.Repository.Repo
 	var notes []string
 	var add []string
@@ -74,7 +74,7 @@ func (*AddLabels) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (s
 		return steps.Result{Outputs: map[string]any{"added": []any{}}, Preview: &pv, Note: "There was no label to add."}, nil
 	}
 	if env.Run.DryRun {
-		return steps.Result{Outputs: map[string]any{"added": strList(add)}, Preview: &pv, Note: "Dry run: nothing was added."}, nil
+		return steps.Result{Outputs: map[string]any{"added": steps.AnyList(add)}, Preview: &pv, Note: "Dry run: nothing was added."}, nil
 	}
 	if !tried {
 		if err := claim.Save(ctx, labelsClaim{Labels: add}); err != nil {
@@ -85,15 +85,7 @@ func (*AddLabels) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (s
 		return steps.Result{}, err
 	}
 	pv.Posted = true
-	return steps.Result{Outputs: map[string]any{"added": strList(add)}, Preview: &pv, Note: "Added the labels."}, nil
-}
-
-func strList(in []string) []any {
-	out := make([]any, 0, len(in))
-	for _, s := range in {
-		out = append(out, s)
-	}
-	return out
+	return steps.Result{Outputs: map[string]any{"added": steps.AnyList(add)}, Preview: &pv, Note: "Added the labels."}, nil
 }
 
 // AddLabelsBlock is the catalog entry and implementation of the step type forge.add_labels.
@@ -103,7 +95,7 @@ func AddLabelsBlock() steps.Block {
 		Description: "Adds labels the repository has; unknown ones are dropped and named in the preview. Never removes a label.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),
-			{Name: "labels", Type: "list<string>", Required: true, MaxItems: workflow.MaxPRLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel, Description: "The labels."},
+			{Name: "labels", Type: "list<string>", Required: true, MaxItems: workflow.MaxLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel, Description: "The labels."},
 		},
 		Outputs: []workflow.Output{{Name: "added", Type: "list<string>", Description: "The labels it added."}}}}
 }

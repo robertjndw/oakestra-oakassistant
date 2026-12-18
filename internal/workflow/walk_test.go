@@ -6,7 +6,7 @@ import (
 )
 
 func TestStepAt(t *testing.T) {
-	tp, _ := LookupTemplate("fix-issue")
+	tp, _ := LookupTemplate("fix-with-approval")
 	d, err := tp.Definition()
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestStepAt(t *testing.T) {
 }
 
 func TestWalk(t *testing.T) {
-	tp, _ := LookupTemplate("fix-issue")
+	tp, _ := LookupTemplate("fix-with-approval")
 	d, err := tp.Definition()
 	if err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { adminMe, memberMe, setupFixture } from '../../../test/fixtures';
+import { kitLabel } from '../../lib';
 import { AdvancedPage, AutomationPage, CapacityPage, LimitsPage } from './pages';
 import { SPECS } from './specs';
 
@@ -23,6 +24,8 @@ function renderSettings(page: ReactElement, stored: Record<string, string>, rout
 }
 
 const save = () => screen.getByRole('button', { name: 'Save changes' });
+/** The label of a step type's turns counter, from the kit labels the page itself uses. */
+const turns = (kit: string) => `Turns for ${kitLabel(kit).toLowerCase()}`;
 /** A segment of a preset field, found inside the field so equal labels ("30 min") stay apart. */
 const segment = (field: string, name: string) => within(screen.getByRole('radiogroup', { name: field })).getByRole('radio', { name });
 const customInput = (field: string) => screen.queryByRole<HTMLInputElement>('textbox', { name: `${field}: custom value` });
@@ -57,17 +60,27 @@ describe('Settings', () => {
   });
 
   it('does not ask for a feature list on any page', async () => {
-    const { backend } = renderSettings(<AutomationPage />, { default_poll_interval: '1m0s', max_auto_jobs_per_repo: '20', max_auto_jobs_per_author_hour: '10' });
+    const { backend } = renderSettings(<AutomationPage />, { default_poll_interval: '1m0s', max_auto_runs_per_repo: '20', max_auto_runs_per_author_hour: '10' });
     const poll = await screen.findByRole('slider', { name: 'Default time between checks' });
     expect(screen.getByRole('region', { name: 'Polling' })).toContainElement(poll);
-    expect(screen.getByRole('region', { name: 'Automatic jobs' })).toContainElement(screen.getByLabelText('Automatic jobs per person and hour'));
+    expect(screen.getByRole('region', { name: 'Automatic runs' })).toContainElement(screen.getByLabelText('Automatic runs per person and hour'));
     expect(backend.calls.some((c) => c.path === '/v1/features')).toBe(false);
+  });
+
+  it('names the automatic caps by the runs the engine counts, and says what a job is', async () => {
+    renderSettings(<AutomationPage />, { max_auto_runs_per_repo: '20', max_auto_runs_per_author_hour: '10' });
+    expect(await screen.findByRole('slider', { name: 'Automatic runs at once per repository' })).toBeInTheDocument();
+    expect(screen.getByText(/Runs waiting for something do not count/)).toBeInTheDocument();
+    expect(screen.queryByText(/Automatic jobs/)).toBeNull();
+    expect(screen.getByText(/A job is the container one agent step runs in/)).toBeInTheDocument();
+    expect(SPECS.max_auto_runs_per_repo).toMatchObject({ min: 1, max: 1000, def: 20, unit: 'runs' });
+    expect(SPECS.max_auto_runs_per_author_hour).toMatchObject({ min: 1, max: 1000, def: 10, unit: 'runs' });
   });
 
   it('offers a cap on automatic runs per workflow, from 1 to 1000, default 10', async () => {
     const { user, patches } = renderSettings(<AutomationPage />, { max_auto_runs_per_workflow: '10' });
-    const field = await screen.findByLabelText<HTMLInputElement>('Automatic runs going per workflow');
-    expect(screen.getByRole('region', { name: 'Automatic jobs' })).toContainElement(field);
+    const field = await screen.findByLabelText<HTMLInputElement>('Automatic runs at once per workflow');
+    expect(screen.getByRole('region', { name: 'Automatic runs' })).toContainElement(field);
     expect(field.value).toBe('10');
     await user.clear(field);
     await user.type(field, '25');
@@ -78,11 +91,11 @@ describe('Settings', () => {
     expect(SPECS.max_auto_runs_per_workflow).toMatchObject({ min: 1, max: 1000, def: 10 });
   });
 
-  it('offers a steps counter for the agent kit of workflows with its default of 80', async () => {
+  it('offers a turns counter for agent steps with its default of 80', async () => {
     renderSettings(<LimitsPage />, { job_max_steps: '{}' });
-    const agent = await screen.findByLabelText<HTMLInputElement>('Steps for agent');
+    const agent = await screen.findByLabelText<HTMLInputElement>(turns('agent'));
     expect(agent.value).toBe('80');
-    expect(screen.getByLabelText<HTMLInputElement>('Steps for fix issue').value).toBe('100');
+    expect(screen.getByLabelText<HTMLInputElement>(turns('fix')).value).toBe('100');
   });
 
   it('keeps the job image and keys it does not know on the advanced page', async () => {
@@ -106,30 +119,30 @@ describe('Settings', () => {
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
   });
 
-  it('offers one steps counter per feature and sends only the values off their default', async () => {
-    const { user, patches } = renderSettings(<LimitsPage />, { job_max_steps: '{"issue_triage":40}', job_token_budget: '' });
-    const review = await screen.findByLabelText<HTMLInputElement>('Steps for pull request review');
-    const triage = screen.getByLabelText<HTMLInputElement>('Steps for issue triage');
+  it('offers one turns counter per step type and sends only the values off their default', async () => {
+    const { user, patches } = renderSettings(<LimitsPage />, { job_max_steps: '{"triage":40}', job_token_budget: '' });
+    const review = await screen.findByLabelText<HTMLInputElement>(turns('review'));
+    const triage = screen.getByLabelText<HTMLInputElement>(turns('triage'));
     expect(review.value).toBe('80');
     expect(triage.value).toBe('40');
-    expect(screen.getByRole('region', { name: 'Steps and tokens' })).toContainElement(review);
+    expect(screen.getByRole('region', { name: 'Turns and tokens' })).toContainElement(review);
     // At its default a value offers no reset.
-    expect(screen.queryByRole('button', { name: 'Reset to default (80 steps)' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reset to default (80 turns)' })).toBeNull();
 
     await user.clear(review);
     await user.type(review, '120');
-    await user.click(screen.getByRole('button', { name: 'Reset to default (25 steps)' }));
+    await user.click(screen.getByRole('button', { name: 'Reset to default (25 turns)' }));
     expect(triage.value).toBe('25');
     expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
     await user.click(save());
     await waitFor(() => expect(patches()).toHaveLength(1));
-    expect(patches()[0]?.body).toEqual({ job_max_steps: '{"pr_review":120}' });
+    expect(patches()[0]?.body).toEqual({ job_max_steps: '{"review":120}' });
   });
 
   it('sends an empty map when every counter is back at its default', async () => {
-    const { user, patches } = renderSettings(<LimitsPage />, { job_max_steps: '{"pr_review":120}' });
-    const review = await screen.findByLabelText<HTMLInputElement>('Steps for pull request review');
-    await user.click(screen.getByRole('button', { name: 'Reset to default (80 steps)' }));
+    const { user, patches } = renderSettings(<LimitsPage />, { job_max_steps: '{"review":120}' });
+    const review = await screen.findByLabelText<HTMLInputElement>(turns('review'));
+    await user.click(screen.getByRole('button', { name: 'Reset to default (80 turns)' }));
     expect(review.value).toBe('80');
     await user.click(save());
     await waitFor(() => expect(patches()).toHaveLength(1));
@@ -148,11 +161,11 @@ describe('Settings', () => {
     capacity.unmount();
 
     const limits = renderSettings(<LimitsPage />, { job_max_steps: '{}' });
-    const review = await screen.findByLabelText('Steps for pull request review');
+    const review = await screen.findByLabelText(turns('review'));
     await limits.user.clear(review);
     await limits.user.type(review, '501');
     await limits.user.click(save());
-    expect(await screen.findByText('At most 500 steps.')).toBeInTheDocument();
+    expect(await screen.findByText('At most 500 turns.')).toBeInTheDocument();
     expect(limits.patches()).toHaveLength(0);
   });
 
@@ -259,17 +272,17 @@ describe('Settings', () => {
     expect(notify.calls).toEqual([]);
   });
 
-  it('puts a steps error at the first counter and any other failure above the form', async () => {
+  it('puts a turns error at the first counter and any other failure above the form', async () => {
     const { user, backend } = renderSettings(
       <LimitsPage />,
       { job_max_steps: '{}' },
-      { 'PATCH /v1/settings': () => json({ error: { code: 'unprocessable', message: 'job_max_steps: pr_review must be at least 5' } }, { status: 422 }) },
+      { 'PATCH /v1/settings': () => json({ error: { code: 'unprocessable', message: 'job_max_steps: review must be at least 5' } }, { status: 422 }) },
     );
-    const review = await screen.findByLabelText('Steps for pull request review');
+    const review = await screen.findByLabelText(turns('review'));
     await user.clear(review);
     await user.type(review, '90');
     await user.click(save());
-    expect(await screen.findByText('pr_review must be at least 5')).toBeInTheDocument();
+    expect(await screen.findByText('review must be at least 5')).toBeInTheDocument();
     expect(review).toHaveAttribute('aria-invalid', 'true');
 
     backend.use({ 'PATCH /v1/settings': () => json({ error: { code: 'internal', message: 'database is locked' } }, { status: 500 }) });

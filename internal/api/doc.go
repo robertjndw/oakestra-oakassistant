@@ -59,8 +59,15 @@
 //	                                        read from the forge now, sorted by name;
 //	                                        color is six hex digits or empty
 //	GET    /jobs                            list (bare array), newest first, at most 200;
-//	                                        ?repository_id= and ?state= filter
-//	GET    /jobs/{id}                       one job plus outcome, result, preview, transcript
+//	                                        ?repository_id= and ?state= filter; a job is {id,
+//	                                        repository_id, run_id?, kit, phase?, subject
+//	                                        ({kind, number, title, url}, null for a job of a
+//	                                        run without an item), state (queued, launching,
+//	                                        running, done, failed, cancelled), error?,
+//	                                        created_at, started_at?, finished_at?, dry_run,
+//	                                        head_sha?, attempt, model?, decision_model?,
+//	                                        llm_usage, error_kind?, limits?}
+//	GET    /jobs/{id}                       one job plus outcome, result, transcript
 //	                                        and events; a job carries decision_model when it
 //	                                        was given one at launch, and a triage or
 //	                                        enrichment result its decisions block; list and
@@ -73,12 +80,16 @@
 //	                                        category (Code, Issues, Messages and alerts) is
 //	                                        where a builder lists it
 //	GET    /workflow-catalog                the catalog definitions are checked against:
-//	                                        {triggers, events, steps, types, settings}; triggers
+//	                                        {triggers, events, steps, types, settings, groups};
+//	                                        groups are the tabs of a builder's step picker
+//	                                        ({id, title, categories}); triggers
 //	                                        are the trigger nodes ({id, title, description,
 //	                                        icon, category, events: [names], requires?}:
 //	                                        repository first, requires connection, then
 //	                                        webhook, schedule, manual); events and steps carry
-//	                                        title, category and icon for a builder
+//	                                        title, category and icon for a builder, and a step
+//	                                        its presets ({id, title, description, icon, with}):
+//	                                        ready-made inputs a builder offers
 //	GET    /workflows                       bare array; ?repository_id= keeps those whose
 //	                                        current version listens there
 //	POST   /workflows                       admin; {definition} or {yaml}, enabled? -> 201
@@ -114,8 +125,9 @@
 //	                                        last_fired_at?}], url being a webhook's address
 //	                                        (OAS_WEBHOOK_URL, else OAS_PUBLIC_URL, plus
 //	                                        /hooks/<id>); never a secret
-//	PUT    /workflows/{id}/triggers/{key}/secret  admin; {secret} (24 to 512 characters,
-//	                                        no surrounding spaces) -> 204; sealed, never
+//	PUT    /workflows/{id}/triggers/{trigger}/secret  admin; {secret} (24 to 512 characters,
+//	                                        no surrounding spaces) -> 204; {trigger} is the
+//	                                        trigger's key; sealed, never
 //	                                        returned; 422 secret, 404 for another trigger
 //	PUT    /workflows/{id}                  admin; {definition} or {yaml}, base_version,
 //	                                        enabled? -> a new version; 409 when base_version
@@ -144,8 +156,8 @@
 //	                                        201 when one started
 //	GET    /workflows/{id}/outcomes         ?repository_id=&days=30 (1 to 365) -> {workflow_id,
 //	                                        repository_id, days, delay_days, windows:
-//	                                        [{step_id, uses, checked, before_workflows,
-//	                                        pending, summary}]}; reads only the database
+//	                                        [{step_id, uses, checked, pending, summary}]}; reads
+//	                                        only the database
 //	GET    /runs                            bare array, newest first, at most 200;
 //	                                        ?repository_id=, workflow_id=, state=, and kind
 //	                                        with number for one item
@@ -154,7 +166,7 @@
 //	POST   /runs/{id}/cancel                admin; a run that has not ended
 //	GET    /llm-endpoints                   list (bare array); never the key, only has_api_key
 //	POST   /llm-endpoints                   admin; {name, base_url, api_key, default_model,
-//	                                        feature_models, is_default, decision_model};
+//	                                        kit_models, is_default, decision_model};
 //	                                        default_model may be "" only with a decision_model
 //	                                        (a decisions-only endpoint, never the default:
 //	                                        422 is_default)
@@ -198,8 +210,8 @@
 //	                                        job_launch_timeout, job_token_budget ("" or
 //	                                        null: automatic), job_max_steps (by runner kit),
 //	                                        job_memory_mb,
-//	                                        max_auto_jobs_per_repo,
-//	                                        max_auto_jobs_per_author_hour,
+//	                                        max_auto_runs_per_repo,
+//	                                        max_auto_runs_per_author_hour,
 //	                                        max_auto_runs_per_workflow; all-or-nothing,
 //	                                        422 names the key
 //	GET    /setup                           {complete, steps: [{id, title, description,
@@ -229,15 +241,13 @@
 // step works the same way on the decision model's stored last check
 // (llm.EndpointStore.LastDecisionVerification): todo when none is set, it
 // was never checked or its settings changed, failing when the current check
-// failed, done when it passed. The test_run step asks the TestRunSource
-// option whether a dry run finished (a workflow's, or a dry-run job from
-// before workflows) and stays todo without one.
+// failed, done when it passed. The test_run step asks the Engine option
+// whether a workflow's dry run finished done and stays todo without one.
 //
 // The job routes read and drive package jobs through the JobService option,
 // the workflow and run routes package engine through the Engine option;
 // without them they answer 503. Jobs are started by workflow runs, never by
-// a route: retrying is the run's retry. A job of the fixed features still
-// shows the mode it ran in; a job of a workflow has none.
+// a route: retrying is the run's retry.
 //
 // Workflow definitions travel as the canonical JSON of workflow.Definition
 // ({definition}) or as YAML text ({yaml}), exactly one of them, inside a
@@ -263,14 +273,16 @@
 // url} (null without an item), trigger_event? (the event that started a run
 // without an item), started_by {kind (event, command, webhook, schedule,
 // manual, workflow, backfill), name, trigger? (the trigger's key for a run
-// without an item)} for every run (engine.StartedByOf, best effort for
-// older runs), state, finally_state?, outcome?, reason?, end_step?, note?, problem?,
+// without an item)} for every run (engine.StartedByOf), state, finally_state?, outcome?, reason?, end_step?, note?, problem?,
 // problem_since?, decisions, automatic, author?, dry_run, parent_run_id?,
 // created_at, updated_at, ended_at?}; GET /runs/{id} adds steps: [{id,
 // path, iteration?, step_id?, kind (uses, wait, repeat, end, branch,
 // parallel; a branch's outcome is the arm it took), uses?, state, outcome?, outputs,
-// event?, preview?, inputs?, error?, note?, attempt, job_id?, deadline?,
-// waits_for?, started_at, finished_at?}], where an open wait carries its
+// event?, preview?, inputs?, error?, note?, attempt, job_id?, usage?,
+// deadline?, waits_for?, started_at, finished_at?}], where usage sums up an
+// agent step's job ({model?, tokens_used, token_ceiling, turns_used,
+// max_turns, duration_ms}; ceilings 0 before its first launch, duration_ms
+// 0 until it started and finished; all jobs of a run read in one query) and an open wait carries its
 // deadline and waits_for {cases, timeout, on_timeout} from the pinned
 // version. A run that cannot be retried or cancelled in its state is a 409
 // invalid_state with the engine's sentence.
@@ -285,12 +297,11 @@
 // (422 llm_endpoint_id), and an endpoint a repository names cannot become
 // one (422 default_model).
 //
-// The JSON shapes follow frontend/addon/src/api/types.ts. Timestamps are
-// unix milliseconds. runner_image_overrides and job_max_steps (runner kit
-// id such as pr_review or agent to steps, 5 to 500, unknown ids rejected)
+// Timestamps are unix milliseconds. runner_image_overrides and job_max_steps (runner kit
+// id such as review or agent to steps, 5 to 500, unknown ids rejected)
 // travel as a JSON object string (every setting is
 // a string on the wire); PATCH also accepts a plain object.
-// max_auto_jobs_per_repo and max_auto_jobs_per_author_hour keep their
+// max_auto_runs_per_repo and max_auto_runs_per_author_hour keep their
 // names but cap automatic workflow runs (running ones per repository, and
 // started per author and hour); max_concurrent_jobs and its per repository
 // twin cap the jobs those runs start.

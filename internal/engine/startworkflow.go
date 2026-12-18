@@ -44,7 +44,7 @@ func (s startWorkflow) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (
 		return steps.Result{}, steps.Skip("No workflow is named %q.", name)
 	}
 	if !t.Enabled {
-		return steps.Result{}, steps.Skip("The workflow %q is disabled.", name)
+		return steps.Result{}, steps.Skip("The workflow %q is switched off.", name)
 	}
 	on, listens, err := triggersOn(ctx, e.o.DB, t.ID, st.run.RepositoryID)
 	if err != nil {

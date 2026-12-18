@@ -11,7 +11,7 @@
 // the checks that need outside data) and Names, the names of accounts,
 // repositories and integrations. Names only: the model never sees an
 // address, a configuration or a secret. The model is the default
-// endpoint's, or its feature_models["assistant"] (Feature); the API key
+// endpoint's, or its kit_models["assistant"] (Kit); the API key
 // stays in the llm config, and every failure is a sentence (ModelError)
 // built from the error's kind, never an upstream body.
 //

@@ -4,14 +4,30 @@
 // A setting written in short form (its value alone) stays in short form; one in long form changes
 // only its `value`. Nothing is reordered, because the backend keeps the order of the block.
 
+import { plural } from '@oakestra/ui';
 import { z } from 'zod';
 
 import type { WorkflowDefinition } from '../api/types';
 
 export const EDITABLE_TYPES = ['boolean', 'number', 'integer', 'text', 'longtext', 'choice', 'label', 'labels', 'list', 'logins', 'map'] as const;
-export type SettingType = (typeof EDITABLE_TYPES)[number];
+type SettingType = (typeof EDITABLE_TYPES)[number];
 
-export interface Option {
+/** A type in words for the type choosers of settings and form fields. */
+export const TYPE_WORDS: Record<string, string> = {
+  boolean: 'Yes or no',
+  number: 'Number',
+  integer: 'Whole number',
+  text: 'Text',
+  longtext: 'Long text',
+  choice: 'Choice',
+  label: 'Label',
+  labels: 'Labels',
+  list: 'List of texts',
+  logins: 'Logins',
+  map: 'Keys and values',
+};
+
+interface Option {
   value: string;
   label: string;
 }
@@ -35,12 +51,12 @@ export interface Setting {
   options: Option[];
 }
 
-export interface MapRow {
+interface MapRow {
   name: string;
   text: string;
 }
 
-export const isEditableType = (type: string): type is SettingType => (EDITABLE_TYPES as readonly string[]).includes(type);
+const isEditableType = (type: string): type is SettingType => (EDITABLE_TYPES as readonly string[]).includes(type);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
@@ -133,7 +149,6 @@ export function toForm(s: Setting): unknown {
   }
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The checks a value must pass before it is sent, from the setting's own bounds; the backend checks again. */
 export function fieldSchema(s: Setting): z.ZodType {

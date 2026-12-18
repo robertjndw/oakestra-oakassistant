@@ -37,15 +37,14 @@ func (Send) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.R
 	info, err := env.Integrations.Lookup(ctx, name)
 	switch {
 	case errors.Is(err, steps.ErrNoIntegration):
-		return steps.Result{}, steps.Fail(fmt.Sprintf("No integration is called %q; add it under Integrations or name another one.", name), nil)
+		return steps.Result{}, steps.Fail(fmt.Sprintf("No service is called %q; add it under Integrations or name another one.", name), nil)
 	case err != nil:
 		return steps.Result{}, err
 	case !info.Chat:
-		return steps.Result{}, steps.Fail(fmt.Sprintf("The integration %q is an HTTP integration; notify.send needs a Slack, Mattermost or Discord one (http.request calls HTTP APIs).", name), nil)
+		return steps.Result{}, steps.Fail(fmt.Sprintf("The service %q is an HTTP service; notify.send needs a Slack, Mattermost or Discord one (http.request calls HTTP APIs).", name), nil)
 	}
 	pv := steps.Preview{Kind: "message", Title: name, Body: text}
 	if env.Run.DryRun {
-		pv.Notes = []string{"Dry run: the message was not sent."}
 		return steps.Result{Preview: &pv, Note: "Dry run: the message is only shown, nothing was sent."}, nil
 	}
 	what := "The message to " + name
@@ -62,11 +61,11 @@ func (Send) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.R
 func Block() steps.Block {
 	return steps.Block{Impl: Send{}, Type: workflow.StepType{ID: Step, Kind: workflow.KindAction,
 		Title: "Send a message", Category: workflow.CategoryMessages, Icon: "send",
-		Description: "Posts a message to a Slack, Mattermost or Discord integration an admin set up under Integrations. Mass " +
+		Description: "Posts a message to a Slack, Mattermost or Discord service an admin set up under Integrations. Mass " +
 			"mentions (@channel, @here, @everyone) are defused, and a message whose delivery is unknown after a crash is never sent twice.",
 		Inputs: []workflow.Input{
 			{Name: "integration", Type: workflow.TypeString, Required: true, Literal: true, Format: workflow.FormatChat,
-				MaxLength: workflow.MaxIntegrationName, Description: "The chat integration's name, as it is called under Integrations."},
+				MaxLength: workflow.MaxIntegrationName, Description: "The chat service's name, as it is called under Integrations."},
 			{Name: "text", Type: workflow.TypeString, Required: true, MaxLength: MaxText,
 				Description: "The message; cut to what the service takes."},
 		},

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { createFakeBackend, type FakeBackend, type FakeCall, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { createMemoryPreferenceStore, preferenceKey } from '@oakestra/dashboard-sdk';
@@ -28,7 +31,6 @@ import {
 import addon from '../index';
 import { AccountPage } from './AccountPage';
 import { IntegrationsPage } from './IntegrationsPage';
-import { LandingPage } from './LandingPage';
 import { LLMEndpointsPage } from './LLMEndpointsPage';
 import { SetupPage } from './SetupPage';
 import { StepPage } from './StepPage';
@@ -95,7 +97,7 @@ const calls = (list: readonly FakeCall[], method: string, path: string) =>
 describe('addon definition', () => {
   it('exposes the pages, with Settings admin only', () => {
     const paths = routes.map((r) => r.path ?? '(index)');
-    expect(paths).toEqual(['(index)', 'setup', 'workflows', 'runs', 'integrations', 'llm-endpoints', 'connections', 'repositories', 'jobs', 'settings']);
+    expect(paths).toEqual(['(index)', 'setup', 'workflows', 'runs', 'integrations', 'models', 'llm-endpoints', 'connections', 'repositories', 'jobs', 'settings']);
     // A workflow opens as its own page below the list; "new" comes first so it is not read as an id.
     expect(routes.find((r) => r.path === 'workflows')?.children?.map((r) => r.path ?? '(index)')).toEqual(['(index)', 'new', ':workflowId']);
     // A step opens below its run, so the run is its crumb.
@@ -325,7 +327,7 @@ describe('SetupPage', () => {
       expect(create.hasAttribute('disabled')).toBe(true);
       await user.type(screen.getByLabelText('Organization'), 'oakestra');
       expect(screen.getByLabelText<HTMLInputElement>('App name').value).toBe('oakestra-oakassistant');
-      await user.type(screen.getAllByLabelText('API address')[0] as HTMLElement, 'https://ghe.example/api/v3');
+      await user.type(screen.getAllByLabelText('Address')[0] as HTMLElement, 'https://ghe.example/api/v3');
       await user.click(create);
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
       expect(calls(made, 'POST', '/v1/connections/registration')[0]?.body).toMatchObject({
@@ -512,6 +514,21 @@ describe('SetupPage', () => {
     await waitFor(() => expect(calls(made, 'POST', '/v1/setup/test_run/verify')).toHaveLength(1));
   }, 15000);
 
+  it('sends a test run of a workflow without an item to its own page', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', llm_endpoint: 'done', workflow: 'done', test_run: 'todo' }),
+      'GET /v1/repositories': () => [],
+      'GET /v1/workflows': () => [
+        workflow({ id: 'w5', name: 'Nightly report', repositories: [], repository_ids: [], triggers: [{ key: 'nightly', event: 'schedule.due', has_secret: false, needs_secret: false }] }),
+      ],
+    });
+    render(<SetupPage />, backend);
+    expect(await screen.findByText(/Start a dry run from the workflow's page/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Nightly report' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows/w5`);
+    expect(screen.queryByRole('button', { name: 'Run test' })).toBeNull();
+  });
+
   it('has a step that creates the first workflow, linking to the workflows, and no step that adds a repository', async () => {
     const { backend } = createBackend({
       ...common(),
@@ -554,52 +571,68 @@ describe('SetupPage', () => {
   });
 });
 
-describe('LandingPage', () => {
-  it('opens Workflows once setup is complete', async () => {
-    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'workflow', 'test_run'].map((id) => [id, 'done' as const]));
-    const { backend } = createBackend({
-      ...common(),
-      'GET /v1/setup': () => setupFixture(all),
-      'GET /v1/workflows': () => [],
-      'GET /v1/workflow-templates': () => [],
-    });
-    render(<LandingPage />, backend);
-    expect(await screen.findByText('No workflows yet')).toBeTruthy();
-  });
-
-  it('opens the checklist while setup is incomplete', async () => {
-    const { backend } = createBackend({ ...common(), 'GET /v1/connections': () => [] });
-    render(<LandingPage />, backend);
-    expect(await screen.findByText('2/5 steps done')).toBeTruthy();
-  });
-});
-
 /** The run the step page reads for the step's name and its workflow. */
 const stepRun = { 'GET /v1/runs/run1': () => runDetail({ steps: [runStep({ job_id: 'j1' }), runStep({ id: 'rs3', path: 'steps[2]', step_id: 'other', job_id: 'j2' })] }) };
+const catalogRoute = { 'GET /v1/workflow-catalog': () => JSON.parse(readFileSync(resolve(process.cwd(), 'test/catalog.json'), 'utf8')) as unknown };
 
 describe('StepPage', () => {
-  it('names the step with its workflow, and shows the steps and the token ceiling', async () => {
+  it('is titled with the step as the run names it, with the item, workflow and repository below, and the turns and token ceiling', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/repositories': () => [repository()],
       ...stepRun,
+      ...catalogRoute,
       'GET /v1/jobs/j1': () => jobDetail({ llm_usage: { requests: 40, steps: 39, prompt_tokens: 700_000, completion_tokens: 6800 } }),
     });
     renderStep(backend);
-    expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeTruthy();
-    expect(await screen.findByText('review, Pull request review, oakestra/oakestra')).toBeTruthy();
-    expect(screen.getByText('39/80 steps, 706.8K/5.8M tokens')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Review pull request' })).toBeTruthy();
+    expect(await screen.findByText('#42 Fix the scheduler, Pull request review, oakestra/oakestra')).toBeTruthy();
+    expect(screen.getByText('39/80 turns, 706.8K/5.8M tokens')).toBeTruthy();
+    // The crumb already leads back to the run.
+    expect(screen.queryByRole('link', { name: 'Back to the run' })).toBeNull();
   });
 
-  it('shows the phase of a fix issue job next to its feature', async () => {
+  it('treats a step without an item, or with the old item numbered 0, as about no item', async () => {
+    for (const subject of [null, { kind: 'issue', number: 0, title: '', url: '' }]) {
+      const { backend } = createBackend({
+        ...common(),
+        'GET /v1/repositories': () => [repository()],
+        ...stepRun,
+        'GET /v1/jobs/j1': () => jobDetail({ subject, repository_id: null }),
+      });
+      const { unmount } = renderStep(backend);
+      expect(await screen.findByRole('heading', { level: 1, name: 'review' })).toBeTruthy();
+      expect(await screen.findByText('Pull request review')).toBeTruthy();
+      expect(screen.queryByText(/#0/)).toBeNull();
+      expect(screen.queryByRole('link', { name: /Open on/ })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('asks before it cancels a running step', async () => {
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository()],
+      ...stepRun,
+      'GET /v1/jobs/j1': () => jobDetail({ state: 'running', finished_at: undefined }),
+      'POST /v1/jobs/j1/cancel': () => jobDetail({ state: 'cancelled' }),
+    });
+    renderStep(backend);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel step' }));
+    expect(calls(made, 'POST', '/v1/jobs/j1/cancel')).toHaveLength(0);
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel step' }));
+    await waitFor(() => expect(calls(made, 'POST', '/v1/jobs/j1/cancel')).toHaveLength(1));
+  });
+
+  it('shows the phase of a fix issue job next to its kit', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/repositories': () => [repository()],
       ...stepRun,
-      'GET /v1/jobs/j1': () => jobDetail({ feature: 'fix_issue', phase: 'implement' }),
+      'GET /v1/jobs/j1': () => jobDetail({ kit: 'fix', phase: 'implement' }),
     });
     renderStep(backend);
-    expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'review' })).toBeTruthy();
     expect(await screen.findByText('Implement')).toBeTruthy();
   });
 
@@ -655,7 +688,7 @@ describe('StepPage', () => {
     expect(screen.getAllByText('The model did not answer in time.').length).toBeGreaterThan(0);
     expect(within(screen.getByRole('region', { name: 'Log' })).getByText('The job was queued.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Run again/ })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Back to the run' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/runs/run1`);
+    expect(screen.queryByRole('button', { name: 'Cancel step' })).toBeNull();
   });
 
   it('shows a step that belongs to another run as not found, so the crumb is never wrong', async () => {
@@ -668,8 +701,8 @@ describe('StepPage', () => {
     renderStep(backend);
     expect(await screen.findByText('This step does not belong to this run.')).toBeTruthy();
     // Nothing of the other run's step leaks into the header, and it cannot be stopped from here.
-    expect(screen.queryByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Stop this step' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'review' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel step' })).toBeNull();
     expect(screen.queryByText(/Pull request review/)).toBeNull();
     expect(screen.getByRole('link', { name: 'Back to the run' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/runs/run1`);
   });
@@ -692,12 +725,11 @@ describe('StepPage', () => {
       ...common(),
       'GET /v1/repositories': () => [repository()],
       ...stepRun,
-      'GET /v1/jobs/j1': () => jobDetail({ feature: 'issue_triage', mode: 'apply', state: 'running', run_id: undefined }),
+      'GET /v1/jobs/j1': () => jobDetail({ kit: 'triage', state: 'running', run_id: undefined }),
     });
     renderStep(backend);
     expect(await screen.findByText('This step does not belong to this run.')).toBeTruthy();
-    expect(screen.queryByText('Apply mode')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Stop this step' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel step' })).toBeNull();
   });
 
   it('shows the log with its sources and tool calls on the page', async () => {
@@ -737,12 +769,12 @@ describe('StepPage', () => {
     expect(within(run).getByText(/^Running for/)).toBeTruthy();
     expect(within(run).getByRole('button', { name: 'Copy step ID' })).toBeTruthy();
     const models = screen.getByRole('region', { name: 'Models' });
-    expect(within(models).getByText((_, el) => el?.tagName === 'DD' && el.textContent?.startsWith('2 steps, 2 tool calls') && el.textContent.endsWith('1 failed'))).toBeTruthy();
+    expect(within(models).getByText((_, el) => el?.tagName === 'DD' && el.textContent?.startsWith('2 turns, 2 tool calls') && el.textContent.endsWith('1 failed'))).toBeTruthy();
     const failed = within(models).getByRole('button', { name: /1 failed/ });
     await user.hover(failed);
     const tip = await screen.findByRole('tooltip');
     expect(tip.textContent).toContain('1 tool call returned an error');
-    expect(tip.textContent).toContain('Step 2 grep TODO');
+    expect(tip.textContent).toContain('Turn 2 grep TODO');
 
     const log = screen.getByRole('region', { name: 'Log' });
     const events = within(within(log).getByRole('region', { name: 'Events' })).getAllByRole('listitem');
@@ -836,7 +868,7 @@ describe('AccountPage', () => {
     const user = userEvent.setup();
     renderAccount(backend);
     await user.click(await screen.findByRole('button', { name: 'More actions' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'List what it can see' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Repositories it can see' }));
     expect(await screen.findByText('oakestra/docs')).toBeTruthy();
     expect(screen.getByText('Not used yet')).toBeTruthy();
   });
@@ -869,9 +901,9 @@ describe('AccountPage', () => {
   });
 });
 
-/** The list item of one endpoint; list items have no accessible name, so it is found by its text. */
+/** The list item of one model server; list items have no accessible name, so it is found by its text. */
 const endpointItem = async (name: string) => {
-  const list = await screen.findByRole('list', { name: 'LLM endpoints' });
+  const list = await screen.findByRole('list', { name: 'Model servers' });
   const item = within(list).getByText(name).closest('li');
   if (!item) throw new Error(`No list item for ${name}`);
   return item;
@@ -937,7 +969,8 @@ describe('decision model on the Models page', () => {
     expect(screen.getByText('Bug severity')).toBeTruthy();
     // The badge sits on the endpoint that serves the decision model.
     expect(within(await endpointItem('Local vLLM')).getByText('Decisions')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'More actions for the decision model' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     await user.click(await screen.findByRole('button', { name: 'Delete decision model' }));
     await waitFor(() => expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')).toHaveLength(1));
     expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')[0]?.body).toEqual({ decision_model: '' });
@@ -959,17 +992,30 @@ describe('decision model on the Models page', () => {
     expect(screen.getByText('The model did not answer.')).toBeTruthy();
   });
 
-  it('marks a decisions-only server and offers no default for it', async () => {
+  it('keeps a decisions-only server out of the language model list, also when it is the only server', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/llm-endpoints': () => [endpoint(), decisionModel({ default_model: '', serves_chat: false })],
     });
+    const view = render(<LLMEndpointsPage />, backend);
+    const list = await screen.findByRole('list', { name: 'Model servers' });
+    expect(within(list).queryByText('Local vLLM')).toBeNull();
+    expect(within(list).getByText('Oakestra OpenAI API')).toBeTruthy();
+    // The decision model card names it instead.
+    expect(screen.getByText('Local vLLM')).toBeTruthy();
+    view.unmount();
+
+    const alone = createBackend({ ...common(), 'GET /v1/llm-endpoints': () => [decisionModel({ default_model: '', serves_chat: false })] });
+    render(<LLMEndpointsPage />, alone.backend);
+    expect(await screen.findByText('No model servers yet')).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Model servers' })).toBeNull();
+  });
+
+  it('says the decision model also answers the conditions of workflows', async () => {
+    const { backend } = createBackend({ ...common(), 'GET /v1/llm-endpoints': () => [endpoint(), decisionModel()] });
     render(<LLMEndpointsPage />, backend);
-    const row = await endpointItem('Local vLLM');
-    expect(within(row).getByText('Decisions only')).toBeTruthy();
-    await userEvent.setup().click(within(row).getByRole('button', { name: 'Actions for Local vLLM' }));
-    await screen.findByRole('menuitem', { name: 'Delete' });
-    expect(screen.queryByRole('menuitem', { name: 'Make default' })).toBeNull();
+    expect(await screen.findByText(/Answers the yes\/no questions of workflow conditions/)).toBeTruthy();
+    expect(screen.getByText('Workflow conditions')).toBeTruthy();
   });
 
   it('lists decision models first, disables chat-only ones, then saves and shows the check', async () => {
@@ -1022,7 +1068,7 @@ describe('decision model on the Models page', () => {
     render(<LLMEndpointsPage />, backend);
     await user.click(await screen.findByRole('button', { name: 'Set up decision model' }));
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Server address'), 'http://10.0.0.9:8095/v1');
+    await user.type(within(dialog).getByLabelText('Address'), 'http://10.0.0.9:8095/v1');
     await user.type(within(dialog).getByLabelText('API key'), 'sk-ooa-x');
     await user.click(within(dialog).getByRole('button', { name: 'Load models' }));
     // No capabilities reported: the model can simply be typed.
@@ -1094,7 +1140,7 @@ describe('decisions in a step', () => {
       'GET /v1/jobs/j2': () =>
         jobDetail({
           id: 'j2',
-          feature: 'issue_triage',
+          kit: 'triage',
           decision_model: 'judge',
           result: { decisions },
           preview: { kind: 'comment', body: 'Looks like a bug.', labels: ['bug'], posted: false },
@@ -1232,7 +1278,7 @@ describe('connection fields and errors', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
     const text = await within(dialog).findByText(pattern);
     expect(text.closest('[data-invalid="true"]')).toBeTruthy();
-    expect(within(dialog).queryByText('Could not save the connection')).toBeNull();
+    expect(within(dialog).queryByText('Could not save the account')).toBeNull();
   });
 
   it('puts a private_key error at the field in the setup step', async () => {
@@ -1313,9 +1359,9 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<LLMEndpointsPage />, backend);
-    await user.click((await screen.findAllByRole('button', { name: /Add endpoint/ }))[0] as HTMLElement);
+    await user.click((await screen.findAllByRole('button', { name: /Add model server/ }))[0] as HTMLElement);
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(within(dialog).getByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.type(within(dialog).getByLabelText('API key'), 'sk-ooa-secret');
     await user.click(within(dialog).getByRole('button', { name: 'Load models' }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints/probe-models').length).toBeGreaterThan(0));
@@ -1344,9 +1390,9 @@ describe('loading models before saving an endpoint', () => {
     const { backend, calls: made } = createBackend({ ...common(), 'GET /v1/llm-endpoints': () => [] });
     const user = userEvent.setup();
     render(<LLMEndpointsPage />, backend);
-    await user.click((await screen.findAllByRole('button', { name: /Add endpoint/ }))[0] as HTMLElement);
+    await user.click((await screen.findAllByRole('button', { name: /Add model server/ }))[0] as HTMLElement);
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(within(dialog).getByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
     expect(await within(dialog).findByText(/Choose a model/)).toBeTruthy();
     expect(calls(made, 'POST', '/v1/llm-endpoints')).toHaveLength(0);
@@ -1363,7 +1409,7 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
-    const address = await screen.findByLabelText('Server address');
+    const address = await screen.findByLabelText('Address');
     await user.type(address, 'http://10.0.0.1:8095/v1');
     await user.click(screen.getByRole('button', { name: 'Load models' }));
     const text = await screen.findByText(/did not answer/);
@@ -1385,7 +1431,7 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
-    await user.type(await screen.findByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(await screen.findByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.click(screen.getByRole('button', { name: 'Load models' }));
     expect(await screen.findByText(/refused the API key/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
@@ -1407,7 +1453,7 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
-    await user.type(await screen.findByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(await screen.findByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.type(screen.getByLabelText('Model'), 'my-model');
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
     expect(await screen.findByText(/too long to be an API key/)).toBeTruthy();
@@ -1426,7 +1472,7 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
-    await user.type(await screen.findByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(await screen.findByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.type(screen.getByLabelText('API key'), 'sk-ooa-secret');
     await user.tab();
     await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints/probe-models')).toHaveLength(1));

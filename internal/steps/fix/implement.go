@@ -8,11 +8,11 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 )
@@ -21,7 +21,14 @@ import (
 // of the default branch head as the plan says, with the edit tools (and
 // the run tool where grantToolSet allows it). Nothing is committed here;
 // forge.open_pull commits the vetted change set.
-type Implement struct{ Trigger string }
+type Implement struct{}
+
+// Values of fix.implement's commands input.
+const (
+	CommandsFeedback = "feedback"
+	CommandsStop     = "stop"
+	CommandsNone     = "none"
+)
 
 var (
 	_ steps.AgentStep = (*Implement)(nil)
@@ -30,14 +37,14 @@ var (
 )
 
 // Phase implements steps.Phased.
-func (*Implement) Phase() string { return featurekit.PhaseImplement }
+func (*Implement) Phase() string { return kit.PhaseImplement }
 
 // StepsWording implements steps.Wording.
 func (*Implement) StepsWording() (what, setting string) { return "change", "fix issue" }
 
 // ResultSchema implements steps.AgentStep.
 func (*Implement) ResultSchema(steps.Env) (json.RawMessage, error) {
-	return featurekit.FixIssueSchema(), nil
+	return kit.FixSchema(), nil
 }
 
 // Prepare implements steps.AgentStep. The checkout is pinned to the
@@ -61,7 +68,7 @@ func (*Implement) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, er
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
-	in, err := baseInputs(env, featurekit.FixImplementPrompt)
+	in, err := baseInputs(env, kit.FixImplementPrompt)
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
@@ -69,10 +76,7 @@ func (*Implement) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, er
 	// The job asks for the run tool; package jobs grants it only where the
 	// repository has reproduction on, and the runner only when it can
 	// confine commands.
-	prep, err := prepared(in, ic.Subject(), ic.Comments, ic.Refs(), jobapi.ToolSetEditRun, jobs.CheckoutDefaultHead)
-	// Only a workflow that builds runs this step.
-	prep.Mode = "apply"
-	return prep, err
+	return prepared(in, ic.Subject(), ic.Comments, ic.Refs(), jobapi.ToolSetEditRun, jobs.CheckoutDefaultHead)
 }
 
 // Finalize implements steps.AgentStep. A blocked plan ends with outcome
@@ -82,11 +86,11 @@ func (*Implement) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, er
 // plan comment shows; the title and body are rendered here, the tested
 // line from the runner's report rather than the model's word.
 func (s *Implement) Finalize(_ context.Context, env steps.Env, res steps.AgentResult) (steps.Result, error) {
-	r, err := issuekit.DecodeResult[featurekit.FixResult](res.Result, "the fix result")
+	r, err := issuekit.DecodeResult[kit.FixResult](res.Result, "the fix result")
 	if err != nil {
 		return steps.Result{}, steps.Fail("The model's change could not be read.", err)
 	}
-	if r.Phase != featurekit.PhaseImplement || r.Change == nil {
+	if r.Phase != kit.PhaseImplement || r.Change == nil {
 		return steps.Result{}, steps.Fail("The model's result is not a change.", nil)
 	}
 	if b := strings.TrimSpace(r.Change.Blocked); b != "" {
@@ -101,8 +105,15 @@ func (s *Implement) Finalize(_ context.Context, env steps.Env, res steps.AgentRe
 	issue := env.Item.Subject.Number
 	caps := env.Forge.Capabilities()
 	title := fixplan.PullTitle(r.Change.Title, issue)
-	body := safetext.CapComment(fixplan.PullBody(s.Trigger, issue, *r.Change,
-		fixplan.TestedLine(r.Change.Tests, res.Runner.RunTool, res.Runner.RunCalls, env.Repository), caps), caps)
+	hint := fixplan.HintFeedback
+	switch steps.StringInput(env.Inputs, "commands") {
+	case CommandsStop:
+		hint = fixplan.HintStop
+	case CommandsNone:
+		hint = fixplan.HintNone
+	}
+	body := safetext.CapComment(fixplan.PullBody(issue, *r.Change,
+		fixplan.TestedLine(r.Change.Tests, res.Runner.RunTool, res.Runner.RunCalls, env.Repository), hint, caps), caps)
 	pv := steps.Preview{Kind: "pull", Title: title, Body: body}
 	for _, f := range shown {
 		pv.Files = append(pv.Files, steps.PreviewFile{Path: f.Path, Deleted: f.Deleted})
@@ -114,17 +125,19 @@ func (s *Implement) Finalize(_ context.Context, env steps.Env, res steps.AgentRe
 	}, nil
 }
 
-// ImplementBlock is the catalog entry and implementation of the step type fix.implement. trigger starts comment commands in what it writes (forge.DefaultTrigger when empty).
-func ImplementBlock(trigger string) steps.Block {
-	return steps.Block{Impl: &Implement{Trigger: trigger}, Type: workflow.StepType{ID: ImplementStep, Kind: workflow.KindAgent,
-		Title: "Implement fix", Category: workflow.CategoryFix, Icon: "code", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true, Outcomes: []string{"done", "blocked"},
+// ImplementBlock is the catalog entry and implementation of the step type fix.implement.
+func ImplementBlock() steps.Block {
+	return steps.Block{Impl: &Implement{}, Type: workflow.StepType{ID: ImplementStep, Kind: workflow.KindAgent,
+		Title: "Implement fix", Category: workflow.CategoryFix, Icon: "code", Needs: workflow.NeedsItem, Kit: "fix", Reads: true, Outcomes: []string{"done", "blocked"},
 		Description: "Changes the code on the default branch head as the plan says, with the edit tools.",
 		Inputs: []workflow.Input{
-			steps.PromptInput(featurekit.FixImplementPrompt),
-			{Name: "plan", Type: "fix_plan", Required: true, Description: "The approved plan. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
+			steps.PromptInput(kit.FixImplementPrompt),
+			{Name: "plan", Type: "fix_plan", Required: true, Description: "The plan. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
 			workflow.InstructionsInput("the code"),
 			workflow.ProtectedPathsInput(),
 			workflow.MaxChangedFilesInput(),
+			{Name: "commands", Type: workflow.TypeString, Literal: true, Default: CommandsFeedback, Enum: []string{CommandsFeedback, CommandsStop, CommandsNone},
+				Description: "What the pull request description's last line says people can do: feedback, how to ask for changes and how to stop; stop, only how to stop; none, no such line. It is only wording: the workflow's steps decide what happens."},
 		},
 		Outputs: []workflow.Output{
 			{Name: "changes", Type: "changes", Description: "The changed files."},

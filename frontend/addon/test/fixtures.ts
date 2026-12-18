@@ -46,7 +46,7 @@ export const workflow = (over: Partial<Workflow> = {}): Workflow => ({
     description: 'Reviews each new head commit of a pull request.',
     triggers: [{ repository: { repositories: ['GitHub App:oakestra/oakestra'], events: [{ command: 'review', on: 'pull' }] } }],
     steps: [
-      { id: 'review', uses: 'review' },
+      { id: 'review', uses: 'review.run' },
       { id: 'post', uses: 'review.post', with: { review: '${{ steps.review.outputs.review }}' } },
     ],
   },
@@ -64,7 +64,7 @@ export const workflowTemplates = (): WorkflowTemplate[] =>
     ['triage', 'triage'],
     ['enrichment', 'enrichment'],
     ['plan-fix', 'plan-fix'],
-    ['fix-issue', 'fix-issue'],
+    ['fix-with-approval', 'fix-with-approval'],
     ['fix-now', 'fix-now'],
     ['alert-to-issue', 'alert-to-issue'],
     ['weekly-docs', 'weekly-docs'],
@@ -103,7 +103,7 @@ export const runStep = (over: Partial<RunStep> = {}): RunStep => ({
   path: 'steps[0]',
   step_id: 'review',
   kind: 'uses',
-  uses: 'review',
+  uses: 'review.run',
   state: 'done',
   outputs: {},
   attempt: 1,
@@ -123,7 +123,7 @@ export const workflowOutcomes = (over: Partial<WorkflowOutcomes> = {}): Workflow
   repository_id: 'r1',
   days: 30,
   delay_days: 7,
-  windows: [{ step_id: 'triage', uses: 'triage', checked: 12, pending: 0, summary: triageOutcomes().summary }],
+  windows: [{ step_id: 'triage', uses: 'triage.run', checked: 12, pending: 0, summary: triageOutcomes().summary }],
   ...over,
 });
 
@@ -137,7 +137,6 @@ export const githubPlatform = (): Platform => ({
   fields: [{ key: 'app_id', label: 'App ID', help: 'Shown at the top of the App\'s page.', required: true, max_len: 100 }],
   secret: { key: 'private_key', label: 'Private key', help: 'Download the .pem file of the App.', required: true, max_len: 65536, multiline: true },
   handle: true,
-  registration: true,
 });
 
 /** A platform with a single-line token and nothing else: it must work without any frontend module. */
@@ -149,7 +148,6 @@ export const tokenPlatform = (): Platform => ({
   fields: [],
   secret: { key: 'token', label: 'Access token', required: true, max_len: 4096, multiline: false },
   handle: false,
-  registration: false,
 });
 
 export const PEM = '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA PRIVATE KEY-----\n';
@@ -230,7 +228,7 @@ export const endpoint = (over: Partial<LLMEndpoint> = {}): LLMEndpoint => ({
   name: 'Oakestra OpenAI API',
   base_url: 'http://10.0.0.1:8095/v1',
   default_model: 'qwen-7b',
-  feature_models: {},
+  kit_models: {},
   is_default: true,
   has_api_key: true,
   decision_model: '',
@@ -259,14 +257,13 @@ export const job = (over: Partial<Job> = {}): Job => ({
   id: 'j1',
   repository_id: 'r1',
   run_id: 'run1',
-  feature: 'pr_review',
+  kit: 'review',
   subject: { kind: 'pull', number: 42, title: 'Fix the scheduler', url: 'https://github.com/oakestra/oakestra/pull/42' },
   state: 'done',
   created_at: Date.now() - 600_000,
   started_at: Date.now() - 590_000,
   finished_at: Date.now() - 500_000,
   dry_run: false,
-  mode: 'suggest',
   attempt: 1,
   llm_usage: { requests: 5, steps: 5, prompt_tokens: 4000, completion_tokens: 800 },
   limits: { max_steps: 80, token_ceiling: 5_800_000, request_ceiling: 160, context_tokens: 128_000, max_completion_tokens: 8192 },

@@ -28,12 +28,12 @@ const three = (): WorkflowDefinition => ({
   name: 'Three',
   triggers: [{ id: 'hook', event: 'webhook.received', with: { secret_name: 'x' } }],
   steps: [
-    { id: 'a', uses: 'agent', with: { prompt: 'A' } },
-    { id: 'b', uses: 'agent', with: { prompt: 'B' } },
-    { id: 'c', uses: 'agent', with: { prompt: 'C' } },
-    { id: 'loop', repeat: { max: 2, steps: [{ id: 'inner', uses: 'agent', with: { prompt: 'I' } }] } },
+    { id: 'a', uses: 'agent.run', with: { prompt: 'A' } },
+    { id: 'b', uses: 'agent.run', with: { prompt: 'B' } },
+    { id: 'c', uses: 'agent.run', with: { prompt: 'C' } },
+    { id: 'loop', repeat: { max: 2, steps: [{ id: 'inner', uses: 'agent.run', with: { prompt: 'I' } }] } },
   ],
-  finally: [{ id: 'fin', uses: 'agent', with: { prompt: 'F' } }],
+  finally: [{ id: 'fin', uses: 'agent.run', with: { prompt: 'F' } }],
 });
 
 const ids = (d: WorkflowDefinition) => listSteps(d).map((e) => e.step.id);
@@ -50,7 +50,7 @@ function release(def: WorkflowDefinition, from: string, onto?: string) {
 describe('pulling a line out of a node', () => {
   it('shows a handle on every node a step can follow, and none on an end or in a read-only designer', async () => {
     const { unmount } = render(<Harness initial={three()} />);
-    await screen.findByRole('group', { name: 'Agent a, runs in a container' });
+    await screen.findByRole('group', { name: 'Agent a, runs in its own container' });
     const handle = document.querySelector('[data-id="step:steps[0]"] .react-flow__handle.source.connectable');
     expect(handle).toHaveAttribute('title', 'Drag to add or move a step after Agent a');
     expect(document.querySelector('[data-id="trigger:0"] .react-flow__handle.source.connectable')).toHaveAttribute('title', 'Drag to add or move a step at the start of the flow');
@@ -58,7 +58,7 @@ describe('pulling a line out of a node', () => {
     expect(document.querySelector('[data-id="end:steps"] .react-flow__handle.source.connectable')).toBeNull();
     unmount();
     render(<Harness initial={three()} readOnly />);
-    await screen.findByRole('group', { name: 'Agent a, runs in a container' });
+    await screen.findByRole('group', { name: 'Agent a, runs in its own container' });
     expect(document.querySelector('.react-flow__handle.source.connectable')).toBeNull();
   });
 
@@ -66,11 +66,11 @@ describe('pulling a line out of a node', () => {
     const user = userEvent.setup();
     const seen: WorkflowDefinition[] = [];
     render(<Harness initial={three()} onChange={(d) => seen.push(d)} />);
-    await screen.findByRole('group', { name: 'Agent a, runs in a container' });
+    await screen.findByRole('group', { name: 'Agent a, runs in its own container' });
     release(three(), 'step:steps[0]');
     const dialog = await screen.findByRole('dialog', { name: 'Add a step' });
     await user.type(within(dialog).getByRole('textbox', { name: 'Search' }), 'message');
-    await user.click(within(dialog).getByRole('button', { name: /Send a message/ }));
+    await user.click(within(dialog).getByRole('option', { name: /Send a message/ }));
     expect(ids(seen[0]!)).toEqual(['a', 'notify_send', 'b', 'c', 'loop', 'inner', 'fin']);
   });
 
@@ -82,14 +82,14 @@ describe('pulling a line out of a node', () => {
     release(three(), 'step:steps[3]');
     const dialog = await screen.findByRole('dialog', { name: 'Add a step' });
     await user.type(within(dialog).getByRole('textbox', { name: 'Search' }), 'message');
-    await user.click(within(dialog).getByRole('button', { name: /Send a message/ }));
+    await user.click(within(dialog).getByRole('option', { name: /Send a message/ }));
     expect(seen[0]!.steps.map((s) => s.id)).toEqual(['a', 'b', 'c', 'loop', 'notify_send']);
   });
 
   it('moves the step it is let go on to right after the node', async () => {
     const seen: WorkflowDefinition[] = [];
     render(<Harness initial={three()} onChange={(d) => seen.push(d)} />);
-    await screen.findByRole('group', { name: 'Agent a, runs in a container' });
+    await screen.findByRole('group', { name: 'Agent a, runs in its own container' });
     release(three(), 'step:steps[0]', 'step:steps[2]');
     expect(ids(seen[0]!)).toEqual(['a', 'c', 'b', 'loop', 'inner', 'fin']);
   });
@@ -97,7 +97,7 @@ describe('pulling a line out of a node', () => {
   it('does nothing on itself, on the step that already follows, or on a node that is not a step', async () => {
     const seen: WorkflowDefinition[] = [];
     render(<Harness initial={three()} onChange={(d) => seen.push(d)} />);
-    await screen.findByRole('group', { name: 'Agent a, runs in a container' });
+    await screen.findByRole('group', { name: 'Agent a, runs in its own container' });
     release(three(), 'step:steps[0]', 'step:steps[0]');
     release(three(), 'step:steps[0]', 'step:steps[1]');
     release(three(), 'step:steps[1]', 'trigger:0');
@@ -109,7 +109,7 @@ describe('pulling a line out of a node', () => {
   it('says why and changes nothing when the step may not go there', async () => {
     const seen: WorkflowDefinition[] = [];
     render(<Harness initial={three()} onChange={(d) => seen.push(d)} />);
-    await screen.findByRole('group', { name: 'Agent a, runs in a container' });
+    await screen.findByRole('group', { name: 'Agent a, runs in its own container' });
     release(three(), 'step:finally[0]', 'step:steps[3]');
     expect(seen).toEqual([]);
     expect(await screen.findByRole('status')).toHaveTextContent(/finally steps hold only/);
@@ -119,11 +119,11 @@ describe('pulling a line out of a node', () => {
     const user = userEvent.setup();
     const seen: WorkflowDefinition[] = [];
     render(<Harness initial={three()} onChange={(d) => seen.push(d)} />);
-    await screen.findByRole('group', { name: 'Agent a, runs in a container' });
+    await screen.findByRole('group', { name: 'Agent a, runs in its own container' });
     fireEvent.click(document.querySelector('[data-id="step:steps[1]"] .react-flow__handle.source.connectable')!);
     const dialog = await screen.findByRole('dialog', { name: 'Add a step' });
     await user.type(within(dialog).getByRole('textbox', { name: 'Search' }), 'message');
-    await user.click(within(dialog).getByRole('button', { name: /Send a message/ }));
+    await user.click(within(dialog).getByRole('option', { name: /Send a message/ }));
     expect(ids(seen[0]!)).toEqual(['a', 'b', 'notify_send', 'c', 'loop', 'inner', 'fin']);
   });
 });

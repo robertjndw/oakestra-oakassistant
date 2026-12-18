@@ -70,7 +70,7 @@ func stepError(err error) error {
 	}
 	ie, ok := errors.AsType[*integrations.Error](err)
 	if !ok {
-		return &steps.IntegrationError{Outcome: steps.Unknown, Msg: "The call to the integration failed."}
+		return &steps.IntegrationError{Outcome: steps.Unknown, Msg: "The call to the service failed."}
 	}
 	var o steps.SendOutcome
 	switch ie.Outcome {

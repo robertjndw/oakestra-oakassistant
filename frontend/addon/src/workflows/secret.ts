@@ -1,5 +1,5 @@
-/** Bytes of randomness in a generated webhook secret; the server wants at least 32 characters, and this is 64 of them. */
-export const SECRET_BYTES = 32;
+/** Bytes of randomness in a generated webhook secret: 64 hex characters, well above the server's minimum (its `min_secret`, 24). */
+const SECRET_BYTES = 32;
 
 /** A fresh secret from the browser's own random source, as hex. Never Math.random: this is a credential. */
 export function generateSecret(bytes = SECRET_BYTES): string {

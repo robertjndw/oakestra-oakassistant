@@ -19,18 +19,18 @@ func TestLLMEndpointCRUD(t *testing.T) {
 		t.Fatalf("fresh list = %+v", got)
 	}
 	a := e.createEndpoint("good")
-	if !a.HasAPIKey || !a.IsDefault || a.DefaultModel != "good" || a.FeatureModels == nil || a.CreatedAt == 0 {
+	if !a.HasAPIKey || !a.IsDefault || a.DefaultModel != "good" || a.KitModels == nil || a.CreatedAt == 0 {
 		t.Fatalf("created = %+v", a)
 	}
 	var b llmEndpointJSON
-	e.call(http.MethodPost, Prefix+"/llm-endpoints", `{"name":"second","base_url":"http://x:8000/v1/","default_model":"m","feature_models":{"pr_review":"big"}}`, http.StatusCreated, &b)
-	if b.IsDefault || b.HasAPIKey || b.BaseURL != "http://x:8000/v1" || b.FeatureModels["pr_review"] != "big" {
+	e.call(http.MethodPost, Prefix+"/llm-endpoints", `{"name":"second","base_url":"http://x:8000/v1/","default_model":"m","kit_models":{"review":"big"}}`, http.StatusCreated, &b)
+	if b.IsDefault || b.HasAPIKey || b.BaseURL != "http://x:8000/v1" || b.KitModels["review"] != "big" {
 		t.Fatalf("second = %+v", b)
 	}
 
 	var got llmEndpointJSON
-	e.call(http.MethodPatch, Prefix+"/llm-endpoints/"+b.ID, `{"is_default":true,"default_model":"m2","feature_models":{}}`, http.StatusOK, &got)
-	if !got.IsDefault || got.DefaultModel != "m2" || len(got.FeatureModels) != 0 {
+	e.call(http.MethodPatch, Prefix+"/llm-endpoints/"+b.ID, `{"is_default":true,"default_model":"m2","kit_models":{}}`, http.StatusOK, &got)
+	if !got.IsDefault || got.DefaultModel != "m2" || len(got.KitModels) != 0 {
 		t.Fatalf("patched = %+v", got)
 	}
 	defaults := 0
@@ -64,7 +64,7 @@ func TestLLMEndpointValidation(t *testing.T) {
 		{"bad url", "POST", "", `{"name":"n","base_url":"ftp://x","default_model":"m"}`, 422, "base_url"},
 		{"url with credentials", "POST", "", `{"name":"n","base_url":"http://u:p@x/v1","default_model":"m"}`, 422, "base_url"},
 		{"no model", "POST", "", `{"name":"n","base_url":"http://x/v1"}`, 422, "default_model"},
-		{"unknown feature", "POST", "", `{"name":"n","base_url":"http://x/v1","default_model":"m","feature_models":{"Not A Feature":"m"}}`, 422, "feature_models"},
+		{"unknown kit", "POST", "", `{"name":"n","base_url":"http://x/v1","default_model":"m","kit_models":{"Not A Feature":"m"}}`, 422, "kit_models"},
 		{"unknown field", "POST", "", `{"name":"n","base_url":"http://x/v1","default_model":"m","key":"x"}`, 400, ""},
 		{"duplicate name", "POST", "", `{"name":"local","base_url":"http://x/v1","default_model":"m"}`, 409, ""},
 		{"patch bad url", "PATCH", "/" + a.ID, `{"base_url":"nope"}`, 422, "base_url"},

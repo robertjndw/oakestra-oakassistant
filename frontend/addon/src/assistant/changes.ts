@@ -1,3 +1,5 @@
+import { plural } from '@oakestra/ui';
+
 import type { Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
 import { sameJson } from '../designer/draft';
 import { listSteps } from '../designer/model';
@@ -72,8 +74,6 @@ export function changesOf(draft: WorkflowDefinition, proposal: WorkflowDefinitio
   return { marks, removed };
 }
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 /** "2 added, 1 changed, 1 removed", or "No changes". */
 export function changeSummary({ marks, removed }: Changes): string {
   const values = [...marks.values()];
@@ -89,8 +89,8 @@ export function removedSummary({ removed }: Changes): string {
   const steps = of('step');
   const triggers = of('trigger');
   return [
-    steps.length ? `${count(steps.length, 'step')} removed: ${steps.join(', ')}` : '',
-    triggers.length ? `${count(triggers.length, 'trigger')} removed: ${triggers.join(', ')}` : '',
+    steps.length ? `${plural(steps.length, 'step')} removed: ${steps.join(', ')}` : '',
+    triggers.length ? `${plural(triggers.length, 'trigger')} removed: ${triggers.join(', ')}` : '',
     of('condition').length ? 'the condition removed' : '',
   ]
     .filter(Boolean)

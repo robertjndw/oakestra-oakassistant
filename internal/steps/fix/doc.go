@@ -1,16 +1,18 @@
 // Package fix implements the step types of fixing an issue: the agent steps
-// fix.plan, fix.implement and fix.feedback, and the actions fix.post_plan,
+// fix.plan, fix.implement and fix.answer_feedback, and the actions fix.post_plan,
 // fix.push_and_reply, fix.hand_over and fix.post_status. Together with
 // forge.open_pull and forge.unassign_assistant (package forgeact) they run the
-// built-in templates plan-fix.yaml (the plan only), fix-issue.yaml (built once
+// built-in templates plan-fix.yaml (the plan only), fix-with-approval.yaml (built once
 // approved) and fix-now.yaml (built right away). What follows the plan is the
 // template's steps; fix.plan's prompt is the same for all three, and
-// fix.post_plan's next input only words the comment's last line. A fix keeps
+// fix.post_plan's next input only words the comment's last line, as
+// fix.implement's commands input words the pull request description's last
+// line (how to ask for changes and stop, only how to stop, or nothing). A fix keeps
 // its state in the run's rows (outputs, claims, waits) and the plan comment on
 // the forge.
 //
-// fix.plan, fix.implement and fix.feedback each have a prompt input whose
-// default is their phase's built-in task (featurekit.FixPlanPrompt,
+// fix.plan, fix.implement and fix.answer_feedback each have a prompt input whose
+// default is their phase's built-in task (kit.FixPlanPrompt,
 // FixImplementPrompt, FixFeedbackPrompt; steps.PromptInput). baseInputs
 // hands a changed one on as FixInputs.Prompt and prepared asks for a runner
 // that can use it; the editing rules, limits and result section stay.
@@ -21,7 +23,7 @@
 //
 // # Safety
 //
-// No runner ever gets a write token: fix.implement and fix.feedback ask for
+// No runner ever gets a write token: fix.implement and fix.answer_feedback ask for
 // the edit tools (and the run tool, which package jobs grants only on the
 // default head or the assistant's own branch with reproduction on), and only
 // the server commits. The engine records the commit each job's runner was

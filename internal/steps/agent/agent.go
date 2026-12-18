@@ -8,16 +8,16 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // StepType is the id of the step type in the catalog.
-const StepType = "agent"
+const StepType = "agent.run"
 
 // Agent is the generic agent step type: a task the workflow's author wrote,
 // run over a checkout of the default branch head of the step's target
@@ -48,7 +48,7 @@ func (*Agent) ResultSchema(env steps.Env) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	return featurekit.CustomSchema(fields)
+	return kit.CustomSchema(fields)
 }
 
 // Prepare implements steps.AgentStep. The checkout is always the head of
@@ -66,12 +66,12 @@ func (*Agent) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error)
 	if err != nil {
 		return jobs.Prepared{}, steps.Fail("The step's prompt could not be read.", err)
 	}
-	ctxList := stringList(env.Inputs["context"])
+	ctxList := steps.Strings(env.Inputs["context"])
 	if env.Run.ItemLess {
 		// The default context is the run's item, which this run has not.
 		ctxList = nil
 	}
-	in := featurekit.AgentInputs{Prompt: parts, Output: fields, Context: ctxList}
+	in := kit.AgentInputs{Prompt: parts, Output: fields, Context: ctxList}
 	if workspace(env) == workflow.WorkspaceNone {
 		raw, err := json.Marshal(in)
 		if err != nil {
@@ -114,7 +114,7 @@ func (*Agent) Finalize(_ context.Context, env steps.Env, res steps.AgentResult) 
 	if err != nil {
 		return steps.Result{}, err
 	}
-	out, err := featurekit.CheckCustomResult(fields, res.Result)
+	out, err := kit.CheckCustomResult(fields, res.Result)
 	if err != nil {
 		return steps.Result{}, steps.Fail("The model's result does not match the step's output.", err)
 	}
@@ -177,7 +177,7 @@ func outputFields(env steps.Env) (map[string]string, error) {
 		}
 		out[k] = t
 	}
-	if _, err := featurekit.CustomSchema(out); err != nil {
+	if _, err := kit.CustomSchema(out); err != nil {
 		return nil, steps.Fail("The step's output names a type an agent cannot return.", err)
 	}
 	return out, nil
@@ -187,7 +187,7 @@ func outputFields(env steps.Env) (map[string]string, error) {
 // resolves a fenced input to []workflow.Part; the parts keep which piece
 // the author wrote and which a template brought in, and the JSON shape is
 // the one the kit reads.
-func promptParts(v any) ([]featurekit.PromptPart, error) {
+func promptParts(v any) ([]kit.PromptPart, error) {
 	ps, ok := v.([]workflow.Part)
 	if !ok {
 		return nil, errors.New("the prompt is not a list of parts")
@@ -196,32 +196,17 @@ func promptParts(v any) ([]featurekit.PromptPart, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []featurekit.PromptPart
+	var out []kit.PromptPart
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func stringList(v any) []string {
-	var out []string
-	switch l := v.(type) {
-	case []any:
-		for _, x := range l {
-			if s, ok := x.(string); ok {
-				out = append(out, s)
-			}
-		}
-	case []string:
-		out = append(out, l...)
-	}
-	return out
-}
-
 // readItem fetches what the context input asks for about the run's item.
 // The subject always names the item (the kit says where it lives); title,
 // description and labels only travel with the item entry.
-func readItem(ctx context.Context, env steps.Env, in *featurekit.AgentInputs) (jobapi.Subject, []jobapi.Comment, error) {
+func readItem(ctx context.Context, env steps.Env, in *kit.AgentInputs) (jobapi.Subject, []jobapi.Comment, error) {
 	s := env.Item.Subject
 	subject := jobapi.Subject{Kind: jobapi.SubjectIssue, Number: s.Number}
 	if s.Pull {
@@ -235,7 +220,7 @@ func readItem(ctx context.Context, env steps.Env, in *featurekit.AgentInputs) (j
 		return subject, nil, nil
 	}
 	fg, repo := env.Forge, env.Repository.Repo
-	if has[featurekit.AgentContextItem] {
+	if has[kit.AgentContextItem] {
 		if s.Pull {
 			pr, err := fg.GetPull(ctx, repo, s.Number)
 			if err != nil {
@@ -250,12 +235,12 @@ func readItem(ctx context.Context, env steps.Env, in *featurekit.AgentInputs) (j
 			}
 			subject.Title, subject.Body, subject.Author, subject.URL, subject.Labels = is.Title, is.Body, is.Author.Login, is.URL, is.Labels
 		}
-		if len(subject.Body) > featurekit.MaxAgentBodyBytes {
-			subject.Body = cut(subject.Body, featurekit.MaxAgentBodyBytes)
+		if len(subject.Body) > kit.MaxAgentBodyBytes {
+			subject.Body = cut(subject.Body, kit.MaxAgentBodyBytes)
 			in.Cut.Body = true
 		}
 	}
-	if has[featurekit.AgentContextDiff] && s.Pull {
+	if has[kit.AgentContextDiff] && s.Pull {
 		d, err := fg.GetPullDiff(ctx, repo, s.Number)
 		if err != nil {
 			return subject, nil, err
@@ -263,7 +248,7 @@ func readItem(ctx context.Context, env steps.Env, in *featurekit.AgentInputs) (j
 		in.Diff, in.Cut.DiffFiles, in.Cut.DiffPatches = capDiff(d)
 	}
 	var comments []jobapi.Comment
-	if has[featurekit.AgentContextComments] {
+	if has[kit.AgentContextComments] {
 		cs, err := fg.ListSubjectComments(ctx, repo, s)
 		if err != nil {
 			return subject, nil, err
@@ -282,13 +267,13 @@ func readItem(ctx context.Context, env steps.Env, in *featurekit.AgentInputs) (j
 
 // capDiff keeps at most MaxAgentDiffFiles files and MaxAgentDiffBytes of
 // patches; a file whose patch does not fit keeps its line without one.
-func capDiff(d forge.Diff) (files []featurekit.AgentFile, total int, patchesCut bool) {
-	left := featurekit.MaxAgentDiffBytes
+func capDiff(d forge.Diff) (files []kit.AgentFile, total int, patchesCut bool) {
+	left := kit.MaxAgentDiffBytes
 	for i, f := range d.Files {
-		if i == featurekit.MaxAgentDiffFiles {
+		if i == kit.MaxAgentDiffFiles {
 			break
 		}
-		af := featurekit.AgentFile{Path: f.Path, Status: string(f.Status), Additions: f.Additions, Deletions: f.Deletions}
+		af := kit.AgentFile{Path: f.Path, Status: string(f.Status), Additions: f.Additions, Deletions: f.Deletions}
 		switch {
 		case len(f.Patch) <= left:
 			af.Patch = f.Patch
@@ -318,11 +303,11 @@ func capComments(cs []forge.Comment, self string) (out []jobapi.Comment, total i
 			all = append(all, c)
 		}
 	}
-	left := featurekit.MaxAgentCommentsBytes
-	for i := len(all) - 1; i >= 0 && len(out) < featurekit.MaxAgentComments; i-- {
+	left := kit.MaxAgentCommentsBytes
+	for i := len(all) - 1; i >= 0 && len(out) < kit.MaxAgentComments; i-- {
 		body := all[i].Body
-		if len(body) > featurekit.MaxAgentCommentBytes {
-			body = cut(body, featurekit.MaxAgentCommentBytes)
+		if len(body) > kit.MaxAgentCommentBytes {
+			body = cut(body, kit.MaxAgentCommentBytes)
 			shortened = true
 		}
 		if len(body) > left {
@@ -365,7 +350,7 @@ func Block() steps.Block {
 			{Name: "workspace", Type: workflow.TypeString, Literal: true, Default: workflow.WorkspaceRepository, Enum: []string{workflow.WorkspaceRepository, workflow.WorkspaceNone},
 				Description: "repository checks out a repository's default branch head for the model to work in; none checks nothing out, so the model works on the prompt alone with no tool but finish (a workflow started by a webhook, a schedule or a form needs no repository for it)."},
 			{Name: "repository", Type: workflow.TypeRepository, Literal: true,
-				Description: "The repository to check out, as connection:owner/name; the run's repository when left out. The runner gets a read-only clone token for this repository alone, and its changes can only be committed there."},
+				Description: "The repository to check out, as account:owner/name; the run's repository when left out. The runner gets a read-only clone token for this repository alone, and its changes can only be committed there."},
 			{Name: "tools", Type: workflow.TypeString, Literal: true, Default: workflow.AgentToolsRead, Enum: workflow.AgentTools,
 				Description: "read gives read-only tools; run adds commands without network where the checked-out repository has reproduction on; edit lets the model change files, which become the changes output; edit_run is edit with commands. The server grants what the checked-out repository allows and never more."},
 			{Name: "context", Type: "list<string>", Literal: true, Default: []any{workflow.ContextItem}, Enum: workflow.AgentContext, MaxItems: len(workflow.AgentContext),

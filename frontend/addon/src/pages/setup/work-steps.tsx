@@ -4,12 +4,12 @@ import { CircleXIcon, ZapIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { isLiveRun, useLLMEndpoints, useRun } from '../../api';
+import { isLiveRun, useLLMEndpoints, useRun, useWorkflows } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { decisionHealth } from '../../components/decision-model-card';
 import { DecisionModelDialog } from '../../components/decision-model-dialog';
 import { LLMEndpointForm } from '../../components/llm-endpoint-form';
-import { RunSteps } from '../../components/run-steps';
+import { RunSteps, useRunNamesOf } from '../../components/run-steps';
 import { RunWorkflowForm } from '../../components/run-workflow-form';
 import { formatRelative, RUN_STATE_LABELS, RunStateBadge } from '../../lib';
 import { CheckAgainButton, type StepProps, StepStatus, useStepVerifier } from './parts';
@@ -127,6 +127,13 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
   const detail = run.data;
   const verifiedFor = useRef<string | undefined>(undefined);
   const path = useAddonPath();
+  const names = useRunNamesOf(detail);
+  const workflows = useWorkflows();
+  // The form here starts runs on an issue or pull request. A workflow started by a webhook, a
+  // schedule or a form gets its dry run from its own page, which knows its inputs; any finished dry
+  // run completes this step.
+  const onItems = workflows.data?.some((w) => w.enabled && w.repository_ids.length > 0) ?? true;
+  const itemLess = workflows.data?.filter((w) => (w.triggers?.length ?? 0) > 0) ?? [];
 
   // The step turns done on the backend once a dry run finished, so ask it once when this one has.
   const verifyOnce = useEffectEvent(() => void verify());
@@ -161,7 +168,7 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
                     Open the run
                   </Link>
                 </Inline>
-                {detail.steps.some((s) => s.preview) ? <RunSteps steps={detail.steps} repositoryId={detail.repository_id} dryRun runId={detail.id} /> : null}
+                {detail.steps.some((s) => s.preview) ? <RunSteps steps={detail.steps} repositoryId={detail.repository_id} dryRun runId={detail.id} names={names} /> : null}
                 {detail.state === 'done' && !detail.steps.some((s) => s.preview) ? (
                   <Alert variant="info">
                     <AlertTitle>Nothing was posted</AlertTitle>
@@ -182,6 +189,20 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
                 ) : null}
               </>
             )}
+          </Stack>
+        ) : !onItems && itemLess.length > 0 ? (
+          <Stack gap="sm">
+            <p className="oas:text-sm">Start a dry run from the workflow&apos;s page with Run now, and come back here once it finished.</p>
+            <ul className="oas:list-disc oas:pl-5 oas:text-sm" aria-label="Workflows to try">
+              {itemLess.map((w) => (
+                <li key={w.id}>
+                  <Link to={path('workflows', w.id)} className="oas:underline oas:underline-offset-2">
+                    {w.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <CheckAgainButton pending={pending} onClick={() => void verify()} />
           </Stack>
         ) : (
           <RunWorkflowForm idPrefix="test-run" forceDryRun submitLabel="Run test" onStarted={(started) => setRunId(started.id)} />

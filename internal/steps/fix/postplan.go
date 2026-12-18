@@ -14,16 +14,9 @@ import (
 // PostPlan is the action step type fix.post_plan: it upserts the plan
 // comment, the one comment the assistant keeps on the issue, and has the
 // watcher look for a thumbs-up on its current text.
-type PostPlan struct{ Trigger string }
+type PostPlan struct{}
 
 var _ steps.ActionStep = (*PostPlan)(nil)
-
-// Values of fix.post_plan's next input.
-const (
-	NextStop  = "stop"
-	NextAsk   = "ask"
-	NextBuild = "build"
-)
 
 type postClaim struct {
 	Posting bool `json:"posting"`
@@ -40,21 +33,18 @@ func (s *PostPlan) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (
 		return steps.Result{}, steps.Fail("The plan to post could not be read.", nil)
 	}
 	caps := env.Forge.Capabilities()
-	next := fixplan.NextSuggest
-	switch strIn(env.Inputs, "next") {
-	case NextAsk:
-		next = fixplan.NextApprove
-	case NextBuild:
-		next = fixplan.NextBuild
+	next := fixplan.Next(steps.StringInput(env.Inputs, "next"))
+	if next != fixplan.NextAskApproval && next != fixplan.NextBuild {
+		next = fixplan.NextPlanOnly
 	}
 	// Where the forge cannot take a commit, nothing may follow the plan,
 	// and the plan says so instead of asking for an approval.
-	if next != fixplan.NextSuggest && !caps.Commits {
-		next = fixplan.NextSuggest
+	if next != fixplan.NextPlanOnly && !caps.Commits {
+		next = fixplan.NextPlanOnly
 	}
-	body := fixplan.NoPlanComment(s.Trigger, p.CannotPlan)
+	body := fixplan.NoPlanComment(p.CannotPlan)
 	if strings.TrimSpace(p.CannotPlan) == "" {
-		body = fixplan.PlanComment(*p, fixplan.Footer(s.Trigger, next, caps))
+		body = fixplan.PlanComment(*p, fixplan.Footer(next, caps))
 	}
 	body = safetext.CapComment(body, caps)
 	pv := steps.Preview{Kind: "plan", Body: body}
@@ -86,15 +76,16 @@ func (s *PostPlan) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (
 	}, nil
 }
 
-// PostPlanBlock is the catalog entry and implementation of the step type fix.post_plan. trigger starts comment commands in what it writes (forge.DefaultTrigger when empty).
-func PostPlanBlock(trigger string) steps.Block {
-	return steps.Block{Impl: &PostPlan{Trigger: trigger}, Type: workflow.StepType{ID: PostPlanStep, Kind: workflow.KindAction,
+// PostPlanBlock is the catalog entry and implementation of the step type fix.post_plan.
+func PostPlanBlock() steps.Block {
+	return steps.Block{Impl: &PostPlan{}, Type: workflow.StepType{ID: PostPlanStep, Kind: workflow.KindAction,
 		Title: "Post plan", Category: workflow.CategoryFix, Icon: "clipboard-check", Needs: workflow.NeedsItem, Writes: true,
-		Description: "Upserts the plan comment, the one comment the assistant keeps on the issue; for outcome cannot_plan it says why.",
+		Description: "Posts the plan comment, the one comment the assistant keeps on the issue, and edits it in place later; for outcome cannot_plan it says why.",
 		Inputs: []workflow.Input{
 			{Name: "plan", Type: "fix_plan", Required: true, Description: "The plan step's plan."},
-			{Name: "next", Type: workflow.TypeString, Literal: true, Default: NextStop, Enum: []string{NextStop, NextAsk, NextBuild},
-				Description: "What the comment's last line says follows the plan: stop, it is only a suggestion; ask, how to approve it; build, that the assistant builds it now. It is only wording: the workflow's steps decide what happens."},
+			{Name: "next", Type: workflow.TypeString, Literal: true, Default: string(fixplan.NextPlanOnly),
+				Enum:        []string{string(fixplan.NextPlanOnly), string(fixplan.NextAskApproval), string(fixplan.NextBuild)},
+				Description: "What the comment's last line says follows the plan: plan_only, it is only a plan for people to build; ask_approval, how to approve it; build, that the assistant builds it now. It is only wording: the workflow's steps decide what happens."},
 		},
 		Outputs: []workflow.Output{
 			{Name: "comment", Type: "comment", Description: "The plan comment."},

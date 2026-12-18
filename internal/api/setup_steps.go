@@ -44,14 +44,14 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 		{
 			id:    StepOakestra,
 			title: "Connect to Oakestra",
-			description: "OakAssistant runs every review as a small container on one of your Oakestra worker nodes. " +
+			description: "OakAssistant runs every agent step as a small job container on one of your Oakestra worker nodes. " +
 				"For that it logs in to Oakestra with a normal user account and needs at least one worker node that is online.",
 			run: a.checkOakestra,
 		},
 		{
 			id:    StepPublicURL,
 			title: "Make the addon reachable from your worker nodes",
-			description: "The review containers run on your worker nodes and report their results back to OakAssistant. " +
+			description: "The job containers run on your worker nodes and report their results back to OakAssistant. " +
 				"They need an address that works from those machines, which you give the addon in OAS_PUBLIC_URL.",
 			run: a.checkPublicURL,
 		},
@@ -79,7 +79,7 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 		{
 			id:    StepLLMEndpoint,
 			title: "Connect a language model",
-			description: "The reviews are written by an AI model that you run yourself or rent. OakAssistant talks to any server that offers the " +
+			description: "Agent steps are done by an AI model that you run yourself or rent. OakAssistant talks to any server that offers the " +
 				"OpenAI-style API (vLLM, Ollama, the Oakestra OpenAI API addon and others). Enter its address, the name of the model and, " +
 				"if the server wants one, an API key. The model must support tool calling.",
 			run:   a.checkLLMEndpoint,
@@ -89,7 +89,7 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 			id:    StepDecisionModel,
 			title: "Add a decision model",
 			description: "A decision model answers fixed questions, such as the issue type, which labels apply, whether an issue is a duplicate " +
-				"and how severe a bug is, with a probability for each answer, in seconds and without reading the code. " +
+				"and how severe a bug is, and the yes/no questions in a workflow's conditions, with a probability for each answer, in seconds and without reading the code. " +
 				"Without one, your language model makes these decisions. Serve one with the Oakestra OpenAI API addon " +
 				"(a model whose Serves includes Decisions) or any vLLM 0.32 or newer that offers /v1/systemone or /v1/decisions.",
 			run:      a.checkDecisionModel,
@@ -107,8 +107,8 @@ func (a *API) setupSteps(ctx context.Context) []setupStep {
 		{
 			id:    StepTestRun,
 			title: "Try a test run",
-			description: "Dry run a workflow on a real pull request or issue without posting anything. You see what OakAssistant " +
-				"would write, so you can judge it before it goes live.",
+			description: "Dry run a workflow on a real pull request or issue without posting anything; a workflow without a Repository trigger is dry run from its own page. " +
+				"You see what OakAssistant would write, so you can judge it before it goes live.",
 			run:   a.checkTestRun,
 			local: true,
 		},
@@ -132,7 +132,7 @@ func (a *API) platformName(kind forge.Kind) string {
 	if p, ok := a.opts.Factory.Platform(kind); ok && p.Name != "" {
 		return p.Name
 	}
-	return "the forge"
+	return "the code host"
 }
 
 // setupText is kind's prose for the connection steps: the driver's Guide,
@@ -143,22 +143,22 @@ func (a *API) setupText(kind forge.Kind) forge.SetupText {
 		t = g.SetupText()
 	}
 	p, known := a.opts.Factory.Platform(kind)
-	name, identity := "your forge", "connection"
+	name, identity := "your code host", "account"
 	if known {
 		name, identity = p.Name, cmp.Or(p.Identity, identity)
 	}
 	or := func(s *string, def string) { *s = cmp.Or(*s, def) }
 	or(&t.Connection.Title, "Connect "+name)
 	or(&t.Connection.Description, "OakAssistant works on "+name+" through a "+identity+" of its own, so it never uses your personal account. "+
-		"Add a connection with the address of the "+name+" API and the credentials of that "+identity+".")
-	or(&t.Connection.Todo, "Add a connection under Integrations.")
+		"Add an account with the address of the "+name+" API and the credentials of that "+identity+".")
+	or(&t.Connection.Todo, "Add an account under Integrations.")
 	or(&t.RegistrationLabel, "Register OakAssistant on "+name)
-	or(&t.Access.Title, "Give the connection access to your repositories")
-	or(&t.Access.Description, "The connection needs access to the repositories OakAssistant should watch. "+
+	or(&t.Access.Title, "Give the account access to your repositories")
+	or(&t.Access.Description, "The account needs access to the repositories OakAssistant should watch. "+
 		"Give it access to them on "+name+".")
-	or(&t.Access.Todo, "Give the connection access to the repositories OakAssistant should see on "+name+". Then press Check again.")
+	or(&t.Access.Todo, "Give the account access to the repositories OakAssistant should see on "+name+". Then press Check again.")
 	or(&t.InstallLabel, "Open "+name)
-	or(&t.NoRepositories, "Give the connection access to at least one repository on "+name+".")
+	or(&t.NoRepositories, "Give the account access to at least one repository on "+name+".")
 	return t
 }
 
@@ -400,7 +400,7 @@ func (a *API) checkConnection(ctx context.Context, _ bool) stepResult {
 	}
 	if !found {
 		kind := a.setupKind(ctx)
-		return stepResult{Status: stepTodo, Message: "No connection to " + a.platformName(kind) + " yet.",
+		return stepResult{Status: stepTodo, Message: "No account for " + a.platformName(kind) + " yet.",
 			Hint: a.setupText(kind).Connection.Todo}
 	}
 	return a.connectionResult(conn, checks)
@@ -417,7 +417,7 @@ func (a *API) connectionResult(conn forge.Connection, checks []forge.Check) step
 	}
 	res := failing(toChecks(shown))
 	if res.Status == stepDone {
-		res.Message = a.platformName(conn.Kind) + " accepted the connection \"" + conn.Name + "\" and it has the permissions OakAssistant needs."
+		res.Message = a.platformName(conn.Kind) + " accepted the account \"" + conn.Name + "\" and it has the permissions OakAssistant needs."
 	}
 	return res
 }
@@ -478,7 +478,7 @@ func (a *API) checkAccess(ctx context.Context, _ bool) stepResult {
 func (a *API) accessResult(ctx context.Context, conn forge.Connection, f forge.Forge, checks []forge.Check, found bool, text forge.SetupText) stepResult {
 	hintInstall := text.Access.Todo
 	if !found || f == nil || !checkOK(checks, forge.CheckCredentials, forge.CheckPermissions) {
-		return stepResult{Status: stepTodo, Message: "The connection has to work before it can get access to repositories.",
+		return stepResult{Status: stepTodo, Message: "The account has to work before it can get access to repositories.",
 			Hint: "Finish the step \"" + text.Connection.Title + "\" first."}
 	}
 	var inst []forge.Check
@@ -498,12 +498,12 @@ func (a *API) accessResult(ctx context.Context, conn forge.Connection, f forge.F
 	d, err := f.Discover(ctx)
 	if err != nil {
 		a.log.WarnContext(ctx, "setup: discover failed", "connection", conn.ID, "err", err)
-		out = append(out, checkJSON{ID: "repositories", Message: a.platformName(conn.Kind) + " could not list the repositories the connection can see.",
-			Hint: "Try again in a minute. If it keeps failing, check the connection's permissions on " + a.platformName(conn.Kind) + "."})
+		out = append(out, checkJSON{ID: "repositories", Message: a.platformName(conn.Kind) + " could not list the repositories the account can see.",
+			Hint: "Try again in a minute. If it keeps failing, check the account's permissions on " + a.platformName(conn.Kind) + "."})
 		return failing(out)
 	}
 	if len(d.Repositories) == 0 {
-		out = append(out, checkJSON{ID: "repositories", Message: "The connection works, but it can see no repository.",
+		out = append(out, checkJSON{ID: "repositories", Message: "The account works, but it can see no repository.",
 			Hint: text.NoRepositories + " " + hintInstall})
 		return failing(out)
 	}
@@ -513,9 +513,9 @@ func (a *API) accessResult(ctx context.Context, conn forge.Connection, f forge.F
 			names = append(names, r.Repo.FullName())
 		}
 	}
-	msg := "The connection can see 1 repository: " + names[0]
+	msg := "The account can see 1 repository: " + names[0]
 	if len(d.Repositories) > 1 {
-		msg = fmt.Sprintf("The connection can see %d repositories: %s", len(d.Repositories), strings.Join(names, ", "))
+		msg = fmt.Sprintf("The account can see %d repositories: %s", len(d.Repositories), strings.Join(names, ", "))
 	}
 	if len(d.Repositories) > len(names) {
 		msg += fmt.Sprintf(" and %d more", len(d.Repositories)-len(names))
@@ -534,7 +534,7 @@ func (a *API) checkLLMEndpoint(ctx context.Context, force bool) stepResult {
 	e, err := a.opts.LLM.Default(ctx)
 	if errors.Is(err, llm.ErrNoEndpoint) {
 		return stepResult{Status: stepTodo, Message: "No language model is connected yet.",
-			Hint: "Add an LLM endpoint: the address of an OpenAI-compatible server (it usually ends in /v1, for example http://10.0.0.5:8000/v1), " +
+			Hint: "Add a model server on the Models page: the address of an OpenAI-compatible server (it usually ends in /v1, for example http://10.0.0.5:8000/v1), " +
 				"the model name, and an API key if the server needs one."}
 	}
 	if err != nil {
@@ -574,7 +574,7 @@ func (a *API) checkDecisionModel(ctx context.Context, force bool) stepResult {
 	e, err := a.opts.LLM.DecisionEndpoint(ctx)
 	if errors.Is(err, llm.ErrNoDecisionModel) {
 		return stepResult{Status: stepTodo, Message: "No decision model. Your language model makes every decision.",
-			Hint: "Optional. Add a decision model on the Models page to decide issue type, labels, duplicates and bug severity in seconds."}
+			Hint: "Optional. Add a decision model on the Models page to decide issue type, labels, duplicates, bug severity and the questions in workflow conditions in seconds."}
 	}
 	if err != nil {
 		return a.internalFailure(ctx, err)
@@ -593,7 +593,7 @@ func (a *API) checkDecisionModel(ctx context.Context, force bool) stepResult {
 		return a.internalFailure(ctx, err)
 	}
 	const pressCheck = "Press Check to send the decision model a small test decision. " +
-		"This uses the model, so it only happens when you ask for it. Until then jobs try it and fall back to the language model."
+		"This uses the model, so it only happens when you ask for it. Until then runs try it and fall back to the language model."
 	switch {
 	case !ok:
 		return stepResult{Status: stepTodo, Message: "The decision model \"" + e.DecisionModel + "\" has not been checked yet.", Hint: pressCheck}
@@ -604,7 +604,7 @@ func (a *API) checkDecisionModel(ctx context.Context, force bool) stepResult {
 	if res.Status == stepDone {
 		res.Message = e.DecisionModel + " on " + e.Name + " answers decisions via /v1/" + cmp.Or(e.DecisionAPI, llm.DecisionAPISystemOne) + "."
 	} else {
-		res.Hint = strings.TrimSpace(res.Hint + " Until it answers, jobs use your language model.")
+		res.Hint = strings.TrimSpace(res.Hint + " Until it answers, runs use your language model.")
 	}
 	res.CheckedAt = v.At
 	return res
@@ -637,15 +637,15 @@ func (a *API) checkWorkflow(ctx context.Context, _ bool) stepResult {
 func (a *API) checkTestRun(ctx context.Context, _ bool) stepResult {
 	var ok bool
 	var err error
-	if a.opts.TestRuns != nil {
-		ok, err = a.opts.TestRuns.SuccessfulDryRun(ctx)
+	if a.opts.Engine != nil {
+		ok, err = a.opts.Engine.SuccessfulDryRun(ctx)
 	}
 	switch {
 	case err != nil:
 		return a.internalFailure(ctx, err)
 	case !ok:
 		return stepResult{Status: stepTodo, Message: "No test run has finished yet.",
-			Hint: "Open a workflow, choose \"Dry run\" and pick a repository and a pull request or issue. Nothing is posted to the forge; you see the result in the run."}
+			Hint: "Open a workflow, choose \"Dry run\" and pick a repository and a pull request or issue. Nothing is posted to the code host; you see the result in the run."}
 	}
 	return stepResult{Status: stepDone, Message: "A test run finished successfully.",
 		Checks: []checkJSON{okCheck("dry_run", "A test run finished successfully.")}}

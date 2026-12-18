@@ -1,5 +1,7 @@
 import { Input, OptionSelect } from '@oakestra/ui';
+import { useState } from 'react';
 
+import { DEFAULT_CRON } from '../catalog';
 import { FieldRow } from './controls';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -46,7 +48,7 @@ export function cronOf(p: Parts): string {
     case 'monthly':
       return `${p.minute} ${p.hour} ${p.day} * *`;
     default:
-      return '0 * * * *';
+      return DEFAULT_CRON;
   }
 }
 
@@ -99,7 +101,11 @@ export function ScheduleForm({
   onCron: (next: string) => void;
   onTimezone: (next: string) => void;
 }) {
-  const parts = partsOf(cron);
+  // Choosing Custom keeps the expression, which may still read as a preset; so the choice is held here, or the
+  // select would jump straight back to that preset.
+  const [custom, setCustom] = useState(false);
+  const read = partsOf(cron);
+  const parts: Parts = custom ? { ...read, preset: 'custom' } : read;
   const reading = readingOf(cron, timezone);
   const set = (change: Partial<Parts>) => onCron(cronOf({ ...parts, ...change }));
   return (
@@ -111,8 +117,8 @@ export function ScheduleForm({
           value={parts.preset}
           options={PRESETS}
           onValueChange={(v) => {
-            if (v === 'custom') onCron(cron);
-            else onCron(cronOf({ ...parts, preset: v as Preset }));
+            setCustom(v === 'custom');
+            if (v !== 'custom') onCron(cronOf({ ...read, preset: v as Preset }));
           }}
         />
       </FieldRow>

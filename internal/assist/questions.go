@@ -142,11 +142,11 @@ func nameQuestion(kind, owner string, names Names) Question {
 				opts = append(opts, in.Name)
 			}
 		}
-		q := Question{Topic: "Integration", Path: owner, Options: firstN(opts, maxOptions)}
+		q := Question{Topic: "Service", Path: owner, Options: firstN(opts, maxOptions)}
 		if kind == nameChat {
-			q.Question = "Which chat integration (Slack, Mattermost or Discord) should this step send to?"
+			q.Question = "Which chat service (Slack, Mattermost or Discord) should this step send to?"
 		} else {
-			q.Question = "Which HTTP integration should this step call?"
+			q.Question = "Which HTTP service should this step call?"
 		}
 		if len(opts) == 0 {
 			q.Assumption = "None of that kind is set up yet; add one under Integrations first."

@@ -13,7 +13,7 @@
 // follow-up, reopened issues, the thorough command, dry runs, a crash after
 // each writing action and hostile issue and model text; flow_issue_triggers
 // who and what starts them. The flow_fix files run the fix templates
-// (plan-fix, fix-issue, fix-now) through the fix step
+// (plan-fix, fix-with-approval, fix-now) through the fix step
 // types with real commits in the repository the runner clones: approval,
 // revision, expiry, stops in every phase, failures and refusals, taken
 // branch names, feedback rounds (a moved branch, a failed round, the
@@ -24,17 +24,17 @@
 // the poller delivers an event again.
 //
 // flow_golden compares what the workflows write with golden files in
-// testdata/golden, recorded from the fixed features they replaced before
-// those were removed, so the words on the forge stay the same.
+// testdata/golden, which pin the words the workflows write to the code host,
+// so a change of wording is a visible diff.
 //
 // The flow_custom files run workflows written by hand with the generic
 // agent step and the server's decider (package decider) in front of the
-// fake model. The plan's docs follow-up (workflow/testdata) runs over two
-// repositories on two connections, each with a clone of its own: a yes
+// fake model. The docs follow-up example (workflow/testdata) runs over two
+// repositories on two accounts, each with a clone of its own: a yes
 // opens one docs pull request with the agent's change and one link
 // comment; a no, the language model deciding without or past a decision
 // model, neither model answering and a retry, an empty change, injected
 // instructions, a dry run, a replayed event, a second poll, a restart and
 // a crash after each write. Two more workflows only comment, and ask,
-// label and start_workflow.
+// label and workflow.start.
 package e2e

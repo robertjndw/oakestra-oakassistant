@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 func TestFinalAndDone(t *testing.T) {
@@ -18,14 +18,14 @@ func TestFinalAndDone(t *testing.T) {
 		{StatusApproved("maint"), false, false},
 		{StatusOpened(2), false, false},
 		{StatusHandedOver(2, 5), false, false},
-		{StatusStopped("", "maint", 0), true, false},
-		{StatusStopped("", "maint", 2), true, false},
-		{StatusFailed("", "It broke."), true, false},
-		{StatusNoPlan("", "It broke.", false), true, false},
-		{StatusNoPlan("", "It broke.", true), true, false},
-		{StatusExpired("", 14), true, false},
+		{StatusStopped("maint", 0), true, false},
+		{StatusStopped("maint", 2), true, false},
+		{StatusFailed("It broke."), true, false},
+		{StatusNoPlan("It broke.", false), true, false},
+		{StatusNoPlan("It broke.", true), true, false},
+		{StatusExpired(14), true, false},
 		{StatusMerged(2), true, true},
-		{StatusClosed("", 2), true, true},
+		{StatusClosed(2), true, true},
 		{"#2 is great", false, false},
 	} {
 		if Final(tt.line) != tt.final || Done(tt.line) != tt.done {
@@ -35,13 +35,13 @@ func TestFinalAndDone(t *testing.T) {
 }
 
 func TestWithStatus(t *testing.T) {
-	p := featurekit.FixPlan{Summary: "Do it.", Steps: []featurekit.FixStep{{Path: "a.go", Change: "x"}}}
+	p := kit.FixPlan{Summary: "Do it.", Steps: []kit.FixStep{{Path: "a.go", Change: "x"}}}
 	body := forge.WithMarker(Marker, PlanComment(p, "footer"))
 	got, ok := WithStatus(body, StatusOpened(2))
 	if !ok || got != PlanComment(p, StatusOpened(2)) || LastLine(got) != "Opened #2." {
 		t.Errorf("WithStatus = %q, %v", got, ok)
 	}
-	if _, ok := WithStatus(forge.WithMarker(Marker, NoPlanComment("", "No idea.")), "x"); ok {
+	if _, ok := WithStatus(forge.WithMarker(Marker, NoPlanComment("No idea.")), "x"); ok {
 		t.Error("a comment without a plan took a status")
 	}
 }

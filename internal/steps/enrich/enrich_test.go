@@ -8,12 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/enrichplan"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps/forgeact"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
@@ -71,7 +70,7 @@ func TestPrepare(t *testing.T) {
 		if reproduce {
 			want = jobapi.ToolSetRun
 		}
-		var in featurekit.EnrichInputs
+		var in kit.EnrichInputs
 		_ = json.Unmarshal(p.Inputs, &in)
 		if p.ToolSet != want || in.ReproductionRequested != reproduce || p.Refs.HeadSHA != "beef" || p.Refs.HeadRef != "develop" ||
 			p.Checkout != "default_head" {
@@ -94,14 +93,14 @@ func TestPrepare(t *testing.T) {
 
 func asSkip(err error, s **steps.SkipError) bool { return errors.As(err, s) }
 
-func result(repro *featurekit.ReproductionAttempt) json.RawMessage {
-	r := featurekit.EnrichResult{
-		Restatement:        "Starting the job runner crashes. Ping @alice. <!-- oakassistant:issue_triage -->",
+func result(repro *kit.ReproductionAttempt) json.RawMessage {
+	r := kit.EnrichResult{
+		Restatement:        "Starting the job runner crashes. Ping @alice. <!-- oakassistant:triage -->",
 		MissingInformation: []string{"The version"},
-		SuspectedFiles:     []featurekit.SuspectedFile{{Path: "internal/jobs/run.go", Reason: "panics on nil spec"}},
-		SuspectedCommits:   []featurekit.SuspectedCommit{{SHA: "abc1234", Summary: "rework run", Reason: "touched the nil check"}},
+		SuspectedFiles:     []kit.SuspectedFile{{Path: "internal/jobs/run.go", Reason: "panics on nil spec"}},
+		SuspectedCommits:   []kit.SuspectedCommit{{SHA: "abc1234", Summary: "rework run", Reason: "touched the nil check"}},
 		ReproductionRecipe: "Run `make run` with an empty spec.",
-		Severity:           featurekit.BugSeverityHigh,
+		Severity:           kit.BugSeverityHigh,
 		Confidence:         0.8,
 		Reproduction:       repro,
 	}
@@ -109,8 +108,8 @@ func result(repro *featurekit.ReproductionAttempt) json.RawMessage {
 	return raw
 }
 
-func attempt(verdict string) *featurekit.ReproductionAttempt {
-	return &featurekit.ReproductionAttempt{Verdict: verdict, Commands: []string{"make deps", "go test ./internal/jobs"},
+func attempt(verdict string) *kit.ReproductionAttempt {
+	return &kit.ReproductionAttempt{Verdict: verdict, Commands: []string{"make deps", "go test ./internal/jobs"},
 		Log: strings.Repeat("ok\n", 2000) + "panic: nil spec", Notes: "fails on the first run"}
 }
 
@@ -124,7 +123,7 @@ type published struct {
 }
 
 // publish runs Finalize and then the template's write steps: the comment,
-// and in apply mode the verdict label.
+// and the verdict label when a step sets it.
 func publish(t *testing.T, f *forgetest.Fake, repo forge.Repository, number int, opts string, apply, dry bool, runner steps.RunnerReport,
 	raw json.RawMessage) published {
 	t.Helper()
@@ -147,7 +146,7 @@ func publish(t *testing.T, f *forgetest.Fake, repo forge.Repository, number int,
 		p.posted = p.posted || got.Preview.Posted
 		return *got.Preview
 	}
-	step(forgeact.NewComment(), map[string]any{"body": p.body, "marker": "bug_enrichment"}, map[string]steps.Provenance{"body": steps.ProvRendered})
+	step(forgeact.NewComment(), map[string]any{"body": p.body, "marker": "enrich"}, map[string]steps.Provenance{"body": steps.ProvRendered})
 	if l, ok := res.Outputs["verdict_label"].(string); ok && apply {
 		p.labels = step(forgeact.NewAddLabels(), map[string]any{"labels": []any{l}}, nil).Labels
 	}
@@ -159,19 +158,19 @@ func TestPublishModes(t *testing.T) {
 		name      string
 		reproduce bool
 		runner    steps.RunnerReport
-		repro     *featurekit.ReproductionAttempt
+		repro     *kit.ReproductionAttempt
 		wantLine  string
 		wantRepro bool
 		wantNote  string
 	}{
 		{"static", false, steps.RunnerReport{}, nil, "Static analysis of the report", false, ""},
-		{"static, made-up verdict", false, steps.RunnerReport{}, attempt(featurekit.VerdictReproduced),
+		{"static, made-up verdict", false, steps.RunnerReport{}, attempt(kit.VerdictReproduced),
 			"Static analysis of the report", false, "Dropped the reproduction verdict"},
-		{"reproduction on, no separation", true, steps.RunnerReport{}, attempt(featurekit.VerdictReproduced),
+		{"reproduction on, no separation", true, steps.RunnerReport{}, attempt(kit.VerdictReproduced),
 			"privilege separation was not active", false, "fell back to a static analysis"},
-		{"run tool, never called", true, steps.RunnerReport{RunTool: true}, attempt(featurekit.VerdictReproduced),
+		{"run tool, never called", true, steps.RunnerReport{RunTool: true}, attempt(kit.VerdictReproduced),
 			"did not report an attempt", false, "Dropped the reproduction verdict"},
-		{"reproduced", true, steps.RunnerReport{RunTool: true, RunCalls: 2}, attempt(featurekit.VerdictReproduced),
+		{"reproduced", true, steps.RunnerReport{RunTool: true, RunCalls: 2}, attempt(kit.VerdictReproduced),
 			"**reproduced**", true, ""},
 	}
 	for _, tt := range tests {
@@ -192,7 +191,7 @@ func TestPublishModes(t *testing.T) {
 			if !tt.wantRepro && (len(p.labels) > 0 || f.Calls("AddLabels") > 0) {
 				t.Errorf("labels set without a backed verdict: %v", p.labels)
 			}
-			for _, bad := range []string{"@alice", "<!-- oakassistant:issue_triage"} {
+			for _, bad := range []string{"@alice", "<!-- oakassistant:triage"} {
 				if strings.Contains(p.body, bad) {
 					t.Errorf("body carries %q", bad)
 				}
@@ -222,13 +221,13 @@ func TestPublishVerdictLabels(t *testing.T) {
 		want    []string
 		note    string
 	}{
-		{"reproduced", true, featurekit.VerdictReproduced, `{}`, []string{"bug"}, []string{"Reproduced"}, ""},
-		{"suggest sets nothing", false, featurekit.VerdictReproduced, `{}`, nil, nil, ""},
-		{"label missing in repo", true, featurekit.VerdictNotReproduced, `{}`, nil, nil, "no label `cannot-reproduce`"},
-		{"configured name", true, featurekit.VerdictNotReproduced, `{"cannot_reproduce_label":"kind/defect"}`, nil, []string{"kind/defect"}, ""},
-		{"turned off", true, featurekit.VerdictReproduced, `{"reproduced_label":""}`, nil, nil, ""},
-		{"inconclusive", true, featurekit.VerdictInconclusive, `{}`, nil, nil, ""},
-		{"already set", true, featurekit.VerdictReproduced, `{}`, []string{"reproduced"}, nil, ""},
+		{"reproduced", true, kit.VerdictReproduced, `{}`, []string{"bug"}, []string{"Reproduced"}, ""},
+		{"suggest sets nothing", false, kit.VerdictReproduced, `{}`, nil, nil, ""},
+		{"label missing in repo", true, kit.VerdictNotReproduced, `{}`, nil, nil, "no label `cannot-reproduce`"},
+		{"configured name", true, kit.VerdictNotReproduced, `{"not_reproduced_label":"kind/defect"}`, nil, []string{"kind/defect"}, ""},
+		{"turned off", true, kit.VerdictReproduced, `{"reproduced_label":""}`, nil, nil, ""},
+		{"inconclusive", true, kit.VerdictInconclusive, `{}`, nil, nil, ""},
+		{"already set", true, kit.VerdictReproduced, `{}`, []string{"reproduced"}, nil, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -263,7 +262,7 @@ func TestPublishUpsertsAndDryRun(t *testing.T) {
 	runner := steps.RunnerReport{RunTool: true, RunCalls: 1}
 	repo.Reproduce = true
 
-	p := publish(t, f, repo, is.Number, ``, true, true, runner, result(attempt(featurekit.VerdictReproduced)))
+	p := publish(t, f, repo, is.Number, ``, true, true, runner, result(attempt(kit.VerdictReproduced)))
 	if p.posted || !slices.Equal(p.labels, []string{"Reproduced"}) || !strings.Contains(p.body, "OakAssistant bug report notes") {
 		t.Fatalf("dry run preview = %+v", p)
 	}
@@ -275,7 +274,7 @@ func TestPublishUpsertsAndDryRun(t *testing.T) {
 		publish(t, f, repo, is.Number, ``, true, false, runner, result(nil))
 	}
 	cs := f.Comments(repoA, forge.IssueSubject(is.Number))
-	if len(cs) != 1 || !forge.HasMarker(cs[0].Body, enrichplan.Marker) {
+	if len(cs) != 1 || !forge.HasMarker(cs[0].Body, "oakassistant:enrich") {
 		t.Fatalf("comments = %+v", cs)
 	}
 }
@@ -289,11 +288,11 @@ func TestVerdictLabelOutput(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		runner steps.RunnerReport
-		repro  *featurekit.ReproductionAttempt
+		repro  *kit.ReproductionAttempt
 		want   string
 	}{
-		{"no run call", steps.RunnerReport{RunTool: true}, attempt(featurekit.VerdictReproduced), "none"},
-		{"backed", steps.RunnerReport{RunTool: true, RunCalls: 1}, attempt(featurekit.VerdictReproduced), "reproduced"},
+		{"no run call", steps.RunnerReport{RunTool: true}, attempt(kit.VerdictReproduced), "none"},
+		{"backed", steps.RunnerReport{RunTool: true, RunCalls: 1}, attempt(kit.VerdictReproduced), "reproduced"},
 		{"no attempt", steps.RunnerReport{RunTool: true, RunCalls: 1}, nil, "none"},
 	} {
 		res, err := New().Finalize(t.Context(), envFor(f, repo, is.Number, inputs(t, ``)), steps.AgentResult{Result: result(tt.repro), Runner: tt.runner})

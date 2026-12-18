@@ -1,5 +1,5 @@
 // Package agenttest provides a scripted OpenAI-compatible server for tests
-// of the llm client, the agent loop and the features that run on top of
+// of the llm client, the agent loop and the step types that run on top of
 // it, and for the fake model of cmd/oas-fakeforge. It speaks just enough
 // of the protocol (chat completions with tool calls, /models, error
 // bodies, Retry-After) to exercise the real client over real HTTP, and it
@@ -11,13 +11,13 @@
 // New starts an httptest server that ends with the test; NewServer builds
 // one without a listener or a testing.TB for a process that mounts
 // Handler itself (set MaxRecorded there, so the request log stays
-// bounded). Demo is a Respond func that makes every feature finish
+// bounded). Demo is a Respond func that makes every step type finish
 // deterministically: the endpoint self-check's plain answer and tool
 // call, then per agent run one real tool call and a schema-valid finish
-// for the feature it recognises from the finish tool's required fields (a
+// for the step type it recognises from the finish tool's required fields (a
 // review with one finding on the first added line of the diff and one on
 // a file outside it, a bug triage with one label and one assignee, a
-// static bug enrichment). Fix issue is told apart by its "phase" field and
+// static bug enrichment). The fix kit is told apart by its "phase" field and
 // its phase by the prompt's "Phase: ..." line: the plan names DemoOptions'
 // AreaFile and a new test next to it, the implement phase reads, edits
 // (DemoFixLine), writes DemoFixTestFile and calls git_diff before it

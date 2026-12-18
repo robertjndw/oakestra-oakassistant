@@ -21,3 +21,22 @@ export function settingHome(def: WorkflowDefinition, name: string): string | und
   const bound = new RegExp(`^\\{\\{\\s*settings\\.${name}\\s*\\}\\}$`);
   return found && Object.values(found.step.with ?? {}).some((v) => typeof v === 'string' && bound.test(v)) ? found.path : undefined;
 }
+
+/**
+ * Renames a setting and every `settings.<from>` the definition reads, the way renaming a step rewrites what
+ * read its id. The declaration keeps its place in the settings block.
+ */
+export function renameSetting(def: WorkflowDefinition, from: string, to: string): WorkflowDefinition {
+  const read = new RegExp(`\\bsettings\\.${from}\\b`, 'g');
+  const rewrite = (v: unknown): unknown =>
+    typeof v === 'string'
+      ? v.replace(read, `settings.${to}`)
+      : Array.isArray(v)
+        ? v.map(rewrite)
+        : v !== null && typeof v === 'object'
+          ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, rewrite(x)]))
+          : v;
+  const renamed = (block: unknown) =>
+    block !== null && typeof block === 'object' && !Array.isArray(block) ? Object.fromEntries(Object.entries(block as Record<string, unknown>).map(([k, v]) => [k === from ? to : k, v])) : block;
+  return Object.fromEntries(Object.entries(def).map(([k, v]) => [k, k === 'settings' ? renamed(v) : rewrite(v)])) as WorkflowDefinition;
+}

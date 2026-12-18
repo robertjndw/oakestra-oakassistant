@@ -10,22 +10,22 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
-// ConnectionProblem says in plain words what is wrong with the connection
-// itself when err is a connection-level failure: credentials rejected, the
+// ConnectionProblem says in plain words what is wrong with the account
+// itself when err is an account-level failure: credentials rejected, the
 // account suspended, the secret unreadable. Failures about one repository or about the
-// network are not the connection's fault and report false.
+// network are not the account's fault and report false.
 func ConnectionProblem(err error) (string, bool) {
 	switch {
 	case errors.Is(err, store.ErrUnseal):
-		return "The connection's stored credentials cannot be decrypted (was OAS_SECRET_KEY changed?). Open the connection and enter them again.", true
+		return "The account's stored credentials cannot be decrypted (was OAS_SECRET_KEY changed?). Open the account and enter them again.", true
 	case errors.Is(err, ErrUnauthorized):
-		return "The forge rejected the connection's credentials. Open the connection and check them.", true
+		return "The code host rejected the account's credentials. Open the account and check them.", true
 	case errors.Is(err, ErrSuspended):
-		return "The forge reports the connection as suspended. Unsuspend it in its settings on the forge.", true
+		return "The code host reports the account as suspended. Unsuspend it in its settings on the code host.", true
 	case errors.Is(err, ErrUnknownKind):
-		return "The connection's forge type is not supported by this server.", true
+		return "The account's code host type is not supported by this server.", true
 	case errors.Is(err, ErrUnusable):
-		return "The connection's credentials cannot be used. Open the connection and enter them again.", true
+		return "The account's credentials cannot be used. Open the account and enter them again.", true
 	}
 	return "", false
 }
@@ -36,28 +36,28 @@ func ConnectionProblem(err error) (string, bool) {
 // error itself where it is produced.
 func PlainError(err error) string {
 	if rl, ok := AsRateLimit(err); ok {
-		return "The forge is rate limiting this server until " + rl.RetryAt.UTC().Format("2006-01-02 15:04 UTC") + "; it retries by itself."
+		return "The code host is rate limiting this server until " + rl.RetryAt.UTC().Format("2006-01-02 15:04 UTC") + "; it retries by itself."
 	}
 	if msg, ok := ConnectionProblem(err); ok {
 		return msg
 	}
 	switch {
 	case errors.Is(err, ErrNotInstalled):
-		return "The connection is not installed on the owner of this repository. Install it there and give it access to the repository."
+		return "The account is not installed on the owner of this repository. Install it there and give it access to the repository."
 	case errors.Is(err, ErrNotFound):
-		return "The repository was not found or the connection cannot access it. Check the name and the connection's repository access."
+		return "The repository was not found or the account cannot access it. Check the name and the account's repository access."
 	case errors.Is(err, ErrConflict):
-		return "The branch changed on the forge after the bot read it, so its commit was not pushed. Nothing was overwritten; run it again to start from the new state."
+		return "The branch changed on the code host after the assistant read it, so its commit was not pushed. Nothing was overwritten; run it again to start from the new state."
 	case errors.Is(err, ErrForbidden):
-		return "The connection lacks a permission it needs on this repository. Check its permissions and accept any pending permission request."
+		return "The account lacks a permission it needs on this repository. Check its permissions and accept any pending permission request."
 	case errors.Is(err, context.Canceled):
 		return "The check was interrupted, most likely because the server is shutting down; it retries by itself."
 	case errors.Is(err, ErrUnavailable):
-		return "The forge answered with a server error; it retries by itself."
+		return "The code host answered with a server error; it retries by itself."
 	case errors.Is(err, context.DeadlineExceeded):
-		return "The forge did not answer in time; it retries by itself."
+		return "The code host did not answer in time; it retries by itself."
 	case isTransport(err):
-		return "The forge could not be reached. Check the connection's base URL and this server's network access; it retries by itself."
+		return "The code host could not be reached. Check the account's base URL and this server's network access; it retries by itself."
 	}
 	return "Checking this repository failed for an unexpected reason. The server log has the details; it retries by itself."
 }

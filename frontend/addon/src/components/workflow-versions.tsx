@@ -20,7 +20,7 @@ function VersionText({ workflow, version }: { workflow: Workflow; version: numbe
  * Every saved version, newest first. A version is never edited: restoring one saves its definition as
  * the next version, on top of the current one.
  */
-export function WorkflowVersions({ workflow, admin }: { workflow: Workflow; admin: boolean }) {
+export function WorkflowVersions({ workflow, admin, unsaved = false }: { workflow: Workflow; admin: boolean; /** The editor tab holds changes that a restore leaves behind on an older version. */ unsaved?: boolean }) {
   const versions = useWorkflowVersions(workflow.id);
   const save = useSaveWorkflow();
   const [viewing, setViewing] = useState<WorkflowVersion>();
@@ -82,7 +82,7 @@ export function WorkflowVersions({ workflow, admin }: { workflow: Workflow; admi
         open={!!restoring}
         onOpenChange={(open) => !open && setRestoring(undefined)}
         title={`Restore version ${restoring?.version}?`}
-        description={`Its definition, with the repositories it listed, is saved as version ${workflow.version + 1}. The current version stays in the list.`}
+        description={`Its workflow, with the repositories it listed, is saved as version ${workflow.version + 1}. The current version stays in the list.${unsaved ? ' Your unsaved changes in the Workflow tab are based on the current version and can no longer be saved after this.' : ''}`}
         confirmLabel="Restore"
         pendingLabel="Restoring..."
         pending={save.isPending}

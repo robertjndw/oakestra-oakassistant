@@ -52,15 +52,15 @@ func (e *Engine) checkIntegrations(ctx context.Context, d *workflow.Definition) 
 		switch {
 		case errors.Is(err, steps.ErrNoIntegration):
 			ps = append(ps, workflow.Problem{Path: u.path, Message: fmt.Sprintf(
-				"No integration is called %q. Add it under Integrations first, or name one that exists.", u.name)})
+				"No service is called %q. Add it under Integrations first, or name one that exists.", u.name)})
 		case err != nil:
 			return nil, err
 		case u.chat && !info.Chat:
 			ps = append(ps, workflow.Problem{Path: u.path, Message: fmt.Sprintf(
-				"The integration %q is an HTTP integration; this step sends messages and needs a Slack, Mattermost or Discord one.", u.name)})
+				"The service %q is an HTTP service; this step sends messages and needs a Slack, Mattermost or Discord one.", u.name)})
 		case !u.chat && info.Chat:
 			ps = append(ps, workflow.Problem{Path: u.path, Message: fmt.Sprintf(
-				"The integration %q is a %s integration, which takes messages; this step needs an HTTP integration.", u.name, info.Kind)})
+				"The service %q is a %s service, which takes messages; this step needs an HTTP service.", u.name, info.Kind)})
 		}
 	}
 	return ps, nil
@@ -126,7 +126,7 @@ func (e *Engine) integrationWarnings(ctx context.Context, x *workflow.Definition
 			if !known {
 				what = "of unknown visibility"
 			}
-			out = append(out, fmt.Sprintf("allow_private_to_public: a run reads %s, which is %s, and sends to the integration %s; "+
+			out = append(out, fmt.Sprintf("allow_private_to_public: a run reads %s, which is %s, and sends to the service %s; "+
 				"what it read can reach that service. Set allow_private_to_public if that is meant.", r, what, strings.Join(names, ", ")))
 		}
 	}
@@ -175,10 +175,10 @@ func (v *visibilityCache) private(ref string) (priv, known bool) {
 	return false, false
 }
 
-// checkStartTargets refuses a start_workflow step whose target exists and
-// has no item (a webhook, schedule or form workflow): start_workflow hands
+// checkStartTargets refuses a workflow.start step whose target exists and
+// has no item (a webhook, schedule or form workflow): workflow.start hands
 // on the run's item, which such a workflow cannot take. A source without
-// an item is refused by Validate (start_workflow needs the item).
+// an item is refused by Validate (workflow.start needs the item).
 func (e *Engine) checkStartTargets(ctx context.Context, d *workflow.Definition) (workflow.Problems, error) {
 	var ps workflow.Problems
 	var err error
@@ -193,7 +193,7 @@ func (e *Engine) checkStartTargets(ctx context.Context, d *workflow.Definition) 
 		}
 		if workflow.IsItemLess(t.run, e.catalog) {
 			ps = append(ps, workflow.Problem{Path: path + ".with.workflow", Message: fmt.Sprintf(
-				"The workflow %q has no item (its triggers are a webhook, a schedule or a form), so start_workflow cannot start it: it hands on this run's item.", name)})
+				"The workflow %q has no item (its triggers are a webhook, a schedule or a form), so workflow.start cannot start it: it hands on this run's item.", name)})
 		}
 	})
 	return ps, err

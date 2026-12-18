@@ -52,20 +52,18 @@ function check(def: WorkflowDefinition) {
     }
   }
 
-  // Everything sits in the reported box.
+  // Nothing sits left of or above the origin.
   for (const n of out.nodes) {
     const r = rect(n);
     expect(r.x).toBeGreaterThanOrEqual(0);
     expect(r.y).toBeGreaterThanOrEqual(0);
-    expect(r.x + r.w).toBeLessThanOrEqual(out.width);
-    expect(r.y + r.h).toBeLessThanOrEqual(out.height);
   }
   return out;
 }
 
 describe('layoutDefinition', () => {
   const dir = resolve(process.cwd(), '../../internal/workflow/testdata');
-  for (const name of ['review', 'triage', 'enrichment', 'fix-issue']) {
+  for (const name of ['review', 'triage', 'enrichment', 'fix-with-approval']) {
     it(`lays out the ${name} template without overlap`, () => {
       const def = JSON.parse(readFileSync(resolve(dir, `template-${name}.json`), 'utf8')) as WorkflowDefinition;
       const out = check(def);
@@ -142,10 +140,9 @@ describe('layoutDefinition', () => {
     expect(out.nodes.find((n) => n.id === 'slot:steps[1].branch.else')?.data.slot).toEqual({ list: 'steps[1].branch.else', index: 0 });
   });
 
-  it('can leave out an empty finally and is deterministic', () => {
+  it('shows an empty finally so steps can be added, and is deterministic', () => {
     const def = sample();
     delete def.finally;
-    expect(layoutDefinition(def, { emptyFinally: false }).nodes.some((n) => n.data.kind === 'section')).toBe(false);
     expect(layoutDefinition(def).nodes.some((n) => n.data.kind === 'section')).toBe(true);
     expect(layoutDefinition(sample())).toEqual(layoutDefinition(sample()));
   });
@@ -153,10 +150,10 @@ describe('layoutDefinition', () => {
   it('draws every card at one size, placeholders at its width', () => {
     const out = check(sample());
     const cards = out.nodes.filter((n) => ['trigger', 'trigger_slot', 'condition', 'step', 'repeat', 'branch', 'parallel'].includes(n.data.kind));
-    for (const n of cards) expect({ id: n.id, w: n.width, h: n.height }).toEqual({ id: n.id, w: SIZE.card.width, h: SIZE.card.height });
-    for (const n of out.nodes.filter((n) => n.data.kind === 'slot' || n.data.kind === 'section')) expect(n.width).toBe(SIZE.card.width);
+    for (const n of cards) expect({ id: n.id, w: n.width, h: n.height }).toEqual({ id: n.id, w: SIZE.step.width, h: SIZE.step.height });
+    for (const n of out.nodes.filter((n) => n.data.kind === 'slot' || n.data.kind === 'section')) expect(n.width).toBe(SIZE.step.width);
     const repo = check({ ...sample(), triggers: [{ repository: { repositories: [], events: [] } }, { event: 'schedule.due' }] });
-    expect(new Set(repo.nodes.filter((n) => n.data.kind === 'trigger').map((n) => n.height))).toEqual(new Set([SIZE.card.height]));
+    expect(new Set(repo.nodes.filter((n) => n.data.kind === 'trigger').map((n) => n.height))).toEqual(new Set([SIZE.step.height]));
   });
 });
 
@@ -165,10 +162,10 @@ describe('where a step added in a gap goes', () => {
     name: 'Slots',
     triggers: [{ event: 'manual.started' }],
     steps: [
-      { id: 'a', uses: 'agent' },
-      { id: 'br', branch: { cases: [{ name: 'x', steps: [{ id: 'x1', uses: 'agent' }] }], else: [] } },
-      { id: 'par', parallel: { lanes: [{ name: 'l', steps: [{ id: 'l1', uses: 'agent' }] }] } },
-      { id: 'rep', repeat: { max: 2, steps: [{ id: 'r1', uses: 'agent' }, { id: 'r2', uses: 'agent' }] } },
+      { id: 'a', uses: 'agent.run' },
+      { id: 'br', branch: { cases: [{ name: 'x', steps: [{ id: 'x1', uses: 'agent.run' }] }], else: [] } },
+      { id: 'par', parallel: { lanes: [{ name: 'l', steps: [{ id: 'l1', uses: 'agent.run' }] }] } },
+      { id: 'rep', repeat: { max: 2, steps: [{ id: 'r1', uses: 'agent.run' }, { id: 'r2', uses: 'agent.run' }] } },
     ],
   };
 

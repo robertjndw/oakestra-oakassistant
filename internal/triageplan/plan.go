@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 )
 
@@ -20,7 +20,7 @@ const CommandName = "triage"
 // triage Thorough whatever the workflow's depth.
 const ArgThorough = "thorough"
 
-// Candidate is an assignee candidate after the publisher's checks.
+// Candidate is an assignee candidate after the posting step's checks.
 type Candidate struct {
 	Login  string `json:"login"`
 	Reason string `json:"reason"`
@@ -30,9 +30,9 @@ type Candidate struct {
 // Plan is what a triage comes to once the forge was asked again: the
 // vetted lists the comment names and what the steps after it may write.
 type Plan struct {
-	Res        featurekit.TriageResult
+	Res        kit.TriageResult
 	Labels     []string
-	Duplicates []featurekit.TriageDuplicate
+	Duplicates []kit.TriageDuplicate
 	// closed marks the accepted duplicates that are closed issues.
 	Closed     map[int]bool
 	Areas      []string
@@ -52,8 +52,6 @@ type Plan struct {
 	Assign    string
 	IssueType string
 	Threshold float64
-	// trigger starts comment commands, for the fast triage's footer.
-	Trigger string
 }
 
 // Build checks every part of the model's result against what the forge says
@@ -64,7 +62,7 @@ type Plan struct {
 // not the workflow has such steps: labels the confidence (or the decision
 // model) allows, an assignee when the issue has none, the forge's issue type
 // that fits when it has none.
-func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opts Options, res featurekit.TriageResult) (Plan, error) {
+func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opts Options, res kit.TriageResult) (Plan, error) {
 	p := Plan{Res: res, Threshold: opts.Threshold()}
 	p.Confident = res.Confidence >= p.Threshold
 
@@ -83,9 +81,9 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opt
 		lb, ok := eligible[k]
 		switch {
 		case !ok && all[k] != "":
-			p.Notes = append(p.Notes, fmt.Sprintf("Dropped the label %q: the repository's label allow or deny list excludes it.", l))
+			p.Notes = append(p.Notes, fmt.Sprintf("Dropped the label %q: the step's label allow or deny list excludes it.", l))
 		case !ok:
-			p.Notes = append(p.Notes, fmt.Sprintf("Dropped the label %q: the repository has no such label.", safetext.ClipText(l, featurekit.MaxLabelLen)))
+			p.Notes = append(p.Notes, fmt.Sprintf("Dropped the label %q: the repository has no such label.", safetext.ClipText(l, kit.MaxLabelLen)))
 		case slices.Contains(p.Labels, lb.Name):
 		case len(p.Labels) >= opts.MaxCount():
 			p.Notes = append(p.Notes, fmt.Sprintf("Dropped the label %q: at most %d labels per issue.", lb.Name, opts.MaxCount()))
@@ -124,7 +122,7 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opt
 	var dropped []string
 	p.Candidates, dropped = Rank(res.AssigneeCandidates, p.Areas, forge.ParseCodeowners(co), users, self.Login)
 	for _, d := range dropped {
-		p.Notes = append(p.Notes, fmt.Sprintf("Dropped the assignee candidate %q: not assignable in this repository.", safetext.ClipText(d, featurekit.MaxLoginLen)))
+		p.Notes = append(p.Notes, fmt.Sprintf("Dropped the assignee candidate %q: not assignable in this repository.", safetext.ClipText(d, kit.MaxLoginLen)))
 	}
 
 	for _, m := range res.MissingInformation {
@@ -175,7 +173,7 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opt
 // listing; anything else (a search match triage was shown, often closed)
 // is looked up on its own, so a number the model made up is dropped even
 // though Publish no longer knows which issues the search returned.
-func (p *Plan) checkDuplicates(ctx context.Context, fg forge.Forge, repo forge.Repo, subject int, dups []featurekit.TriageDuplicate) error {
+func (p *Plan) checkDuplicates(ctx context.Context, fg forge.Forge, repo forge.Repo, subject int, dups []kit.TriageDuplicate) error {
 	if len(dups) == 0 {
 		return nil
 	}
@@ -193,7 +191,7 @@ func (p *Plan) checkDuplicates(ctx context.Context, fg forge.Forge, repo forge.R
 		case d.Number == subject:
 			p.Notes = append(p.Notes, fmt.Sprintf("Dropped the duplicate #%d: it is the issue itself.", d.Number))
 			continue
-		case slices.ContainsFunc(p.Duplicates, func(x featurekit.TriageDuplicate) bool { return x.Number == d.Number }):
+		case slices.ContainsFunc(p.Duplicates, func(x kit.TriageDuplicate) bool { return x.Number == d.Number }):
 			continue
 		case open[d.Number]:
 			p.Duplicates = append(p.Duplicates, d)
@@ -221,14 +219,14 @@ func (p *Plan) checkDuplicates(ctx context.Context, fg forge.Forge, repo forge.R
 // state rather than classifying it.
 func (p *Plan) planNeedsInfo(is forge.Issue, labels []forge.Label, name string) {
 	name = strings.TrimSpace(name)
-	if name == "" || p.Res.Type != featurekit.TypeBug || len(p.Missing) == 0 || !(p.Confident || decidedMissing(p.Res, p.Threshold)) {
+	if name == "" || p.Res.Type != kit.TypeBug || len(p.Missing) == 0 || !(p.Confident || decidedMissing(p.Res, p.Threshold)) {
 		return
 	}
 	canon := issuekit.LabelSet(labels)[strings.ToLower(name)]
 	switch {
 	case canon == "":
 		p.Notes = append(p.Notes, fmt.Sprintf("The needs_info_label %q is not a label of the repository, so it is not offered.",
-			safetext.ClipText(name, featurekit.MaxLabelLen)))
+			safetext.ClipText(name, kit.MaxLabelLen)))
 	case issuekit.HasLabel(is.Labels, canon):
 		p.NeedsInfo = canon
 	default:
@@ -241,7 +239,7 @@ func (p *Plan) planNeedsInfo(is forge.Issue, labels []forge.Label, name string) 
 
 // decidedMissing reports whether the decision model rated a missing item
 // at least threshold likely.
-func decidedMissing(res featurekit.TriageResult, threshold float64) bool {
+func decidedMissing(res kit.TriageResult, threshold float64) bool {
 	if res.Decisions == nil {
 		return false
 	}
@@ -257,11 +255,11 @@ func decidedMissing(res featurekit.TriageResult, threshold float64) bool {
 // first: GitHub's defaults (Bug, Feature, Task) and common custom ones.
 // A question only gets a type called Question, "other" never gets one.
 var issueTypeNames = map[string][]string{
-	featurekit.TypeBug:      {"Bug"},
-	featurekit.TypeFeature:  {"Feature", "Enhancement", "Feature request"},
-	featurekit.TypeQuestion: {"Question"},
-	featurekit.TypeDocs:     {"Documentation", "Docs", "Task"},
-	featurekit.TypeChore:    {"Chore", "Maintenance", "Task"},
+	kit.TypeBug:      {"Bug"},
+	kit.TypeFeature:  {"Feature", "Enhancement", "Feature request"},
+	kit.TypeQuestion: {"Question"},
+	kit.TypeDocs:     {"Documentation", "Docs", "Task"},
+	kit.TypeChore:    {"Chore", "Maintenance", "Task"},
 }
 
 // PickIssueType returns the name of the issue type in types that fits the
@@ -297,7 +295,7 @@ func (p *Plan) planIssueType(is forge.Issue, typ string, types []forge.IssueType
 // decidedLabels is the labels the decision model rated at least threshold
 // likely, keyed by lower-cased name. Only the runner writes the decisions
 // block (the agent's is stripped), so its ratings are the model's own.
-func decidedLabels(res featurekit.TriageResult, threshold float64) map[string]bool {
+func decidedLabels(res kit.TriageResult, threshold float64) map[string]bool {
 	out := map[string]bool{}
 	if res.Decisions == nil {
 		return out
@@ -315,7 +313,7 @@ func decidedLabels(res featurekit.TriageResult, threshold float64) map[string]bo
 // owners of the suspected paths it did not name (in path order), then its
 // other candidates (in its order). Only assignable users other than the
 // bot remain; dropped lists the model's candidates that were not.
-func Rank(cands []featurekit.AssigneeCandidate, areas []string, co forge.Codeowners, assignable []forge.User, self string) (ranked []Candidate, dropped []string) {
+func Rank(cands []kit.AssigneeCandidate, areas []string, co forge.Codeowners, assignable []forge.User, self string) (ranked []Candidate, dropped []string) {
 	canon := map[string]string{}
 	for _, u := range assignable {
 		if !strings.EqualFold(u.Login, self) {
@@ -352,19 +350,19 @@ func Rank(cands []featurekit.AssigneeCandidate, areas []string, co forge.Codeown
 	}
 	for _, c := range named {
 		if area, ok := owners[strings.ToLower(c.Login)]; ok {
-			add(Candidate{Login: c.Login, Reason: featurekit.ReasonCodeowner, Detail: "owns " + area})
+			add(Candidate{Login: c.Login, Reason: kit.ReasonCodeowner, Detail: "owns " + area})
 		}
 	}
 	for _, k := range ownerOrder {
 		if login, ok := canon[k]; ok {
-			add(Candidate{Login: login, Reason: featurekit.ReasonCodeowner, Detail: "owns " + owners[k]})
+			add(Candidate{Login: login, Reason: kit.ReasonCodeowner, Detail: "owns " + owners[k]})
 		}
 	}
 	for _, c := range named {
 		add(c)
 	}
-	if len(ranked) > featurekit.MaxCandidates {
-		ranked = ranked[:featurekit.MaxCandidates]
+	if len(ranked) > kit.MaxCandidates {
+		ranked = ranked[:kit.MaxCandidates]
 	}
 	return ranked, dropped
 }

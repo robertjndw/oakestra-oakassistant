@@ -68,7 +68,7 @@ type Trigger struct {
 
 // RepositoryTrigger is where a repository trigger listens and to what.
 type RepositoryTrigger struct {
-	// Repositories are "connection:owner/name" references; a draft or a
+	// Repositories are "account:owner/name" references; a draft or a
 	// template may have none, an enabled workflow may not.
 	Repositories []string `json:"repositories"`
 	// Events are the matchers that start a run: events with an item and

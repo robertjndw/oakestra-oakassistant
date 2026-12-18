@@ -5,8 +5,8 @@
     "chat": {
       "value": "team-chat",
       "type": "text",
-      "label": "Chat integration",
-      "help": "Where the answer goes, as the integration is called under Integrations."
+      "label": "Chat service",
+      "help": "Where the answer goes, as the service is called under Integrations."
     }
   },
   "triggers": [
@@ -30,7 +30,7 @@
   "steps": [
     {
       "id": "answer",
-      "uses": "agent",
+      "uses": "agent.run",
       "with": {
         "output": {
           "answer": "string"

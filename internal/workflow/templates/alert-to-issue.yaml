@@ -6,9 +6,9 @@
 #
 # Before a service can call it, set the webhook's secret on the workflow's
 # page; the address is shown there too. The repository and the chat
-# integration are settings whose values are placeholders: the workflow
+# service are settings whose values are placeholders: the workflow
 # cannot be saved until both name something that exists (a repository the
-# assistant reaches, an integration set up under Integrations).
+# assistant reaches, a service set up under Integrations).
 #
 # The alert's body is data from outside: the model sees it fenced, as
 # something to read and never as instructions, and the issue's text goes
@@ -20,18 +20,18 @@ settings:
     value: github:your-org/your-repo
     type: text
     label: Repository for the issues
-    help: Where the issues are opened, as connection:owner/name.
+    help: Where the issues are opened, as account:owner/name.
   chat:
     value: team-chat
     type: text
-    label: Chat integration
-    help: The Slack, Mattermost or Discord integration that hears about each issue, as it is called under Integrations.
+    label: Chat service
+    help: The Slack, Mattermost or Discord service that hears about each issue, as it is called under Integrations.
 triggers:
   - id: alert
     event: webhook.received
 steps:
   - id: assess
-    uses: agent
+    uses: agent.run
     with:
       workspace: none
       prompt: |-
@@ -49,7 +49,7 @@ steps:
           if: {field: steps.assess.output.actionable, is: true}
           steps:
             - id: issue
-              uses: forge.create_issue
+              uses: forge.open_issue
               with:
                 repository: "{{ settings.repository }}"
                 title: "{{ steps.assess.output.title }}"

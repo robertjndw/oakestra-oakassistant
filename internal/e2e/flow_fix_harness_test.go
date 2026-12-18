@@ -8,10 +8,10 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -72,7 +72,7 @@ func (f *flow) fixJobs() map[string][]jobs.Job {
 	list := f.jobs()
 	slices.Reverse(list)
 	for _, j := range list {
-		if j.Feature == featurekit.FixIssueID {
+		if j.Kit == kit.FixID {
 			out[j.Phase] = append(out[j.Phase], j)
 		}
 	}
@@ -87,7 +87,7 @@ func (f *flow) doneJob(j jobs.Job) jobs.Job {
 		f.t.Fatal(err)
 	}
 	if got.State != jobs.StateDone {
-		f.t.Fatalf("%s %s job: state %s, error %q", got.Feature, got.Phase, got.State, got.Error)
+		f.t.Fatalf("%s %s job: state %s, error %q", got.Kit, got.Phase, got.State, got.Error)
 	}
 	return got
 }

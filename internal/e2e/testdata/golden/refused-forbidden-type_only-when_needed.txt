@@ -1,5 +1,5 @@
 === comments: 2
-oak-bot[bot]|<!-- oakassistant:bug_enrichment -->
+oak-bot[bot]|<!-- oakassistant:enrich -->
 **OakAssistant bug report notes**
 
 _Static analysis of the report and the code; nothing was run._
@@ -24,7 +24,7 @@ Starting the program panics.
 </details>
 
 --- end
-oak-bot[bot]|<!-- oakassistant:issue_triage -->
+oak-bot[bot]|<!-- oakassistant:triage -->
 **OakAssistant triage**
 
 **Type:** Bug (confidence 90%)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 /**
  * The version of a workflow an editor started from. The page's query moves on when somebody else (or
@@ -15,14 +15,4 @@ export function useBaseline<T extends { version: number }>(latest: T, dirty: boo
     stale: dirty && base.version !== latest.version,
     adopt: (next: T = latest) => setBase(next),
   };
-}
-
-/** Asks the browser to confirm before the tab is closed or reloaded while edits are unsaved. */
-export function useUnsavedWarning(dirty: boolean) {
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
 }

@@ -92,7 +92,7 @@ describe('branch case names', () => {
     name: 'W',
     repositories: [],
     triggers: [],
-    steps: [{ id: 'a', uses: 'agent' }, { id: 'route', branch: { cases: [{ name: 'urgent', steps: [] }, { name: 'later', steps: [] }], else: [] } }],
+    steps: [{ id: 'a', uses: 'agent.run' }, { id: 'route', branch: { cases: [{ name: 'urgent', steps: [] }, { name: 'later', steps: [] }], else: [] } }],
   });
 
   it('reads them from the pinned version by the branch path', () => {

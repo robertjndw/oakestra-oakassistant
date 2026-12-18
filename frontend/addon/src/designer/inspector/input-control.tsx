@@ -7,14 +7,13 @@ import type { CatalogInput, Json } from '../../api/types';
 import { LabelMultiSelect, LabelSelect, useLabelSource } from '../../components/label-picker';
 import { wordsOf } from '../../workflows/settings';
 import { useDesigner } from '../context';
-import type { DataGroup } from '../data';
+import { type DataGroup, SCHEMA_TYPES } from '../data';
 import { FieldRow, isScalar, ListRows, MapRows, ReadOnlyValue } from './controls';
 import { IntegrationSelect, isIntegrationInput } from './integration-input';
 import { SettingBound, settingOf } from './setting-bound';
 import { TemplateText } from './template-text';
 import { offered, templateOf, ValuePicker } from './value-picker';
 
-const SCALAR_TYPES = ['string', 'integer', 'number', 'boolean', 'list<string>'];
 const LONG = 200;
 /** A default longer than this is not repeated in the description: the control shows it. */
 const SHORT_DEFAULT = 60;
@@ -23,7 +22,7 @@ const SHORT_DEFAULT = 60;
 export const inputLabel = (input: Pick<CatalogInput, 'name'>): string => wordsOf(input.name);
 
 /** What an input is for, with its default only when the default is short. */
-export function inputDescription(input: CatalogInput): string {
+function inputDescription(input: CatalogInput): string {
   const shown = input.default === undefined ? undefined : JSON.stringify(input.default);
   const short = shown !== undefined && shown.length <= SHORT_DEFAULT && !shown.includes('\\n');
   return [input.description, input.literal ? 'Must be written out; a value from an event or step is not accepted.' : '', short ? `Default: ${shown}.` : ''].filter(Boolean).join(' ');
@@ -43,7 +42,7 @@ function RepositoryOptions() {
   );
 }
 
-export const isTemplate = (v: unknown): v is string => typeof v === 'string' && v.includes('{{');
+const isTemplate = (v: unknown): v is string => typeof v === 'string' && v.includes('{{');
 
 type Mode = 'json' | 'integration' | 'label' | 'labels' | 'text' | 'number' | 'boolean' | 'enum' | 'list' | 'map' | 'schema' | 'readonly';
 
@@ -51,7 +50,7 @@ type Mode = 'json' | 'integration' | 'label' | 'labels' | 'text' | 'number' | 'b
  * How an input is shown. A string with a template in it is always text, whatever the type says,
  * because `{{ steps.x.count }}` is a legitimate value of a number, a boolean or a list.
  */
-export function modeFor(input: CatalogInput, value: Json | undefined): Mode {
+function modeFor(input: CatalogInput, value: Json | undefined): Mode {
   if (input.type === 'data') return 'json';
   if (isTemplate(value)) return 'text';
   const type = input.type;
@@ -238,7 +237,7 @@ export function InputControl({
   }
   if (mode === 'list') return row(<ListRows label={words} value={(value as string[] | undefined) ?? []} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(next.length === 0 ? undefined : next)} />);
   if (mode === 'schema') {
-    return row(<MapRows label={words} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} types={SCALAR_TYPES} max={20} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
+    return row(<MapRows label={words} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} types={SCHEMA_TYPES} max={20} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
   }
   if (mode === 'map') return row(<MapRows label={words} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
 

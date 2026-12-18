@@ -11,14 +11,14 @@ import { definitionReads, rewriteDefinition, rewriteStep, stepReads } from './re
 // `steps[0].repeat.steps[2]`, `steps[1].branch.cases[0].steps[0]`, `steps[1].branch.else[0]`,
 // `steps[2].parallel.lanes[1].steps[0]`. A list path is a step path without its last index.
 
-export type Seg = string | number;
+type Seg = string | number;
 
-export interface StepRef {
+interface StepRef {
   id: string;
   path: string;
 }
 
-export type StepKind = 'step' | 'repeat' | 'branch' | 'parallel' | 'wait' | 'end';
+type StepKind = 'step' | 'repeat' | 'branch' | 'parallel' | 'wait' | 'end';
 
 /** The ids steps may have, as the backend checks them. */
 export const ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
@@ -38,6 +38,18 @@ export function parsePath(path: string): Seg[] | undefined {
 
 export function formatPath(segs: readonly Seg[]): string {
   return segs.map((s, i) => (typeof s === 'number' ? `[${s}]` : i === 0 ? s : `.${s}`)).join('');
+}
+
+/** `obj` with `key` set to `value` in its place (appended when new), or without it for undefined, so the written key order is kept. */
+export function withKey<T extends object>(obj: T, key: string, value: unknown): T {
+  if (value === undefined) return Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key)) as T;
+  return (key in obj ? Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, k === key ? value : v])) : { ...obj, [key]: value }) as T;
+}
+
+/** The index of the trigger a key such as `triggers[2]` or `triggers[2].repository` is about. */
+export function triggerIndexOf(key: string | undefined): number | undefined {
+  const m = key ? /^triggers\[(\d+)\]/.exec(key) : null;
+  return m ? Number(m[1]) : undefined;
 }
 
 const startsWith = (segs: readonly Seg[], prefix: readonly Seg[]) => prefix.length <= segs.length && prefix.every((p, i) => segs[i] === p);
@@ -111,7 +123,7 @@ export function stepKind(step: WorkflowStep): StepKind {
   return 'step';
 }
 
-export interface ChildList {
+interface ChildList {
   /** Absolute list path, the first argument of insertStep. */
   path: string;
   /** What names the list in the flow: a case, a lane, `else`; empty for a repeat's body. */
@@ -132,7 +144,7 @@ export function childLists(step: WorkflowStep, path: string): ChildList[] {
   return [];
 }
 
-export interface Visited {
+interface Visited {
   step: WorkflowStep;
   path: string;
 }
@@ -295,7 +307,7 @@ export function moveOnto(def: WorkflowDefinition, path: string, slot: Slot): 'mo
 }
 
 /** Every id in use: steps at any depth and triggers, so a new one never collides with either. */
-export function usedIds(def: WorkflowDefinition): Set<string> {
+function usedIds(def: WorkflowDefinition): Set<string> {
   const ids = new Set<string>();
   for (const { step } of listSteps(def)) if (step.id) ids.add(step.id);
   for (const t of def.triggers ?? []) if (t.id) ids.add(t.id);
@@ -413,7 +425,7 @@ export function referencesTo(def: WorkflowDefinition, id: string): string[] {
   return [...out, ...definitionReads(def).filter((r) => r.ids.has(id)).map((r) => r.site)];
 }
 
-export interface Impact {
+interface Impact {
   id: string;
   /** Paths of the steps outside the removed one that read it. */
   readBy: string[];
@@ -451,6 +463,9 @@ export function removeTrigger(def: WorkflowDefinition, index: number): WorkflowD
 }
 
 /** The repository block of a trigger, with both lists present even where the server left one out. */
+/** A repository reference without its account: the part after the last colon, since an account's name may hold colons. */
+export const repositoryName = (ref: string): string => ref.slice(ref.lastIndexOf(':') + 1);
+
 export function repositoryOf(trigger: Trigger | undefined): RepositoryTrigger | undefined {
   const r = trigger?.repository;
   if (!isObj(r)) return undefined;
@@ -463,7 +478,7 @@ export function updateRepository(def: WorkflowDefinition, index: number, fn: (r:
   return current && updateTrigger(def, index, (t) => ({ ...t, repository: fn(current) }));
 }
 
-export interface PlacedEvent {
+interface PlacedEvent {
   /** The index of the repository trigger in `triggers`. */
   trigger: number;
   /** The index in its `events`. */

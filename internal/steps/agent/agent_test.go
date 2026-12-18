@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -81,14 +81,14 @@ func TestPrepareChecksOutTheTargetsDefaultHead(t *testing.T) {
 		p.Refs.HeadRef != "trunk" || p.ToolSet != jobapi.ToolSetEditRun {
 		t.Errorf("prepared %+v", p)
 	}
-	var in featurekit.AgentInputs
+	var in kit.AgentInputs
 	if err := json.Unmarshal(p.Inputs, &in); err != nil {
 		t.Fatal(err)
 	}
 	if in.Source != "oak/app" || len(in.Diff) != 1 || in.Diff[0].Patch != "+retry()" || in.Output["summary"] != "string" {
 		t.Errorf("inputs %+v", in)
 	}
-	wantParts := []featurekit.PromptPart{{Kind: "text", Text: "Document "}, {Kind: "value", Path: "item.title"}, {Kind: "text", Text: " from "},
+	wantParts := []kit.PromptPart{{Kind: "text", Text: "Document "}, {Kind: "value", Path: "item.title"}, {Kind: "text", Text: " from "},
 		{Kind: "value", Path: "item.url"}, {Kind: "text", Text: "."}}
 	if len(in.Prompt) != len(wantParts) {
 		t.Fatalf("parts %+v", in.Prompt)
@@ -124,7 +124,7 @@ func TestPrepareWithoutContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var in featurekit.AgentInputs
+	var in kit.AgentInputs
 	_ = json.Unmarshal(p.Inputs, &in)
 	if p.ToolSet != jobapi.ToolSetReadOnly || p.Repository != "r1" || p.Refs.HeadSHA != "aaa" || in.Source != "" {
 		t.Errorf("prepared %+v, inputs %+v", p, in)
@@ -137,7 +137,7 @@ func TestPrepareWithoutContext(t *testing.T) {
 
 func TestCaps(t *testing.T) {
 	var files []forge.FilePatch
-	for range featurekit.MaxAgentDiffFiles + 5 {
+	for range kit.MaxAgentDiffFiles + 5 {
 		files = append(files, forge.FilePatch{Path: "f", Patch: strings.Repeat("x", 4<<10)})
 	}
 	got, total, cut := capDiff(forge.Diff{Files: files})
@@ -145,7 +145,7 @@ func TestCaps(t *testing.T) {
 	for _, f := range got {
 		size += len(f.Patch)
 	}
-	if len(got) != featurekit.MaxAgentDiffFiles || total != len(files) || !cut || size > featurekit.MaxAgentDiffBytes {
+	if len(got) != kit.MaxAgentDiffFiles || total != len(files) || !cut || size > kit.MaxAgentDiffBytes {
 		t.Errorf("diff: %d files, total %d, cut %v, %d bytes", len(got), total, cut, size)
 	}
 	var cs []forge.Comment
@@ -157,7 +157,7 @@ func TestCaps(t *testing.T) {
 	for _, c := range out {
 		size += len(c.Body)
 	}
-	if n != 40 || !short || size > featurekit.MaxAgentCommentsBytes || len(out) == 0 {
+	if n != 40 || !short || size > kit.MaxAgentCommentsBytes || len(out) == 0 {
 		t.Errorf("comments: %d kept of %d, short %v, %d bytes", len(out), n, short, size)
 	}
 }

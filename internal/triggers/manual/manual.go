@@ -52,7 +52,7 @@ func fieldsOf(with map[string]any) any {
 // Block is the catalog entry and implementation of manual.started.
 func Block() triggers.Block {
 	return triggers.Block{Impl: Manual{}, Event: workflow.EventType{
-		Name: Event, Title: "Started by hand", Category: workflow.CategoryGeneral, Icon: "play", Source: workflow.SourceManual,
+		Name: Event, Title: "Form submitted", Category: workflow.CategoryGeneral, Icon: "play", Source: workflow.SourceManual,
 		// The trigger node is the form an admin fills; the event keeps
 		// saying how the run started.
 		TriggerTitle:   "Form",

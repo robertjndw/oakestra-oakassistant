@@ -17,7 +17,7 @@ import { StepCrumb, StepPage } from './pages/StepPage';
 import { WorkflowCrumb, WorkflowPage } from './pages/WorkflowPage';
 import { NewWorkflowPage } from './pages/WorkflowNewPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
-import { ConnectionsRedirect, JobsRedirect, RepositoriesRedirect, RepositoryRedirect } from './redirects';
+import { ConnectionsRedirect, JobRedirect, JobsRedirect, ModelsRedirect, RepositoriesRedirect, RepositoryRedirect } from './redirects';
 
 export default defineAddon({
   id: ADDON_ID,
@@ -61,8 +61,9 @@ export default defineAddon({
         { path: 'repositories/:repositoryId', crumb: RepositoryCrumb, Component: RepositoryPage },
       ],
     },
-    { path: 'llm-endpoints', crumb: 'Models', Component: LLMEndpointsPage },
+    { path: 'models', crumb: 'Models', Component: LLMEndpointsPage },
     // The old addresses, kept so bookmarks and links in comments still work.
+    { path: 'llm-endpoints', Component: ModelsRedirect },
     { path: 'connections', Component: ConnectionsRedirect },
     {
       path: 'repositories',
@@ -75,7 +76,7 @@ export default defineAddon({
       path: 'jobs',
       children: [
         { index: true, Component: JobsRedirect },
-        { path: ':jobId', Component: JobsRedirect },
+        { path: ':jobId', Component: JobRedirect },
       ],
     },
     // Only Settings is gated by role; the backend enforces admin rights on every call anyway.
@@ -94,7 +95,7 @@ export default defineAddon({
   ],
   settings: {
     path: 'settings',
-    description: 'Capacity, polling and automatic caps, limits per container and the container image.',
+    description: 'Capacity, polling and automatic caps, limits per job container and the container image.',
     roles: ['Admin'],
   },
   contributions: {
@@ -108,7 +109,7 @@ export default defineAddon({
           { id: 'workflows', label: 'Workflows', path: 'workflows' },
           { id: 'runs', label: 'Runs', path: 'runs' },
           { id: 'integrations', label: 'Integrations', path: 'integrations' },
-          { id: 'llm-endpoints', label: 'Models', path: 'llm-endpoints' },
+          { id: 'models', label: 'Models', path: 'models' },
           { id: 'setup', label: 'Setup', path: 'setup' },
           { id: 'settings', label: 'Settings', path: 'settings', roles: ['Admin'] },
         ],

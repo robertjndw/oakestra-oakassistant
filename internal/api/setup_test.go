@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -48,13 +47,6 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-type testRuns struct {
-	done bool
-	err  error
-}
-
-func (t *testRuns) SuccessfulDryRun(context.Context) (bool, error) { return t.done, t.err }
-
 // fullEnv is a testEnv whose API has every dependency of the LLM, settings
 // and setup routes, backed by in-process fakes.
 type fullEnv struct {
@@ -67,7 +59,6 @@ type fullEnv struct {
 	publicN int
 	// onPublic, when set, runs on every request to the public listener.
 	onPublic func()
-	runs     *testRuns
 	opts     Options
 	eng      *engine.Engine
 }
@@ -78,7 +69,6 @@ type envConfig struct {
 	mode      config.AdminAuthMode
 	in        *auth.Introspector
 	publicURL string
-	noRuns    bool
 	// wrongOakestraLogin makes Oakestra reject the addon's credentials.
 	wrongOakestraLogin bool
 }
@@ -93,7 +83,7 @@ func newFullEnv(t *testing.T, c envConfig) *fullEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &fullEnv{testEnv: base, clock: &fakeClock{t: time.Unix(1_700_000_000, 0)}, runs: &testRuns{}}
+	e := &fullEnv{testEnv: base, clock: &fakeClock{t: time.Unix(1_700_000_000, 0)}}
 	e.llm = llm.NewEndpointStore(base.db, box)
 
 	oakOpts := oakestratest.Options{}
@@ -156,9 +146,6 @@ func newFullEnv(t *testing.T, c envConfig) *fullEnv {
 		PublicURL: c.publicURL, HTTPClient: probe, SetupCacheTTL: time.Minute, Now: e.clock.Now,
 		AuthMode: c.mode, Introspector: c.in,
 	}
-	if !c.noRuns {
-		e.opts.TestRuns = e.runs
-	}
 	e.h = New(e.opts).Handler()
 	return e
 }
@@ -202,7 +189,7 @@ func (e *fullEnv) addWebhookWorkflow(name string, enabled bool) {
 	d, err := workflow.DecodeYAML([]byte(`name: ` + name + `
 triggers: [{id: alerts, event: webhook.received}]
 steps:
-  - {id: sum, uses: agent, with: {workspace: none, prompt: 'Summarize {{ event.body }}', output: {answer: string}}}
+  - {id: sum, uses: agent.run, with: {workspace: none, prompt: 'Summarize {{ event.body }}', output: {answer: string}}}
 `))
 	if err != nil {
 		e.t.Fatal(err)
@@ -305,7 +292,7 @@ func TestSetupSteps(t *testing.T) {
 		}, StepPublicURL, stepFailing, "does not answer", "OAS_PUBLIC_URL"},
 		{"public url ok", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepPublicURL) }, StepPublicURL, stepDone, "answered", ""},
 
-		{"github app none", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepConnection) }, StepConnection, stepTodo, "No connection to GitHub", "Create the GitHub App"},
+		{"github app none", "http://" + publicHost, func(e *fullEnv) { e.readyUntil(StepConnection) }, StepConnection, stepTodo, "No account for GitHub", "Create the GitHub App"},
 		{"github app bad permissions", "http://" + publicHost, func(e *fullEnv) {
 			e.readyUntil(StepConnection)
 			e.createConnection("gh")
@@ -357,7 +344,7 @@ func TestSetupSteps(t *testing.T) {
 		{"test run todo", "http://" + publicHost, func(e *fullEnv) { e.readyUntil("done") }, StepTestRun, stepTodo, "No test run", "Dry run"},
 		{"test run done", "http://" + publicHost, func(e *fullEnv) {
 			e.readyUntil("done")
-			e.runs.done = true
+			e.dryRunDone()
 		}, StepTestRun, stepDone, "finished successfully", ""},
 	}
 	for _, tc := range tests {
@@ -386,7 +373,7 @@ func TestSetupCompleteOnlyWhenAllDone(t *testing.T) {
 	if s.Complete || statuses(s) != "done,done,done,done,done,todo,done,todo" {
 		t.Fatalf("complete = %v, statuses = %s", s.Complete, statuses(s))
 	}
-	e.runs.done = true
+	e.dryRunDone()
 	e.verifyStep(StepTestRun)
 	s = e.setup()
 	if !s.Complete || statuses(s) != "done,done,done,done,done,todo,done,done" {
@@ -403,22 +390,15 @@ func TestSetupCompleteOnlyWhenAllDone(t *testing.T) {
 	}
 }
 
-// The default source reads the jobs table: blocked while the table or its
-// dry_run column does not exist, todo until a dry run is done, then done.
-func TestSetupWithoutTestRunSource(t *testing.T) {
-	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost, noRuns: true})
-	e.readyUntil("done")
-	if st := e.verifyStep(StepTestRun); st.Status != stepTodo {
-		t.Fatalf("without a source: %+v", st)
-	}
-}
-
 func TestSetupTestRunSourceError(t *testing.T) {
 	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost})
 	e.readyUntil("done")
-	e.runs.err = errors.New("disk on fire")
+	// A runs table the engine cannot read makes its query fail.
+	if _, err := e.db.ExecContext(t.Context(), `ALTER TABLE runs RENAME TO runs_gone`); err != nil {
+		t.Fatal(err)
+	}
 	st := e.verifyStep(StepTestRun)
-	if st.Status != stepFailing || strings.Contains(st.Message, "disk on fire") {
+	if st.Status != stepFailing || strings.Contains(st.Message, "runs") {
 		t.Fatalf("with a failing source: %+v", st)
 	}
 }
@@ -676,7 +656,7 @@ func TestSetupCompleteWithoutForge(t *testing.T) {
 	ep := e.createEndpoint("good")
 	e.call(http.MethodPost, Prefix+"/llm-endpoints/"+ep.ID+"/verify", "", http.StatusOK, nil)
 	e.addWebhookWorkflow("Alerts", true)
-	e.runs.done = true
+	e.dryRunDone()
 	e.verifyStep(StepTestRun)
 
 	s := e.setup()
@@ -700,5 +680,21 @@ func TestSetupOptionalForgeStepBlocksNothing(t *testing.T) {
 	}
 	if st := e.verifyStep(StepLLMEndpoint); st.Status != stepTodo || strings.Contains(st.Message, "first") {
 		t.Fatalf("llm_endpoint behind an undone optional step = %+v", st)
+	}
+}
+
+// dryRunDone stores a dry run that ended done, which is what the test run
+// step looks for.
+func (e *fullEnv) dryRunDone() {
+	e.t.Helper()
+	for _, q := range []string{
+		// Deleted, so it is not one the workflow step counts.
+		`INSERT INTO workflows (id, name, enabled, version, deleted_at, created_at, updated_at) VALUES ('w_dry', 'dry', 0, 1, 1, 1, 1)`,
+		`INSERT INTO runs (id, workflow_id, version, item_kind, item_number, dedupe_key, state, dry_run, created_at, updated_at)
+			VALUES ('u_dry', 'w_dry', 1, '', 0, 'dry', 'done', 1, 1, 1)`,
+	} {
+		if _, err := e.db.ExecContext(e.t.Context(), q); err != nil {
+			e.t.Fatal(err)
+		}
 	}
 }

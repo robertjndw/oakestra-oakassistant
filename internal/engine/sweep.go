@@ -108,8 +108,8 @@ func (e *Engine) releaseChanges(ctx context.Context) {
 			}
 		}
 		e.at("db:released")
-		if _, err := e.o.DB.ExecContext(ctx, `UPDATE run_jobs SET changes = 'released' WHERE job_key = ? AND changes = 'release'
-			AND job_id = ?`, l.key, l.job); err != nil {
+		if _, err := e.o.DB.ExecContext(ctx, `UPDATE run_jobs SET changes = ? WHERE job_key = ? AND changes = ?
+			AND job_id = ?`, changesReleased, l.key, changesRelease, l.job); err != nil {
 			e.log.Warn("engine: cannot mark a change set released", "err", err)
 		}
 	}
@@ -365,9 +365,6 @@ type OutcomeWindow struct {
 	Pending int
 	// Delay is the time between the write and the check.
 	Delay time.Duration
-	// Summary is the step type's aggregate of Outcomes (JSON null when none
-	// counts), set by OutcomeSummaries.
-	Summary json.RawMessage
 }
 
 // OutcomeWindows reads the outcomes of workflow id's steps on repository
@@ -411,21 +408,4 @@ func (e *Engine) OutcomeWindows(ctx context.Context, workflowID, repoID string, 
 		}
 	}
 	return out, rows.Err()
-}
-
-// OutcomeSummaries is OutcomeWindows with each window's Summary filled in
-// by its step type.
-func (e *Engine) OutcomeSummaries(ctx context.Context, workflowID, repoID string, since time.Time) ([]OutcomeWindow, error) {
-	wins, err := e.OutcomeWindows(ctx, workflowID, repoID, since)
-	if err != nil {
-		return nil, err
-	}
-	for i := range wins {
-		if c, ok := e.impl(wins[i].Uses).(steps.OutcomeChecker); ok {
-			if wins[i].Summary, err = c.SummarizeOutcomes(wins[i].Outcomes); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return wins, nil
 }

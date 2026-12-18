@@ -97,7 +97,7 @@ func (h *harness) reactions(s forge.Subject) []forge.Reaction {
 }
 
 func TestTemplateReview(t *testing.T) {
-	for _, id := range []string{"review", "review-apply"} {
+	for _, id := range []string{"review", "review-request-changes"} {
 		t.Run(id+"/done by command", func(t *testing.T) {
 			h := newHarness(t)
 			h.save(template(t, id))
@@ -132,7 +132,7 @@ func TestTemplateReview(t *testing.T) {
 		t.Run(id+"/failed then retried", func(t *testing.T) {
 			h := newHarness(t)
 			h.save(template(t, id))
-			h.results["review"] = func(int) string { return failJob }
+			h.results["review.run"] = func(int) string { return failJob }
 			p := h.pull("alice")
 			h.handle(h.command(forge.PullSubject(p.Number), "maint", "/oak review"))
 			h.settle()
@@ -140,7 +140,7 @@ func TestTemplateReview(t *testing.T) {
 			if r.Reason == "" || r.EndStep != "review" {
 				t.Errorf("reason %q at %q", r.Reason, r.EndStep)
 			}
-			delete(h.results, "review")
+			delete(h.results, "review.run")
 			if _, err := h.e.Retry(t.Context(), r.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -191,7 +191,7 @@ func TestTemplateReview(t *testing.T) {
 }
 
 func TestTemplateTriage(t *testing.T) {
-	for _, id := range []string{"triage", "triage-apply"} {
+	for _, id := range []string{"triage", "triage-with-writes"} {
 		t.Run(id+"/bug starts enrichment", func(t *testing.T) {
 			h := newHarness(t)
 			h.save(template(t, id))
@@ -217,7 +217,7 @@ func TestTemplateTriage(t *testing.T) {
 			if enr.ParentRunID != tri.ID || enr.Automatic {
 				t.Errorf("enrichment run %+v", enr)
 			}
-			if id == "triage-apply" {
+			if id == "triage-with-writes" {
 				h.wantStep(tri.ID, "labels", StateDone, "")
 				h.wantStep(tri.ID, "assign", StateDone, "")
 				h.wantStep(tri.ID, "issue_type", StateDone, "")
@@ -227,7 +227,7 @@ func TestTemplateTriage(t *testing.T) {
 		t.Run(id+"/not a bug, no assignee", func(t *testing.T) {
 			h := newHarness(t)
 			h.save(template(t, id))
-			h.results["triage"] = func(int) string {
+			h.results["triage.run"] = func(int) string {
 				return `{"outputs":{"result":{},"type":"feature","confidence":0.9,"labels":[],"draft":{"type":"feature"}}}`
 			}
 			is := h.issue("alice", "Idea", "Add a thing.")
@@ -236,7 +236,7 @@ func TestTemplateTriage(t *testing.T) {
 			r := h.wantRun(h.only().ID, StateDone, StateDone)
 			h.wantStep(r.ID, "enrich", StateSkipped, "")
 			h.wantStep(r.ID, "comment", StateDone, "")
-			if id == "triage-apply" {
+			if id == "triage-with-writes" {
 				h.wantStep(r.ID, "assign", StateSkipped, "")
 				h.wantStep(r.ID, "issue_type", StateSkipped, "")
 			}
@@ -244,7 +244,7 @@ func TestTemplateTriage(t *testing.T) {
 		t.Run(id+"/failed", func(t *testing.T) {
 			h := newHarness(t)
 			h.save(template(t, id))
-			h.results["triage"] = func(int) string { return failJob }
+			h.results["triage.run"] = func(int) string { return failJob }
 			is := h.issue("alice", "Crash", "It crashes.")
 			h.handle(issueEvent(forge.EventIssueOpened, is))
 			h.settle()
@@ -254,7 +254,7 @@ func TestTemplateTriage(t *testing.T) {
 }
 
 func TestTemplateEnrichment(t *testing.T) {
-	for _, id := range []string{"enrichment", "enrichment-apply"} {
+	for _, id := range []string{"enrichment", "enrichment-verdict-label"} {
 		t.Run(id+"/bug label", func(t *testing.T) {
 			h := newHarness(t)
 			h.save(template(t, id))
@@ -305,7 +305,7 @@ func TestTemplateEnrichment(t *testing.T) {
 		t.Run(id+"/failed", func(t *testing.T) {
 			h := newHarness(t)
 			h.save(template(t, id))
-			h.results["enrich"] = func(int) string { return failJob }
+			h.results["enrich.run"] = func(int) string { return failJob }
 			is := h.issue("alice", "Crash", "It crashes.", "bug")
 			h.handle(issueEvent(forge.EventIssueOpened, is))
 			h.settle()
@@ -413,7 +413,7 @@ func (h *harness) closePull(p forge.PullRequest, merged bool) {
 func TestTemplateFixIssue(t *testing.T) {
 	t.Run("approved, feedback, merged", func(t *testing.T) {
 		h := newHarness(t)
-		_, r := h.startFix("fix-issue")
+		_, r := h.startFix("fix-with-approval")
 		h.wantRun(r.ID, StateWaiting, "")
 		h.approve(r.ID, "maint")
 		h.wantStep(r.ID, "approval", StateDone, "approved")
@@ -441,7 +441,7 @@ func TestTemplateFixIssue(t *testing.T) {
 	})
 	t.Run("approved by command, closed, hand over after five rounds", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue")
+		is, r := h.startFix("fix-with-approval")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 		h.settle()
 		p := h.openedPull(r.ID)
@@ -480,7 +480,7 @@ func TestTemplateFixIssue(t *testing.T) {
 	})
 	t.Run("revised until the rounds are used up, never approved", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue")
+		is, r := h.startFix("fix-with-approval")
 		for range 20 {
 			h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix differently"))
 			h.settle()
@@ -503,7 +503,7 @@ func TestTemplateFixIssue(t *testing.T) {
 		h.results["fix.implement"] = func(int) string {
 			return `{"outcome":"blocked","outputs":{"reason":"The code is generated."}}`
 		}
-		is, r := h.startFix("fix-issue")
+		is, r := h.startFix("fix-with-approval")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 		h.settle()
 		h.wantRun(r.ID, StateFailed, "blocked")
@@ -511,7 +511,7 @@ func TestTemplateFixIssue(t *testing.T) {
 	})
 	t.Run("expired", func(t *testing.T) {
 		h := newHarness(t)
-		_, r := h.startFix("fix-issue")
+		_, r := h.startFix("fix-with-approval")
 		h.clock.Advance(15 * 24 * time.Hour)
 		h.settle()
 		h.wantRun(r.ID, StateCancelled, "timeout")
@@ -519,7 +519,7 @@ func TestTemplateFixIssue(t *testing.T) {
 	})
 	t.Run("stopped on the pull request", func(t *testing.T) {
 		h := newHarness(t)
-		is, r := h.startFix("fix-issue")
+		is, r := h.startFix("fix-with-approval")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 		h.settle()
 		p := h.openedPull(r.ID)
@@ -534,7 +534,7 @@ func TestTemplateFixIssue(t *testing.T) {
 	t.Run("pull request failed to open", func(t *testing.T) {
 		h := newHarness(t)
 		h.behave["forge.open_pull"] = failAction
-		is, r := h.startFix("fix-issue")
+		is, r := h.startFix("fix-with-approval")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 		h.settle()
 		h.wantRun(r.ID, StateFailed, StateFailed)
@@ -605,7 +605,7 @@ func TestChangesOnThePinnedCommit(t *testing.T) {
 		t.Run(tt.pin, func(t *testing.T) {
 			h := newHarness(t)
 			h.checkout = tt.pin
-			_, r := h.startFix("fix-issue")
+			_, r := h.startFix("fix-with-approval")
 			h.approve(r.ID, "maint")
 			code := h.stepRows(r.ID, "code")
 			if len(code) != 1 || code[0].State != tt.state {

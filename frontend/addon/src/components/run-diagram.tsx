@@ -11,7 +11,7 @@ import { mapProblems } from '../designer/problems';
 import type { RunOverlay } from '../designer/run-overlay';
 import { stateText } from '../designer/run-overlay';
 import { stepValues } from '../designer/samples';
-import { type Node, StepLine } from './run-steps';
+import { type Node, RunNamesProvider, runNames, StepLine } from './run-steps';
 import { BackendErrorAlert } from './backend-error';
 import { Skeleton } from '@oakestra/ui';
 
@@ -47,6 +47,7 @@ export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRu
   const layout = useMemo(() => layoutDefinition(definition), [definition]);
   const samples = useMemo(() => ({ label: 'run shown', values: stepValues(steps) }), [steps]);
   const rows = useMemo(() => new Map(steps.map((s) => [rowKey(s.path, s.iteration ?? ''), s])), [steps]);
+  const names = useMemo(() => runNames(catalog, definition), [catalog, definition]);
 
   /** How many rounds the repeat at `repeat` ran, inside the rounds of its containers named by `outer`. */
   const roundsIn = (repeat: string, outer: string) => {
@@ -118,9 +119,11 @@ export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRu
             </div>
           ) : null}
           {node ? (
-            <ol aria-label="Selected step">
-              <StepLine node={node} repositoryId={repositoryId} dryRun={dryRun} runId={runId} bare />
-            </ol>
+            <RunNamesProvider names={names}>
+              <ol aria-label="Selected step">
+                <StepLine node={node} repositoryId={repositoryId} dryRun={dryRun} runId={runId} bare />
+              </ol>
+            </RunNamesProvider>
           ) : selected && /^(steps|finally)\[/.test(selected) ? (
             <p className="oas:text-sm oas:text-muted-foreground">{stateText(undefined)}: this step did not run in the round shown.</p>
           ) : (
@@ -137,7 +140,7 @@ export default function RunDiagram({ workflowId, version, steps, repositoryId, d
   const pinned = useWorkflowVersion(workflowId, version);
   const catalog = useWorkflowCatalog();
   if (pinned.isError) return <BackendErrorAlert title="Could not load the version this run used" error={pinned.error} />;
-  if (catalog.isError) return <BackendErrorAlert title="Could not load the list of blocks" error={catalog.error} />;
+  if (catalog.isError) return <BackendErrorAlert title="Could not load the list of steps" error={catalog.error} />;
   if (!pinned.data || !catalog.data) return <Skeleton className="oas:h-[34rem] oas:w-full" />;
   return <RunDiagramView definition={pinned.data.definition} catalog={catalog.data} steps={steps} repositoryId={repositoryId} dryRun={dryRun} runId={runId} />;
 }

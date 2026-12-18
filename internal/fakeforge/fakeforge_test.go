@@ -26,10 +26,10 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/github"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/runner"
 )
@@ -260,7 +260,7 @@ func (e *env) mintToken(t *testing.T, p perms) string {
 	return out.Token
 }
 
-// TestModelServer runs the endpoint self-checks and each feature's agent
+// TestModelServer runs the endpoint self-checks and each step type's agent
 // loop against the scripted model, over a real checkout.
 func TestModelServer(t *testing.T) {
 	e := newEnv(t)
@@ -294,13 +294,13 @@ func TestModelServer(t *testing.T) {
 		BaseSHA: pr.BaseSHA, BaseRef: "main"}, dir); err != nil {
 		t.Fatal(err)
 	}
-	inputs, _ := json.Marshal(featurekit.ReviewInputs{ChangedFiles: []featurekit.ChangedFile{{Path: "calc.go", Status: "modified", Additions: 5}}})
+	inputs, _ := json.Marshal(kit.ReviewInputs{ChangedFiles: []kit.ChangedFile{{Path: "calc.go", Status: "modified", Additions: 5}}})
 
-	runFeature := func(feature string, spec jobapi.Spec) json.RawMessage {
+	runKit := func(kitID string, spec jobapi.Spec) json.RawMessage {
 		t.Helper()
-		kit, _ := featurekit.Lookup(feature)
-		spec.Feature = feature
-		p, err := kit.Prompt(ctx, spec, featurekit.Workspace{Dir: dir, Git: runner.Git(dir)})
+		k, _ := kit.Lookup(kitID)
+		spec.Kit = kitID
+		p, err := k.Prompt(ctx, spec, kit.Workspace{Dir: dir, Git: runner.Git(dir)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -309,19 +309,19 @@ func TestModelServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		loop := &agent.Loop{Client: llm.New(cfg), Model: cfg.Model, System: p.System, User: p.User, Tools: tools,
-			ResultSchema: kit.Schema()}
+			ResultSchema: k.Schema()}
 		out, err := loop.Run(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if out.Stop != agent.StopFinished || out.Transcript.ToolCalls < 1 {
-			t.Fatalf("%s: stop %s (%s) after %d tool calls", feature, out.Stop, out.Detail, out.Transcript.ToolCalls)
+			t.Fatalf("%s: stop %s (%s) after %d tool calls", kitID, out.Stop, out.Detail, out.Transcript.ToolCalls)
 		}
 		return out.Result
 	}
 
-	var review featurekit.ReviewResult
-	_ = json.Unmarshal(runFeature(featurekit.PRReviewID, jobapi.Spec{Repo: jobapi.Repo{HeadSHA: pr.HeadSHA, BaseSHA: pr.BaseSHA,
+	var review kit.ReviewResult
+	_ = json.Unmarshal(runKit(kit.ReviewID, jobapi.Spec{Repo: jobapi.Repo{HeadSHA: pr.HeadSHA, BaseSHA: pr.BaseSHA,
 		BaseRef: "main", HeadRef: pr.HeadRef}, Subject: jobapi.Subject{Kind: jobapi.SubjectPull, Number: pr.Number, Title: pr.Title},
 		Inputs: inputs}), &review)
 	diff, _ := e.gh.GetPullDiff(ctx, repo, pr.Number)
@@ -332,12 +332,12 @@ func TestModelServer(t *testing.T) {
 	}
 
 	issue := jobapi.Spec{Repo: jobapi.Repo{DefaultRef: "main"}, Subject: jobapi.Subject{Kind: jobapi.SubjectIssue, Number: 2, Title: "Add is wrong"}}
-	var triage featurekit.TriageResult
-	_ = json.Unmarshal(runFeature(featurekit.IssueTriageID, issue), &triage)
-	if triage.Type != featurekit.TypeBug || len(triage.AssigneeCandidates) != 1 || triage.AssigneeCandidates[0].Login != Codeowner {
+	var triage kit.TriageResult
+	_ = json.Unmarshal(runKit(kit.TriageID, issue), &triage)
+	if triage.Type != kit.TypeBug || len(triage.AssigneeCandidates) != 1 || triage.AssigneeCandidates[0].Login != Codeowner {
 		t.Errorf("triage = %+v", triage)
 	}
-	runFeature(featurekit.BugEnrichmentID, issue)
+	runKit(kit.EnrichID, issue)
 }
 
 func TestGitRefusesPushAndStrangers(t *testing.T) {
@@ -393,11 +393,11 @@ func TestDecisionModel(t *testing.T) {
 	}
 
 	threshold := 0.7
-	in, _ := json.Marshal(featurekit.TriageInputs{Labels: []featurekit.LabelInfo{{Name: "bug"}, {Name: "documentation"}},
-		MaxLabels: 3, Depth: featurekit.DepthFast, MinConfidence: &threshold})
+	in, _ := json.Marshal(kit.TriageInputs{Labels: []kit.LabelInfo{{Name: "bug"}, {Name: "documentation"}},
+		MaxLabels: 3, Depth: kit.DepthFast, MinConfidence: &threshold})
 	spec := jobapi.Spec{Subject: jobapi.Subject{Kind: jobapi.SubjectIssue, Number: 2, Title: "Add is wrong"}, Inputs: in}
-	kit, _ := featurekit.Lookup(featurekit.IssueTriageID)
-	dk, ok := kit.(featurekit.Decider)
+	k, _ := kit.Lookup(kit.TriageID)
+	dk, ok := k.(kit.Decider)
 	if !ok {
 		t.Fatal("the triage kit is no Decider")
 	}
@@ -422,7 +422,7 @@ func TestDecisionModel(t *testing.T) {
 		answers.Answers[id] = jobapi.DecisionAnswer{Choice: a.Choice, Yes: a.Yes, Score: a.Score, Probabilities: a.Probabilities}
 	}
 	d, err := dk.Apply(spec, plan, answers)
-	if err != nil || !d.Complete || d.Fields["type"] != featurekit.TypeBug {
+	if err != nil || !d.Complete || d.Fields["type"] != kit.TypeBug {
 		t.Fatalf("decided = %+v, %v", d, err)
 	}
 	if labels, _ := d.Fields["labels"].([]string); len(labels) != 1 || labels[0] != "bug" {
@@ -465,7 +465,7 @@ func TestFixFlow(t *testing.T) {
 	}
 	e.control(http.MethodPost, "/issues/999/assignees", map[string][]string{"logins": {"bob"}}, nil, http.StatusNotFound)
 
-	plan, err := e.gh.UpsertComment(ctx, repo, forge.IssueSubject(created.Number), "oakassistant:fix_issue", "the plan")
+	plan, err := e.gh.UpsertComment(ctx, repo, forge.IssueSubject(created.Number), "oakassistant:fix", "the plan")
 	if err != nil {
 		t.Fatal(err)
 	}

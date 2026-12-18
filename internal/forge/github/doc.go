@@ -262,7 +262,7 @@
 // PATCH /issues/{n} taking the issue
 // type's name in "type" with issues:write, and the issue's "type" object
 // carrying it in "name"; that an App's bot cannot be requested as a
-// reviewer (so Capabilities.ReviewRequests is only true with a handle);
+// reviewer (so review requests only reach the bot through a handle);
 // DELETE .../pulls/{n}/requested_reviewers with {"reviewers": [login]}
 // under pull_requests:write answering 200 also for a login that was not
 // requested; the Git Data API as CommitFiles uses it (base64 blobs, a

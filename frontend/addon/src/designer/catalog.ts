@@ -1,6 +1,6 @@
 import type { Catalog, CatalogEvent, CatalogGroup, CatalogPreset, CatalogStep, CatalogTrigger, Condition, Json, Match, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
 import { itemTypeOf } from './data';
-import { repositoryOf, stepKind, uniqueId } from './model';
+import { placementRefusal, repositoryOf, stepKind, uniqueId } from './model';
 
 /** Event sources that bring no issue or pull request with them. */
 export const ITEMLESS_SOURCES = new Set(['webhook', 'schedule', 'manual']);
@@ -13,6 +13,9 @@ export function stepType(catalog: Catalog, step: WorkflowStep): CatalogStep | un
   return step.uses ? catalog.steps.find((s) => s.id === step.uses) : undefined;
 }
 
+/** The one phrase for an agent step everywhere it is marked: picker rows, nodes and the inspector. */
+export const CONTAINER_TEXT = 'Runs in its own container';
+
 /** True when the step starts a job container on Oakestra (an agent); control steps and actions run inside the server. */
 export function runsInContainer(catalog: Catalog, step: WorkflowStep): boolean {
   return stepType(catalog, step)?.kind === 'agent';
@@ -24,7 +27,7 @@ export function lacksItem(def: WorkflowDefinition, catalog: Catalog): boolean {
   return triggers.length > 0 && triggers.every((t) => triggerKindOf(catalog, t) === 'itemless');
 }
 
-export const NO_ITEM_REASON = 'Needs an issue or pull request, and this workflow\'s triggers do not provide one.';
+const NO_ITEM_REASON = 'Needs an issue or pull request, and this workflow\'s triggers do not provide one.';
 
 export interface Title {
   title: string;
@@ -35,7 +38,7 @@ export interface Title {
 const CONTROL_TITLES: Record<string, Title> = {
   wait: { title: 'Wait', icon: 'hourglass', subtitle: 'Waits for an event or a timeout' },
   repeat: { title: 'Repeat', icon: 'repeat' },
-  branch: { title: 'Branch', icon: 'git-branch', subtitle: 'If / else' },
+  branch: { title: 'If / else', icon: 'git-branch', subtitle: 'Runs the steps of the first case that holds' },
   parallel: { title: 'Parallel', icon: 'git-fork', subtitle: 'Lanes that run together' },
   end: { title: 'End the run', icon: 'square' },
 };
@@ -88,7 +91,8 @@ export interface PaletteTab {
   rank: number;
 }
 
-export interface PaletteEntry {
+/** What the pickers show of an entry: everything but how it is built. */
+export interface PickerEntry {
   id: string;
   title: string;
   description: string;
@@ -98,15 +102,15 @@ export interface PaletteEntry {
   badge?: string;
   /** Words that find the entry in a search without being in its text. */
   keywords?: string[];
-  /** The tabs it is listed under besides "All"; every one of an entry's tabs lists it. */
+  /** The tabs it is listed under besides "All"; every one of an entry's tabs lists it. Entries without any (the triggers) are shown as one list. */
   tabs?: PaletteTab[];
-  /** A step is built when it is chosen, so its id is free at that moment. */
-  make: (def: WorkflowDefinition) => WorkflowStep;
   /** Why it cannot be added here; set entries are shown but not selectable. */
   disabled?: string;
+  /** The page that removes the reason it is disabled. */
+  fix?: 'integrations';
   /** Starts a job container on Oakestra when it runs, see `runsInContainer`. */
   container?: boolean;
-  /** Does more on the forge than comment: labels, assignees, issues, commits, pull requests. */
+  /** Does more on the code host than comment: labels, assignees, issues, commits, pull requests. */
   changes?: boolean;
   /** What it needs from the run, as words for the picker's details. */
   needs?: string;
@@ -118,7 +122,12 @@ export interface PaletteEntry {
   variantOf?: string;
 }
 
-export const FLOW_CONTROL = 'Flow control';
+interface PaletteEntry extends PickerEntry {
+  /** A step is built when it is chosen, so its id is free at that moment. */
+  make: (def: WorkflowDefinition) => WorkflowStep;
+}
+
+const FLOW_CONTROL = 'Flow control';
 const AGENT_BADGE = 'AI';
 
 const CONTROLS: Omit<PaletteEntry, 'make'>[] = [
@@ -126,7 +135,7 @@ const CONTROLS: Omit<PaletteEntry, 'make'>[] = [
   { id: 'control:filter', title: 'Filter', keywords: ['stop', 'only if', 'condition'], description: 'Continue only when a condition holds; otherwise end the run as filtered.', category: FLOW_CONTROL, icon: 'filter' },
   { id: 'control:wait', title: 'Wait', description: 'Pause the run until an event or a timeout.', category: FLOW_CONTROL, icon: 'hourglass' },
   { id: 'control:repeat', title: 'Repeat', keywords: ['loop'], description: 'Run steps again until a condition holds or a maximum is reached.', category: FLOW_CONTROL, icon: 'repeat' },
-  { id: 'control:parallel', title: 'Run in parallel', keywords: ['parallel', 'lanes', 'fork'], description: 'Run lanes of steps side by side and continue when all finish.', category: FLOW_CONTROL, icon: 'git-fork' },
+  { id: 'control:parallel', title: 'Parallel', keywords: ['run in parallel', 'lanes', 'fork'], description: 'Run lanes of steps side by side and continue when all finish.', category: FLOW_CONTROL, icon: 'git-fork' },
   { id: 'control:end', title: 'End the run', keywords: ['stop', 'finish'], description: 'Stop here with a state, an outcome and a reason.', category: FLOW_CONTROL, icon: 'square' },
 ];
 
@@ -138,7 +147,8 @@ function makeControl(kind: string, def: WorkflowDefinition): WorkflowStep {
     case 'repeat':
       return { id, repeat: { max: 3, steps: [] } };
     case 'branch':
-      return { id, branch: { cases: [{ name: 'case_1', if: { field: 'event.name', is: 'manual' }, steps: [] }] } };
+      // The case starts with the empty condition row the editor offers, so nothing is chosen on the author's behalf.
+      return { id, branch: { cases: [{ name: 'case_1', if: { field: '', is: '' }, steps: [] }] } };
     case 'parallel':
       return { id, parallel: { lanes: [{ name: 'lane_1', steps: [] }, { name: 'lane_2', steps: [] }] } };
     case 'filter':
@@ -149,25 +159,10 @@ function makeControl(kind: string, def: WorkflowDefinition): WorkflowStep {
   }
 }
 
-/** The lane a list path is inside, if any: wait, end and a nested parallel are not allowed there. */
-function inLane(listPath: string): boolean {
-  return /\.parallel\.lanes\[\d+\]\.steps/.test(listPath);
-}
-
 const AI_GROUP = 'ai';
 
-/** The tabs of the step picker. A server that sends none gets the same four, built from the categories it has. */
-export function paletteGroups(catalog: Catalog): CatalogGroup[] {
-  if (catalog.groups && catalog.groups.length > 0) return catalog.groups;
-  const fixed = new Set(['AI', FLOW_CONTROL, 'Messages and HTTP']);
-  const rest = [...new Set(catalog.steps.map((s) => s.category ?? (s.kind === 'agent' ? 'Agents' : 'Actions')).filter((c) => !fixed.has(c)))];
-  return [
-    { id: AI_GROUP, title: 'AI', categories: ['AI'] },
-    { id: 'flow', title: FLOW_CONTROL, categories: [FLOW_CONTROL] },
-    { id: 'code', title: 'Code and repositories', categories: rest },
-    { id: 'messages', title: 'Messages and HTTP', categories: ['Messages and HTTP'] },
-  ];
-}
+/** The tabs of the step picker, as the server groups the categories. */
+export const paletteGroups = (catalog: Catalog): CatalogGroup[] => catalog.groups;
 
 const NO_ITEM_PRESET = 'Reads an issue or pull request, which this workflow does not have. The plain Agent step works here.';
 const NO_DIFF_PRESET = 'Reads the diff of a pull request, and this workflow only gets issues.';
@@ -181,7 +176,7 @@ function presetReason(p: CatalogPreset, noItem: boolean, issueOnly: boolean): st
 }
 
 function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): PaletteEntry[] {
-  const category = t.category ?? (t.kind === 'agent' ? 'Agents' : 'Actions');
+  const category = t.category;
   const disabled = t.needs === 'item' && noItem ? NO_ITEM_REASON : undefined;
   const badge = t.kind === 'agent' ? AGENT_BADGE : undefined;
   const facts = {
@@ -194,14 +189,15 @@ function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): Palet
   const plain: PaletteEntry = {
     id: `step:${t.id}`,
     title: t.title ?? t.id,
-    description: t.id === 'agent' && (t.presets?.length ?? 0) > 0 ? 'Runs a prompt you write.' : t.description,
+    description: t.id === 'agent.run' && (t.presets?.length ?? 0) > 0 ? 'Runs a prompt you write.' : t.description,
     category,
     icon: t.icon,
     badge,
     disabled,
     ...facts,
     make: (d) => {
-      const step: WorkflowStep = { id: uniqueId(d, t.id.replaceAll('.', '_')), uses: t.id };
+      // The run verb adds nothing to a step's name: an agent.run step is called agent.
+      const step: WorkflowStep = { id: uniqueId(d, t.id.replace(/\.run$/, '').replaceAll('.', '_')), uses: t.id };
       const defaults = withDefaults();
       if (Object.keys(defaults).length > 0) step.with = defaults;
       return step;
@@ -232,13 +228,13 @@ function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): Palet
  */
 function suggestions(noItem: boolean, item: 'issue' | 'pull' | 'item'): string[] {
   const fitting = noItem
-    ? ['step:http.request', 'step:notify.send', 'step:forge.create_issue']
+    ? ['step:http.request', 'step:notify.send', 'step:forge.open_issue']
     : item === 'issue'
-      ? ['step:triage', 'step:forge.comment', 'step:forge.add_labels']
+      ? ['step:triage.run', 'step:forge.comment', 'step:forge.add_labels']
       : item === 'pull'
-        ? ['step:review', 'step:review.post', 'step:forge.comment']
+        ? ['step:review.run', 'step:review.post', 'step:forge.comment']
         : ['step:forge.comment', 'step:forge.add_labels'];
-  return [...fitting, 'step:agent', 'control:branch'];
+  return [...fitting, 'step:agent.run', 'control:branch'];
 }
 
 /** At most this many suggestions, so the group stays a shortcut rather than a second catalog. */
@@ -247,19 +243,10 @@ const MAX_SUGGESTED = 6;
 /** What can be added to the list at `listPath`, with the reason for each that cannot. */
 export function paletteEntries(def: WorkflowDefinition, catalog: Catalog, listPath: string): PaletteEntry[] {
   const noItem = lacksItem(def, catalog);
-  const lane = inLane(listPath);
   const controls = CONTROLS.map((c): PaletteEntry => {
     const kind = c.id.slice('control:'.length);
-    // A filter is an end step, so it goes where an end does not.
-    const endLike = kind === 'end' || kind === 'filter';
-    const blocked = lane && (kind === 'wait' || endLike || kind === 'parallel');
-    const inFinally = listPath === 'finally' || listPath.startsWith('finally[');
-    const noFinally = inFinally && (kind === 'wait' || kind === 'repeat' || endLike);
-    return {
-      ...c,
-      make: (d) => makeControl(kind, d),
-      disabled: blocked ? 'A parallel lane cannot contain a wait, an end or another parallel, at any depth.' : noFinally ? 'The finally steps hold only step types, branches and parallels.' : undefined,
-    };
+    // The same rule a drop is judged by, so the picker and the canvas give one reason.
+    return { ...c, make: (d) => makeControl(kind, d), disabled: placementRefusal(makeControl(kind, def), listPath) };
   });
   const steps = catalog.steps.flatMap((t) => stepEntries(t, noItem, !noItem && itemTypeOf(def, catalog) === 'issue'));
   const groups = paletteGroups(catalog);
@@ -304,10 +291,10 @@ export function matches(entry: { title: string; description: string; category: s
   return q === '' || [entry.title, entry.description, entry.category, ...(entry.keywords ?? [])].some((t) => t.toLowerCase().includes(q));
 }
 
-export type TriggerKind = 'item' | 'itemless';
+type TriggerKind = 'item' | 'itemless';
 
 /** Whether a trigger is about an issue or pull request (a repository trigger) or about none (webhook, schedule, form). */
-export function triggerKindOf(catalog: Catalog, t: Trigger): TriggerKind | undefined {
+function triggerKindOf(catalog: Catalog, t: Trigger): TriggerKind | undefined {
   if (repositoryOf(t)) return 'item';
   const e = eventOf(catalog, t.event);
   if (!e) return undefined;
@@ -317,42 +304,20 @@ export function triggerKindOf(catalog: Catalog, t: Trigger): TriggerKind | undef
 // Short, because it repeats on every refused entry; the server's full wording (triggers are all about an
 // issue or pull request or all without one) is boiled down to the reason.
 const REASON_ITEMLESS = 'Cannot be combined with a Repository trigger. Make a second workflow for this.';
-const REASON_ITEM = 'Cannot be combined with a webhook, schedule or form trigger. Make a second workflow for this.';
-export const NO_CONNECTION_REASON = 'Needs an account, such as a GitHub App, to watch repositories.';
+const REASON_ITEM = 'Cannot be combined with a Webhook, Schedule or Form trigger. Make a second workflow for this.';
+const NO_CONNECTION_REASON = 'Needs an account, such as a GitHub App, to watch repositories.';
+
+/** once_per in words, for the workflow's setting and a matcher's options. */
+export const ONCE_PER_WORDS: Record<string, string> = { item: 'One run per issue or pull request', head: 'One run per new commit', event: 'A run for every event' };
 
 /** The five-field cron of a new schedule: every hour on the hour. */
 export const DEFAULT_CRON = '0 * * * *';
 
-export interface TriggerEntry {
-  id: string;
-  title: string;
-  description: string;
-  category: string;
-  icon?: string;
-  disabled?: string;
-  /** Where to go to remove the reason it is disabled. */
-  fix?: 'integrations';
+interface TriggerEntry extends PickerEntry {
   make: (def: WorkflowDefinition) => Trigger;
 }
 
-/** What a server without the grouped triggers in its catalog would have offered: the same four nodes. */
-function fallbackTriggers(catalog: Catalog): CatalogTrigger[] {
-  const repository: CatalogTrigger = {
-    id: 'repository',
-    title: 'Repository',
-    description: 'Something happens in a repository: an issue or pull request opens, a comment names a command, and more.',
-    icon: 'folder-git-2',
-    category: 'Triggers',
-    events: catalog.events.filter((e) => !ITEMLESS_SOURCES.has(e.source ?? '') && !e.watched).map((e) => e.name),
-    requires: 'connection',
-  };
-  const rest = catalog.events
-    .filter((e) => ITEMLESS_SOURCES.has(e.source ?? ''))
-    .map((e): CatalogTrigger => ({ id: e.source ?? e.name, title: e.title ?? e.name, description: e.description, icon: e.icon, category: 'Triggers', events: [e.name] }));
-  return [repository, ...rest];
-}
-
-export const catalogTriggers = (catalog: Catalog): CatalogTrigger[] => catalog.triggers ?? fallbackTriggers(catalog);
+export const catalogTriggers = (catalog: Catalog): CatalogTrigger[] => catalog.triggers;
 
 function makeEventTrigger(e: CatalogEvent | undefined, name: string, def: WorkflowDefinition): Trigger {
   const trigger: Trigger = { event: name };
@@ -387,7 +352,7 @@ export function triggerEntries(catalog: Catalog, def: WorkflowDefinition | undef
       id: `trigger:${t.id}`,
       title: t.title,
       description: t.description,
-      category: t.category ?? 'Triggers',
+      category: t.category,
       icon: t.icon,
       disabled: needsAccount ? NO_CONNECTION_REASON : refuse(kind),
       fix: needsAccount ? 'integrations' : undefined,
@@ -404,7 +369,7 @@ const EVENT_GROUPS: { title: string; test: (e: CatalogEvent) => boolean }[] = [
   { title: 'Other workflows', test: (e) => e.source === 'workflow' },
 ];
 
-export interface EventGroup {
+interface EventGroup {
   title: string;
   events: CatalogEvent[];
 }
@@ -412,14 +377,15 @@ export interface EventGroup {
 /** The events a repository trigger offers: those with an item that start a run, never the ones only a wait watches. */
 export function repositoryEventGroups(catalog: Catalog): EventGroup[] {
   const listed = catalogTriggers(catalog).find((t) => t.id === 'repository')?.events;
-  const offered = catalog.events.filter((e) => (listed ? listed.includes(e.name) : !e.watched && !ITEMLESS_SOURCES.has(e.source ?? '')));
+  const offered = catalog.events.filter((e) => listed?.includes(e.name));
   return EVENT_GROUPS.map((g) => ({ title: g.title, events: offered.filter(g.test) })).filter((g) => g.events.length > 0);
 }
 
-/** What a trigger node is called: Repository, or its event's title. */
+/** What a trigger node is called: the catalog's trigger node that holds its event (Repository, Webhook, Form), else the event's title. */
 export function triggerTitle(catalog: Catalog, t: Trigger): string {
   if (repositoryOf(t)) return 'Repository';
-  return eventOf(catalog, t.event)?.title ?? t.event ?? 'Trigger';
+  const node = t.event ? catalogTriggers(catalog).find((n) => n.id !== 'repository' && n.events.includes(t.event!)) : undefined;
+  return node?.title ?? eventOf(catalog, t.event)?.title ?? t.event ?? 'Trigger';
 }
 
 /** A matcher in plain words: the event's title, or the command as it is written. */

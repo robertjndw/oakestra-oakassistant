@@ -2,19 +2,18 @@
 // Oakestra one_shot service, serves the job API the runner talks to
 // (Handler, mounted on the public listener under /internal/v1/jobs/)
 // including the LLM proxy, and hands accepted results to the job's owner.
-// A job's feature column only picks the runner's kit (featurekit); what
+// A job's kit column only picks the runner's kit (kit); what
 // the job is for is its owner's business.
 //
 // # Owners
 //
-// Every job belongs to an Owner, named on the row (jobs.owner, migration
-// 00015) and registered with AddOwner under that name, so a restarted
-// server hands each job back to the owner it was queued by. Rows from
-// before owners existed carry "features", the fixed features, which are
-// gone; their rows stay readable (List, Get). Enqueue needs the owner and the owner's own idempotency
-// key (jobs.dedupe_key is unique): the same key never yields a second job,
-// and with Requeue set a failed or cancelled job under it runs again. The
-// owner prepares the spec inputs (Prepare: mode, subject, refs, the tool
+// Every job belongs to an Owner, named on the row (jobs.owner) and
+// registered with AddOwner under that name, so a restarted server hands
+// each job back to the owner it was queued by. Enqueue needs the owner and
+// the owner's own idempotency key (jobs.dedupe_key is unique): the same key
+// never yields a second job. The engine is the only owner today; a retry
+// of a run's step is a new job under a new key. The owner prepares the
+// spec inputs (Prepare: subject, refs, the tool
 // set asked for, which repository is checked out and which ref), names the
 // result schema (ResultSchema, checked when the result is posted) and hears of every move into a terminal state
 // (JobEnded). A job whose owner is not registered fails with a sentence
@@ -32,8 +31,7 @@
 //	   any live state -> failed | cancelled
 //
 // A job goes from running to done once its result is accepted; its owner
-// acts on the result. publishing is a state only the fixed features' jobs
-// had; a row still in it is cancelled by the next tick.
+// acts on the result.
 //
 // Tick advances every live job by at most one idempotent step; each step
 // writes with a guarded UPDATE (WHERE state = <expected>), so a step that
@@ -44,10 +42,7 @@
 // attempts remain (MaxAttempts); auth, quota, steps, budget, refused
 // request, model, invalid-result and timeout failures are final,
 // and each gets a sentence that names the limit or the problem and what to
-// change (incompleteReason). The automatic retry budget
-// counts attempts since retry_base: a manual retry (Retry, or an Enqueue
-// with Requeue of a finished job) sets retry_base to the current
-// attempt, so a person retrying gets the full budget again.
+// change (incompleteReason).
 //
 // Every move into a terminal state goes through execEnding (setStateIf for
 // the tick and the job API, Cancel, startTokenReused), which tells the
@@ -84,11 +79,11 @@
 // A job's limits are derived once, when the queued step launches it
 // (jobLimits in limits.go), and stored in jobs.limits:
 //
-//   - steps: the job_max_steps setting (per feature, whatever the
-//     phase), else the feature kit's default for the job's phase
-//     (featurekit.StepsFor)
+//   - steps: the job_max_steps setting (per kit, whatever the
+//     phase), else the kit's default for the job's phase
+//     (kit.StepsFor)
 //   - output cap per request: 8192 tokens, 32768 for a model the endpoint
-//     lists with the reasoning feature (its thinking counts against the
+//     lists with the reasoning capability (its thinking counts against the
 //     cap), and never more than a quarter of the window
 //   - context size: the window minus the output cap, at most 64000; 32000
 //     when the endpoint does not report a window (contextwindow.go)
@@ -97,10 +92,9 @@
 //   - request ceiling: twice the steps plus 16
 //
 // An automatic retry keeps the limits and shares the ceilings with the
-// earlier attempts. A manual retry clears them, so the next launch takes
+// earlier attempts; a person's retry of the step is a new job, which takes
 // the current settings. The spec hands the runner the steps, context size,
-// output cap and the tokens left under the ceiling. A job launched before
-// limits were stored gets them on its first use.
+// output cap and the tokens left under the ceiling.
 //
 // # LLM proxy
 //
@@ -118,8 +112,8 @@
 //
 // # Decision model
 //
-// At launch, a job whose kit (featurekit.Lookup of its feature) is a
-// featurekit.Decider (triage, enrichment) is given the decision model
+// At launch, a job whose kit (kit.Lookup of its kit) is a
+// kit.Decider (triage, enrichment) is given the decision model
 // llm.ResolveDecision picks, when the LLMResolver also implements
 // DecisionResolver; decision_model and
 // decision_endpoint_id are stored on the row and the spec carries
@@ -135,22 +129,15 @@
 // as chat, and only the normalised answers sent back, never the upstream
 // body. A job without a decision model gets 404 there.
 //
-// # Flood caps
-//
-// Enqueue checks the caps for automatic jobs inside its transaction: per
-// repository by the jobs waiting or running (max_auto_jobs_per_repo) and per
-// author by the jobs of the last hour (max_auto_jobs_per_author_hour). A job
-// over a cap is not queued and Enqueue answers a *forge.SkippedEvent, which
-// shows as a warning on the repository. Phase is stored in jobs.phase and
-// handed to the runner as jobapi.Spec.Phase.
+// Phase is stored in jobs.phase and handed to the runner as
+// jobapi.Spec.Phase. The flood caps on automatic work are the engine's, on
+// runs; Enqueue checks none.
 //
 // # Results
 //
 // POST result is accepted once and validated against the owner's schema
 // (ValidateResult checks it the same way for an owner that reads it
-// later). The outcome columns (published_mode, outcome_check and the
-// columns of its tries) were written for the fixed features' jobs and are
-// only read now.
+// later).
 //
 // # Changes
 //
@@ -170,14 +157,11 @@
 // until it calls ReleaseChanges. They are never logged; the job event only
 // counts the files.
 //
-// published_mode records the mode a feature's result was published in,
-// empty when nothing was written for real.
-//
 // # Checkouts and tool sets
 //
 // A job may belong to no repository (Enqueue.RepositoryID "", NULL in
 // jobs.repository_id): an agent step of a workflow run without an item that
-// checks nothing out. It takes the default LLM endpoint and model, the
+// checks nothing out. It takes the default model server and model, the
 // default runner image (no per-repository override) and no placement, and
 // the per-repository concurrency cap counts all such jobs as one bucket.
 // Prepared.Workspace jobapi.WorkspaceNone asks for a spec without a

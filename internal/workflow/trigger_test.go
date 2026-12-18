@@ -46,7 +46,7 @@ func problemsWith(t *testing.T, c *workflow.Catalog, src string) workflow.Proble
 
 // hookDoc is an item-less workflow with the given triggers.
 func hookDoc(triggers string) string {
-	return "name: T\ntriggers: " + triggers + "\nsteps:\n  - {uses: agent, with: {workspace: none, prompt: x}}\n"
+	return "name: T\ntriggers: " + triggers + "\nsteps:\n  - {uses: agent.run, with: {workspace: none, prompt: x}}\n"
 }
 
 func TestTriggerIDAndWith(t *testing.T) {
@@ -94,7 +94,7 @@ func TestTriggerIDAndWithAccepted(t *testing.T) {
 	c := withEvents()
 	src := "name: T\nsettings:\n  when: '0 6 * * 1'\n" +
 		"triggers:\n  - {id: weekly, event: test.timer, with: {cron: '{{ settings.when }}'}}\n  - {id: hook, event: webhook.received}\n" +
-		"steps:\n  - {uses: agent, with: {workspace: none, prompt: x}}\n"
+		"steps:\n  - {uses: agent.run, with: {workspace: none, prompt: x}}\n"
 	d := mustDecode(t, src)
 	if ps := workflow.Validate(d, c); len(ps) > 0 {
 		t.Fatalf("validate: %v", ps)

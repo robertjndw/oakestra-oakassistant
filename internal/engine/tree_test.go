@@ -92,7 +92,7 @@ func checkTree(c *workflow.Catalog, path string, v any, typ string) []string {
 func TestTreeMatchesCatalog(t *testing.T) {
 	h := newHarness(t)
 	c := h.reg.Catalog()
-	h.save(template(t, "fix-issue"))
+	h.save(template(t, "fix-with-approval"))
 	h.save(template(t, "review"))
 	is := h.issue("alice", "Crash", "It crashes.", "bug")
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix with care\nand a second line"))
@@ -153,7 +153,7 @@ func TestTreeMatchesCatalog(t *testing.T) {
 	}
 	req, _ := decodeMap(inputs)["request"].(map[string]any)
 	if !reflect.DeepEqual(req["feedback"], wantRefs) {
-		problems = append(problems, fmt.Sprintf("fix.feedback's request carries %v, want %v", req["feedback"], wantRefs))
+		problems = append(problems, fmt.Sprintf("fix.answer_feedback's request carries %v, want %v", req["feedback"], wantRefs))
 	}
 
 	h.closePull(pr, true)

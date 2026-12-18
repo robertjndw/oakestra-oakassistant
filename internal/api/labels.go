@@ -46,7 +46,7 @@ func (a *API) repositoryLabels(w http.ResponseWriter, r *http.Request) {
 	labels, err := f.ListLabels(ctx, repo.Repo)
 	switch {
 	case errors.Is(err, forge.ErrNotFound):
-		httpx.WriteError(w, r, badGateway(err, "The forge does not show this repository to the connection. Check that the connection can access it."))
+		httpx.WriteError(w, r, badGateway(err, "The code host does not show this repository to the account. Check that the account can access it."))
 		return
 	case err != nil:
 		httpx.WriteError(w, r, a.connForgeError(ctx, repo.ConnectionID, err))

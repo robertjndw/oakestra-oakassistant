@@ -452,15 +452,15 @@ func TestHandle(t *testing.T) {
 	g := fakeWithRepo()
 	pr := g.AddPull("acme/widgets", forgetest.GHPull{Title: "fix", User: "eve", HeadSHA: "h", Reviewers: []string{"dave", "OakAssistant"}})
 	e := newEnv(t, g)
-	if e.c.Handle() != "" || e.c.Capabilities().ReviewRequests {
-		t.Fatalf("without a handle: handle %q, review requests %v", e.c.Handle(), e.c.Capabilities().ReviewRequests)
+	if e.c.Handle() != "" {
+		t.Fatalf("without a handle: handle %q", e.c.Handle())
 	}
 	c, err := New(withHandle(conn(e.url, "42", driverState{}), " OakAssistant "), g.PrivateKeyPEM(), forge.Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Handle() != "OakAssistant" || !c.Capabilities().ReviewRequests {
-		t.Fatalf("with a handle: handle %q, review requests %v", c.Handle(), c.Capabilities().ReviewRequests)
+	if c.Handle() != "OakAssistant" {
+		t.Fatalf("with a handle: handle %q", c.Handle())
 	}
 	// A login that cannot exist on GitHub matches nobody but keeps the
 	// connection usable.
@@ -543,16 +543,16 @@ func TestUpsertCommentCreatesThenEdits(t *testing.T) {
 	g := fakeWithRepo()
 	is := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "bug", User: "dave"})
 	// Someone quoting the marker must not have their comment edited.
-	g.AddComment("acme/widgets", is, "dave", forge.MarkerText("oakassistant:issue_triage")+" quoted")
+	g.AddComment("acme/widgets", is, "dave", forge.MarkerText("oakassistant:triage")+" quoted")
 	e := newEnv(t, g)
 	ctx := t.Context()
 	s := forge.IssueSubject(is)
 
-	first, err := e.c.UpsertComment(ctx, repo, s, "oakassistant:issue_triage", "v1")
+	first, err := e.c.UpsertComment(ctx, repo, s, "oakassistant:triage", "v1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := e.c.UpsertComment(ctx, repo, s, "oakassistant:issue_triage", "v2")
+	second, err := e.c.UpsertComment(ctx, repo, s, "oakassistant:triage", "v2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ func TestUpsertCommentCreatesThenEdits(t *testing.T) {
 	if len(cs) != 2 || first.ID != second.ID || cs[1].ID != first.ID {
 		t.Fatalf("comments = %+v (first %d, second %d)", cs, first.ID, second.ID)
 	}
-	if cs[1].Body != forge.WithMarker("oakassistant:issue_triage", "v2") || !strings.HasSuffix(cs[0].Body, "quoted") {
+	if cs[1].Body != forge.WithMarker("oakassistant:triage", "v2") || !strings.HasSuffix(cs[0].Body, "quoted") {
 		t.Fatalf("bodies = %q / %q", cs[0].Body, cs[1].Body)
 	}
 	if second.Subject != s || second.Author.Login != "oak[bot]" {
@@ -922,7 +922,7 @@ func TestVerifyConnection(t *testing.T) {
 		}, false, map[string]bool{forge.CheckCredentials: true, forge.CheckPermissions: false, forge.CheckInstallations: true},
 			"Issues: Read and write, Contents: Read and write"},
 		// Apps registered before fixing issues have contents read-only;
-		// the other features keep working, so the check passes with a note.
+		// the other step types keep working, so the check passes with a note.
 		{"contents read-only", func(g *forgetest.GitHub) { g.Permissions["contents"] = "read" }, false,
 			map[string]bool{forge.CheckCredentials: true, forge.CheckPermissions: true, forge.CheckInstallations: true},
 			"Fixing issues also needs Contents: Read and write"},

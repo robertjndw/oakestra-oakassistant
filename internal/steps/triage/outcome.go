@@ -17,7 +17,7 @@ import (
 // triage.post, forge.add_labels, forge.assign, forge.set_issue_type). One
 // check covers the labels, assignee, issue type and duplicates of the one
 // triage, however many steps wrote them, and its answer has the shape the
-// issue_triage feature stored.
+// triage step stored.
 func (*Triage) CheckOutcome(ctx context.Context, env steps.Env, done steps.Done) (json.RawMessage, error) {
 	res, err := decodeResult(done.Outputs["result"])
 	if err != nil {

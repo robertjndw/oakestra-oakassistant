@@ -232,7 +232,7 @@ func (c *Client) findOwnIssue(ctx context.Context, repo forge.Repo, login, marke
 // a refusal, so callers stop instead of retrying.
 func issuesOff(err error) error {
 	if statusOf(err) == http.StatusGone {
-		return fmt.Errorf("github: issues are disabled for this repository: %w", forge.ErrForbidden)
+		return fmt.Errorf("github: issues are switched off for this repository: %w", forge.ErrForbidden)
 	}
 	return err
 }

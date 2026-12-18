@@ -16,7 +16,7 @@ import (
 // crashScenario is the longest flow: fix with approval with a revision, an approval by thumbs-up, a pull request, a feedback round and
 // the merge, next to triage starting enrichment.
 func crashScenario(h *harness) (fixRun string) {
-	h.save(template(h.t, "fix-issue"))
+	h.save(template(h.t, "fix-with-approval"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	is = h.forge.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.Assignees = []string{"oak-bot[bot]"} })
 	h.handle(issueEvent(forge.EventIssueAssigned, is))
@@ -287,7 +287,7 @@ triggers:
           on: issue
 steps:
   - id: code
-    uses: agent
+    uses: agent.run
     with:
       repository: fake:oak/docs
       tools: edit
@@ -324,7 +324,7 @@ steps:
             not:
               field: steps.review.outcome
               is: closed
-          uses: agent
+          uses: agent.run
           with:
             prompt: Answer the review.
 `
@@ -335,7 +335,7 @@ steps:
 // change set.
 func crashScenarioC(h *harness) (runID string) {
 	docs := h.addDocs()
-	h.results["agent"] = func(int) string { return `{"changes":true,"outputs":{"output":{}}}` }
+	h.results["agent.run"] = func(int) string { return `{"changes":true,"outputs":{"output":{}}}` }
 	h.behave["forge.open_pull"] = failAction
 	h.save(yamlDef(h.t, docsWatchFlow))
 	is := h.issue("maint", "Docs are wrong", "")

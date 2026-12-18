@@ -203,7 +203,7 @@ const key = (...parts: string[]) => addonQueryKey(ADDON_ID, ...parts);
 const POLL_MS = 10_000;
 const ACTIVE_JOB_POLL_MS = 3_000;
 
-const ACTIVE_STATES = new Set(['queued', 'launching', 'running', 'publishing']);
+const ACTIVE_STATES = new Set(['queued', 'launching', 'running']);
 export const isActiveJob = (state: string) => ACTIVE_STATES.has(state);
 
 export const useMe = () => {
@@ -218,7 +218,7 @@ export const useMe = () => {
 /** False until /me has answered, so admin controls stay hidden rather than failing with a 403. */
 export const useIsAdmin = (): boolean => useMe().data?.admin ?? false;
 
-export const useSetup = (options: { enabled?: boolean } = {}) => {
+export const useSetup = (options: { enabled?: boolean; retryOnMount?: boolean } = {}) => {
   const client = useClient();
   return useQuery({
     queryKey: key('setup'),
@@ -346,7 +346,7 @@ export const useWorkflows = () => {
   });
 };
 
-/** One workflow out of the polled list's own query, so a page opened from the list has no second spinner. */
+/** One workflow by id. Not polled: the mutations that change it refresh it. */
 export const useWorkflow = (id: string | undefined) => {
   const client = useClient();
   return useQuery({
@@ -389,7 +389,7 @@ export const useWorkflowExport = (id: string | undefined, version?: number, enab
 };
 
 /**
- * Reads the forge on every fetch, so it only runs while the dialog is open, never polls and is
+ * Reads the code host on every fetch, so it only runs while the dialog is open, never polls and is
  * dropped soon after: the dialog should always start from what the forge says now.
  */
 export const useBackfillPlan = (workflowId: string, repositoryId: string, enabled: boolean) => {
@@ -418,15 +418,16 @@ export const useWorkflowOutcomes = (workflowId: string, repositoryId: string, da
   });
 };
 
-export const useJob = (id: string | undefined) => {
+/** `poll: false` reads the record once, for a summary that does not follow a live step. */
+export const useJob = (id: string | undefined, { enabled = true, poll = true }: { enabled?: boolean; poll?: boolean } = {}) => {
   const client = useClient();
   return useQuery({
     queryKey: key('job', id ?? ''),
     queryFn: ({ signal }) => client.job(id as string, signal),
-    enabled: !!id,
+    enabled: enabled && !!id,
     refetchInterval: (query) => {
       // A failed fetch (gone, forbidden) would otherwise be retried every two seconds forever.
-      if (query.state.status === 'error') return false;
+      if (!poll || query.state.status === 'error') return false;
       const state = query.state.data?.state;
       return !state || isActiveJob(state) ? 2_000 : false;
     },
@@ -494,14 +495,14 @@ export const useSaveConnection = () =>
       v.id ? c.updateConnection(v.id, v.input) : c.createConnection({ ...(v.kind ? { kind: v.kind } : {}), ...v.input }),
     {
       invalidate: ['connections', 'discovery'],
-      success: (connection) => `Connection ${connection.name} saved`,
+      success: (connection) => `Account ${connection.name} saved`,
     },
   );
 
 export const useDeleteConnection = () =>
   useApiMutation((c, connection: Connection) => c.deleteConnection(connection.id), {
     invalidate: ['connections', 'discovery'],
-    success: (_, connection) => `Connection ${connection.name} deleted`,
+    success: (_, connection) => `Account ${connection.name} deleted`,
   });
 
 export const useVerifyConnection = () =>
@@ -512,18 +513,16 @@ export const useSyncConnection = () =>
     invalidate: ['connections', 'discovery'],
   });
 
-export const useUpdateRepository = (options: { errorMessage?: string; quiet?: boolean } = {}) =>
+export const useUpdateRepository = () =>
   useApiMutation((c, v: { id: string; patch: RepositoryPatch }) => c.updateRepository(v.id, v.patch), {
     invalidate: ['repositories'],
-    success: options.quiet ? undefined : (repository) => `Saved ${repository.full_name}`,
-    errorMessage: options.errorMessage,
+    success: (repository) => `Saved ${repository.full_name}`,
   });
 
 export const useDeleteRepository = () =>
   useApiMutation((c, repository: Repository) => c.deleteRepository(repository.id), {
-    invalidate: ['repositories', 'jobs', 'runs', 'discovery', 'workflows', 'workflow', 'workflow-export'],
+    invalidate: ['repositories', 'runs', 'discovery', 'workflows', 'workflow', 'workflow-versions', 'workflow-export'],
     success: (_, repository) => `Repository ${repository.full_name} removed`,
-    errorMessage: 'Could not remove the repository',
   });
 
 export const useVerifyRepository = () =>
@@ -535,7 +534,7 @@ export const useSaveLLMEndpoint = () =>
       v.id ? c.updateLLMEndpoint(v.id, v.input) : c.createLLMEndpoint(v.input),
     {
       invalidate: ['llm-endpoints'],
-      success: (endpoint) => `LLM endpoint ${endpoint.name} saved`,
+      success: (endpoint) => `Model server ${endpoint.name} saved`,
     },
   );
 
@@ -574,7 +573,7 @@ export const useMakeDefaultEndpoint = () =>
 export const useDeleteLLMEndpoint = () =>
   useApiMutation((c, endpoint: LLMEndpoint) => c.deleteLLMEndpoint(endpoint.id), {
     invalidate: ['llm-endpoints'],
-    success: (_, endpoint) => `LLM endpoint ${endpoint.name} deleted`,
+    success: (_, endpoint) => `Model server ${endpoint.name} deleted`,
   });
 
 export const useSaveIntegration = () =>
@@ -584,13 +583,13 @@ export const useSaveIntegration = () =>
       const { kind: _kind, ...changes } = v.input;
       return c.updateIntegration(v.id, changes);
     },
-    { invalidate: ['integrations'], success: (integration) => `Integration ${integration.name} saved` },
+    { invalidate: ['integrations'], success: (integration) => `Service ${integration.name} saved` },
   );
 
 export const useDeleteIntegration = () =>
   useApiMutation((c, integration: Integration) => c.deleteIntegration(integration.id), {
     invalidate: ['integrations'],
-    success: (_, integration) => `Integration ${integration.name} deleted`,
+    success: (_, integration) => `Service ${integration.name} deleted`,
   });
 
 export const useTestIntegration = () =>
@@ -625,18 +624,16 @@ export const useRepositoryLabels = (repositoryId: string | undefined, enabled = 
 
 export const useCancelJob = () =>
   useApiMutation((c, id: string) => c.cancelJob(id), {
-    invalidate: ['jobs', 'job', 'runs', 'run'],
-    success: () => 'The job was cancelled',
-    errorMessage: 'Could not cancel the job',
+    invalidate: ['job', 'runs', 'run'],
+    success: () => 'The step was cancelled',
   });
 
 const WORKFLOW_KEYS = ['workflows', 'workflow', 'workflow-versions', 'workflow-export', 'repositories'];
 
-/** `quiet` is for a caller that creates several and reports them together. */
-export const useCreateWorkflow = ({ quiet = false }: { quiet?: boolean } = {}) =>
+export const useCreateWorkflow = () =>
   useApiMutation((c, body: Parameters<Client['createWorkflow']>[0]) => c.createWorkflow(body), {
     invalidate: WORKFLOW_KEYS,
-    ...(quiet ? {} : { success: (workflow: Workflow) => `Workflow ${workflow.name} created` }),
+    success: (workflow) => `Workflow ${workflow.name} created`,
   });
 
 export const useValidateWorkflow = () => {
@@ -677,7 +674,7 @@ export const useSetWorkflowEnabled = () =>
 
 export const useStartItemLessRun = () =>
   useApiMutation((c, input: StartItemLessRunInput) => c.startItemLessRun(input), {
-    invalidate: ['runs', 'run', 'jobs', 'job', 'workflow'],
+    invalidate: ['runs', 'run', 'job', 'workflow'],
   });
 
 /** The refused fields of a manual run, from the 422's details; empty for any other error. */
@@ -719,26 +716,25 @@ export function useSetTriggerSecret() {
 
 export const useStartRun = () =>
   useApiMutation((c, input: StartRunInput) => c.startRun(input), {
-    invalidate: ['runs', 'run', 'jobs', 'job'],
+    invalidate: ['runs', 'run', 'job'],
   });
 
 export const useBackfill = () =>
   useApiMutation((c, input: BackfillInput) => c.backfill(input), {
-    invalidate: ['runs', 'run', 'jobs', 'job', 'backfill'],
+    invalidate: ['runs', 'run', 'job', 'backfill'],
   });
 
 export const useRetryRun = () =>
   useApiMutation((c, id: string) => c.retryRun(id), {
-    invalidate: ['runs', 'run', 'jobs', 'job'],
+    invalidate: ['runs', 'run', 'job'],
     success: () => 'The run was started again',
     errorMessage: 'Could not retry the run',
   });
 
 export const useCancelRun = () =>
   useApiMutation((c, id: string) => c.cancelRun(id), {
-    invalidate: ['runs', 'run', 'jobs', 'job'],
+    invalidate: ['runs', 'run', 'job'],
     success: () => 'The run was cancelled',
-    errorMessage: 'Could not cancel the run',
   });
 
 export const useSaveSettings = () =>

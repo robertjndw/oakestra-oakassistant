@@ -70,7 +70,7 @@
   "steps": [
     {
       "id": "review",
-      "uses": "review",
+      "uses": "review.run",
       "with": {
         "instructions": "{{ settings.instructions }}",
         "request_changes": "{{ settings.request_changes }}"

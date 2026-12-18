@@ -131,7 +131,7 @@ func TestFlowFixCrashBetweenWrites(t *testing.T) {
 					return real
 				}})
 				f.fake.SetLabels(repoA, forge.Label{Name: "Bot"})
-				f.save(fixFlowDef(t, "fix-issue", withInput("pr", "pr_labels", []any{"Bot"})))
+				f.save(fixFlowDef(t, "fix-with-approval", withInput("pr", "labels", []any{"Bot"})))
 				is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 				f.assign(is.Number)
 				f.poll()

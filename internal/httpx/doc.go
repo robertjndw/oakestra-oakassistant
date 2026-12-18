@@ -11,6 +11,6 @@
 // message is not leaked to the client.
 //
 // The middleware wraps the ResponseWriter but keeps http.Flusher working and
-// exposes Unwrap, so a streamed response (job logs to the UI) still flushes
+// exposes Unwrap, so a streamed response still flushes
 // through http.ResponseController.
 package httpx

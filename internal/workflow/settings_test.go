@@ -108,7 +108,7 @@ steps:
     if: {field: item.title, in: ["{{ settings.pick }}", "{{ settings.words }}"]}
     with:
       body: "{{ settings.long }}"
-  - uses: triage
+  - uses: triage.run
     with:
       max_labels: "{{ settings.count }}"
       label_instructions: "{{ settings.rules }}"
@@ -214,7 +214,7 @@ settings:
 triggers: [{repository: {repositories: [fake:o/r], events: [{command: review, on: pull}]}}]
 steps:
   - id: review
-    uses: review
+    uses: review.run
   - uses: review.post
     with:
       review: "{{ steps.review.result }}"
@@ -321,7 +321,7 @@ func TestLiteralRulesThroughSettings(t *testing.T) {
 	}{
 		{"marker", "m: " + strings.Repeat("m", 65), `{uses: forge.comment, with: {body: x, marker: "{{ settings.m }}"}}`,
 			"settings.m.value", "(The setting is used at steps[0].with.marker.)"},
-		{"repository", "r: not-a-repo", `{uses: agent, with: {repository: "{{ settings.r }}", prompt: x, output: {s: string}}}`,
+		{"repository", "r: not-a-repo", `{uses: agent.run, with: {repository: "{{ settings.r }}", prompt: x, output: {s: string}}}`,
 			"settings.r.value", "steps[0].with.repository"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -350,7 +350,7 @@ settings:
   docs: fake:o/docs
 triggers: [{repository: {repositories: [fake:o/app], events: [{command: go, on: issue}]}}]
 steps:
-  - {id: a, uses: agent, with: {repository: "{{ settings.docs }}", prompt: x, output: {s: string}}}
+  - {id: a, uses: agent.run, with: {repository: "{{ settings.docs }}", prompt: x, output: {s: string}}}
   - {uses: forge.comment, with: {body: "{{ steps.a.output.s }}"}}
 `))
 	if err != nil {

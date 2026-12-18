@@ -13,7 +13,7 @@ const empty = (): WorkflowDefinition => ({ name: 'New', triggers: [], steps: [] 
 const withRepository = (repositories: string[] = [], events: Match[] = []): WorkflowDefinition => ({
   name: 'Repo',
   triggers: [{ repository: { repositories, events } }],
-  steps: [{ id: 'look', uses: 'agent', with: { prompt: 'Look' } }],
+  steps: [{ id: 'look', uses: 'agent.run', with: { prompt: 'Look' } }],
 });
 
 const sync = () => ({
@@ -39,10 +39,10 @@ describe('the trigger picker', () => {
     const { user, last } = open(empty());
     await user.click(within(await screen.findByRole('toolbar')).getByRole('button', { name: 'Add a trigger' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a trigger' });
-    const repository = await within(dialog).findByRole('button', { name: /^Repository/ });
-    await waitFor(() => expect(repository).toBeEnabled());
-    expect(within(dialog).getByRole('button', { name: /^Webhook/ })).toBeEnabled();
-    expect(within(dialog).getByRole('button', { name: /^Schedule/ })).toBeEnabled();
+    const repository = await within(dialog).findByRole('option', { name: /^Repository/ });
+    await waitFor(() => expect(repository).not.toHaveAttribute('aria-disabled'));
+    expect(within(dialog).getByRole('option', { name: /^Webhook/ })).not.toHaveAttribute('aria-disabled');
+    expect(within(dialog).getByRole('option', { name: /^Schedule/ })).not.toHaveAttribute('aria-disabled');
     await user.click(repository);
     expect(last().triggers).toEqual([{ repository: { repositories: [], events: [] } }]);
     expect(await screen.findByRole('heading', { name: 'Repository trigger' })).toBeInTheDocument();
@@ -53,10 +53,10 @@ describe('the trigger picker', () => {
     const { user } = open(empty(), { connections: [] });
     await user.click(within(await screen.findByRole('toolbar')).getByRole('button', { name: 'Add a trigger' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a trigger' });
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: /^Repository/ })).toBeDisabled());
+    await waitFor(() => expect(within(dialog).getByRole('option', { name: /^Repository/ })).toHaveAttribute('aria-disabled', 'true'));
     expect(within(dialog).getByText(/Needs an account/)).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'Set up an account under Integrations' })).toHaveAttribute('href', expect.stringContaining('integrations'));
-    expect(within(dialog).getByRole('button', { name: /^Webhook/ })).toBeEnabled();
+    expect(within(dialog).getByRole('option', { name: /^Webhook/ })).not.toHaveAttribute('aria-disabled');
   });
 });
 
@@ -90,7 +90,7 @@ describe('the Repository trigger', () => {
     await pick('Repository trigger');
     await user.click(await screen.findByRole('button', { name: 'Add a command' }));
     expect(last().triggers[0]?.repository?.events).toEqual([{ command: 'run', on: 'issue' }]);
-    const name = screen.getByRole('textbox', { name: 'Command 1' });
+    const name = screen.getByRole('textbox', { name: 'Command' });
     await user.clear(name);
     await user.type(name, 'triage');
     expect(last().triggers[0]?.repository?.events).toEqual([{ command: 'triage', on: 'issue' }]);

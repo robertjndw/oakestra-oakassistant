@@ -97,6 +97,8 @@ export default function YamlCodeEditor({ value, onChange, readOnly = false, labe
           drawSelection(),
           bracketMatching(),
           highlightActiveLine(),
+          // Long prompts and descriptions are one YAML line; wrapped, they read without scrolling sideways.
+          EditorView.lineWrapping,
           indentUnit.of('  '),
           EditorState.tabSize.of(2),
           yaml(),

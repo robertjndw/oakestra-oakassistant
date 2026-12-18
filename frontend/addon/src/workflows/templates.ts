@@ -8,17 +8,14 @@ export function uniqueName(name: string, taken: readonly string[]): string {
   for (let n = 2; ; n++) if (!used.has(`${name} (${n})`.toLowerCase())) return `${name} (${n})`;
 }
 
-const ITEMLESS_EVENTS = new Set(['webhook.received', 'schedule.due', 'manual.started']);
-
-/** Whether every trigger of a definition is about no issue or pull request. */
-export const startsWithoutItem = (definition: WorkflowDefinition): boolean =>
-  definition.triggers.length > 0 && definition.triggers.every((t) => !repositoryOf(t) && t.event !== undefined && ITEMLESS_EVENTS.has(t.event));
-
 /** Whether a definition listens to repositories, so it needs an account and at least one repository to run. */
 export const listensToRepositories = (definition: WorkflowDefinition): boolean => definition.triggers.some((t) => repositoryOf(t) !== undefined);
 
+/** Why a workflow cannot be switched on: the server refuses a Repository trigger without a repository. */
+export const SWITCH_ON_NEEDS_REPOSITORY = 'To switch it on, choose at least one repository in its Repository trigger.';
+
 /** What a blank workflow starts as: no trigger and no steps, only the places to add them. */
-export const blankDefinition = (): WorkflowDefinition => ({ name: 'New workflow', description: '', triggers: [], steps: [] });
+const blankDefinition = (): WorkflowDefinition => ({ name: 'New workflow', description: '', triggers: [], steps: [] });
 
 /**
  * The unsaved draft `workflows/new?template=<id>` opens: the template's definition (or a blank one for

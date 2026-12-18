@@ -16,7 +16,7 @@ import (
 
 // PostStatus is the action step type fix.post_status: it replaces the last
 // line of the plan comment with where the run stands.
-type PostStatus struct{ Trigger string }
+type PostStatus struct{}
 
 var _ steps.ActionStep = (*PostStatus)(nil)
 
@@ -31,6 +31,7 @@ const blockedPrefix = "The plan could not be implemented as written: "
 
 // Values of fix.post_status's status input.
 const (
+	StatusBuilding  = "building"
 	StatusApproved  = "approved"
 	StatusOpened    = "opened"
 	StatusPullEnded = "pull_ended"
@@ -53,11 +54,13 @@ func (q quiet) Error() string { return string(q) }
 func (s *PostStatus) line(ctx context.Context, env steps.Env, planned bool) (string, error) {
 	pull := 0
 	if m, ok := env.Inputs["pull"].(map[string]any); ok {
-		pull = intIn(m, "number", 0)
+		pull = steps.WholeIntInput(m, "number", 0)
 	}
-	switch status := strIn(env.Inputs, "status"); status {
+	switch status := steps.StringInput(env.Inputs, "status"); status {
+	case StatusBuilding:
+		return fixplan.StatusBuilding(), nil
 	case StatusApproved:
-		return fixplan.StatusApproved(strIn(env.Inputs, "by")), nil
+		return fixplan.StatusApproved(steps.StringInput(env.Inputs, "by")), nil
 	case StatusOpened:
 		return fixplan.StatusOpened(pull), nil
 	case StatusPullEnded:
@@ -65,7 +68,7 @@ func (s *PostStatus) line(ctx context.Context, env steps.Env, planned bool) (str
 	case StatusRunEnded:
 		return s.runEnded(env, pull, planned)
 	default:
-		return "", steps.Fail("The status to write is not one fix_issue knows.", nil)
+		return "", steps.Fail("The status to write must be building, approved, opened, pull_ended or run_ended.", nil)
 	}
 }
 
@@ -79,7 +82,7 @@ func (s *PostStatus) pullEnded(ctx context.Context, env steps.Env, pull int) (st
 	pr, err := env.Forge.GetPull(ctx, env.Repository.Repo, pull)
 	switch {
 	case errors.Is(err, forge.ErrNotFound):
-		return fixplan.StatusClosed(s.Trigger, pull), nil
+		return fixplan.StatusClosed(pull), nil
 	case err != nil:
 		return "", err
 	case pr.Merged:
@@ -87,7 +90,7 @@ func (s *PostStatus) pullEnded(ctx context.Context, env steps.Env, pull int) (st
 	case pr.State == forge.StateOpen:
 		return "", quiet("The pull request is still open, so the status was left as it is.")
 	}
-	return fixplan.StatusClosed(s.Trigger, pull), nil
+	return fixplan.StatusClosed(pull), nil
 }
 
 // runEnded works out the line of a run that ended from how it ended (run
@@ -102,15 +105,15 @@ func (s *PostStatus) runEnded(env steps.Env, pull int, planned bool) (string, er
 	if !ok {
 		return "", steps.Fail("The run_ended status only works in finally, once the run has ended.", nil)
 	}
-	state, outcome, uses := strIn(run, "state"), strIn(run, "outcome"), strIn(run, "uses")
+	state, outcome, uses := steps.StringInput(run, "state"), steps.StringInput(run, "outcome"), steps.StringInput(run, "uses")
 	if outcome == "stopped" {
 		by := ""
 		if ev, ok := run["event"].(map[string]any); ok {
-			by = strIn(ev, "author")
+			by = steps.StringInput(ev, "author")
 		}
-		return fixplan.StatusStopped(s.Trigger, by, pull), nil
+		return fixplan.StatusStopped(by, pull), nil
 	}
-	reason := strings.TrimSpace(strIn(run, "reason"))
+	reason := strings.TrimSpace(steps.StringInput(run, "reason"))
 	why := fixplan.EndReason(reason)
 	if strings.HasPrefix(reason, blockedPrefix) {
 		why = safetext.SafeText(safetext.OneLine(reason))
@@ -119,13 +122,13 @@ func (s *PostStatus) runEnded(env steps.Env, pull int, planned bool) (string, er
 	case state == "done" || pull > 0 || slices.Contains(quietOutcomes, outcome):
 		return "", quiet("The run ended without anything for the plan comment to add.")
 	case outcome == "timeout":
-		return fixplan.StatusExpired(s.Trigger, intIn(env.Inputs, "days", 14)), nil
+		return fixplan.StatusExpired(steps.WholeIntInput(env.Inputs, "days", 14)), nil
 	case uses == PlanStep || uses == PostPlanStep:
-		return fixplan.StatusNoPlan(s.Trigger, why, planned), nil
+		return fixplan.StatusNoPlan(why, planned), nil
 	case uses == "" && (outcome == "failed" || outcome == "cancelled"):
 		return "", quiet("The run ended while it waited, so the plan comment keeps its line.")
 	}
-	return fixplan.StatusFailed(s.Trigger, why), nil
+	return fixplan.StatusFailed(why), nil
 }
 
 // Run implements steps.ActionStep. The plan comment is the run's record
@@ -137,7 +140,7 @@ func (s *PostStatus) Run(ctx context.Context, env steps.Env, claim *steps.Claim)
 	if env.Item.Subject.Pull {
 		return steps.Result{}, steps.Skip(skipNotIssue)
 	}
-	return setStatus(ctx, env, claim, strIn(env.Inputs, "posted") != "", func(planned bool) (string, error) { return s.line(ctx, env, planned) })
+	return setStatus(ctx, env, claim, steps.StringInput(env.Inputs, "posted") != "", func(planned bool) (string, error) { return s.line(ctx, env, planned) })
 }
 
 // setStatus writes the line render gives into the plan comment of the
@@ -196,15 +199,15 @@ func setStatus(ctx context.Context, env steps.Env, claim *steps.Claim, posted bo
 	return steps.Result{Preview: &pv}, nil
 }
 
-// PostStatusBlock is the catalog entry and implementation of the step type fix.post_status. trigger starts comment commands in what it writes (forge.DefaultTrigger when empty).
-func PostStatusBlock(trigger string) steps.Block {
-	return steps.Block{Impl: &PostStatus{Trigger: trigger}, Type: workflow.StepType{ID: PostStatusStep, Kind: workflow.KindAction,
+// PostStatusBlock is the catalog entry and implementation of the step type fix.post_status.
+func PostStatusBlock() steps.Block {
+	return steps.Block{Impl: &PostStatus{}, Type: workflow.StepType{ID: PostStatusStep, Kind: workflow.KindAction,
 		Title: "Post status", Category: workflow.CategoryFix, Icon: "list-checks", Needs: workflow.NeedsItem, Writes: true,
 		Description: "Replaces the last line of the plan comment with where the run stands.",
 		Inputs: []workflow.Input{
 			{Name: "status", Type: workflow.TypeString, Literal: true, Required: true,
-				Enum: []string{StatusApproved, StatusOpened, StatusPullEnded, StatusRunEnded},
-				Description: "Which status line to write: approved and opened while the run goes on; pull_ended once the pull request " +
+				Enum: []string{StatusBuilding, StatusApproved, StatusOpened, StatusPullEnded, StatusRunEnded},
+				Description: "Which status line to write: building (no approval was needed), approved and opened while the run goes on; pull_ended once the pull request " +
 					"was merged or closed, read from the pull request; run_ended in finally, worked out from how the run ended " +
 					"(stopped, no plan, no pull request, expired, or nothing to add)."},
 			{Name: "by", Type: workflow.TypeLogin, Description: "Who approved, for approved."},

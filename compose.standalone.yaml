@@ -14,8 +14,8 @@
 # job's oas-runner as a subprocess in its own container, which reaches the server's public
 # listener at http://oas-server:8080, clones from oas-fakeforge over HTTP and talks to the fake
 # model through the server's LLM proxy. Nothing is configured at start, and a new installation has
-# no workflows: deploy/smoke.sh creates the connection (base URL http://oas-fakeforge:10040/api/v3),
-# the LLM endpoint (http://oas-fakeforge:10040/v1, with the fake decision model), the repository
+# no workflows: deploy/smoke.sh creates the account (base URL http://oas-fakeforge:10040/api/v3),
+# the model server (http://oas-fakeforge:10040/v1, with the fake decision model), the repository
 # from GET /__fake/app on the fake forge and its workflows from GET /admin/v1/workflow-templates;
 # see cmd/oas-fakeforge/doc.go.
 #

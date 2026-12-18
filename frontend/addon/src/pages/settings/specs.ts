@@ -42,7 +42,7 @@ interface Scale {
 }
 
 export const megabytes = (mb: number) => (mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb.toLocaleString('en')} MB`);
-const jobCount = (n: number) => `${n.toLocaleString('en')} ${n === 1 ? 'job' : 'jobs'}`;
+const runCount = (n: number) => `${n.toLocaleString('en')} ${n === 1 ? 'run' : 'runs'}`;
 const minutes = (m: number) => formatSeconds(m * 60);
 
 // Bounds repeat the backend's (internal/api/settings.go); keep them in step.
@@ -69,20 +69,21 @@ export const SPECS: Record<string, Spec> = {
     kind: 'seconds', unit: 'seconds', min: 15, def: 60,
     scale: { steps: [15, 30, 60, 120, 300, 900, 3600], format: formatSeconds },
   },
-  max_auto_jobs_per_repo: {
-    label: 'Automatic jobs waiting per repository',
-    help: 'How many automatic jobs one repository may have waiting or running. Further triggers are skipped and the repository shows a warning.',
-    kind: 'count', unit: 'jobs', min: 1, max: 1000, def: 20,
-    scale: { steps: [5, 10, 20, 50, 100, 250], format: jobCount, tick: String },
+  // The two keys still say jobs; the engine counts runs with them.
+  max_auto_runs_per_repo: {
+    label: 'Automatic runs at once per repository',
+    help: 'How many runs that issues, pull requests and comments started by themselves may be running on one repository at the same time. Runs waiting for something do not count. Further triggers are skipped and the repository shows a warning.',
+    kind: 'count', unit: 'runs', min: 1, max: 1000, def: 20,
+    scale: { steps: [5, 10, 20, 50, 100, 250], format: runCount, tick: String },
   },
-  max_auto_jobs_per_author_hour: {
-    label: 'Automatic jobs per person and hour',
-    help: "How many automatic jobs one person's issues, pull requests and comments may start on a repository within an hour.",
-    kind: 'count', unit: 'jobs', min: 1, max: 1000, def: 10,
+  max_auto_runs_per_author_hour: {
+    label: 'Automatic runs per person and hour',
+    help: "How many runs one person's issues, pull requests and comments may start by themselves on a repository within an hour.",
+    kind: 'count', unit: 'runs', min: 1, max: 1000, def: 10,
   },
   max_auto_runs_per_workflow: {
-    label: 'Automatic runs going per workflow',
-    help: 'How many runs started by a webhook or a schedule one workflow may have going at once. Further calls are refused or skipped. Runs started by hand are never capped.',
+    label: 'Automatic runs at once per workflow',
+    help: 'How many runs started by a webhook or a schedule one workflow may have running at the same time. Further calls are refused or skipped.',
     kind: 'count', unit: 'runs', min: 1, max: 1000, def: 10,
   },
   job_launch_timeout: {
@@ -99,7 +100,7 @@ export const SPECS: Record<string, Spec> = {
   },
   job_token_budget: {
     label: 'Token ceiling',
-    help: 'A safety net against a model going in circles. Automatic sizes it from the steps above, so it cannot run out first. Set a value (1,000 to 50,000,000) only for a hard cost limit.',
+    help: 'A safety net against a model going in circles. Automatic sizes it from the turns above, so it cannot run out first. Set a value (1,000 to 50,000,000) only for a hard cost limit.',
     kind: 'budget', unit: 'tokens', min: 1000, max: 50_000_000,
     presets: [
       { value: null, label: 'Automatic' },
@@ -119,9 +120,12 @@ export const SPECS: Record<string, Spec> = {
   },
 };
 
-/** The backend keeps the steps of every runner kit in this one JSON setting, only the kits off their default. */
+/**
+ * The backend keeps the turns of every step type in this one JSON setting (by runner kit id, under
+ * the old name "steps"), only the ones off their default.
+ */
 export const STEPS_KEY = 'job_max_steps';
-export const STEPS_HELP = 'A step is one turn of the model: it reads some files or writes its result. A job that runs out of steps fails.';
+export const STEPS_HELP = 'A turn is one round of the model in a job: it reads some files, runs a command or writes its result. A job that runs out of turns fails.';
 
 /** Keys some tab edits with a field of its own; every other stored key lands in the Other section. */
 const DESCRIBED = new Set([...Object.keys(SPECS), STEPS_KEY]);
@@ -242,7 +246,7 @@ export function schemaFor(saved: Settings, kits: readonly Kit[], scope: Scope) {
       ];
     }),
   );
-  const steps = scope.steps ? Object.fromEntries(kits.map((f) => [f.id, numberSchema({ kind: 'count', min: 5, max: 500, unit: 'steps' })])) : {};
+  const steps = scope.steps ? Object.fromEntries(kits.map((f) => [f.id, numberSchema({ kind: 'count', min: 5, max: 500, unit: 'turns' })])) : {};
   return z.object({
     known: z.object(known),
     steps: z.object(steps),

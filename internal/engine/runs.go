@@ -452,8 +452,7 @@ func mustJSON(v any) string {
 // Kind is event, command, webhook, schedule, manual, workflow or backfill;
 // Name the event, the command or the trigger's event; Trigger the key of
 // the trigger without an item that fired (workflow.TriggerKey), "" for
-// others. Runs stored before every field existed are read as well as they
-// can be: their event name decides.
+// others.
 type StartedBy struct {
 	Kind    string `json:"kind"`
 	Name    string `json:"name"`

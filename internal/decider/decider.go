@@ -17,12 +17,12 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 )
 
-// Endpoints is what the decider needs of the LLM endpoint store
+// Endpoints is what the decider needs of the model server store
 // (*llm.EndpointStore): the decision model, if one is configured, and the
 // default language model.
 type Endpoints interface {
 	ResolveDecision(ctx context.Context) (*llm.DecisionTarget, error)
-	Resolve(ctx context.Context, endpointID, modelOverride, feature string) (llm.Resolved, error)
+	Resolve(ctx context.Context, endpointID, modelOverride, kit string) (llm.Resolved, error)
 }
 
 // Options configure New.
@@ -50,9 +50,9 @@ const (
 // the answer itself takes a few dozen tokens.
 const maxAnswerTokens = 4096
 
-// Feature is the feature name the language model is resolved for, so an
-// endpoint's feature_models can name a model for workflow conditions.
-const Feature = "workflow_condition"
+// Kit is the name the language model is resolved for, so an
+// endpoint's kit_models can name a model for workflow conditions.
+const Kit = "workflow_condition"
 
 // maxReason caps the reason the language model gives.
 const maxReason = 500
@@ -149,7 +149,7 @@ const languageSystem = `You answer one yes or no question about an issue or pull
 Answer with a JSON object and nothing else: {"answer": "yes" or "no", "reason": one plain sentence of at most 300 characters}.`
 
 func (d *Decider) languageModel(ctx context.Context, q engine.Question) (engine.Answer, error) {
-	res, err := d.o.Endpoints.Resolve(ctx, "", "", Feature)
+	res, err := d.o.Endpoints.Resolve(ctx, "", "", Kit)
 	if err != nil {
 		d.o.Logger.WarnContext(ctx, "decider: cannot resolve the language model", "run", q.RunID, "err", err)
 		return engine.Answer{}, errors.New("the language model could not be resolved")

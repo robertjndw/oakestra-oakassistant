@@ -20,7 +20,7 @@ function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; en
   return <NavLink to={href} {...props} />;
 }
 
-const base = (): WorkflowDefinition => ({ name: 'Review', triggers: [{ repository: { repositories: [], events: [{ command: 'review', on: 'pull' }] } }], steps: [{ id: 'look', uses: 'agent', with: { prompt: 'Look' } }] });
+const base = (): WorkflowDefinition => ({ name: 'Review', triggers: [{ repository: { repositories: [], events: [{ command: 'review', on: 'pull' }] } }], steps: [{ id: 'look', uses: 'agent.run', with: { prompt: 'Look' } }] });
 const proposed = (): WorkflowDefinition => ({ name: 'Bug report', triggers: [{ id: 'hook', event: 'webhook.received' }], steps: [{ id: 'tell', uses: 'notify.send', with: { text: 'Hi' } }] });
 const reply = (over: Partial<AssistReply> = {}): AssistReply => ({ message: 'Here is a draft.', questions: [], problems: [], warnings: [], attempts: 1, model: 'local-model', ...over });
 const current = () => workflow({ id: 'w2', name: 'Review', version: 4, definition: base() });
@@ -45,7 +45,7 @@ function backendFor(routes: FakeRoutes, admin: boolean) {
   });
 }
 
-function open(assist: Assist, { admin = true, route = `workflows/w2?tab=definition` }: { admin?: boolean; route?: string } = {}) {
+function open(assist: Assist, { admin = true, route = `workflows/w2?tab=workflow` }: { admin?: boolean; route?: string } = {}) {
   const backend = backendFor({ 'POST /v1/workflows/assist': ({ body }) => assist(body as Parameters<Assist>[0]) }, admin);
   const host = renderInHost(
     <TooltipProvider>
@@ -87,6 +87,31 @@ describe('the Assistant view of a workflow', () => {
     expect(bar).toHaveTextContent('1 added, 1 changed, 1 removed');
     expect(bar).toHaveTextContent('1 step removed: look');
     expect(asks()[0]).toEqual({ messages: [{ role: 'user', content: 'Tell the team about bugs' }], definition: base() });
+  });
+
+  it('speaks of changes on a workflow that has steps, shows the proposal warnings and holds Validate and Save while a proposal is open', async () => {
+    const { user } = open(() => reply({ definition: proposed(), warnings: ['The webhook has no secret yet.'] }));
+    await user.click(await assistantTab());
+    expect(await screen.findByRole('heading', { name: 'Change this workflow' })).toBeInTheDocument();
+    await ask(user, 'Tell the team about bugs');
+    const bar = await screen.findByRole('region', { name: 'Proposal' });
+    expect(within(bar).getByRole('list', { name: 'Warnings about the proposal' })).toHaveTextContent('The webhook has no secret yet.');
+    expect(screen.getByRole('button', { name: 'Validate' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save as a new version' })).toBeDisabled();
+    await user.click(within(bar).getByRole('button', { name: 'Discard' }));
+    expect(screen.getByRole('button', { name: 'Validate' })).toBeEnabled();
+  });
+
+  it('keeps the conversation through a save', async () => {
+    const { user, backend } = open(() => reply({ definition: proposed() }));
+    backend.use({ 'PUT /v1/workflows/w2': () => json({ ...current(), version: 5, definition: proposed(), warnings: [] }) });
+    await user.click(await assistantTab());
+    await ask(user, 'Tell the team about bugs');
+    await user.click(within(await screen.findByRole('region', { name: 'Proposal' })).getByRole('button', { name: 'Use this' }));
+    await user.click(screen.getByRole('button', { name: 'Save as a new version' }));
+    await waitFor(() => expect(backend.calls.some((c) => c.method === 'PUT' && c.path === '/v1/workflows/w2')).toBe(true));
+    await user.click(await assistantTab());
+    expect(await screen.findByText('Tell the team about bugs')).toBeInTheDocument();
   });
 
   it('answers a questions-only reply with the formatted text and the history', async () => {
@@ -151,7 +176,7 @@ describe('the Assistant view of a workflow', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText('Too late.')).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Proposal' })).not.toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Agent look, runs in its own container' })).toBeInTheDocument();
   });
 
   it('keeps the canvas in its place with the chat beside it, without the tool set, and shows the proposal marked', async () => {
@@ -165,7 +190,7 @@ describe('the Assistant view of a workflow', () => {
     expect(screen.queryByRole('complementary', { name: 'Details' })).not.toBeInTheDocument();
     expect(screen.queryByRole('toolbar', { name: 'Designer actions' })).not.toBeInTheDocument();
     expect(within(flow).queryByRole('button', { name: /^Add a step/ })).not.toBeInTheDocument();
-    expect(within(flow).getByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
+    expect(within(flow).getByRole('group', { name: 'Agent look, runs in its own container' })).toBeInTheDocument();
     await ask(user, 'Tell the team');
     expect(await within(flow).findByRole('group', { name: 'Send a message tell, added by the assistant' })).toBeInTheDocument();
     expect(within(flow).getByRole('group', { name: 'Webhook trigger, changed by the assistant' })).toBeInTheDocument();
@@ -189,7 +214,7 @@ describe('the Assistant view of a workflow', () => {
 
   it('puts the marks away with the dismiss button, and undo clears them too', async () => {
     let n = 0;
-    const { user } = open(() => reply({ definition: ++n === 1 ? proposed() : { ...proposed(), steps: [...proposed().steps, { id: 'more', uses: 'agent' }] } }));
+    const { user } = open(() => reply({ definition: ++n === 1 ? proposed() : { ...proposed(), steps: [...proposed().steps, { id: 'more', uses: 'agent.run' }] } }));
     await user.click(await assistantTab());
     await ask(user, 'Tell the team');
     await user.click(await screen.findByRole('button', { name: 'Use this' }));

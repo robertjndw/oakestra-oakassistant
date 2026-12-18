@@ -8,7 +8,7 @@ const withSettings = (settings: Record<string, unknown>): WorkflowDefinition => 
   name: 'Mine',
   triggers: [{ repository: { repositories: [], events: [{ command: 'run', on: 'issue' }] } }],
   settings,
-  steps: [{ id: 'a', uses: 'agent' }],
+  steps: [{ id: 'a', uses: 'agent.run' }],
 });
 
 describe('readSettings', () => {

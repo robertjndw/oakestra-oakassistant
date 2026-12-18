@@ -256,7 +256,7 @@ func TestMe(t *testing.T) {
 	if me.Username != "dev" || !me.Admin {
 		t.Fatalf("me = %+v", me)
 	}
-	// Workflows took the place of the feature list.
+	// There is no per-repository feature list.
 	if code, _ := e.do(http.MethodGet, Prefix+"/features", "", ""); code != http.StatusNotFound {
 		t.Errorf("GET /features = %d, want 404", code)
 	}

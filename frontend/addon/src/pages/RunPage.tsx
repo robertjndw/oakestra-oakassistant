@@ -19,12 +19,12 @@ import {
   TabsTrigger,
 } from '@oakestra/ui';
 import { CircleXIcon, ExternalLinkIcon, InfoIcon, RotateCcwIcon, SquareIcon, TriangleAlertIcon } from 'lucide-react';
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { isLiveRun, type RunDecision, type RunDetail, useCancelRun, useIsAdmin, useRepositories, useRetryRun, useRun, useWorkflowVersion } from '../api';
-import { canCancel, canRetry } from '../components/run-row';
-import { caseNamesOf, RunSteps } from '../components/run-steps';
+import { errorText, isLiveRun, type RunDecision, type RunDetail, useCancelRun, useIsAdmin, useRepositories, useRetryRun, useRun } from '../api';
+import { canCancel, canRetry, CancelRunDialog } from '../components/run-row';
+import { type RunNames, RunSteps, useRunNamesOf } from '../components/run-steps';
 import { formatPercent, formatTime, plural, RunStateBadge, safeHref, startedByText, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
@@ -33,8 +33,6 @@ export function RunCrumb({ params }: AddonCrumbProps) {
   const run = useRun(params.runId).data;
   return run ? (run.item ? `#${run.item.number}` : run.workflow_name) : 'Run';
 }
-
-const startedBy = (run: Pick<RunDetail, 'started_by'>) => startedByText(run).toLowerCase();
 
 const SOURCES: Record<string, string> = { decision: 'the decision model', language: 'the language model' };
 
@@ -77,11 +75,8 @@ const RunDiagram = lazy(() => import('../components/run-diagram'));
 type StepsTab = 'timeline' | 'diagram';
 
 /** The timeline is the default and the accessible reading; the diagram shows the same rows on the version's canvas. */
-function StepsView({ run }: { run: RunDetail }) {
+function StepsView({ run, names }: { run: RunDetail; names: RunNames }) {
   const [tab, setTab] = useState<StepsTab>('timeline');
-  // The same query the diagram makes; without it the timeline still reads, with numbered cases.
-  const pinned = useWorkflowVersion(run.workflow_id, run.version);
-  const caseNames = useMemo(() => (pinned.data ? caseNamesOf(pinned.data.definition) : {}), [pinned.data]);
   return (
     <div className="oas:space-y-4">
       <Tabs value={tab} onValueChange={(v) => setTab(v as StepsTab)}>
@@ -91,7 +86,7 @@ function StepsView({ run }: { run: RunDetail }) {
         </TabsList>
       </Tabs>
       {tab === 'timeline' ? (
-        <RunSteps steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} runId={run.id} caseNames={caseNames} />
+        <RunSteps steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} runId={run.id} names={names} />
       ) : (
         <Suspense fallback={<Skeleton className="oas:h-[34rem] oas:w-full" />}>
           <RunDiagram workflowId={run.workflow_id} version={run.version} steps={run.steps} repositoryId={run.repository_id} dryRun={run.dry_run} runId={run.id} />
@@ -101,8 +96,9 @@ function StepsView({ run }: { run: RunDetail }) {
   );
 }
 
-function RunBody({ run }: { run: RunDetail }) {
+function RunBody({ run, names }: { run: RunDetail; names: RunNames }) {
   const path = useAddonPath();
+  const endStep = run.end_step ? run.steps.find((s) => s.step_id === run.end_step) : undefined;
   const repositories = useRepositories();
   const repository = repositories.data?.find((r) => r.id === run.repository_id);
   const live = isLiveRun(run.state);
@@ -126,7 +122,7 @@ function RunBody({ run }: { run: RunDetail }) {
           <AlertTitle>{run.state === 'skipped' ? 'This run was skipped' : run.state === 'failed' ? 'This run failed' : 'This run was cancelled'}</AlertTitle>
           <AlertDescription>
             {run.reason || 'No reason was recorded.'}
-            {run.end_step ? <> It ended at the step {run.end_step}.</> : null}
+            {run.end_step ? <> It ended at the step {endStep ? names.step(endStep) : run.end_step}.</> : null}
           </AlertDescription>
         </Alert>
       ) : run.state === 'done' && run.reason ? (
@@ -159,8 +155,7 @@ function RunBody({ run }: { run: RunDetail }) {
             <Fact label={live ? 'Last change' : 'Ended'}>
               <RelativeTime value={live ? run.updated_at : (run.ended_at ?? run.updated_at)} />
             </Fact>
-            <Fact label="Started by">{run.author ? `${startedByText(run)}, ${run.author}` : startedByText(run)}</Fact>
-            {run.item ? null : <Fact label="About">{run.trigger_event ? `${run.trigger_event}, no issue or pull request` : 'No issue or pull request'}</Fact>}
+            {run.item ? null : <Fact label="About">{run.trigger_event ? `${names.event(run.trigger_event)}, no issue or pull request` : 'No issue or pull request'}</Fact>}
             {run.outcome && run.outcome !== run.state ? <Fact label="Outcome">{run.outcome.replaceAll('_', ' ')}</Fact> : null}
             {run.note ? <Fact label="Note">{run.note}</Fact> : null}
             <Fact label="Run ID">
@@ -174,11 +169,11 @@ function RunBody({ run }: { run: RunDetail }) {
         <Decisions decisions={run.decisions ?? {}} />
       </CardGrid>
 
-      <SectionCard title="Steps" description={run.steps.length === 0 ? undefined : plural(run.steps.length, 'step') + ' so far'}>
+      <SectionCard title="Steps" description={run.steps.length === 0 ? undefined : plural(run.steps.length, 'step') + (live ? ' so far' : '')}>
         {run.steps.length === 0 ? (
           <p className="oas:text-sm oas:text-muted-foreground">{live ? 'The first step has not started yet.' : 'No step ran.'}</p>
         ) : (
-          <StepsView run={run} />
+          <StepsView run={run} names={names} />
         )}
       </SectionCard>
     </>
@@ -197,6 +192,8 @@ export function RunPage() {
   const retry = useRetryRun();
   const cancel = useCancelRun();
   const run = query.data;
+  const names = useRunNamesOf(run);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const { name: forge } = useRepositoryWording(run?.repository_id || undefined);
   const href = safeHref(run?.item?.url);
 
@@ -211,7 +208,7 @@ export function RunPage() {
       }
       fallbackTitle={run ? subjectName(run.item, run.workflow_name) : 'Run'}
       pending={query.isPending}
-      description={run ? (run.item ? `${run.workflow_name}, ${run.item.kind === 'pull' ? 'pull request' : 'issue'}` : `${run.workflow_name}, started by ${startedBy(run)}`) : undefined}
+      description={run ? `${run.workflow_name}, started ${startedByText(run, names.event)}` : undefined}
       meta={
         run ? (
           <>
@@ -233,7 +230,7 @@ export function RunPage() {
               </Button>
             ) : null}
             {admin && canCancel(run) ? (
-              <Button type="button" variant="outline" onClick={() => cancel.mutate(run.id)} loading={cancel.isPending}>
+              <Button type="button" variant="outline" onClick={() => setConfirmCancel(true)}>
                 <SquareIcon aria-hidden /> Cancel run
               </Button>
             ) : null}
@@ -256,8 +253,21 @@ export function RunPage() {
           back: { href: path('runs'), label: 'Back to runs' },
         }}
       >
-        {(found) => <RunBody run={found} />}
+        {(found) => <RunBody run={found} names={names} />}
       </QueryState>
+      {run ? (
+        <CancelRunDialog
+          name={subjectName(run.item, run.workflow_name)}
+          open={confirmCancel}
+          onOpenChange={(open) => {
+            setConfirmCancel(open);
+            if (!open) cancel.reset();
+          }}
+          pending={cancel.isPending}
+          error={cancel.error ? errorText(cancel.error) : undefined}
+          onConfirm={() => cancel.mutate(run.id, { onSuccess: () => setConfirmCancel(false) })}
+        />
+      ) : null}
     </Page>
   );
 }

@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // Inputs builds the prompt inputs of one triage: the labels triage may
@@ -14,8 +14,8 @@ import (
 // is filtered to what Build accepts later, so the model never picks
 // something that is dropped. thorough asks for the code to be read whatever
 // the options say.
-func Inputs(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, title string, opts Options, thorough bool) (featurekit.TriageInputs, error) {
-	var zero featurekit.TriageInputs
+func Inputs(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, title string, opts Options, thorough bool) (kit.TriageInputs, error) {
+	var zero kit.TriageInputs
 	labels, err := fg.ListLabels(ctx, repo)
 	if err != nil {
 		return zero, err
@@ -48,17 +48,17 @@ func Inputs(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, ti
 		return zero, err
 	}
 	threshold := opts.Threshold()
-	in := featurekit.TriageInputs{Labels: []featurekit.LabelInfo{}, Assignable: []string{}, Codeowners: codeowners,
+	in := kit.TriageInputs{Labels: []kit.LabelInfo{}, Assignable: []string{}, Codeowners: codeowners,
 		MaxLabels: opts.MaxCount(), Depth: opts.DepthMode(), MinConfidence: &threshold}
 	if thorough {
-		in.Depth = featurekit.DepthThorough
+		in.Depth = kit.DepthThorough
 	}
 	eligible := opts.Eligible(labels)
 	rules := opts.Rules()
 	for _, l := range labels {
 		k := strings.ToLower(strings.TrimSpace(l.Name))
 		if _, ok := eligible[k]; ok {
-			in.Labels = append(in.Labels, featurekit.LabelInfo{Name: l.Name, Description: l.Description, Instructions: rules[k]})
+			in.Labels = append(in.Labels, kit.LabelInfo{Name: l.Name, Description: l.Description, Instructions: rules[k]})
 		}
 	}
 	for _, u := range users {

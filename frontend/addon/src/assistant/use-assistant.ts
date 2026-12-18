@@ -7,12 +7,11 @@ import { buildMessages, definitionToSend, type Round } from './messages';
 /** What the newest reply that carried a definition proposes. */
 export interface Proposal {
   definition: WorkflowDefinition;
-  yaml?: string;
   problems: Problem[];
   warnings: string[];
 }
 
-const proposalOf = (reply: AssistReply): Proposal | undefined => (reply.definition ? { definition: reply.definition, yaml: reply.yaml, problems: reply.problems ?? [], warnings: reply.warnings ?? [] } : undefined);
+const proposalOf = (reply: AssistReply): Proposal | undefined => (reply.definition ? { definition: reply.definition, problems: reply.problems ?? [], warnings: reply.warnings ?? [] } : undefined);
 
 /**
  * The conversation, kept in memory only. The server keeps none, so every turn carries it all. A turn

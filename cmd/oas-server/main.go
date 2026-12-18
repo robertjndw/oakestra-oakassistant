@@ -120,7 +120,7 @@ func run() error {
 		LLM: endpoints, Integrations: integrationStore, IntegrationClient: integrationClient,
 		IntegrationUsers: eng.IntegrationUsers,
 		Oakestra:         oak, PublicURL: cfg.PublicURL, WebhookURL: cfg.WebhookURL,
-		Engine: eng, Jobs: jobMgr, TestRuns: testRuns{eng, jobMgr},
+		Engine: eng, Jobs: jobMgr,
 		AuthMode: cfg.AdminAuth, Introspector: introspector, Logger: logger,
 	})
 
@@ -148,22 +148,6 @@ func run() error {
 	}
 	logger.Info("oas-server stopped")
 	return errors.Join(all...)
-}
-
-// testRuns completes the setup checklist's last step with a dry run of a
-// workflow that ended done, or a dry-run job of the features that did
-// before workflows replaced them, so an installation that completed the
-// step keeps it.
-type testRuns struct {
-	eng  *engine.Engine
-	jobs *jobs.Manager
-}
-
-func (t testRuns) SuccessfulDryRun(ctx context.Context) (bool, error) {
-	if ok, err := t.eng.SuccessfulDryRun(ctx); err != nil || ok {
-		return ok, err
-	}
-	return t.jobs.SuccessfulDryRun(ctx)
 }
 
 // seedSettings stores the env values that only seed a runtime setting, so

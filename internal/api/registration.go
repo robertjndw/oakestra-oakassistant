@@ -104,7 +104,7 @@ func (a *API) registrar(kind forge.Kind) (forge.Platform, forge.Registrar, error
 	}
 	reg, ok := a.opts.Factory.Registrar(p.Kind)
 	if !ok {
-		return p, nil, httpx.Unavailable("%s connections cannot be registered from here; enter them under Integrations", p.Name)
+		return p, nil, httpx.Unavailable("%s accounts cannot be registered from here. Add them under Integrations.", p.Name)
 	}
 	return p, reg, nil
 }
@@ -185,7 +185,7 @@ func (a *API) startRegistration(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if kind != "" && kind != cur.Kind {
-			httpx.WriteError(w, r, fieldError("kind", "must be the kind of the connection it replaces the credentials of"))
+			httpx.WriteError(w, r, fieldError("kind", "must be the kind of the account it replaces the credentials of"))
 			return
 		}
 		kind = cur.Kind

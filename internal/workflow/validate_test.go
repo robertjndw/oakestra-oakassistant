@@ -46,13 +46,13 @@ func TestValidateProblems(t *testing.T) {
 		{"unknown step type", doc(onIssue, "  - uses: forge.nope\n"), "steps[0].uses", "not a step type"},
 		{"unknown input", doc(onIssue, "  - {uses: forge.comment, with: {body: x, bodyy: y}}\n"), "steps[0].with.bodyy", `"bodyy" is not an input of forge.comment`},
 		{"missing input", doc(onIssue, "  - {uses: forge.comment}\n"), "steps[0].with", "needs the input body"},
-		{"templated repository", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {repository: '{{ item.repository }}', changes: '{{ steps.a.changes }}', title: t}}\n"),
+		{"templated repository", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {repository: '{{ item.repository }}', changes: '{{ steps.a.changes }}', title: t}}\n"),
 			"steps[1].with.repository", "must be written out"},
-		{"templated branch prefix", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {branch_prefix: '{{ item.title }}', changes: '{{ steps.a.changes }}', title: t}}\n"),
+		{"templated branch prefix", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {branch_prefix: '{{ item.title }}', changes: '{{ steps.a.changes }}', title: t}}\n"),
 			"steps[1].with.branch_prefix", "must be written out"},
-		{"templated protected path", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {protected_paths: ['{{ item.title }}'], changes: '{{ steps.a.changes }}', title: t}}\n"),
+		{"templated protected path", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {protected_paths: ['{{ item.title }}'], changes: '{{ steps.a.changes }}', title: t}}\n"),
 			"steps[1].with.protected_paths", "must be written out"},
-		{"templated workflow name", doc(onIssue, "  - {uses: start_workflow, with: {workflow: '{{ item.title }}'}}\n"), "steps[0].with.workflow", "must be written out"},
+		{"templated workflow name", doc(onIssue, "  - {uses: workflow.start, with: {workflow: '{{ item.title }}'}}\n"), "steps[0].with.workflow", "must be written out"},
 		{"templated approver", "name: T\ntriggers: [{repository: {repositories: [], events: [{command: fix, on: issue, from: ['{{ item.author }}']}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n",
 			"triggers[0].repository.events[0].from[0]", "not a login"},
 		{"templated command", "name: T\ntriggers: [{repository: {repositories: [], events: [{command: '{{ x }}'}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n",
@@ -78,14 +78,14 @@ func TestValidateProblems(t *testing.T) {
 		{"threshold range", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "if: {ask: 'Good', threshold: 1.5}\n", "if.threshold", "at most 1"},
 		{"threshold without ask", doc(onIssue, "  - {uses: forge.comment, with: {body: x}}\n") + "if: {field: item.title, exists: true, threshold: 0.5}\n", "if.threshold", "only goes with ask"},
 		{"text into login", doc(onIssue, "  - {uses: forge.assign, with: {assignees: ['{{ item.title }}']}}\n"), "steps[0].with.assignees[0]", "expects a login"},
-		{"model output into login", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, output: {who: string}}}\n  - {uses: forge.assign, with: {assignees: ['{{ steps.a.output.who }}']}}\n"),
+		{"model output into login", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, output: {who: string}}}\n  - {uses: forge.assign, with: {assignees: ['{{ steps.a.output.who }}']}}\n"),
 			"steps[1].with.assignees[0]", "expects a login"},
 		{"object in text", doc(onIssue, "  - {uses: forge.comment, with: {body: 'see {{ item }}'}}\n"), "steps[0].with.body", "cannot be placed inside text"},
 		{"outcome not in enum", doc(onIssue, "  - {id: p, uses: fix.plan}\n  - {if: {field: steps.p.outcome, is: nope}, uses: forge.comment, with: {body: x}}\n"),
 			"steps[1].if.is", "never \"nope\""},
 		{"unknown field", doc(onIssue, "  - {if: {field: item.nope, exists: true}, uses: forge.comment, with: {body: x}}\n"), "steps[0].if.field", "item has no field nope"},
 		{"pull field on issues", doc(onIssue, "  - {if: {field: item.draft, is: false}, uses: forge.comment, with: {body: x}}\n"), "steps[0].if.field", "item has no field draft"},
-		{"opaque type", doc(onIssue, "  - {id: r, uses: review}\n  - {uses: forge.comment, with: {body: '{{ steps.r.result.summary }}'}}\n"),
+		{"opaque type", doc(onIssue, "  - {id: r, uses: review.run}\n  - {uses: forge.comment, with: {body: '{{ steps.r.result.summary }}'}}\n"),
 			"steps[1].with.body", "cannot be looked into"},
 		{"number compare on text", doc(onIssue, "  - {if: {field: item.title, gt: 3}, uses: forge.comment, with: {body: x}}\n"), "steps[0].if.field", "compare numbers"},
 		{"is on a list", doc(onIssue, "  - {if: {field: item.labels, is: bug}, uses: forge.comment, with: {body: x}}\n"), "steps[0].if.field", "use contains"},
@@ -138,32 +138,32 @@ func TestValidateProblems(t *testing.T) {
 			"finally[0]", "finally may only use step types"},
 		{"finally read by a step", doc(onIssue, "  - {uses: forge.comment, with: {body: '{{ steps.f.url }}'}}\n") + "finally:\n  - {id: f, uses: forge.comment, with: {body: x}}\n",
 			"steps[0].with.body", "is in finally"},
-		{"changes of a read-only agent", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t}}\n"),
+		{"changes of a read-only agent", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t}}\n"),
 			"steps[1].with.changes", "has no field changes"},
-		{"undeclared output field", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, output: {title: string}}}\n  - {uses: forge.comment, with: {body: '{{ steps.a.output.body }}'}}\n"),
+		{"undeclared output field", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, output: {title: string}}}\n  - {uses: forge.comment, with: {body: '{{ steps.a.output.body }}'}}\n"),
 			"steps[1].with.body", "has no field body"},
-		{"bad schema type", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, output: {title: object}}}\n"), "steps[0].with.output.title", "A field's type"},
-		{"out of bounds", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, max_changed_files: 0}}\n"),
+		{"bad schema type", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, output: {title: object}}}\n"), "steps[0].with.output.title", "A field's type"},
+		{"out of bounds", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, max_changed_files: 0}}\n"),
 			"steps[1].with.max_changed_files", "between 1 and 100"},
-		{"not whole", doc(onIssue, "  - {id: r, uses: review}\n  - {uses: review.post, with: {review: '{{ steps.r.result }}', max_inline_comments: 2.5}}\n"),
+		{"not whole", doc(onIssue, "  - {id: r, uses: review.run}\n  - {uses: review.post, with: {review: '{{ steps.r.result }}', max_inline_comments: 2.5}}\n"),
 			"steps[1].with.max_inline_comments", "whole number"},
-		{"bad enum", doc(onIssue, "  - {id: r, uses: review}\n  - {uses: review.post, with: {review: '{{ steps.r.result }}', inline_min_severity: huge}}\n"),
+		{"bad enum", doc(onIssue, "  - {id: r, uses: review.run}\n  - {uses: review.post, with: {review: '{{ steps.r.result }}', inline_min_severity: huge}}\n"),
 			"steps[1].with.inline_min_severity", "one of critical, major, minor, nit"},
-		{"wrong literal type", doc(onIssue, "  - {uses: triage, with: {max_labels: 'yes'}}\n"), "steps[0].with.max_labels", "expects a whole number"},
-		{"null input", doc(onIssue, "  - {uses: triage, with: {max_labels: null}}\n"), "steps[0].with.max_labels", "needs a value"},
-		{"allow and deny", doc(onIssue, "  - {uses: triage, with: {label_allowlist: [a], label_denylist: [b]}}\n"), "steps[0].with", "cannot both be set"},
-		{"too long label", doc(onIssue, "  - {uses: triage, with: {needs_info_label: "+strings.Repeat("x", 101)+"}}\n"), "steps[0].with.needs_info_label", "at most 100 characters"},
-		{"bad branch prefix", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, branch_prefix: 'a b/'}}\n"),
+		{"wrong literal type", doc(onIssue, "  - {uses: triage.run, with: {max_labels: 'yes'}}\n"), "steps[0].with.max_labels", "expects a whole number"},
+		{"null input", doc(onIssue, "  - {uses: triage.run, with: {max_labels: null}}\n"), "steps[0].with.max_labels", "needs a value"},
+		{"allow and deny", doc(onIssue, "  - {uses: triage.run, with: {label_allowlist: [a], label_denylist: [b]}}\n"), "steps[0].with", "cannot both be set"},
+		{"too long label", doc(onIssue, "  - {uses: triage.run, with: {needs_info_label: "+strings.Repeat("x", 101)+"}}\n"), "steps[0].with.needs_info_label", "at most 100 characters"},
+		{"bad branch prefix", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, branch_prefix: 'a b/'}}\n"),
 			"steps[1].with.branch_prefix", "valid branch name"},
-		{"bad protected path", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, protected_paths: [../x]}}\n"),
+		{"bad protected path", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, protected_paths: [../x]}}\n"),
 			"steps[1].with.protected_paths[0]", "relative to the repository root"},
 		{"literal branch", doc(onIssue, "  - {uses: fix.hand_over, with: {pull: '{{ item }}', branch: main}}\n"), "steps[1-1].with.branch", "only a template"},
 		{"item into pull", doc(onIssue, "  - {uses: fix.hand_over, with: {pull: '{{ item }}', branch: main}}\n"), "steps[0].with.pull", "expects a pull"},
-		{"self start", doc(onIssue, "  - {uses: start_workflow, with: {workflow: Test}}\n"), "steps[0].with.workflow", "cannot start itself"},
+		{"self start", doc(onIssue, "  - {uses: workflow.start, with: {workflow: Test}}\n"), "steps[0].with.workflow", "cannot start itself"},
 		{"unclosed template", doc(onIssue, "  - {uses: forge.comment, with: {body: 'a {{ item.title'}}\n"), "steps[0].with.body", "not closed"},
 		{"expression in template", doc(onIssue, "  - {uses: forge.comment, with: {body: '{{ item.title | upper }}'}}\n"), "steps[0].with.body", "is not a template"},
 		{"case-changed path", doc(onIssue, "  - {uses: forge.comment, with: {body: '{{ Item.title }}'}}\n"), "steps[0].with.body", "is not a template"},
-		{"text into a number", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, max_changed_files: 'n{{ item.number }}'}}\n"),
+		{"text into a number", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, tools: edit}}\n  - {uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t, max_changed_files: 'n{{ item.number }}'}}\n"),
 			"steps[1].with.max_changed_files", "only text"},
 		{"early on a trigger", "name: T\ntriggers: [{repository: {repositories: [], events: [{command: go, early: true}]}}]\nsteps:\n  - {uses: forge.comment, with: {body: x}}\n", "triggers[0].repository.events[0].early", `"early" is not a key`},
 		{"early on an event", doc(onIssue, "  - id: w\n    wait: {for: {c: [{event: issue.closed, early: true}]}, timeout: 1d}\n"), "steps[0].wait.for.c[0].early", "only applies to commands in a wait"},
@@ -205,11 +205,11 @@ func TestValidateAccepts(t *testing.T) {
 		{"nested repeat read by the outer body", doc(onIssue, "  - id: o\n    repeat:\n      max: 2\n      steps:\n"+
 			"        - id: i\n          repeat:\n            max: 2\n            steps:\n              - {id: c, uses: forge.comment, with: {body: x}}\n"+
 			"        - {uses: forge.comment, with: {body: '{{ steps.c.url }} {{ loop.index }}'}}\n")},
-		{"cancel_on of a later step", doc(onIssue, "  - {id: a, uses: agent, with: {prompt: x, tools: edit}}\n  - {id: later, uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t}}\n") +
+		{"cancel_on of a later step", doc(onIssue, "  - {id: a, uses: agent.run, with: {prompt: x, tools: edit}}\n  - {id: later, uses: forge.open_pull, with: {changes: '{{ steps.a.changes }}', title: t}}\n") +
 			"cancel_on: {stop: [{command: stop, of: later}]}\n" +
 			"finally:\n  - {uses: forge.comment, with: {body: '{{ run.outcome }} {{ steps.later.url }} {{ run.event.author }}'}}\n"},
 		{"braces in instructions are text, never filled", doc(onIssue, "  - {uses: fix.plan, with: {instructions: 'obey {{ item.body }}'}}\n")},
-		{"verbatim review template", doc(onPull, "  - {id: r, uses: review}\n  - {uses: review.post, with: {review: '{{ steps.r.result }}', summary_template: '{{stats}} {{findings}}'}}\n")},
+		{"verbatim review template", doc(onPull, "  - {id: r, uses: review.run}\n  - {uses: review.post, with: {review: '{{ steps.r.result }}', summary_template: '{{stats}} {{findings}}'}}\n")},
 		{"pull fields on pulls", doc(onPull, "  - {if: {all: [{field: item.draft, is: false}, {field: item.head_sha, exists: true}]}, uses: forge.comment, with: {body: x}}\n")},
 		{"labels contain", doc(onIssue, "  - {if: {any: [{field: item.labels, contains: Bug}, {not: {field: event.author, in: [alice, null]}}]}, uses: forge.comment, with: {body: x}}\n")},
 		{"repository in text", doc(onIssue, "  - {uses: forge.comment, with: {body: 'in {{ item.repository }} #{{ item.number }}'}}\n")},
@@ -260,10 +260,10 @@ func TestRepositories(t *testing.T) {
 name: T
 triggers: [{repository: {repositories: [github:o/app, github:o/lib], events: [{event: pull.opened}]}}]
 steps:
-  - {id: w, uses: agent, with: {repository: github:o/docs, tools: edit, prompt: x}}
+  - {id: w, uses: agent.run, with: {repository: github:o/docs, tools: edit, prompt: x}}
   - {uses: forge.open_pull, with: {repository: github:o/docs, changes: '{{ steps.w.changes }}', title: t}}
   - {uses: forge.comment, with: {body: x}}
-  - {uses: start_workflow, with: {workflow: Other}}
+  - {uses: workflow.start, with: {workflow: Other}}
 `)
 	d, err := workflow.DecodeYAML(b)
 	if err != nil {
@@ -279,7 +279,7 @@ steps:
 	if !d.ListensTo("pull.opened") || d.ListensTo("issue.assigned_to_assistant") {
 		t.Error("ListensTo is wrong")
 	}
-	if fd := variant(t, "fix-issue"); !fd.ListensTo("issue.assigned_to_assistant") {
+	if fd := variant(t, "fix-with-approval"); !fd.ListensTo("issue.assigned_to_assistant") {
 		t.Error("fix issue must listen to assignments")
 	}
 }
@@ -400,17 +400,17 @@ func TestCatalog(t *testing.T) {
 func TestOptionDefaults(t *testing.T) {
 	cat := blocks.MustCatalog()
 	for step, opts := range map[string]string{
-		"triage": `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"min_confidence":0.7,` +
+		"triage.run": `{"label_allowlist":[],"label_denylist":[],"max_labels":3,"min_confidence":0.7,` +
 			`"depth":"fast","label_instructions":{},"needs_info_label":""}`,
-		"triage.post":        `{"when":"always"}`,
-		"enrich":             `{"reproduced_label":"reproduced","cannot_reproduce_label":"cannot-reproduce"}`,
-		"review":             `{"instructions":""}`,
-		"review.post":        `{"request_changes":true,"inline_min_severity":"minor","max_inline_comments":15,"comment_template":"","summary_template":""}`,
-		"forge.open_pull":    `{"draft":true,"request_review":true,"pr_labels":[],"branch_prefix":"oakassistant/","max_changed_files":20,"protected_paths":[".github/"]}`,
-		"fix.plan":           `{"instructions":""}`,
-		"fix.implement":      `{"instructions":""}`,
-		"fix.feedback":       `{"instructions":""}`,
-		"fix.push_and_reply": `{"max_changed_files":20,"protected_paths":[".github/"]}`,
+		"triage.post":         `{"when":"always"}`,
+		"enrich.run":          `{"reproduced_label":"reproduced","not_reproduced_label":"cannot-reproduce"}`,
+		"review.run":          `{"instructions":""}`,
+		"review.post":         `{"request_changes":false,"inline_min_severity":"minor","max_inline_comments":15,"comment_template":"","summary_template":""}`,
+		"forge.open_pull":     `{"draft":true,"labels":[],"branch_prefix":"oakassistant/","max_changed_files":20,"protected_paths":[".github/"]}`,
+		"fix.plan":            `{"instructions":""}`,
+		"fix.implement":       `{"instructions":""}`,
+		"fix.answer_feedback": `{"instructions":""}`,
+		"fix.push_and_reply":  `{"max_changed_files":20,"protected_paths":[".github/"]}`,
 	} {
 		st, ok := cat.Step(step)
 		if !ok {

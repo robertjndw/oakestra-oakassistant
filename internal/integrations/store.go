@@ -273,7 +273,7 @@ func (s *Store) open(ctx context.Context, id string) (Integration, []byte, error
 // Create validates and stores an integration.
 func (s *Store) Create(ctx context.Context, in Input) (Integration, error) {
 	if in.Kind.IsChat() && in.BaseURL != "" {
-		return Integration{}, fieldErrorf("base_url", "is taken from the webhook URL for %s integrations; send the webhook URL as the secret", in.Kind)
+		return Integration{}, fieldErrorf("base_url", "is taken from the webhook URL for %s services; send the webhook URL as the secret", in.Kind)
 	}
 	v := values{
 		Name: in.Name, Kind: in.Kind, BaseURL: in.BaseURL, Auth: in.Auth, Username: in.Username,
@@ -326,7 +326,7 @@ func (s *Store) Update(ctx context.Context, id string, p Patch) (Integration, er
 			// The displayed scheme and host follow from the webhook URL; a
 			// client echoing them back changes nothing.
 			if p.BaseURL != nil && *p.BaseURL != "" && *p.BaseURL != cur.BaseURL {
-				return fieldErrorf("base_url", "is taken from the webhook URL for %s integrations; send the new webhook URL as the secret instead", cur.Kind)
+				return fieldErrorf("base_url", "is taken from the webhook URL for %s services; send the new webhook URL as the secret instead", cur.Kind)
 			}
 		} else if p.BaseURL != nil {
 			v.BaseURL = *p.BaseURL

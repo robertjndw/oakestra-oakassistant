@@ -14,11 +14,13 @@ const BOX = 'oas:h-[32rem] oas:min-w-0 oas:overflow-hidden oas:rounded-lg oas:bo
  *
  * Side by side, the grid fills the height its parent has left. contain-size keeps the boxes' content out
  * of the parent's intrinsic height: without it the dashboard's page wrapper grows to a long YAML or chat
- * instead of letting the boxes scroll. The minimum is where the page scrolls instead of the boxes shrinking.
+ * instead of letting the boxes scroll. The minimum is where the page scrolls instead of the boxes shrinking below a canvas worth working on.
  */
-export function FrameGrid({ main, mainLabel, side, sideLabel }: { main: ReactNode; mainLabel?: string; side: ReactNode; sideLabel: string }) {
+export function FrameGrid({ main, mainLabel, side, sideLabel, narrowSide = false }: { main: ReactNode; mainLabel?: string; side: ReactNode; sideLabel: string; narrowSide?: boolean }) {
+  // A side panel with little to say (the YAML view's check before anything was found) leaves the width to the main box.
+  const columns = narrowSide ? 'oas:lg:grid-cols-[minmax(0,1fr)_16rem]' : 'oas:lg:grid-cols-[minmax(0,1fr)_24rem]';
   return (
-    <div className="oas:grid oas:min-h-0 oas:flex-1 oas:gap-3 oas:lg:min-h-80 oas:lg:grid-cols-[minmax(0,1fr)_24rem] oas:lg:grid-rows-[minmax(0,1fr)] oas:lg:contain-size">
+    <div className={`oas:grid oas:min-h-0 oas:flex-1 oas:gap-3 oas:lg:min-h-[28rem] ${columns} oas:lg:grid-rows-[minmax(0,1fr)] oas:lg:contain-size`}>
       <div aria-label={mainLabel} className={BOX}>
         {main}
       </div>

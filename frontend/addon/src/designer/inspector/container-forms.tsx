@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, Input } from '@oakestra/ui';
+import { Button, ConfirmDialog, Input, plural } from '@oakestra/ui';
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -20,7 +20,7 @@ const swap = <T,>(list: readonly T[], i: number, j: number): T[] => {
   return out;
 };
 
-function RowActions({ index, count, readOnly, onMove, onRemove, name }: { index: number; count: number; readOnly: boolean; onMove: (to: number) => void; onRemove: () => void; name: string }) {
+function RowActions({ index, count, readOnly, onMove, onRemove, name, keep }: { index: number; count: number; readOnly: boolean; onMove: (to: number) => void; onRemove: () => void; name: string; /** The fewest the server accepts, so the last ones cannot be removed. */ keep: number }) {
   if (readOnly) return null;
   return (
     <div className="oas:flex oas:gap-0.5">
@@ -30,12 +30,17 @@ function RowActions({ index, count, readOnly, onMove, onRemove, name }: { index:
       <Button type="button" variant="ghost" size="icon" disabled={index === count - 1} aria-label={`Move ${name} down`} onClick={() => onMove(index + 1)}>
         <ArrowDownIcon aria-hidden />
       </Button>
-      <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} onClick={onRemove}>
+      <Button type="button" variant="ghost" size="icon" disabled={count <= keep} aria-label={`Remove ${name}`} onClick={onRemove}>
         <Trash2Icon aria-hidden />
       </Button>
     </div>
   );
 }
+
+// Mirrors the server's MinLanes: a parallel needs two lanes to be one.
+const MIN_LANES = 2;
+
+const removedSteps = (n: number) => (n === 1 ? 'Its step is removed with it.' : `Its ${n} steps are removed with it.`);
 
 function nameError(names: readonly string[], i: number): string | undefined {
   if (names[i]!.trim() === '') return 'Give it a name.';
@@ -63,12 +68,14 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
               count={cases.length}
               readOnly={readOnly}
               name={`case ${c.name || i + 1}`}
+              keep={1}
               onMove={(to) => write(swap(cases, i, to))}
               onRemove={() => ((c.steps ?? []).length > 0 ? setRemoving(i) : write(cases.filter((_x, j) => j !== i)))}
             />
           </div>
           <ConditionEditor
             label="Condition of this case"
+            addLabel="Add a condition"
             value={c.if}
             readOnly={readOnly}
             data={data}
@@ -82,7 +89,7 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
               )
             }
           />
-          <p className="oas:text-xs oas:text-muted-foreground">{(c.steps ?? []).length === 0 ? 'No steps yet. Add them on the canvas.' : `${c.steps.length} ${c.steps.length === 1 ? 'step' : 'steps'}.`}</p>
+          <p className="oas:text-xs oas:text-muted-foreground">{(c.steps ?? []).length === 0 ? 'No steps yet. Add them on the canvas.' : `${plural(c.steps.length, 'step')}.`}</p>
         </div>
       ))}
       {readOnly ? null : (
@@ -94,7 +101,7 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
           onClick={() => {
             let n = cases.length + 1;
             while (names.includes(`case_${n}`)) n++;
-            write([...cases, { name: `case_${n}`, if: { field: 'event.name', is: 'manual' }, steps: [] }]);
+            write([...cases, { name: `case_${n}`, if: { field: '', is: '' }, steps: [] }]);
           }}
         >
           <PlusIcon aria-hidden /> Add a case
@@ -105,7 +112,7 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
         open={removing !== undefined}
         onOpenChange={(open) => !open && setRemoving(undefined)}
         title="Remove this case?"
-        description={`Its ${cases[removing ?? 0]?.steps?.length ?? 0} steps are removed with it. You can undo this.`}
+        description={`${removedSteps(cases[removing ?? 0]?.steps?.length ?? 0)} You can undo this.`}
         confirmLabel="Remove"
         destructive
         onConfirm={() => {
@@ -118,7 +125,7 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
 }
 
 /** Lanes of a parallel block: names and order; the steps are edited on the canvas. */
-export function ParallelForm({ step, onStep, readOnly }: Props) {
+export function ParallelForm({ step, onStep, readOnly }: Omit<Props, 'data'>) {
   const lanes = step.parallel?.lanes ?? [];
   const [removing, setRemoving] = useState<number>();
   const write = (next: ParallelLane[]) => onStep({ ...step, parallel: { ...step.parallel, lanes: next } });
@@ -137,6 +144,7 @@ export function ParallelForm({ step, onStep, readOnly }: Props) {
             count={lanes.length}
             readOnly={readOnly}
             name={`lane ${l.name || i + 1}`}
+            keep={MIN_LANES}
             onMove={(to) => write(swap(lanes, i, to))}
             onRemove={() => ((l.steps ?? []).length > 0 ? setRemoving(i) : write(lanes.filter((_x, j) => j !== i)))}
           />
@@ -162,7 +170,7 @@ export function ParallelForm({ step, onStep, readOnly }: Props) {
         open={removing !== undefined}
         onOpenChange={(open) => !open && setRemoving(undefined)}
         title="Remove this lane?"
-        description={`Its ${lanes[removing ?? 0]?.steps?.length ?? 0} steps are removed with it. You can undo this.`}
+        description={`${removedSteps(lanes[removing ?? 0]?.steps?.length ?? 0)} You can undo this.`}
         confirmLabel="Remove"
         destructive
         onConfirm={() => {

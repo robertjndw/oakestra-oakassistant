@@ -1,4 +1,4 @@
-import type { Trigger, TriggerInfo } from '../api/types';
+import type { Trigger, TriggerInfo, Workflow } from '../api/types';
 import { repositoryOf } from './model';
 
 /** What the server knows of the saved workflow, for a canvas that edits it: whether it is on, and the facts of its triggers without an item. */
@@ -9,6 +9,9 @@ export interface LiveState {
 
 /** How the server names a trigger without an item: its id, else its event and place. */
 export const triggerKey = (trigger: Trigger, index: number): string => trigger.id || `${trigger.event}#${index}`;
+
+/** The trigger of the definition that a server-side key names. */
+export const definitionTrigger = (workflow: Workflow, key: string): Trigger | undefined => workflow.definition.triggers.find((t, i) => triggerKey(t, i) === key);
 
 /**
  * The saved counterpart of a draft trigger. A new trigger, or one whose id or event was edited, has

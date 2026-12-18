@@ -19,7 +19,7 @@
 //
 // PromptInput is the catalog entry of the prompt input every built-in
 // agent step type has: its default is the kit's built-in task, it is fenced
-// like the generic agent's prompt, and package featurekit keeps the data,
+// like the generic agent's prompt, and package kit keeps the data,
 // the server's rules and the result section outside it.
 //
 // Integrations (Env.Integrations) is how a step reaches an outside service
@@ -29,7 +29,7 @@
 // answer after, retries what never left, retries a 429 or 503 with
 // Retry-After, and fails with a sentence when a write may have gone out
 // without an answer. ReadOnlyIntegrations refuses every call in dry runs.
-// CreatedMarker and CreatedByRun are the marker forge.create_issue puts on
+// CreatedMarker and CreatedByRun are the marker forge.open_issue puts on
 // an issue and how the engine reads the run back from it.
 //
 // Both get an Env: the inputs already resolved against the run's data
@@ -99,10 +99,15 @@
 // outputs and wrote for real, which is what an OutcomeChecker of a step
 // that only decides (triage, whose comment triage.post writes) looks at.
 //
-// start_workflow is the one step type without an implementation here: it
+// workflow.start is the one step type without an implementation here: it
 // starts runs, which only the engine may, so the engine implements it and
 // its entry (StartWorkflowBlock) lives in this package, where the engine
 // and internal/blocks both see it (EngineImplemented).
+//
+// The input readers (StringInput, BoolInput, Int, IntInput, Strings,
+// NonBlankStrings, DistinctStrings, ...) are the one copy every step type
+// reads its resolved inputs with, whichever numeric or list type the
+// definition's decoding left a value as.
 //
 // The package imports workflow, jobs, jobapi and forge, and nothing of the
 // engine, so step types never reach into engine internals.

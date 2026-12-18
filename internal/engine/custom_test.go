@@ -30,7 +30,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       repository: fake:oak/app
       prompt: Look.
@@ -90,7 +90,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       repository: fake:oak/app
       prompt: Look.
@@ -172,7 +172,7 @@ steps:
 	}
 }
 
-// docsFollowUp is the plan's example workflow (workflow/testdata) on the
+// docsFollowUp is the docs follow-up example workflow (workflow/testdata) on the
 // harness's repositories.
 func docsFollowUp(t *testing.T) *workflow.Definition {
 	t.Helper()
@@ -190,7 +190,7 @@ func docsScenario(h *harness) (runID string) {
 	h.t.Helper()
 	h.addDocs()
 	h.decider.answers = map[string]Answer{"Does this pull request change behaviour that the Oakestra docs describe?": {Yes: true, Probability: 0.9}}
-	h.results["agent"] = func(int) string { return `{"changes":true,"outputs":{"output":{"title":"Docs","summary":"Updated."}}}` }
+	h.results["agent.run"] = func(int) string { return `{"changes":true,"outputs":{"output":{"title":"Docs","summary":"Updated."}}}` }
 	h.save(docsFollowUp(h.t))
 	pr := h.forge.AddPull(repoA, forge.PullRequest{Title: "Retry", Author: forge.User{Login: "alice"}, HeadRef: "x"})
 	h.handle(pullEvent(forge.EventPullOpened, pr))
@@ -210,10 +210,10 @@ func (h *harness) wantDocsDone(runID, crashed string) {
 	h.wantRun(runID, StateDone, StateDone)
 	h.wantEffectsOnce()
 	again := 0
-	if crashed == "step:agent:finalized" || crashed == "db:complete-step" {
+	if crashed == "step:agent.run:finalized" || crashed == "db:complete-step" {
 		again = 1
 	}
-	if n := h.callCount("agent"); n < 1 || n > 1+again {
+	if n := h.callCount("agent.run"); n < 1 || n > 1+again {
 		h.t.Errorf("the agent finished %d times", n)
 	}
 	var jobsN int
@@ -293,7 +293,7 @@ func TestUnknownRepositoryWording(t *testing.T) {
 	h := newHarness(t)
 	for _, tt := range []struct{ ref, path, want string }{
 		{"fake:oak/nope", "steps[0].with.repository",
-			"The account fake cannot see the repository oak/nope. Correct the name, or give the account access to it where it is set up on the forge, then try again."},
+			"The account fake cannot see the repository oak/nope. Correct the name, or give the account access to it where it is set up on the code host, then try again."},
 		{"github:oak/app", "steps[0].with.repository", `No account is named "github". Write the name of one of the accounts under Integrations: fake.`},
 	} {
 		d := yamlDef(t, `
@@ -306,7 +306,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       repository: `+tt.ref+`
       prompt: Look.

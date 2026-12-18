@@ -9,7 +9,7 @@
 // it against the repository and the issue before it writes. The rendering is
 // in package enrichplan.
 //
-// The prompt input holds the model's task, featurekit.EnrichPrompt by
+// The prompt input holds the model's task, kit.EnrichPrompt by
 // default (steps.PromptInput); a changed one goes to the runner as
 // EnrichInputs.Prompt, needs a runner that announces it can use it, and
 // leaves the severity to the agent instead of the decision model.
@@ -19,5 +19,5 @@
 // implementation; internal/blocks lists it.
 //
 // The package imports steps, workflow, enrichplan, issuekit, jobs and
-// featurekit, and no engine or adapter.
+// kit, and no engine or adapter.
 package enrich

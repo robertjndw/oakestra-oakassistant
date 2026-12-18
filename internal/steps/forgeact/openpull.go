@@ -8,9 +8,9 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 )
@@ -50,7 +50,7 @@ type pullClaim struct {
 
 // Sentences of a pull request that cannot be opened.
 const (
-	noCommits  = "This forge connection cannot push branches or open pull requests, so nothing is built."
+	noCommits  = "This account cannot push branches or open pull requests, so nothing is built."
 	changesGon = "The changed files are no longer available, so nothing was committed."
 	otherRepo  = "The changes were made in another repository than the one this step opens the pull request in, so nothing was committed. Give the step the repository the agent step checked out."
 )
@@ -80,12 +80,12 @@ func (*OpenPull) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 	}
 	cs := ch.Set
 	maxFiles := fixplan.DefaultMaxChangedFiles
-	if n, ok := intOf(env.Inputs["max_changed_files"]); ok && n >= 1 && n <= fixplan.MaxChangedFilesLimit {
+	if n, ok := steps.Int(env.Inputs["max_changed_files"]); ok && n >= 1 && n <= fixplan.MaxChangedFilesLimit {
 		maxFiles = n
 	}
 	protected := []string{fixplan.DefaultProtectedPath}
 	if v, ok := env.Inputs["protected_paths"]; ok && v != nil {
-		protected = stringList(v)
+		protected = steps.DistinctStrings(v)
 	}
 	files, shown, reason := fixplan.CheckChanges(cs, "", maxFiles, protected)
 	if reason != "" {
@@ -98,7 +98,7 @@ func (*OpenPull) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 	// own words and the vetted output of a step type that rendered it (as
 	// fix.implement renders the title and body) go as they are.
 	if p := env.Provenance["title"]; p != steps.ProvRendered && p != steps.ProvAuthored {
-		title = safetext.SafeText(strings.TrimRight(safetext.ClipText(safetext.OneLine(title), featurekit.MaxChangeTitle), ". "))
+		title = safetext.SafeText(strings.TrimRight(safetext.ClipText(safetext.OneLine(title), kit.MaxChangeTitle), ". "))
 	}
 	if p := env.Provenance["body"]; p != steps.ProvRendered && p != steps.ProvAuthored {
 		body = safetext.SafeText(body)
@@ -121,8 +121,7 @@ func (*OpenPull) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 		pv.Files = append(pv.Files, steps.PreviewFile{Path: f.Path, Deleted: f.Deleted})
 	}
 	if env.Run.DryRun {
-		pv.Notes = append(pv.Notes, "Dry run: nothing was committed and no pull request was opened.")
-		return steps.Result{Preview: &pv, Note: "Dry run: the pull request is only shown."}, nil
+		return steps.Result{Preview: &pv, Note: "Dry run: nothing was committed and no pull request was opened."}, nil
 	}
 	def, err := fg.DefaultBranch(ctx, repo.Repo)
 	if err != nil {
@@ -206,7 +205,7 @@ func (*OpenPull) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 		// OpenPull answers the open pull request of the same branches when
 		// there is one, so a try that broke off after it opens nothing new.
 		pull, err = fg.OpenPull(ctx, repo.Repo, forge.NewPull{Title: title, Body: body, Head: cl.Branch, Base: def.Name,
-			Draft: boolInput(env.Inputs, "draft", true)})
+			Draft: steps.BoolInput(env.Inputs, "draft", true)})
 		switch {
 		case errors.Is(err, forge.ErrForbidden):
 			return steps.Result{}, steps.Fail(fixplan.ReasonForbidden, err)
@@ -223,7 +222,7 @@ func (*OpenPull) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 		return steps.Result{}, err
 	}
 	pv.URL, pv.Posted = cl.URL, true
-	labels, notes, err := fixplan.RepoLabels(ctx, fg, repo.Repo, stringList(env.Inputs["pr_labels"]))
+	labels, notes, err := fixplan.RepoLabels(ctx, fg, repo.Repo, steps.DistinctStrings(env.Inputs["labels"]))
 	if err != nil {
 		return steps.Result{}, err
 	}
@@ -238,7 +237,7 @@ func (*OpenPull) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (st
 		}
 	}
 	reviewer, _ := env.Inputs["reviewer"].(string)
-	if boolInput(env.Inputs, "request_review", true) && reviewer != "" && !cl.Reviewed {
+	if reviewer != "" && !cl.Reviewed {
 		if err := fg.RequestReviewers(ctx, repo.Repo, cl.Pull, []string{reviewer}); err != nil {
 			return steps.Result{}, err
 		}
@@ -271,7 +270,7 @@ func issueOf(env steps.Env) int {
 	if !strings.EqualFold(repo, targetRef(env)) {
 		return 0
 	}
-	n, _ := intOf(m["number"])
+	n, _ := steps.Int(m["number"])
 	return n
 }
 
@@ -319,12 +318,11 @@ func OpenPullBlock() steps.Block {
 			{Name: "branch_prefix", Type: workflow.TypeString, Literal: true, Default: "oakassistant/", MaxLength: workflow.MaxBranchPrefix, Format: workflow.FormatBranchPrefix,
 				Description: "Comes before issue-<number> in the branch name."},
 			{Name: "draft", Type: workflow.TypeBoolean, Default: true, Description: "Opens it as a draft."},
-			{Name: "pr_labels", Type: "list<string>", Default: []any{}, MaxItems: workflow.MaxPRLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
+			{Name: "labels", Type: "list<string>", Default: []any{}, MaxItems: workflow.MaxLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel,
 				Description: "Labels to set where the repository has them."},
 			workflow.ProtectedPathsInput(),
 			workflow.MaxChangedFilesInput(),
-			{Name: "request_review", Type: workflow.TypeBoolean, Default: true, Description: "Asks reviewer to review it."},
-			{Name: "reviewer", Type: workflow.TypeLogin, Description: "Who to ask, for example whoever approved the plan."},
+			{Name: "reviewer", Type: workflow.TypeLogin, Description: "Who to ask to review it, for example whoever approved the plan; no review is requested when it is left out."},
 		},
 		Outputs: []workflow.Output{
 			{Name: "pull", Type: workflow.OnPull, Description: "The pull request."},

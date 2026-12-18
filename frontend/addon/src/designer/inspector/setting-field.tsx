@@ -1,22 +1,12 @@
 import { FieldDescription, FieldError, Switch } from '@oakestra/ui';
 
-import { useConnections, useRepositories } from '../../api';
-import type { Json, WorkflowDefinition } from '../../api/types';
+import type { Json } from '../../api/types';
 import { useLabelSource, LabelMultiSelect, LabelSelect } from '../../components/label-picker';
 import { fieldSchema, type Setting, setSetting, toForm } from '../../workflows/settings';
 import { useDesigner } from '../context';
-import { repositoryOf } from '../model';
 import { fieldProblem } from '../problems';
 import { FieldRow } from './controls';
 import { ValueControl } from './settings-editor';
-
-/** The first repository the triggers name, whose labels the label controls offer; undefined while unknown. */
-export function useFirstRepository(def: WorkflowDefinition): string | undefined {
-  const repositories = useRepositories();
-  const connections = useConnections();
-  const ref = (def.triggers ?? []).flatMap((t) => repositoryOf(t)?.repositories ?? [])[0];
-  return ref === undefined ? undefined : (repositories.data ?? []).find((r) => connections.data?.some((c) => c.id === r.connection_id && `${c.name}:${r.full_name}` === ref))?.id;
-}
 
 /** The control for a setting's value, with its help text and any error. */
 export function SettingField({ setting, id, label = setting.label, description = setting.help, error }: { setting: Setting; id: string; label?: string; description?: string; error?: string }) {

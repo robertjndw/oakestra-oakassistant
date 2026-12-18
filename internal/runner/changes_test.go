@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // changeRepo commits files (path to content; a path ending in "*" is
@@ -320,10 +320,10 @@ func TestCollectChangesIgnoresTheTreesGit(t *testing.T) {
 }
 
 func editJobSpec(cloneURL, head, toolSet string) jobapi.Spec {
-	spec := jobapi.Spec{JobID: "j1", Feature: featurekit.IssueTriageID, Mode: "suggest", Model: "chat-model", Phase: "implement",
+	spec := jobapi.Spec{JobID: "j1", Kit: kit.TriageID, Model: "chat-model", Phase: "implement",
 		Repo:    jobapi.Repo{FullName: "oak/app", CloneURL: cloneURL, HeadSHA: head, HeadRef: "main", DefaultRef: "main"},
 		Subject: jobapi.Subject{Kind: jobapi.SubjectIssue, Number: 5, Title: "Crash on save", Body: "It crashes.", Author: "erin"},
-		ToolSet: toolSet, ResultSchema: featurekit.IssueTriageSchema()}
+		ToolSet: toolSet, ResultSchema: kit.TriageSchema()}
 	return spec
 }
 
@@ -332,7 +332,7 @@ func TestRunPostsChangesBeforeTheResult(t *testing.T) {
 		t.Run(toolSet, func(t *testing.T) {
 			src, head, _ := gitRepo(t, 1, 0)
 			spec := editJobSpec("file://"+src, head, toolSet)
-			spec.Inputs = triageJobSpec(t, featurekit.DepthThorough, "", "").Inputs
+			spec.Inputs = triageJobSpec(t, kit.DepthThorough, "", "").Inputs
 			s := &jobServer{t: t, spec: spec, llm: agenttest.New(t,
 				agenttest.ToolTurn("edit_file", `{"path":"base.txt","old_text":"base 0","new_text":"fixed"}`),
 				agenttest.ToolTurn("write_file", `{"path":"docs/note.md","content":"# Note\n"}`),
@@ -369,7 +369,7 @@ func TestRunPostsChangesBeforeTheResult(t *testing.T) {
 func TestRunPostsAnEmptyChangeSet(t *testing.T) {
 	src, head, _ := gitRepo(t, 1, 0)
 	spec := editJobSpec("file://"+src, head, jobapi.ToolSetEdit)
-	spec.Inputs = triageJobSpec(t, featurekit.DepthThorough, "", "").Inputs
+	spec.Inputs = triageJobSpec(t, kit.DepthThorough, "", "").Inputs
 	s := &jobServer{t: t, spec: spec, llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
 	s.run()
 	if s.result.Status != jobapi.StatusCompleted || len(s.changes) != 1 || len(s.changes[0].Files) != 0 ||
@@ -381,7 +381,7 @@ func TestRunPostsAnEmptyChangeSet(t *testing.T) {
 func TestRunOverAChangeCapIsIncomplete(t *testing.T) {
 	src, head, _ := gitRepo(t, 1, 0)
 	spec := editJobSpec("file://"+src, head, jobapi.ToolSetEdit)
-	spec.Inputs = triageJobSpec(t, featurekit.DepthThorough, "", "").Inputs
+	spec.Inputs = triageJobSpec(t, kit.DepthThorough, "", "").Inputs
 	spec.Limits.MaxChangedFiles = 1
 	s := &jobServer{t: t, spec: spec, llm: agenttest.New(t,
 		agenttest.ToolTurn("write_file", `{"path":"one.txt","content":"1"}`),
@@ -398,7 +398,7 @@ func TestRunOverAChangeCapIsIncomplete(t *testing.T) {
 func TestRunRefusedChangesAreIncomplete(t *testing.T) {
 	src, head, _ := gitRepo(t, 1, 0)
 	spec := editJobSpec("file://"+src, head, jobapi.ToolSetEdit)
-	spec.Inputs = triageJobSpec(t, featurekit.DepthThorough, "", "").Inputs
+	spec.Inputs = triageJobSpec(t, kit.DepthThorough, "", "").Inputs
 	s := &jobServer{t: t, spec: spec, changesStatus: 409, llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
 	s.run()
 	if r := s.result; r.Status != jobapi.StatusIncomplete || r.ErrorKind != jobapi.ErrorChanges ||
@@ -411,7 +411,7 @@ func TestRunWithoutEditToolsPostsNoChanges(t *testing.T) {
 	for _, toolSet := range []string{jobapi.ToolSetReadOnly, jobapi.ToolSetRun} {
 		src, head, _ := gitRepo(t, 1, 0)
 		spec := editJobSpec("file://"+src, head, toolSet)
-		spec.Inputs = triageJobSpec(t, featurekit.DepthThorough, "", "").Inputs
+		spec.Inputs = triageJobSpec(t, kit.DepthThorough, "", "").Inputs
 		s := &jobServer{t: t, spec: spec, llm: agenttest.New(t,
 			agenttest.ToolTurn("write_file", `{"path":"one.txt","content":"1"}`),
 			agenttest.FinishTurn(agentTriage))}
@@ -429,7 +429,7 @@ func TestRunWithoutEditToolsPostsNoChanges(t *testing.T) {
 func TestRunIncompleteAgentPostsNoChanges(t *testing.T) {
 	src, head, _ := gitRepo(t, 1, 0)
 	spec := editJobSpec("file://"+src, head, jobapi.ToolSetEdit)
-	spec.Inputs = triageJobSpec(t, featurekit.DepthThorough, "", "").Inputs
+	spec.Inputs = triageJobSpec(t, kit.DepthThorough, "", "").Inputs
 	spec.Limits.MaxSteps = 1
 	s := &jobServer{t: t, spec: spec, llm: agenttest.New(t,
 		agenttest.ToolTurn("write_file", `{"path":"one.txt","content":"1"}`),

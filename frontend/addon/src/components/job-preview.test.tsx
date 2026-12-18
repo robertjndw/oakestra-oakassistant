@@ -9,9 +9,9 @@ describe('JobPreview', () => {
     expect(screen.getByRole('link', { name: /^Open it on GitHub/ }).getAttribute('href')).toBe('https://github.com/o/r/issues/1#c');
   });
 
-  it('names the forge neutrally until its platform is known', () => {
+  it('names the code host neutrally until its platform is known', () => {
     render(<JobPreview dryRun preview={{ kind: 'comment', body: 'Hi', posted: false }} />);
-    expect(screen.getByText(/The forge was not changed\./)).toBeTruthy();
+    expect(screen.getByText(/The code host was not changed\./)).toBeTruthy();
   });
 
   it('says a message went to its integration and not to the forge', () => {

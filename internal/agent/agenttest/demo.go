@@ -10,7 +10,7 @@ import (
 )
 
 // DemoOptions are the repository facts Demo's answers rely on. Logins and
-// labels must exist on the forge, or the publishers drop them (which is
+// labels must exist on the code host, or the posting steps drop them (which is
 // what they should do with a real model's inventions too).
 type DemoOptions struct {
 	// Label is the label triage proposes, "bug" when empty.
@@ -26,10 +26,10 @@ type DemoOptions struct {
 	OffDiffFiles []string
 }
 
-// Demo returns a Respond func that makes every feature succeed without a
+// Demo returns a Respond func that makes every step type succeed without a
 // model: the endpoint self-check gets its plain answer and its tool call,
 // and an agent run makes one real tool call before it calls finish with a
-// result that fits the feature it recognises from the finish tool's
+// result that fits the step type it recognises from the finish tool's
 // schema. A pull request review reads the diff and reports one finding on
 // an added line and one outside the diff; triage reads a file and
 // classifies the issue as a bug; bug enrichment greps the checkout. Fix
@@ -102,7 +102,7 @@ func finishSchema(req Request) map[string]bool {
 	return out
 }
 
-// demoGeneric answers a finish tool none of the features' schemas matched:
+// demoGeneric answers a finish tool none of the step types' schemas matched:
 // every required property gets a fixed value of its type (true, 1, a short
 // text naming the field, an empty list, the first enum value), so a workflow
 // that branches on the result takes the same arm on every run. The boolean
@@ -328,8 +328,8 @@ const AssistMarker = "You write workflow definitions for OakAssistant"
 const DemoAssistAnswer = "Here is a first draft.\n```json\n" + `{"message": "I drafted a workflow that answers a question from a form.", ` +
 	`"definition": {"name": "Answer a question", "description": "Answers a question an admin types into a form.", ` +
 	`"triggers": [{"id": "ask", "event": "manual.started", "with": {"fields": {"question": {"type": "longtext", "label": "Question", "required": true}}}}], ` +
-	`"steps": [{"id": "answer", "uses": "agent", "with": {"workspace": "none", "prompt": "Answer this question in a few short paragraphs: {{ event.inputs.question }}", "output": {"answer": "string"}}}]}, ` +
-	`"questions": [{"topic": "Delivery", "question": "Where should the answer go?", "assumption": "Nowhere yet: the answer stays on the run.", "options": ["A chat integration", "A new issue"]}]}` +
+	`"steps": [{"id": "answer", "uses": "agent.run", "with": {"workspace": "none", "prompt": "Answer this question in a few short paragraphs: {{ event.inputs.question }}", "output": {"answer": "string"}}}]}, ` +
+	`"questions": [{"topic": "Delivery", "question": "Where should the answer go?", "assumption": "Nowhere yet: the answer stays on the run.", "options": ["A chat service", "A new issue"]}]}` +
 	"\n```"
 
 func isAssist(req Request) bool {

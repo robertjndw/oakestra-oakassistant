@@ -67,15 +67,14 @@ func (Request) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 	info, err := env.Integrations.Lookup(ctx, name)
 	switch {
 	case errors.Is(err, steps.ErrNoIntegration):
-		return steps.Result{}, steps.Fail(fmt.Sprintf("No integration is called %q; add it under Integrations or name another one.", name), nil)
+		return steps.Result{}, steps.Fail(fmt.Sprintf("No service is called %q; add it under Integrations or name another one.", name), nil)
 	case err != nil:
 		return steps.Result{}, err
 	case info.Chat:
-		return steps.Result{}, steps.Fail(fmt.Sprintf("The integration %q is a %s integration, which takes messages; http.request needs an HTTP integration (notify.send posts messages).", name, info.Kind), nil)
+		return steps.Result{}, steps.Fail(fmt.Sprintf("The service %q is a %s service, which takes messages; http.request needs an HTTP service (notify.send posts messages).", name, info.Kind), nil)
 	}
 	pv := steps.Preview{Kind: "request", Title: fmt.Sprintf("%s %s %s", method, name, displayPath(path, query))}
 	if env.Run.DryRun {
-		pv.Notes = []string{"Dry run: the request was not sent."}
 		return steps.Result{Preview: &pv, Note: "Dry run: the request is only shown, nothing was sent."}, nil
 	}
 	what := fmt.Sprintf("The %s request to %s", method, name)
@@ -178,16 +177,16 @@ func displayPath(path string, q map[string][]string) string {
 func Block() steps.Block {
 	return steps.Block{Impl: Request{}, Type: workflow.StepType{ID: Step, Kind: workflow.KindAction,
 		Title: "HTTP request", Category: workflow.CategoryMessages, Icon: "globe",
-		Description: "Sends a request to an HTTP integration an admin set up under Integrations. The address and credential stay " +
-			"with the integration; the workflow only names it. A request other than GET or HEAD whose result is unknown after a " +
+		Description: "Sends a request to an HTTP service an admin set up under Integrations. The address and credential stay " +
+			"with the service; the workflow only names it. A request other than GET or HEAD whose result is unknown after a " +
 			"crash is never sent twice.",
 		Inputs: []workflow.Input{
 			{Name: "integration", Type: workflow.TypeString, Required: true, Literal: true, Format: workflow.FormatIntegration,
-				MaxLength: workflow.MaxIntegrationName, Description: "The HTTP integration's name, as it is called under Integrations."},
+				MaxLength: workflow.MaxIntegrationName, Description: "The HTTP service's name, as it is called under Integrations."},
 			{Name: "method", Type: workflow.TypeString, Literal: true, Default: http.MethodGet, Enum: methods,
 				Description: "GET, HEAD, POST, PUT, PATCH or DELETE."},
 			{Name: "path", Type: workflow.TypeString, MaxLength: 2000,
-				Description: "Added to the integration's base address; starts with /. Requests cannot go anywhere else."},
+				Description: "Added to the service's base address; starts with /. Requests cannot go anywhere else."},
 			{Name: "query", Type: "map<string>", MaxItems: 50, MaxLength: 2000, Description: "Query parameters."},
 			{Name: "body", Type: workflow.TypeData,
 				Description: "The JSON body, any JSON value. A text that is one template alone keeps the value's JSON type."},

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 )
 
@@ -22,17 +22,17 @@ const (
 // Sentences of a change that cannot become a commit, or of a forge that
 // refused one, as the plan comment and the job or run pages show them.
 const (
-	ReasonForbidden = "The forge connection may not push code to this repository; it needs write access to the repository's contents."
-	ReasonConflict  = "Someone pushed to the pull request while the job ran, so nothing was committed; the feedback is answered again on the new commit."
-	ReasonRefused   = "The forge refused the commit."
-	ReasonWrongBase = "The change was made on another commit than the one the job was started on."
-	ReasonNoChange  = "The job ended without changing a file."
+	ReasonForbidden = "The account may not push code to this repository; it needs write access to the repository's contents."
+	ReasonConflict  = "Someone pushed to the pull request while the step ran, so nothing was committed; the feedback is answered again on the new commit."
+	ReasonRefused   = "The code host refused the commit."
+	ReasonWrongBase = "The change was made on another commit than the one the step was started on."
+	ReasonNoChange  = "The step ended without changing a file."
 	WhyNotCommitted = "No change was committed for this."
 )
 
 // ReasonBlocked is the sentence of a plan the model could not implement.
 func ReasonBlocked(why string) string {
-	return "The plan could not be implemented as written: " + safetext.Line(why, featurekit.MaxFixReason)
+	return "The plan could not be implemented as written: " + safetext.Line(why, kit.MaxFixReason)
 }
 
 // ReasonForeignBranch is the sentence of a branch the run did not claim.
@@ -49,7 +49,7 @@ func ReasonAllBranchesTaken(names []string) string {
 
 // ReasonPullRefused is the sentence of a pull request the forge refused.
 func ReasonPullRefused(branch string) string {
-	return fmt.Sprintf("The forge refused a pull request from %s.", safetext.Code(branch))
+	return fmt.Sprintf("The code host refused a pull request from %s.", safetext.Code(branch))
 }
 
 // WhyNot answers the replies that claim a fix when nothing was committed
@@ -81,7 +81,7 @@ func CheckChanges(cs *jobapi.ChangeSet, base string, maxFiles int, protected []s
 	seen := map[string]bool{}
 	for _, c := range cs.Files {
 		if forge.ValidFilePath(c.Path) != nil || seen[c.Path] {
-			return nil, nil, fmt.Sprintf("The change names a path that cannot be committed (%s).", safetext.Code(safetext.ClipText(c.Path, featurekit.MaxPathLen)))
+			return nil, nil, fmt.Sprintf("The change names a path that cannot be committed (%s).", safetext.Code(safetext.ClipText(c.Path, kit.MaxPathLen)))
 		}
 		seen[c.Path] = true
 		for _, p := range protected {

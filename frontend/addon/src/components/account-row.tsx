@@ -21,7 +21,7 @@ import { useWording } from '../platforms/wording';
 import { useConnectionDialogs } from './connection-dialogs';
 import { InstallLink } from './install-link';
 
-/** The facts of an account that its row and its page both show: address, platform fields, reviewer account. */
+/** The facts of an account that its row and its page both show: address, platform fields, reviewer login. */
 export function useAccountFacts(connection: Connection) {
   const platforms = usePlatforms();
   const { identity } = useWording(connection.kind);
@@ -58,7 +58,7 @@ export function AccountRow({ connection, admin, repositories }: { connection: Co
               {f.label} {connection.config[f.key]}
             </span>
           ))}
-          {connection.handle ? <span title={`Request this account as a reviewer to reach the ${identity}`}>Reviewer account @{connection.handle}</span> : null}
+          {connection.handle ? <span title={`Request this login as a reviewer to reach the ${identity}`}>Reviewer login @{connection.handle}</span> : null}
           <span>
             Added <RelativeTime value={connection.created_at} />
           </span>
@@ -87,7 +87,7 @@ export function AccountRow({ connection, admin, repositories }: { connection: Co
               <ShieldCheckIcon aria-hidden /> Check
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => open('sync')}>
-              <SearchIcon aria-hidden /> Find repositories
+              <SearchIcon aria-hidden /> Repositories it can see
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => open('edit')}>
               <PencilIcon aria-hidden /> Edit

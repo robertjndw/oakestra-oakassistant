@@ -8,16 +8,16 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 )
 
-// Feedback is the agent step type fix.feedback: the model answers the
+// Feedback is the agent step type fix.answer_feedback: the model answers the
 // review feedback of a round on the assistant's own pull request, editing
 // the head of its branch where asked.
 //
@@ -36,14 +36,14 @@ var (
 )
 
 // Phase implements steps.Phased.
-func (*Feedback) Phase() string { return featurekit.PhaseFeedback }
+func (*Feedback) Phase() string { return kit.PhaseFeedback }
 
 // StepsWording implements steps.Wording.
 func (*Feedback) StepsWording() (what, setting string) { return "answer to the review", "fix issue" }
 
 // ResultSchema implements steps.AgentStep.
 func (*Feedback) ResultSchema(steps.Env) (json.RawMessage, error) {
-	return featurekit.FixIssueSchema(), nil
+	return kit.FixSchema(), nil
 }
 
 // round is what a round may answer: the ids its requests counted, and the
@@ -63,7 +63,7 @@ func (r *round) add(req any) {
 		for _, e := range list {
 			m, _ := e.(map[string]any)
 			kind, _ := m["kind"].(string)
-			if n := intIn(m, "id", 0); kind != "" && n > 0 {
+			if n := steps.WholeIntInput(m, "id", 0); kind != "" && n > 0 {
 				r.ids[fixplan.ItemID(kind, int64(n))] = true
 			}
 		}
@@ -74,7 +74,7 @@ func (r *round) add(req any) {
 		return
 	}
 	note, _ := cmd["note"].(string)
-	id := intIn(c, "id", 0)
+	id := steps.WholeIntInput(c, "id", 0)
 	if strings.TrimSpace(note) == "" || id <= 0 {
 		return
 	}
@@ -128,7 +128,7 @@ func (*Feedback) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, err
 	if len(items) == 0 {
 		return jobs.Prepared{}, steps.Skip(skipNoItems)
 	}
-	in, err := baseInputs(env, featurekit.FixFeedbackPrompt)
+	in, err := baseInputs(env, kit.FixFeedbackPrompt)
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
@@ -139,7 +139,7 @@ func (*Feedback) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, err
 		is, err := fg.GetIssue(ctx, repo, env.Item.Subject.Number)
 		switch {
 		case err == nil:
-			in.Issue = &featurekit.FixIssueRef{Number: is.Number, Title: is.Title, Body: is.Body}
+			in.Issue = &kit.FixIssueRef{Number: is.Number, Title: is.Title, Body: is.Body}
 		case !errors.Is(err, forge.ErrNotFound):
 			return jobs.Prepared{}, err
 		}
@@ -151,10 +151,7 @@ func (*Feedback) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, err
 	// top of the current one anyway, and a job on a stale head could only
 	// end in a conflict.
 	refs := jobapi.Repo{HeadSHA: pull.HeadSHA, HeadRef: pull.HeadRef, BaseSHA: pull.BaseSHA, BaseRef: pull.BaseRef}
-	p, err := prepared(in, subject, nil, refs, jobapi.ToolSetEditRun, jobs.CheckoutOwnHead)
-	// Only a workflow that builds runs this step.
-	p.Mode = "apply"
-	return p, err
+	return prepared(in, subject, nil, refs, jobapi.ToolSetEditRun, jobs.CheckoutOwnHead)
 }
 
 // pending lists the round's items that wait for an answer.
@@ -165,7 +162,7 @@ func pending(ctx context.Context, env steps.Env, pull int) ([]fixplan.Item, erro
 		return nil, err
 	}
 	answered := map[string]bool{}
-	for _, id := range stringList(env.Inputs["answered"]) {
+	for _, id := range steps.NonBlankStrings(env.Inputs["answered"]) {
 		answered[id] = true
 	}
 	// A thread the assistant replied in is answered, whatever the run's
@@ -189,11 +186,11 @@ func pending(ctx context.Context, env steps.Env, pull int) ([]fixplan.Item, erro
 // round's items are dropped: an id the model made up, or one of an item
 // that came later, is never answered from this round.
 func (*Feedback) Finalize(_ context.Context, env steps.Env, res steps.AgentResult) (steps.Result, error) {
-	r, err := issuekit.DecodeResult[featurekit.FixResult](res.Result, "the fix result")
+	r, err := issuekit.DecodeResult[kit.FixResult](res.Result, "the fix result")
 	if err != nil {
 		return steps.Result{}, steps.Fail("The model's answers could not be read.", err)
 	}
-	if r.Phase != featurekit.PhaseFeedback || r.Replies == nil {
+	if r.Phase != kit.PhaseFeedback || r.Replies == nil {
 		return steps.Result{}, steps.Fail("The model's result is not an answer to the review.", nil)
 	}
 	in := roundOf(env)
@@ -213,13 +210,13 @@ func (*Feedback) Finalize(_ context.Context, env steps.Env, res steps.AgentResul
 	return steps.Result{Outputs: out}, nil
 }
 
-// FeedbackBlock is the catalog entry and implementation of the step type fix.feedback.
+// FeedbackBlock is the catalog entry and implementation of the step type fix.answer_feedback.
 func FeedbackBlock() steps.Block {
 	return steps.Block{Impl: &Feedback{}, Type: workflow.StepType{ID: FeedbackStep, Kind: workflow.KindAgent,
-		Title: "Answer review feedback", Category: workflow.CategoryFix, Icon: "messages-square", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true,
+		Title: "Answer review feedback", Category: workflow.CategoryFix, Icon: "messages-square", Needs: workflow.NeedsItem, Kit: "fix", Reads: true,
 		Description: "Answers the unanswered review feedback on the assistant's pull request, changing code on its branch where asked.",
 		Inputs: []workflow.Input{
-			steps.PromptInput(featurekit.FixFeedbackPrompt),
+			steps.PromptInput(kit.FixFeedbackPrompt),
 			{Name: "pull", Type: workflow.OnPull, Required: true, Description: "The pull request. Untrusted data in the prompt, like the feedback it fetches."},
 			{Name: "plan", Type: "fix_plan", Description: "The plan it was built from. Untrusted data: a model wrote it from the issue, so the prompt fences it."},
 			{Name: "request", Type: "event", Description: "What started the round: a pull.feedback event (the items it counted) or a command that asked for a change, answered with the rest. Untrusted data: its text is fenced in the prompt."},

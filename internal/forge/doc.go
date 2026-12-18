@@ -52,8 +52,8 @@
 // bot's own issue carrying it in a bounded, newest-first listing (never the
 // lagging search), so a retry after a crash returns the first issue.
 // NewIssue.Validate keeps callers' text from carrying a marker of its own.
-// ChangedLines, SplitReviewComments, RangeInHunk and ReviewBody are shared
-// by implementations and features so inline comments are checked and
+// ChangedLines, RangeInHunk and ReviewBody are shared
+// by implementations and step types so inline comments are checked and
 // folded the same way everywhere. ChangedLines records each new-side line
 // with its hunk, because a forge takes a multi-line comment (StartLine
 // before Line) only inside one hunk; a comment on a line off the diff, or
@@ -83,7 +83,7 @@
 // these a forge supports. EventIssueAssigned is the bot (Self or the
 // handle) newly among an issue's assignees.
 //
-// Issue features read through narrow methods: ListSubjectComments (one
+// Issue step types read through narrow methods: ListSubjectComments (one
 // issue's comments), ListRecentIssues (open issues, newest first, for
 // duplicate hints), ListOpenIssues (every open issue up to the page cap,
 // for a backfill) and DefaultBranch (name and head SHA, to pin a
@@ -104,11 +104,11 @@
 // RemoveReviewRequest; nothing ever acts as it and no credential for it is
 // stored.
 //
-// Store seals the connection's secret in connections.private_key with
-// store.SecretBox and the associated data "connections.private_key:<id>",
-// so a sealed secret copied into another row does not open. The column
-// kept the name it had when every connection was a GitHub App, because
-// the name is part of the associated data. The secret only leaves Store
+// Store seals the connection's secret in connections.secret with
+// store.SecretBox and the associated data "connections.secret:<id>", so a
+// sealed secret copied into another row does not open; renaming the column
+// would stop stored secrets from opening, since the name is part of the
+// associated data. The secret only leaves Store
 // into a Driver. Connection.Config (connections.config) holds the values
 // of the platform's Fields; Connection.State (connections.driver_state) is
 // a JSON object only the driver reads, for what it learns from the
@@ -135,7 +135,7 @@
 //
 // Capabilities.Suggestions says whether an inline comment may carry an
 // applicable suggestion block; MaxCommentRunes is the forge's comment size
-// limit (0 for the features' default).
+// limit (0 for the step types' default).
 //
 // # Adding a platform
 //
@@ -147,10 +147,9 @@
 //     in Connection.State through Settings.UpdateState.
 //  2. Implement Forge with the polling, idempotency and error contracts
 //     above: wrap the sentinels, return *RateLimitError, clip text, never
-//     approve, set Capabilities honestly (RepoScopedTokens false where
-//     tokens cannot be narrowed, RequestChanges false where reviews cannot
-//     block, Suggestions with the platform's own syntax only when the
-//     features' "```suggestion" fence is what it applies). CloneCredentials
+//     approve, set Capabilities honestly (RequestChanges false where
+//     reviews cannot block, Suggestions with the platform's own syntax only when the
+//     step types' "```suggestion" fence is what it applies). CloneCredentials
 //     names the user git sends beside the token; the runner has no default.
 //  3. Run forgetest.Contract: give the adapter's test double an Env (see
 //     forgetest.Env; github/contract_test.go and forgetest/contract_test.go
@@ -179,7 +178,7 @@
 // forgetest.Driver is the smallest token-style adapter and a worked
 // example. Known differences a GitLab adapter will meet: merge request
 // discussions instead of one review object (RequestChanges false), the
-// "suggestion:-0+0" syntax (Suggestions false until features render it),
+// "suggestion:-0+0" syntax (Suggestions false until step types render it),
 // nested group owners (ParseRepo already splits on the last slash) and no
-// per-repository token narrowing (RepoScopedTokens false).
+// per-repository token narrowing.
 package forge

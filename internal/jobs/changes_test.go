@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
 // editHarness runs editing jobs: every job asks for prep's tool set under
-// the id of a feature with a runner kit (buildSpec needs one). keep makes
+// the id of a registered kit (buildSpec needs one). keep makes
 // the owner a ChangeKeeper, which reads the change set after the job.
 func editHarness(t *testing.T, prep Prepared, keep bool) *harness {
 	t.Helper()
@@ -26,8 +26,8 @@ func editHarness(t *testing.T, prep Prepared, keep bool) *harness {
 // by author.
 func (h *harness) enqueuePhase(n int, phase, author string) Job {
 	h.t.Helper()
-	j, created, err := h.queue(testJob{Repo: h.repo, Feature: featurekit.IssueTriageID, Subject: forge.IssueSubject(n),
-		Key: "k-" + phase, Phase: phase, Author: author, Manual: true})
+	j, created, err := h.queue(testJob{Repo: h.repo, Kit: kit.TriageID, Subject: forge.IssueSubject(n),
+		Key: "k-" + phase, Phase: phase, Author: author})
 	if err != nil || !created {
 		h.t.Fatalf("enqueue: created=%v err=%v", created, err)
 	}
@@ -52,7 +52,7 @@ func changeSet(files ...jobapi.FileChange) jobapi.ChangeSet {
 
 func TestChangesRoute(t *testing.T) {
 	h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, true)
-	j, session := h.launch(h.enqueuePhase(7, featurekit.PhaseImplement, "carol").ID)
+	j, session := h.launch(h.enqueuePhase(7, kit.PhaseImplement, "carol").ID)
 	path := jobapi.PathPrefix + j.ID + jobapi.RouteChanges
 	c := h.client(j.ID, session)
 
@@ -133,7 +133,7 @@ func TestChangesRoute(t *testing.T) {
 	if err := json.Unmarshal(done.Transcript, &tr); err != nil || tr.ChangedFiles != 2 {
 		t.Errorf("runner report = %+v, %v", tr, err)
 	}
-	if done.Phase != featurekit.PhaseImplement {
+	if done.Phase != kit.PhaseImplement {
 		t.Errorf("phase on the row = %q", done.Phase)
 	}
 	if err := h.m.ReleaseChanges(t.Context(), j.ID); err != nil {
@@ -150,7 +150,7 @@ func TestChangesRoute(t *testing.T) {
 
 func TestChangesWithoutUploadAreNil(t *testing.T) {
 	h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, true)
-	j, session := h.launch(h.enqueuePhase(3, featurekit.PhasePlan, "").ID)
+	j, session := h.launch(h.enqueuePhase(3, kit.PhasePlan, "").ID)
 	if err := h.client(j.ID, session).PostResult(t.Context(), completed(`{}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestChangesBelongToOneAttempt(t *testing.T) {
 
 	t.Run("automatic retry", func(t *testing.T) {
 		h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, false)
-		j, session := h.launch(h.enqueuePhase(1, featurekit.PhaseImplement, "").ID)
+		j, session := h.launch(h.enqueuePhase(1, kit.PhaseImplement, "").ID)
 		upload(h, j, session)
 		if err := h.oakF.ExitInstance(j.ServiceID, 2); err != nil {
 			t.Fatal(err)
@@ -192,29 +192,6 @@ func TestChangesBelongToOneAttempt(t *testing.T) {
 		}
 		if h.storedChanges(j.ID) != nil {
 			t.Error("the new attempt still has the last attempt's changes")
-		}
-	})
-
-	t.Run("manual retry", func(t *testing.T) {
-		h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, false)
-		j, session := h.launch(h.enqueuePhase(1, featurekit.PhaseImplement, "").ID)
-		upload(h, j, session)
-		// Planted as if the delete at the end had been lost, so the launch
-		// is what must remove it.
-		if _, err := h.m.Cancel(t.Context(), j.ID, "stop"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.db.ExecContext(t.Context(), `INSERT INTO job_changes (job_id, base_sha, files, bytes, created_at)
-			VALUES (?, 'abc', '[]', 2, 0)`, j.ID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.m.Retry(t.Context(), j.ID); err != nil {
-			t.Fatal(err)
-		}
-		h.tick()
-		h.wantState(j.ID, StateLaunching)
-		if h.storedChanges(j.ID) != nil {
-			t.Error("the manual retry launched with old changes")
 		}
 	})
 
@@ -238,7 +215,7 @@ func TestChangesBelongToOneAttempt(t *testing.T) {
 	for _, tt := range ends {
 		t.Run(tt.name, func(t *testing.T) {
 			h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit}, false)
-			j, session := h.launch(h.enqueuePhase(1, featurekit.PhaseImplement, "").ID)
+			j, session := h.launch(h.enqueuePhase(1, kit.PhaseImplement, "").ID)
 			upload(h, j, session)
 			tt.end(h, j)
 			if got := h.job(j.ID); !got.State.Terminal() {
@@ -255,8 +232,8 @@ func TestChangesBelongToOneAttempt(t *testing.T) {
 // queue through the row, the limits and the spec.
 func TestPhaseRoundTrip(t *testing.T) {
 	h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit, MaxChangedFiles: 7}, false)
-	q := h.enqueuePhase(4, featurekit.PhaseFeedback, "carol")
-	if q.Phase != featurekit.PhaseFeedback || q.Author != "carol" {
+	q := h.enqueuePhase(4, kit.PhaseFeedback, "carol")
+	if q.Phase != kit.PhaseFeedback || q.Author != "carol" {
 		t.Fatalf("queued phase %q author %q", q.Phase, q.Author)
 	}
 	j, tok := h.start(q.ID)
@@ -264,31 +241,31 @@ func TestPhaseRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spec.Phase != featurekit.PhaseFeedback || spec.ToolSet != jobapi.ToolSetEdit || spec.Limits.MaxChangedFiles != 7 {
+	if spec.Phase != kit.PhaseFeedback || spec.ToolSet != jobapi.ToolSetEdit || spec.Limits.MaxChangedFiles != 7 {
 		t.Errorf("spec phase %q tools %q limits %+v", spec.Phase, spec.ToolSet, spec.Limits)
 	}
-	want, _ := featurekit.StepsFor(featurekit.IssueTriageID, featurekit.PhaseFeedback)
+	want, _ := kit.StepsFor(kit.TriageID, kit.PhaseFeedback)
 	if j.Limits.MaxSteps != want {
 		t.Errorf("steps = %d, want %d", j.Limits.MaxSteps, want)
 	}
 	listed, err := h.m.List(t.Context(), Filter{RepositoryID: h.repo.ID})
-	if err != nil || len(listed) != 1 || listed[0].Phase != featurekit.PhaseFeedback {
+	if err != nil || len(listed) != 1 || listed[0].Phase != kit.PhaseFeedback {
 		t.Errorf("list = %+v, %v", listed, err)
 	}
 }
 
 func TestJobLimitsPhase(t *testing.T) {
-	for _, phase := range []string{"", featurekit.PhasePlan, featurekit.PhaseImplement, featurekit.PhaseFeedback} {
-		want, ok := featurekit.StepsFor(featurekit.FixIssueID, phase)
+	for _, phase := range []string{"", kit.PhasePlan, kit.PhaseImplement, kit.PhaseFeedback} {
+		want, ok := kit.StepsFor(kit.FixID, phase)
 		if !ok {
 			want = fallbackMaxSteps
 		}
-		if got := jobLimits(featurekit.FixIssueID, phase, limitSettings{}, 0, false).MaxSteps; got != want {
+		if got := jobLimits(kit.FixID, phase, limitSettings{}, 0, false).MaxSteps; got != want {
 			t.Errorf("phase %q: steps %d, want %d", phase, got, want)
 		}
 		// job_max_steps is per feature and wins over every phase default.
-		s := limitSettings{maxSteps: map[string]int{featurekit.FixIssueID: 9}}
-		if got := jobLimits(featurekit.FixIssueID, phase, s, 0, false).MaxSteps; got != 9 {
+		s := limitSettings{maxSteps: map[string]int{kit.FixID: 9}}
+		if got := jobLimits(kit.FixID, phase, s, 0, false).MaxSteps; got != 9 {
 			t.Errorf("phase %q with the setting: steps %d, want 9", phase, got)
 		}
 	}
@@ -351,7 +328,7 @@ func TestEditRunSpec(t *testing.T) {
 				SetupCommand: &setup, TestCommand: &test}); err != nil {
 				t.Fatal(err)
 			}
-			j, tok := h.start(h.enqueuePhase(2, featurekit.PhaseFeedback, "").ID)
+			j, tok := h.start(h.enqueuePhase(2, kit.PhaseFeedback, "").ID)
 			spec, err := h.client(j.ID, tok).Spec(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -376,7 +353,7 @@ func TestEditRunSpec(t *testing.T) {
 
 func TestBareSpec(t *testing.T) {
 	h := editHarness(t, Prepared{ToolSet: jobapi.ToolSetEdit, Workspace: jobapi.WorkspaceNone}, false)
-	j, tok := h.start(h.enqueuePhase(3, featurekit.PhaseImplement, "").ID)
+	j, tok := h.start(h.enqueuePhase(3, kit.PhaseImplement, "").ID)
 	spec, err := h.client(j.ID, tok).Spec(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -398,7 +375,7 @@ func TestBareSpec(t *testing.T) {
 // not say it can run one: an older image would clone and offer tools.
 func TestBareSpecOldRunner(t *testing.T) {
 	h := editHarness(t, Prepared{Workspace: jobapi.WorkspaceNone}, false)
-	j, tok := h.start(h.enqueuePhase(4, featurekit.PhaseImplement, "").ID)
+	j, tok := h.start(h.enqueuePhase(4, kit.PhaseImplement, "").ID)
 	req, err := http.NewRequest(http.MethodGet, h.pub.URL+jobapi.PathPrefix+j.ID+jobapi.RouteSpec, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
@@ -427,7 +404,7 @@ func TestBareSpecOldRunner(t *testing.T) {
 // names that reason, not the workspace.
 func TestCustomPromptOldRunner(t *testing.T) {
 	h := editHarness(t, Prepared{Needs: []string{jobapi.CapabilityCustomPrompt}}, false)
-	j, tok := h.start(h.enqueuePhase(5, featurekit.PhaseImplement, "").ID)
+	j, tok := h.start(h.enqueuePhase(5, kit.PhaseImplement, "").ID)
 	req, err := http.NewRequest(http.MethodGet, h.pub.URL+jobapi.PathPrefix+j.ID+jobapi.RouteSpec, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
@@ -452,7 +429,7 @@ func TestCustomPromptOldRunner(t *testing.T) {
 	}
 
 	h = editHarness(t, Prepared{Needs: []string{jobapi.CapabilityCustomPrompt}}, false)
-	j, tok = h.start(h.enqueuePhase(6, featurekit.PhaseImplement, "").ID)
+	j, tok = h.start(h.enqueuePhase(6, kit.PhaseImplement, "").ID)
 	if _, err := h.client(j.ID, tok).Spec(t.Context()); err != nil {
 		t.Fatalf("a current runner was refused: %v", err)
 	}

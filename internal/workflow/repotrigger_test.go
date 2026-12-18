@@ -101,7 +101,7 @@ func TestSwitchesAreProblems(t *testing.T) {
 		{"if on an event", head + "triggers:\n  - repository:\n      repositories: [github:o/r]\n      events:\n        - {event: issue.opened, if: {field: settings.on, is: true}}\n" + commentStep,
 			"triggers[0].repository.events[0].if", "cannot have an if"},
 		{"if on an event trigger", head + "triggers:\n  - {event: manual.started, if: {field: settings.on, is: true}}\n" +
-			"steps:\n  - {uses: agent, with: {prompt: x, workspace: none}}\n", "triggers[0].if", "cannot have an if"},
+			"steps:\n  - {uses: agent.run, with: {prompt: x, workspace: none}}\n", "triggers[0].if", "cannot have an if"},
 		{"if on a cancel case", head + trig + "cancel_on:\n  stopped:\n    - {command: stop, if: {field: settings.on, is: true}}\n" + commentStep,
 			"cancel_on.stopped[0].if", "cannot have an if"},
 		{"if on a wait case", head + trig + "steps:\n  - id: w\n    wait:\n      for:\n        ok:\n          - {command: go, if: {field: settings.on, is: true}}\n      timeout: 1d\n",
@@ -150,7 +150,7 @@ func TestSetAndRemoveRepository(t *testing.T) {
 	if got := d.ListenedRepositories(); !reflect.DeepEqual(got, []string{"github:o/b"}) {
 		t.Errorf("after remove = %v", got)
 	}
-	hook := mustDecode(t, "name: T\ntriggers: [{id: h, event: webhook.received}]\nsteps:\n  - {uses: agent, with: {workspace: none, prompt: x}}\n")
+	hook := mustDecode(t, "name: T\ntriggers: [{id: h, event: webhook.received}]\nsteps:\n  - {uses: agent.run, with: {workspace: none, prompt: x}}\n")
 	if hook.SetRepositories("github:o/a") {
 		t.Error("SetRepositories on a workflow without a repository trigger reported success")
 	}

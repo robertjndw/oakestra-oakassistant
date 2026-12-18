@@ -5,11 +5,18 @@ import { type Ref, useEffect, useRef, useState } from 'react';
 import { describeProposal, type Round } from './messages';
 import { QuestionForm, QuestionRecord } from './question-form';
 
-export const EXAMPLES = [
+const EXAMPLES = [
   'Review a pull request when someone asks for it with a comment, and post the findings as one review',
   'Triage new issues: label them and ask for what is missing',
   'Every Monday at 8, write a report of last week\'s merged pull requests and send it to the team chat',
   'When an alert webhook arrives, open an issue with the details',
+];
+
+const EDIT_EXAMPLES = [
+  'Also post a short summary to the team chat when the run ends',
+  'Only run this for issues with the bug label',
+  'Ask before anything is written to the repository',
+  'Explain what each step does',
 ];
 
 /** Seconds since `since`, and after a while a hint that a slow model is not a stuck one. */
@@ -60,6 +67,7 @@ export function Thread({
   onShow,
   onPick,
   formRef,
+  editing = false,
 }: {
   rounds: Round[];
   pending?: { id: number; startedAt: number };
@@ -68,6 +76,8 @@ export function Thread({
   onShow?: (path: string) => void;
   onPick: (example: string) => void;
   formRef?: Ref<HTMLDivElement>;
+  /** The draft already has triggers or steps, so the examples are changes rather than new workflows. */
+  editing?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -76,9 +86,13 @@ export function Thread({
   if (rounds.length === 0) {
     return (
       <div className="oas:flex oas:min-h-0 oas:flex-1 oas:flex-col oas:gap-3 oas:overflow-y-auto oas:p-3">
-        <p className="oas:text-sm oas:text-muted-foreground">Say what the workflow should do. The assistant writes it, asks where something is unclear, and shows it on the canvas. Try one of these.</p>
+        <p className="oas:text-sm oas:text-muted-foreground">
+          {editing
+            ? 'Say what to change. The assistant changes the workflow, asks where something is unclear, and shows the result on the canvas. Try one of these.'
+            : 'Say what the workflow should do. The assistant writes it, asks where something is unclear, and shows it on the canvas. Try one of these.'}
+        </p>
         <ul aria-label="Examples" className="oas:flex oas:flex-col oas:items-start oas:gap-1.5">
-          {EXAMPLES.map((e) => (
+          {(editing ? EDIT_EXAMPLES : EXAMPLES).map((e) => (
             <li key={e}>
               <Button type="button" variant="outline" size="sm" className="oas:h-auto oas:whitespace-normal oas:py-1.5 oas:text-left oas:font-normal" onClick={() => onPick(e)}>
                 {e}

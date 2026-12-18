@@ -27,7 +27,7 @@
 //	name: Docs follow-up
 //	triggers:
 //	  - repository:
-//	      repositories: [github:oakestra/oakestra] # connection:owner/name
+//	      repositories: [github:oakestra/oakestra] # account:owner/name
 //	      events: [{event: pull.opened}]           # or {command: fix, on: issue}
 //	once_per: item                             # item, head or event
 //	if_running: skip                           # skip or replace
@@ -35,7 +35,7 @@
 //	if: {field: item.draft, is: false}
 //	steps:
 //	  - id: write
-//	    uses: agent
+//	    uses: agent.run
 //	    with: {prompt: "Update the docs for {{ item.url }}", tools: edit}
 //	finally:
 //	  - {uses: forge.comment, if: {field: run.state, is: failed}, with: {body: "{{ run.reason }}"}}
@@ -52,11 +52,6 @@
 // Definition.Listeners is the flat view of the repository triggers'
 // matchers with their trigger index and path, ListenedRepositories the
 // union of their repositories.
-//
-// The older form, repositories at the top and matchers with an item
-// directly among the triggers, is still read, since stored versions never
-// change and runs pin them: Decode lifts it into one repository trigger at
-// index 0, with the triggers without an item after it. It is never written.
 //
 // A matcher names an event from the catalog or a comment command. Among a
 // repository trigger's events, on narrows a command or comment to issues or
@@ -75,7 +70,7 @@
 // events (comment.thumbs_up, pull.feedback) arrive through no forge event:
 // the engine looks for them after each poll, so they only work in a wait,
 // always with of. workflow.started is the trigger that lets another
-// workflow's start_workflow step start this one.
+// workflow's workflow.start step start this one.
 //
 // # Steps
 //
@@ -94,7 +89,7 @@
 // input or step id suggests the closest one and lists the others, a field
 // that does not exist lists the fields there are (for an agent's output,
 // the declared ones), a templated repository says to write
-// connection:owner/name, an ask without a question shows one.
+// account:owner/name, an ask without a question shows one.
 //
 // An output marked Rendered in the catalog is text a step type composed
 // itself (the enrichment comment, a fix's pull request text): a step that posts it may take
@@ -287,17 +282,18 @@
 // for a builder, and a step type what a run needs for it (Needs). Its
 // triggers are the trigger nodes a builder offers: the repository trigger
 // first (its events are every event with an item a run can start from; it
-// requires a connection), then one per trigger without an item, named after
+// requires an account), then one per trigger without an item, named after
 // its source. Step categories go from general to coding (StepCategories) and
 // the step types come in that order; the catalog's groups (StepGroups) are the
-// picker's tabs over those categories (AI, Flow control, Code and
-// repositories, Messages and HTTP), and a step type may carry presets
+// picker's tabs over those categories (AI, Flow control, Code,
+// Messages and alerts: the template categories use the same words), and a step type may carry presets
 // (StepPreset): complete, editable settings of its inputs. It is
 // plain JSON-serialisable data. This package defines the events
 // (Events), object types (ObjectTypes) and the inputs several step types
 // share (InstructionsInput, OnInput, ProtectedPathsInput, ...), but no step
 // type: each lives with its implementation in internal/steps, and
-// internal/blocks hands them to NewCatalog. Tests of this package that need
+// internal/blocks hands them, with the events of the triggers without an item, to
+// NewCatalogWithEvents (NewCatalog is the same without those events). Tests of this package that need
 // the full catalog are in package workflow_test for that reason.
 //
 // A trigger may have an id, unique among the triggers, and an event trigger
@@ -320,7 +316,7 @@
 // the triage comment, the verdict label after the enrichment comment), as
 // the review template's shows the events that review without being asked.
 // Fixing an issue is three templates, each holding only what can run in
-// it: plan-fix posts a plan and revises it, fix-issue waits for an approval
+// it: plan-fix posts a plan and revises it, fix-with-approval waits for an approval
 // before it builds, fix-now builds right away. A setting holds a value
 // several places share or the author must fill in: review's
 // request_changes, the fix templates' approvers, instructions,

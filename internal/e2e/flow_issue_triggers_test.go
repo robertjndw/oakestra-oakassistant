@@ -167,7 +167,7 @@ func TestWorkflowIssueCommands(t *testing.T) {
 			t.Run(wf.template+"/"+tt.name, func(t *testing.T) {
 				f := newFlow(t, triageScript, flowOpts{})
 				f.save(issueFlow(t, wf.template, func(d *workflow.Definition) {
-					d.Steps = slices.DeleteFunc(d.Steps, func(s workflow.Step) bool { return s.Uses == "start_workflow" })
+					d.Steps = slices.DeleteFunc(d.Steps, func(s workflow.Step) bool { return s.Uses == "workflow.start" })
 				}))
 				s := forge.IssueSubject(f.fake.AddIssue(repoA, "alice", "Crash", "").Number)
 				if tt.onPull {

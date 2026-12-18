@@ -10,10 +10,10 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/reviewfmt"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -21,7 +21,7 @@ import (
 
 // Step type ids of the catalog.
 const (
-	ReviewStep = "review"
+	ReviewStep = "review.run"
 	PostStep   = "review.post"
 )
 
@@ -29,10 +29,10 @@ const (
 // the model's review and the head commit it was written for. The model
 // cannot set HeadSHA; Finalize does.
 type Value struct {
-	Verdict  string                     `json:"verdict"`
-	Summary  string                     `json:"summary"`
-	Findings []featurekit.ReviewFinding `json:"findings"`
-	HeadSHA  string                     `json:"head_sha"`
+	Verdict  string              `json:"verdict"`
+	Summary  string              `json:"summary"`
+	Findings []kit.ReviewFinding `json:"findings"`
+	HeadSHA  string              `json:"head_sha"`
 }
 
 // Review is the agent step type review.
@@ -51,7 +51,7 @@ func (*Review) StepsWording() (what, setting string) { return "review", "pull re
 
 // ResultSchema implements steps.AgentStep.
 func (*Review) ResultSchema(steps.Env) (json.RawMessage, error) {
-	return featurekit.PRReviewSchema(), nil
+	return kit.ReviewSchema(), nil
 }
 
 // Prepare implements steps.AgentStep: it re-reads the pull request, and a
@@ -84,21 +84,21 @@ func (*Review) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
-	in := featurekit.ReviewInputs{
-		ChangedFiles:         make([]featurekit.ChangedFile, 0, len(diff.Files)),
+	in := kit.ReviewInputs{
+		ChangedFiles:         make([]kit.ChangedFile, 0, len(diff.Files)),
 		FilesTruncated:       diff.Truncated,
-		RequestChangesPosted: reviewfmt.AllowsRequestChanges(boolInput(env.Inputs, "request_changes", true), fg.Capabilities()),
-		Instructions:         safetext.ClipText(strings.TrimSpace(stringInput(env.Inputs, "instructions")), reviewfmt.MaxInstructions),
+		RequestChangesPosted: reviewfmt.AllowsRequestChanges(steps.BoolInput(env.Inputs, "request_changes", false), fg.Capabilities()),
+		Instructions:         safetext.ClipText(strings.TrimSpace(steps.StringInput(env.Inputs, "instructions")), reviewfmt.MaxInstructions),
 	}
-	if in.Prompt, err = featurekit.CustomTask(env.Inputs["prompt"], featurekit.ReviewPrompt); err != nil {
+	if in.Prompt, err = kit.CustomTask(env.Inputs["prompt"], kit.ReviewPrompt); err != nil {
 		return jobs.Prepared{}, steps.Fail("The step's prompt could not be read.", err)
 	}
 	for _, fp := range diff.Files {
-		in.ChangedFiles = append(in.ChangedFiles, featurekit.ChangedFile{Path: fp.Path, Status: string(fp.Status),
+		in.ChangedFiles = append(in.ChangedFiles, kit.ChangedFile{Path: fp.Path, Status: string(fp.Status),
 			Additions: fp.Additions, Deletions: fp.Deletions})
 	}
 	if prev := previousReview(env.Previous); prev != nil && prev.HeadSHA != head {
-		in.Previous = &featurekit.PreviousReview{HeadSHA: prev.HeadSHA, Result: featurekit.ReviewResult{
+		in.Previous = &kit.PreviousReview{HeadSHA: prev.HeadSHA, Result: kit.ReviewResult{
 			Verdict: prev.Verdict, Summary: prev.Summary, Findings: prev.Findings}}
 	}
 	inputs, err := json.Marshal(in)
@@ -118,7 +118,7 @@ func (*Review) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error
 		Inputs:   inputs,
 		ToolSet:  jobapi.ToolSetReadOnly,
 		Checkout: checkout,
-		Needs:    featurekit.TaskNeeds(in.Prompt),
+		Needs:    kit.TaskNeeds(in.Prompt),
 	}, nil
 }
 
@@ -143,7 +143,7 @@ func (*Review) Finalize(_ context.Context, env steps.Env, res steps.AgentResult)
 	if head == "" {
 		return steps.Result{}, steps.Fail("The pull request has no head commit to review.", nil)
 	}
-	var r featurekit.ReviewResult
+	var r kit.ReviewResult
 	dec := json.NewDecoder(bytes.NewReader(res.Result))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&r)
@@ -158,7 +158,7 @@ func (*Review) Finalize(_ context.Context, env steps.Env, res steps.AgentResult)
 	}
 	v := Value{Verdict: r.Verdict, Summary: r.Summary, Findings: r.Findings, HeadSHA: head}
 	if v.Findings == nil {
-		v.Findings = []featurekit.ReviewFinding{}
+		v.Findings = []kit.ReviewFinding{}
 	}
 	return steps.Result{Outputs: map[string]any{
 		"result":   v,
@@ -168,7 +168,7 @@ func (*Review) Finalize(_ context.Context, env steps.Env, res steps.AgentResult)
 }
 
 func checkVerdict(v string) error {
-	if v != featurekit.VerdictComment && v != featurekit.VerdictRequestChanges {
+	if v != kit.VerdictComment && v != kit.VerdictRequestChanges {
 		return fmt.Errorf("the review verdict %q is not comment or request_changes", v)
 	}
 	return nil
@@ -200,47 +200,17 @@ func headOf(env steps.Env) string {
 	return s
 }
 
-func stringInput(in map[string]any, name string) string {
-	s, _ := in[name].(string)
-	return s
-}
-
-func boolInput(in map[string]any, name string, def bool) bool {
-	if b, ok := in[name].(bool); ok {
-		return b
-	}
-	return def
-}
-
-// intInput reads a whole number whichever numeric type the definition's
-// decoding left it as.
-func intInput(in map[string]any, name string, def int) int {
-	switch n := in[name].(type) {
-	case int:
-		return n
-	case int64:
-		return int(n)
-	case float64:
-		return int(n)
-	case json.Number:
-		if i, err := n.Int64(); err == nil {
-			return int(i)
-		}
-	}
-	return def
-}
-
-func featurekitResult(v Value) featurekit.ReviewResult {
-	return featurekit.ReviewResult{Verdict: v.Verdict, Summary: v.Summary, Findings: v.Findings}
+func kitResult(v Value) kit.ReviewResult {
+	return kit.ReviewResult{Verdict: v.Verdict, Summary: v.Summary, Findings: v.Findings}
 }
 
 // Block is the catalog entry and implementation of the step type review.
 func Block() steps.Block {
 	return steps.Block{Impl: NewReview(), Type: workflow.StepType{ID: ReviewStep, Kind: workflow.KindAgent,
-		Title: "Review pull request", Category: workflow.CategoryReview, Icon: "scan-search", Needs: workflow.NeedsItem, Kit: "pr_review", Reads: true,
+		Title: "Review pull request", Category: workflow.CategoryReview, Icon: "scan-search", Needs: workflow.NeedsItem, Kit: "review", Reads: true,
 		Description: "Reviews the run's pull request at its head commit with read-only tools.",
-		Inputs: []workflow.Input{steps.PromptInput(featurekit.ReviewPrompt), workflow.InstructionsInput("the review"),
-			{Name: "request_changes", Type: workflow.TypeBoolean, Default: true,
+		Inputs: []workflow.Input{steps.PromptInput(kit.ReviewPrompt), workflow.InstructionsInput("the review"),
+			{Name: "request_changes", Type: workflow.TypeBoolean, Default: false,
 				Description: "Tells the model that a request_changes verdict blocks the merge; off, it is told the verdict is posted as a comment. Set it as review.post's request_changes is."}},
 		Outputs: []workflow.Output{
 			{Name: "result", Type: "review", Description: "The vetted review: verdict, summary, findings and the head commit it is about."},

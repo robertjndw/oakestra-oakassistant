@@ -1,9 +1,11 @@
 import { Button, cn, plural, Popover, PopoverContent, PopoverTrigger, Skeleton } from '@oakestra/ui';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@oakestra/ui/command';
 import { CheckIcon, ChevronsUpDownIcon, PlusIcon, RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
-import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useMemo, useState } from 'react';
 
-import { errorText, type RepositoryLabel, useRepositoryLabels } from '../api';
+import { errorText, type RepositoryLabel, useConnections, useRepositories, useRepositoryLabels } from '../api';
+import type { WorkflowDefinition } from '../api/types';
+import { repositoryOf } from '../designer/model';
 import { useRepositoryWording } from '../platforms/wording';
 import { LabelChip, LabelDot } from './label-chip';
 
@@ -13,7 +15,7 @@ const RepositoryIdContext = createContext<string | undefined>(undefined);
 export const LabelsRepository = RepositoryIdContext.Provider;
 
 /** The repository's labels and how far loading them got. */
-export interface LabelSource {
+interface LabelSource {
   /** `off`: no repository to ask (read-only views). */
   status: 'off' | 'loading' | 'error' | 'ready';
   labels: readonly RepositoryLabel[];
@@ -95,8 +97,6 @@ interface MenuProps {
   source: LabelSource;
   selected: readonly string[];
   onToggle: (name: string) => void;
-  /** Labels taken elsewhere (another row of the same list): not offered. */
-  exclude?: readonly string[];
   /** The most labels that may be selected. */
   max?: number;
   /** Single choice: offers "No label" while one is chosen. */
@@ -104,12 +104,12 @@ interface MenuProps {
 }
 
 /** The searchable list inside a picker's popover. */
-function LabelMenu({ source, selected, onToggle, exclude = [], max, onClear }: MenuProps) {
+function LabelMenu({ source, selected, onToggle, max, onClear }: MenuProps) {
   const [search, setSearch] = useState('');
   const ready = source.status === 'ready';
   // Chosen names the repository does not have stay in the list, so they can be unticked.
   const items = [
-    ...source.labels.filter((l) => has(selected, l.name) || !has(exclude, l.name)).map((label) => ({ label, missing: false })),
+    ...source.labels.map((label) => ({ label, missing: false })),
     ...selected.filter((name) => !source.find(name)).map((name) => ({ label: { name, color: '', description: '' }, missing: ready })),
   ];
   const full = max !== undefined && selected.length >= max;
@@ -219,33 +219,17 @@ interface ControlProps {
 export function LabelSelect({
   value,
   onChange,
-  onBlur,
   source,
-  placeholder = 'No label',
-  exclude,
-  defaultOpen = false,
-  prefix,
-  className,
   id,
   ...control
 }: ControlProps & {
   /** The label's name, empty for none. */
   value: string;
   onChange: (name: string) => void;
-  onBlur?: () => void;
   source: LabelSource;
-  placeholder?: string;
-  exclude?: readonly string[];
-  defaultOpen?: boolean;
-  /** Read out before the value, where no visible label names the control: "Label 2:". */
-  prefix?: ReactNode;
-  className?: string;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
-  const close = () => {
-    setOpen(false);
-    onBlur?.();
-  };
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   return (
     <Popover open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
       <PopoverTrigger asChild>
@@ -255,10 +239,9 @@ export function LabelSelect({
           id={id}
           {...control}
           aria-labelledby={control['aria-labelledby'] && id ? `${control['aria-labelledby']} ${id}` : undefined}
-          className={cn('oas:h-9 oas:w-full oas:min-w-0 oas:justify-between oas:gap-2 oas:px-3 oas:font-normal', className)}
+          className="oas:h-9 oas:w-full oas:min-w-0 oas:justify-between oas:gap-2 oas:px-3 oas:font-normal"
         >
-          {prefix ? <span className="oas:sr-only">{prefix}</span> : null}
-          {value ? <Chosen name={value} source={source} /> : <span className="oas:truncate oas:text-muted-foreground">{placeholder}</span>}
+          {value ? <Chosen name={value} source={source} /> : <span className="oas:truncate oas:text-muted-foreground">No label</span>}
           <ChevronsUpDownIcon aria-hidden className="oas:text-muted-foreground" />
         </Button>
       </PopoverTrigger>
@@ -266,7 +249,6 @@ export function LabelSelect({
         <LabelMenu
           source={source}
           selected={value ? [value] : []}
-          exclude={exclude}
           onToggle={(name) => {
             // The repository's spelling, also when the stored one differs in case.
             onChange(fold(name) === fold(value) ? value : (source.find(name)?.name ?? name));
@@ -286,7 +268,6 @@ export function LabelSelect({
 export function LabelMultiSelect({
   value,
   onChange,
-  onBlur,
   source,
   max,
   id,
@@ -294,7 +275,6 @@ export function LabelMultiSelect({
 }: ControlProps & {
   value: readonly string[];
   onChange: (names: string[]) => void;
-  onBlur?: () => void;
   source: LabelSource;
   max?: number;
 }) {
@@ -308,13 +288,7 @@ export function LabelMultiSelect({
         {value.map((name) => (
           <Chosen key={fold(name)} name={name} source={source} onRemove={control.disabled ? undefined : () => toggle(name)} />
         ))}
-        <Popover
-          open={open}
-          onOpenChange={(next) => {
-            setOpen(next);
-            if (!next) onBlur?.();
-          }}
-        >
+        <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button type="button" variant="outline" size="xs" id={id} {...control} className="oas:rounded-full oas:border-dashed oas:px-2.5">
               <PlusIcon aria-hidden />
@@ -334,4 +308,12 @@ export function LabelMultiSelect({
       ) : null}
     </div>
   );
+}
+
+/** The first repository the triggers name, whose labels the label controls offer; undefined while unknown. */
+export function useFirstRepository(def: WorkflowDefinition): string | undefined {
+  const repositories = useRepositories();
+  const connections = useConnections();
+  const ref = (def.triggers ?? []).flatMap((t) => repositoryOf(t)?.repositories ?? [])[0];
+  return ref === undefined ? undefined : (repositories.data ?? []).find((r) => connections.data?.some((c) => c.id === r.connection_id && `${c.name}:${r.full_name}` === ref))?.id;
 }

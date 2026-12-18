@@ -249,7 +249,7 @@ func correction(err error) string {
 		b.WriteString(clip(p.Message, maxCorrectionLength) + "\n")
 	}
 	b.WriteString("\nFix every problem and keep everything else as it was. Answer again with the whole JSON object " +
-		"(message, the complete definition, questions). Never make up a repository, account or integration that is " +
+		"(message, the complete definition, questions). Never make up a repository, account or service that is " +
 		"not in the list of names: use a listed one, or leave a repository trigger's repositories empty, and ask.")
 	return b.String()
 }

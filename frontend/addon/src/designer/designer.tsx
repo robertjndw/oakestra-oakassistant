@@ -1,5 +1,5 @@
 import { Panel } from '@xyflow/react';
-import { Button, ConfirmDialog, InlineCode } from '@oakestra/ui';
+import { Button, ConfirmDialog } from '@oakestra/ui';
 import { XIcon } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useMemo, useState } from 'react';
 
@@ -7,7 +7,7 @@ import { useConnections } from '../api';
 import type { Catalog, Problem, Trigger, TriggerInfo, WorkflowDefinition } from '../api/types';
 import type { Mark } from '../assistant/changes';
 import { FrameGrid } from '../components/editor-frame';
-import { LabelsRepository } from '../components/label-picker';
+import { LabelsRepository, useFirstRepository } from '../components/label-picker';
 import Canvas from './canvas';
 import { paletteEntries, titleOf, triggerEntries, triggerTitle } from './catalog';
 import { DesignerProvider, type DesignerActions } from './context';
@@ -16,15 +16,14 @@ import type { LiveState } from './live';
 import { StepInspector } from './inspector/step-form';
 import { RepositoryTriggerInspector } from './inspector/repository-trigger-form';
 import { TriggerInspector } from './inspector/trigger-form';
-import { useFirstRepository } from './inspector/setting-field';
 import { ConditionPanel, WorkflowPanel } from './inspector/workflow-panel';
 import { type Layout, layoutDefinition, type Slot } from './layout';
-import { childLists, duplicateStep, formatPath, insertStep, insertTrigger, listSteps, moveStep, parsePath, placementRefusal, removalImpact, removeStep, removeTrigger, repositoryOf, stepAt } from './model';
+import { childLists, duplicateStep, formatPath, insertStep, insertTrigger, listSteps, moveStep, parsePath, placementRefusal, removalImpact, removeStep, removeTrigger, repositoryOf, stepAt, triggerIndexOf, withKey } from './model';
 import { Palette } from './palette';
-import { mapProblems, placeProblem } from './problems';
+import { mapProblems, placeProblem, whereText } from './problems';
 import { Toolbar } from './toolbar';
 
-export interface DesignerProps {
+interface DesignerProps {
   definition: WorkflowDefinition;
   catalog: Catalog;
   problems: readonly Problem[];
@@ -51,7 +50,6 @@ export interface DesignerProps {
 }
 
 const isStepKey = (key: string | undefined): key is string => key !== undefined && /^(steps|finally)\[/.test(key);
-const triggerIndex = (key: string | undefined) => (key?.startsWith('triggers[') ? Number(/\[(\d+)\]/.exec(key)?.[1]) : undefined);
 
 /** Where a step sits: its list and its index in it. */
 function placeOf(path: string): { list: string; index: number } | undefined {
@@ -79,18 +77,23 @@ function describeSlot(def: WorkflowDefinition, catalog: Catalog, slot: Slot): st
 
 export default function Designer({ definition: def, catalog, problems: list, readOnly: locked, onChange, onUndo, onRedo, samples, review, marks, marksNote, live, triggerExtra }: DesignerProps) {
   const [own, setOwn] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const selected = review ? review.selected : own;
-  const select = review ? review.onSelect : setOwn;
+  const pick = review ? review.onSelect : setOwn;
+  // A refused drop's notice is about the step it was for; picking another node puts it away.
+  const select = (key: string | undefined) => {
+    setNotice(undefined);
+    pick(key);
+  };
   const readOnly = locked || review !== undefined;
   const labelsFrom = useFirstRepository(def);
   const [picker, setPicker] = useState<Slot>();
   const [removing, setRemoving] = useState<string>();
-  const [notice, setNotice] = useState<string>();
   const [popup, setPopup] = useState<string>();
   const problems = useMemo(() => mapProblems(def, list), [def, list]);
   const layout: Layout = useMemo(() => layoutDefinition(def), [def]);
   const stepPath = isStepKey(selected) && stepAt(def, selected) ? selected : undefined;
-  const trigger = triggerIndex(selected);
+  const trigger = triggerIndexOf(selected);
   const selectedTrigger = trigger !== undefined ? def.triggers?.[trigger] : undefined;
   const conditionShown = selected === 'if' && def.if !== undefined;
   const place = stepPath ? placeOf(stepPath) : undefined;
@@ -107,6 +110,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
       if (removalImpact(def, stepPath).length > 0) return setRemoving(stepPath);
       apply(removeStep(def, stepPath));
     } else if (trigger !== undefined) apply(removeTrigger(def, trigger));
+    else if (conditionShown) apply(withKey(def, 'if', undefined));
   };
   const listLength = place ? (place.list === 'steps' ? def.steps.length : (childListLength(def, place.list))) : 0;
   const neighbour = (delta: -1 | 1) => {
@@ -142,6 +146,9 @@ export default function Designer({ definition: def, catalog, problems: list, rea
   const onKeyDown = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable="true"], [role="combobox"], [role="dialog"], [role="listbox"]')) return;
+    // Undo and redo work wherever the focus is in the designer; the keys that delete, move or add steps only on the
+    // canvas, so a Delete or an arrow pressed on a control of the details panel never changes the flow.
+    const onCanvas = target.closest('.react-flow') !== null;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -151,7 +158,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
       e.preventDefault();
       return onRedo();
     }
-    if (readOnly) return;
+    if (readOnly || !onCanvas) return;
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       removeSelected();
@@ -184,7 +191,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
               onMove: move,
               canDuplicate: stepPath !== undefined,
               onDuplicate: duplicate,
-              canDelete: stepPath !== undefined || trigger !== undefined,
+              canDelete: stepPath !== undefined || trigger !== undefined || conditionShown,
               onDelete: removeSelected,
             }
       }
@@ -223,7 +230,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
             {list.map((p, i) => (
               <li key={`${p.path}-${i}`}>
                 <button type="button" className="oas:text-left oas:hover:underline" onClick={() => select(placeProblem(def, p).key || undefined)}>
-                  <InlineCode>{p.path || 'definition'}</InlineCode> {p.message}
+                  <span className="oas:font-medium">{whereText(def, catalog, placeProblem(def, p))}:</span> {p.message}
                 </button>
               </li>
             ))}

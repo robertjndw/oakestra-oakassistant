@@ -322,7 +322,7 @@ func (e *Engine) Start(ctx context.Context, req StartRequest) (Run, error) {
 		return Run{}, err
 	}
 	if !w.Enabled && !req.DryRun {
-		return Run{}, &StateError{Msg: "The workflow is disabled; only a dry run can run it."}
+		return Run{}, &StateError{Msg: "The workflow is switched off; only a dry run can run it."}
 	}
 	if workflow.IsItemLess(w.run, e.catalog) {
 		return Run{}, &StateError{Msg: "The workflow's triggers have no issue or pull request; start it with inputs (and the trigger to start from) instead of a repository and a number."}
@@ -522,7 +522,7 @@ type RunStep struct {
 func (e *Engine) GetRun(ctx context.Context, id string) (Run, error) { return getRun(ctx, e.o.DB, id) }
 
 // RunsOfJobs maps job ids to the runs whose steps queued them. Jobs no run
-// owns (the removed features') are left out. It reads the ledger, not the
+// owns (from before workflows) are left out. It reads the ledger, not the
 // step rows, which forget the job of an earlier attempt.
 func (e *Engine) RunsOfJobs(ctx context.Context, jobIDs []string) (map[string]string, error) {
 	out := map[string]string{}

@@ -22,7 +22,7 @@ func (m *Manager) stepRunning(ctx context.Context, j Job, rt runtime) {
 		return
 	}
 	if m.now().Sub(j.StateSince) > rt.jobTimeout {
-		m.failure(ctx, j, fmt.Sprintf("The job did not finish within the job timeout of %s.", rt.jobTimeout), false)
+		m.failure(ctx, j, fmt.Sprintf("The step did not finish within the job timeout of %s.", rt.jobTimeout), false)
 		return
 	}
 	if j.ServiceID == "" {
@@ -53,7 +53,7 @@ func (m *Manager) stepRunning(ctx context.Context, j Job, rt runtime) {
 	}
 	switch {
 	case gone:
-		m.failure(ctx, cur, "The job service disappeared from Oakestra before the job delivered a result.", true)
+		m.failure(ctx, cur, "The job service disappeared from Oakestra before the step delivered a result.", true)
 	case status == oakestra.StatusCompleted:
 		m.failure(ctx, cur, "The job container exited without delivering a result.", true)
 	default:
@@ -93,9 +93,9 @@ func incompleteReason(j Job, what, setting string) (string, bool) {
 	steps := runnerSteps(j.Transcript)
 	switch j.ErrorKind {
 	case jobapi.ErrorAuth:
-		return "The LLM endpoint rejected the API key. Check the key under LLM endpoints, then retry the job.", false
+		return "The model server rejected the API key. Check the key on the Models page, then retry the step.", false
 	case jobapi.ErrorQuota:
-		return "The LLM endpoint has no quota left. Add quota or pick another endpoint, then retry the job.", false
+		return "The model server has no quota left. Add quota or pick another model server, then retry the step.", false
 	case jobapi.ErrorSteps:
 		n := j.Limits.MaxSteps
 		if n <= 0 {
@@ -104,27 +104,27 @@ func incompleteReason(j Job, what, setting string) (string, bool) {
 		return fmt.Sprintf("The %s was not finished after %d steps. Raise the steps for %s under Settings, then retry.", what, n, setting), false
 	case jobapi.ErrorBudget:
 		if j.Limits.RequestCeiling > 0 && j.LLMRequests >= j.Limits.RequestCeiling {
-			return fmt.Sprintf("The job reached its safety ceiling of %d LLM requests%s. "+
+			return fmt.Sprintf("The step reached its safety ceiling of %d language model requests%s. "+
 				"This usually means requests kept failing or the model went in circles.", j.Limits.RequestCeiling, afterSteps(steps)), false
 		}
 		ceiling := "its safety ceiling"
 		if j.Limits.TokenCeiling > 0 {
 			ceiling += " of " + humanTokens(j.Limits.TokenCeiling) + " tokens"
 		}
-		return fmt.Sprintf("The job reached %s%s. This usually means the model went in circles; "+
-			"if the task really needs more, raise the token ceiling under Settings, then retry.", ceiling, afterSteps(steps)), false
+		return fmt.Sprintf("The step reached %s%s. This usually means the model went in circles; "+
+			"if the task really needs more, raise the token ceiling under Settings, then retry the step.", ceiling, afterSteps(steps)), false
 	case jobapi.ErrorRequest:
-		return "The LLM endpoint rejected a request as invalid. The job's events have the details.", false
+		return "The model server rejected a request as invalid. The step's events have the details.", false
 	case jobapi.ErrorModel:
-		return fmt.Sprintf("The LLM endpoint does not serve the model %q. Pick another model for the endpoint or the repository.", j.Model), false
+		return fmt.Sprintf("The model server does not serve the model %q. Pick another model for the model server.", j.Model), false
 	case jobapi.ErrorContext:
 		return "The prompt did not fit the model's context window, even after dropping old tool output.", false
 	case jobapi.ErrorTransient:
-		return "The LLM endpoint kept failing (network trouble or overload).", true
+		return "The model server kept failing (network trouble or overload).", true
 	case jobapi.ErrorWorkspace:
 		return "The job container could not prepare the repository checkout.", true
 	case jobapi.ErrorInvalidResult:
-		return "The model did not produce a result that matches the feature's schema.", false
+		return "The model did not produce a result that matches the kit's schema.", false
 	default:
 		return fmt.Sprintf("The model did not finish the task (%s).", strings.ReplaceAll(j.Outcome, "_", " ")), false
 	}
@@ -147,7 +147,7 @@ func afterSteps(steps int) string {
 	return fmt.Sprintf(" after %d steps", steps)
 }
 
-// humanTokens renders a token count the way the jobs page does: 5.8M,
+// humanTokens renders a token count the way the Runs page does: 5.8M,
 // 706.8K, 950.
 func humanTokens(n int64) string {
 	switch {
@@ -159,14 +159,6 @@ func humanTokens(n int64) string {
 	default:
 		return fmt.Sprint(n)
 	}
-}
-
-// stepPublishing ends a job left in publishing, a state only the fixed
-// features' jobs had: the import of the features cancels them before the
-// job loop starts, so this only meets a row written by an older server
-// afterwards.
-func (m *Manager) stepPublishing(ctx context.Context, j Job) {
-	m.setState(ctx, j, StateCancelled, `error = ?`, "The result was waiting to be published by a feature this server no longer has.")
 }
 
 // ValidateResult checks result against schema the way a posted result is

@@ -9,7 +9,7 @@ export const sample = (): WorkflowDefinition => ({
   if: { field: 'event.body.kind', is: 'alert' },
   cancel_on: { stop: [{ command: 'stop', of: 'look' }] },
   steps: [
-    { id: 'look', uses: 'agent', with: { prompt: 'Look at {{ event.body }}' } },
+    { id: 'look', uses: 'agent.run', with: { prompt: 'Look at {{ event.body }}' } },
     {
       id: 'route',
       ui: { tone: 'alert' },
@@ -22,15 +22,15 @@ export const sample = (): WorkflowDefinition => ({
           },
           { name: 'normal', steps: [{ id: 'ping_b', uses: 'notify.send' }] },
         ],
-        else: [{ id: 'issue', uses: 'forge.create_issue', with: { title: '{{ steps.look.output.title }}' } }],
+        else: [{ id: 'issue', uses: 'forge.open_issue', with: { title: '{{ steps.look.output.title }}' } }],
       },
     },
     {
       id: 'both',
       parallel: {
         lanes: [
-          { name: 'a', steps: [{ id: 'lane_a', uses: 'agent' }] },
-          { name: 'b', steps: [{ id: 'lane_b', uses: 'agent' }] },
+          { name: 'a', steps: [{ id: 'lane_a', uses: 'agent.run' }] },
+          { name: 'b', steps: [{ id: 'lane_b', uses: 'agent.run' }] },
         ],
       },
     },
@@ -40,8 +40,8 @@ export const sample = (): WorkflowDefinition => ({
         max: 3,
         until: { field: 'steps.check.done', is: true },
         steps: [
-          { id: 'check', uses: 'agent', with: { prompt: 'Again: {{ loop.previous.check.v }} (the steps.check text is prose)' } },
-          { id: 'next', if: { all: [{ field: 'steps.check.done', is: false }, { field: 'steps.look.x', is: '{{ steps.check.y }}' }] }, uses: 'agent' },
+          { id: 'check', uses: 'agent.run', with: { prompt: 'Again: {{ loop.previous.check.v }} (the steps.check text is prose)' } },
+          { id: 'next', if: { all: [{ field: 'steps.check.done', is: false }, { field: 'steps.look.x', is: '{{ steps.check.y }}' }] }, uses: 'agent.run' },
         ],
       },
     },
@@ -50,27 +50,5 @@ export const sample = (): WorkflowDefinition => ({
 });
 
 
-/**
- * The catalog the server serves, generated from blocks.MustCatalog() (see test/catalog.json), with the
- * trigger nodes the server lists in front of the events where the file predates them.
- */
-export const catalogFixture = (): Catalog => {
-  const catalog = structuredClone(realCatalog) as Catalog;
-  const event = (name: string) => catalog.events.find((e) => e.name === name)!;
-  const itemless = (id: string, name: string) => ({ id, title: event(name).title ?? name, description: event(name).description, icon: event(name).icon, category: 'General', events: [name] });
-  catalog.triggers ??= [
-    {
-      id: 'repository',
-      title: 'Repository',
-      description: 'Something happens in a repository: an issue or pull request, a comment command, another workflow.',
-      icon: 'folder-git-2',
-      category: 'Repository',
-      events: catalog.events.filter((e) => (e.source === 'repository' || e.source === 'workflow') && !e.watched).map((e) => e.name),
-      requires: 'connection',
-    },
-    itemless('webhook', 'webhook.received'),
-    itemless('schedule', 'schedule.due'),
-    itemless('manual', 'manual.started'),
-  ];
-  return catalog;
-};
+/** The catalog the server serves, generated from blocks.MustCatalog() (see test/catalog.json). */
+export const catalogFixture = (): Catalog => structuredClone(realCatalog) as Catalog;

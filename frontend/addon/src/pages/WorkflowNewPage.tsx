@@ -1,5 +1,5 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { Alert, AlertDescription, AlertTitle, Button, EmptyState, FieldDescription, FieldError, FieldLabel, OptionSelect, Page, SectionCard, Skeleton } from '@oakestra/ui';
+import { Alert, AlertDescription, AlertTitle, Button, EmptyState, FieldDescription, FieldError, FieldLabel, OptionSelect, Page, SectionCard, Skeleton, UnsavedChangesGuard } from '@oakestra/ui';
 import { CircleAlertIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -9,13 +9,12 @@ import { BackendErrorAlert } from '../components/backend-error';
 import { BLANK_TEMPLATE } from '../components/new-workflow-dialog';
 import { EditorFrame, useWorkflowEditor, type View } from '../components/workflow-editor';
 import { triggersWithoutRepository } from '../designer/model';
-import { useUnsavedWarning } from '../workflows/baseline';
 import { applyNeeds, choicesFor, type Need, needKey, needsOf, needValue } from '../workflows/needs';
 import { readSettings } from '../workflows/settings';
 import { draftOf, listensToRepositories } from '../workflows/templates';
 
 /**
- * What the template cannot know (a chat integration, a repository to open issues in): asked for here,
+ * What the template cannot know (a chat service, a repository to open issues in): asked for here,
  * with nothing chosen on the person's behalf. The template's own value is a placeholder and never counts
  * as a choice; anything else in the draft does, also when it was typed in the designer.
  */
@@ -31,8 +30,8 @@ function NeedsCard({ base, definition, needs, missing, onChoose }: { base: Workf
         {needs.map((n) => {
           const key = needKey(n);
           const options = choicesFor(n, integrations.data ?? [], repositories.data ?? [], connections.data ?? []);
-          const noun = n.input === 'integration' ? 'integration' : 'repository';
-          const article = n.input === 'integration' ? 'an' : 'a';
+          const noun = n.input === 'integration' ? 'service' : 'repository';
+          const article = 'a';
           const label = n.setting ? (labels.get(n.setting) ?? n.setting) : `The ${noun} for ${n.stepId}`;
           const current = needValue(definition, n);
           const value = typeof current === 'string' && current !== needValue(base, n) && options.some((o) => o.value === current) ? current : '';
@@ -42,7 +41,7 @@ function NeedsCard({ base, definition, needs, missing, onChoose }: { base: Workf
               <OptionSelect id={`need-${key}`} aria-label={label} value={value} options={options} placeholder={`Choose ${article} ${noun}`} disabled={options.length === 0} onValueChange={(v) => onChoose(n, v)} />
               {options.length === 0 ? (
                 <FieldDescription>
-                  {n.input === 'integration' ? 'There is no fitting integration yet. ' : 'No repository is added yet. '}
+                  {n.input === 'integration' ? 'There is no fitting service yet. ' : 'No repository is added yet. '}
                   <Link to={path('integrations')} className="oas:underline oas:underline-offset-2">
                     {n.input === 'integration' ? 'Add one under Integrations' : 'Set up an account under Integrations'}
                   </Link>
@@ -88,19 +87,21 @@ function Draft({ base, admin, startInAssistant }: { base: WorkflowDefinition; ad
       if (open.length > 0) return false;
       // Switched off until every Repository trigger names a repository: the server refuses it switched on.
       const saved = await create.mutateAsync({ ...body, enabled: !def || triggersWithoutRepository(def).length === 0 });
-      void navigate(`${path('workflows', saved.id)}?tab=definition`, { replace: true });
+      void navigate(`${path('workflows', saved.id)}?tab=workflow`, { replace: true });
       return true;
     },
   });
-  const definition = editor.draft.definition;
-  useUnsavedWarning(editor.draft.dirty && !create.isSuccess);
+  // Typed YAML is read by the server only on Validate, Save or a switch of view; until then the designer's
+  // definition is older than the text, so nothing below may be judged on it or written into it.
+  const typed = editor.draft.source === 'yaml';
+  const definition = typed ? editor.validation?.definition : editor.draft.definition;
 
-  const noAccount = listensToRepositories(definition) && connections.data !== undefined && connections.data.length === 0;
-  const off = triggersWithoutRepository(definition).length > 0;
+  const noAccount = definition !== undefined && listensToRepositories(definition) && connections.data !== undefined && connections.data.length === 0;
+  const off = definition !== undefined && triggersWithoutRepository(definition).length > 0;
 
   return (
     <Page
-      title={definition.name || 'New workflow'}
+      title={definition?.name || 'New workflow'}
       description="Not saved yet. Nothing runs until you save it."
       fill
       actions={
@@ -111,21 +112,23 @@ function Draft({ base, admin, startInAssistant }: { base: WorkflowDefinition; ad
         ) : null
       }
     >
-      {needs.length > 0 && admin ? (
+      <UnsavedChangesGuard when={editor.draft.dirty && !create.isSuccess} />
+      {needs.length > 0 && admin && !typed ? (
         <NeedsCard
           base={base}
-          definition={definition}
+          definition={editor.draft.definition}
           needs={needs}
           missing={missing}
           onChoose={(need, value) => {
             setMissing((m) => new Set([...m].filter((k) => k !== needKey(need))));
-            editor.edit(applyNeeds(structuredClone(definition), [need], { [needKey(need)]: value }));
+            editor.edit(applyNeeds(structuredClone(editor.draft.definition), [need], { [needKey(need)]: value }));
           }}
         />
       ) : null}
       <EditorFrame
         editor={editor}
-        saveLabel={off ? 'Save switched off' : 'Save'}
+        // Saved switched on as soon as every Repository trigger names a repository, so the label says so.
+        saveLabel={definition === undefined ? 'Save' : off ? 'Save switched off' : 'Save and switch on'}
         notices={
           <>
             {!admin ? (
@@ -148,8 +151,7 @@ function Draft({ base, admin, startInAssistant }: { base: WorkflowDefinition; ad
             ) : null}
             {off && admin ? (
               <Alert variant="info" data-testid="saved-switched-off">
-                <AlertTitle>It will be saved switched off</AlertTitle>
-                <AlertDescription>Choose at least one repository in the Repository trigger to switch it on. You can also save now and choose them later.</AlertDescription>
+                <AlertDescription>It will be saved switched off: choose a repository in the Repository trigger to switch it on, or save now and choose later.</AlertDescription>
               </Alert>
             ) : null}
           </>

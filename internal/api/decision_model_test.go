@@ -262,7 +262,7 @@ func TestSetupDecisionModelStep(t *testing.T) {
 	e := newFullEnv(t, envConfig{publicURL: "http://" + publicHost})
 	d := newDecisionFake(t)
 	e.readyUntil("done")
-	e.runs.done = true
+	e.dryRunDone()
 	step := func() (setupJSON, stepJSON) {
 		e.t.Helper()
 		e.clock.Advance(time.Hour)

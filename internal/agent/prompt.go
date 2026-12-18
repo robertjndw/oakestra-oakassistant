@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// UntrustedNotice belongs in the system prompt of every feature that shows
+// UntrustedNotice belongs in the system prompt of every kit that shows
 // the model text written by people (issue and PR bodies, comments and
 // diffs). Tool results are covered by the loop's own protocol note, which
 // every run gets.

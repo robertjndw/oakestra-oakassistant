@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // Marker is the hidden key of the triage comment on an issue.
-const Marker = "oakassistant:" + featurekit.IssueTriageID
+const Marker = "oakassistant:" + kit.TriageID
 
 // Written is what a triage wrote, as the outcome check compares it with the
 // issue now.
@@ -32,7 +32,7 @@ type Written struct {
 // Check is the rest an outcome check needs besides the result and what was
 // written.
 type Check struct {
-	// Mode is stored in Outcome.Mode: the mode an issue_triage job was published
+	// Mode is stored in Outcome.Mode: the mode a triage was published
 	// in, "apply" or "suggest" for a workflow.
 	Mode string
 	// PublishedAt is when the last write finished; only label changes by
@@ -68,7 +68,7 @@ const MaxPerLabel = 20
 
 // Outcome is what became of one published triage, as stored on the job.
 type Outcome struct {
-	// Depth is featurekit.DepthFast when the decision model made the
+	// Depth is kit.DepthFast when the decision model made the
 	// whole result, DepthThorough otherwise.
 	Depth string `json:"depth"`
 	// Mode is the mode the result was published in.
@@ -98,12 +98,12 @@ type LabelOutcome struct {
 // OutcomeOf compares what triage published with the issue now. Only label
 // changes by people (not the bot, not an unknown actor) after the publish
 // count as someone acting on the triage.
-func OutcomeOf(res featurekit.TriageResult, w Written, is forge.Issue, events []forge.LabelEvent,
+func OutcomeOf(res kit.TriageResult, w Written, is forge.Issue, events []forge.LabelEvent,
 	repoLabels []forge.Label, comments []forge.Comment, self string, c Check) Outcome {
-	o := Outcome{Depth: featurekit.DepthThorough, Mode: c.Mode, Labels: []LabelOutcome{}, Missed: []string{},
+	o := Outcome{Depth: kit.DepthThorough, Mode: c.Mode, Labels: []LabelOutcome{}, Missed: []string{},
 		Duplicates: len(res.Duplicates)}
-	if res.Decisions != nil && res.Decisions.Depth == featurekit.DepthFast {
-		o.Depth = featurekit.DepthFast
+	if res.Decisions != nil && res.Decisions.Depth == kit.DepthFast {
+		o.Depth = kit.DepthFast
 	}
 
 	addedByPerson := map[string]bool{}
@@ -114,7 +114,7 @@ func OutcomeOf(res featurekit.TriageResult, w Written, is forge.Issue, events []
 	}
 
 	// The comment named the result's labels the repository has (the
-	// publisher dropped the others) and whatever it set, which includes
+	// posting step dropped the others) and whatever it set, which includes
 	// the needs_info_label.
 	known := issuekit.LabelSet(repoLabels)
 	var named []string
@@ -296,7 +296,7 @@ func Summarize(outcomes []json.RawMessage) (Summary, bool) {
 		}
 		s.Jobs++
 		depth := &s.ByDepth.Thorough
-		if o.Depth == featurekit.DepthFast {
+		if o.Depth == kit.DepthFast {
 			depth = &s.ByDepth.Fast
 		}
 		depth.Jobs++

@@ -28,9 +28,9 @@
 //	                     and OnBranch), under the SHA the API reports
 //	/v1/models, /v1/chat/completions
 //	                     agenttest.Server with agenttest.Demo: a few real
-//	                     tool calls (fix issue edits calc.go and adds
+//	                     tool calls (the fix steps edit calc.go and adds
 //	                     fakefix_test.go), then a schema-valid finish for
-//	                     the feature it recognises; the API key is
+//	                     the step type it recognises; the API key is
 //	                     generated at start
 //	/v1/systemone, /v1/decisions
 //	                     with Options.DecisionModel: agenttest.DemoDecide,

@@ -204,7 +204,7 @@ func newFlow(t *testing.T, script func(base, head string) []agenttest.Turn, o fl
 }
 
 // registerIssueSteps registers every shipped block but review's two, which
-// the caller registers, and start_workflow, which the engine implements;
+// the caller registers, and workflow.start, which the engine implements;
 // each action optionally wrapped.
 func registerIssueSteps(reg *steps.Registry, wrap func(id string, real steps.ActionStep) steps.ActionStep) error {
 	for _, b := range blocks.Steps() {

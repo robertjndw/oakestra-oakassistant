@@ -3,7 +3,7 @@ import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from
 import { ArrowDownIcon, ArrowUpIcon, CopyIcon, PlusIcon, Trash2Icon, ZapIcon } from 'lucide-react';
 import { Fragment, type ReactNode, type SyntheticEvent } from 'react';
 
-export interface ToolbarEdit {
+interface ToolbarEdit {
   /** "Add a step" or "Add a step after this one". */
   addLabel: string;
   onAdd: () => void;

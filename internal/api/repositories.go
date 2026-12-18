@@ -303,15 +303,15 @@ func (a *API) addRepository(ctx context.Context, in forge.Repository) (forge.Rep
 	}
 	for _, s := range same {
 		if strings.EqualFold(s.Repo.FullName(), in.Repo.FullName()) {
-			return forge.Repository{}, httpx.Conflict("%s is already added on this connection", s.Repo.FullName())
+			return forge.Repository{}, httpx.Conflict("%s is already added on this account", s.Repo.FullName())
 		}
 	}
 	created, err := a.opts.Forges.CreateRepository(ctx, in)
 	switch {
 	case errors.Is(err, forge.ErrConnectionNotFound):
-		return forge.Repository{}, fieldError("connection_id", "names no connection")
+		return forge.Repository{}, fieldError("connection_id", "names no account")
 	case errors.Is(err, forge.ErrDuplicate):
-		return forge.Repository{}, httpx.Conflict("%s is already added on this connection", in.Repo.FullName())
+		return forge.Repository{}, httpx.Conflict("%s is already added on this account", in.Repo.FullName())
 	case err != nil:
 		return forge.Repository{}, storeError(err)
 	}
@@ -388,7 +388,7 @@ func (a *API) checkChatEndpoint(ctx context.Context, id string) error {
 	case err != nil:
 		return err
 	case !e.ServesChat():
-		return fieldError("llm_endpoint_id", "names an endpoint that only serves decisions; choose one with a chat model")
+		return fieldError("llm_endpoint_id", "names a model server that only serves decisions; choose one with a language model")
 	}
 	return nil
 }

@@ -25,7 +25,7 @@ const (
 )
 
 // Post is the action step type triage.post: the one triage comment of an
-// issue (marker oakassistant:issue_triage), posted the first time and edited
+// issue (marker oakassistant:triage), posted the first time and edited
 // in place after that.
 type Post struct{}
 
@@ -71,8 +71,7 @@ func (*Post) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.
 	body := safetext.CapComment(triageplan.Render(d, is), fg.Capabilities())
 	pv := steps.Preview{Kind: "comment", Body: body}
 	if env.Run.DryRun {
-		pv.Notes = []string{"Dry run: the comment is only shown, nothing was posted. The steps before it wrote nothing either, " +
-			"so it shows the issue as it is now."}
+		pv.Notes = []string{"The steps before it wrote nothing in this dry run either, so the comment shows the issue as it is now."}
 		return steps.Result{Preview: &pv, Note: "Dry run: rendered the triage comment, nothing was posted."}, nil
 	}
 	var earlier postClaim

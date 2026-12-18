@@ -76,22 +76,19 @@ func TestRunRoutes(t *testing.T) {
 	var got runDetailJSON
 	mustDecode(t, raw, &got)
 	if code != http.StatusOK || got.ID != manual.ID || got.State != engine.StateRunning || len(got.Steps) == 0 ||
-		got.Steps[0].Path != "steps[0]" || got.Steps[0].Uses != "review" || got.Steps[0].Outputs == nil {
+		got.Steps[0].Path != "steps[0]" || got.Steps[0].Uses != "review.run" || got.Steps[0].Outputs == nil {
 		t.Fatalf("get = %d %s", code, raw)
 	}
 
-	// The step's job names its run, in the list and on its own page, and
-	// shows no mode; a job no run queued names none.
+	// The step's job names its run, in the list and on its own page; a job
+	// no run queued names none.
 	jobID := got.Steps[0].JobID
-	old := e.enqueue("old", forge.PullSubject(9), "suggest")
+	old := e.enqueue("old", forge.PullSubject(9))
 	var jobList []jobJSON
 	e.call(http.MethodGet, Prefix+"/jobs", "", http.StatusOK, &jobList)
 	runOf := map[string]string{}
 	for _, j := range jobList {
 		runOf[j.ID] = j.RunID
-		if j.ID == jobID && j.Mode != "" {
-			t.Errorf("a workflow's job shows the mode %q", j.Mode)
-		}
 	}
 	if jobID == "" || runOf[jobID] != manual.ID || runOf[old.ID] != "" {
 		t.Errorf("runs of jobs = %v, want %s for %s only", runOf, manual.ID, jobID)
@@ -100,6 +97,18 @@ func TestRunRoutes(t *testing.T) {
 	e.call(http.MethodGet, Prefix+"/jobs/"+jobID, "", http.StatusOK, &one)
 	if one.RunID != manual.ID {
 		t.Errorf("job detail names run %q", one.RunID)
+	}
+	// The agent step's row sums up its job.
+	if _, err := e.db.ExecContext(t.Context(), `UPDATE jobs SET model = 'm1', llm_prompt_tokens = 30, llm_completion_tokens = 12,
+		limits = '{"max_steps":80,"token_ceiling":5000,"request_ceiling":176,"context_tokens":64000,"max_completion_tokens":8192}',
+		transcript = '{"steps":7}', started_at = 1000, finished_at = 4500 WHERE id = ?`, jobID); err != nil {
+		t.Fatal(err)
+	}
+	var withUsage runDetailJSON
+	e.call(http.MethodGet, Prefix+"/runs/"+manual.ID, "", http.StatusOK, &withUsage)
+	want := stepUsageJSON{Model: "m1", TokensUsed: 42, TokenCeiling: 5000, TurnsUsed: 7, MaxTurns: 80, DurationMS: 3500}
+	if u := withUsage.Steps[0].Usage; u == nil || *u != want {
+		t.Errorf("step usage = %+v, want %+v", u, want)
 	}
 
 	// A live run cannot be retried; a cancelled one cannot be cancelled again.

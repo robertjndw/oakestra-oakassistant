@@ -23,9 +23,9 @@ const (
 	MaxAttempts = 3
 )
 
-// Feature is the feature name the model is resolved for, so an endpoint's
-// feature_models can name a model for the assistant.
-const Feature = "assistant"
+// Kit is the name the model is resolved for, so an endpoint's
+// kit_models can name a model for the assistant.
+const Kit = "assistant"
 
 // Marker opens every system prompt the assistant sends. The fake model of
 // the standalone stack (agenttest.Demo) recognises an assistant request by
@@ -40,10 +40,10 @@ const (
 	DefaultTurnTimeout = 5 * time.Minute
 )
 
-// Endpoints is what the assistant needs of the LLM endpoint store
+// Endpoints is what the assistant needs of the model server store
 // (*llm.EndpointStore).
 type Endpoints interface {
-	Resolve(ctx context.Context, endpointID, modelOverride, feature string) (llm.Resolved, error)
+	Resolve(ctx context.Context, endpointID, modelOverride, kit string) (llm.Resolved, error)
 }
 
 // ValidateFunc judges a definition as a save would, without storing it:
@@ -106,7 +106,7 @@ type Integration struct {
 }
 
 // Names are what a definition may name: accounts (connections),
-// repository references (connection:owner/name) and integrations. Names
+// repository references (account:owner/name) and integrations. Names
 // only: never an address, a configuration or a secret.
 type Names struct {
 	Accounts     []string
@@ -220,7 +220,7 @@ func (a *Assistant) Turn(ctx context.Context, req Request) (Reply, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.o.TurnTimeout)
 	defer cancel()
-	res, err := a.o.Endpoints.Resolve(ctx, "", "", Feature)
+	res, err := a.o.Endpoints.Resolve(ctx, "", "", Kit)
 	if err != nil {
 		return Reply{}, fmt.Errorf("assist: %w", err)
 	}
@@ -356,7 +356,7 @@ func modelError(err error, model string) error {
 	case e.Kind == llm.KindTransient:
 		msg = fmt.Sprintf("The model server reported an error (HTTP %d). Try again in a moment.", e.Status)
 	case e.Status != 0:
-		msg = fmt.Sprintf("The model server refused the request (HTTP %d). Check that %q is a chat model.", e.Status, model)
+		msg = fmt.Sprintf("The model server refused the request (HTTP %d). Check that %q is a language model.", e.Status, model)
 	default:
 		msg = "The model server's answer could not be read."
 	}

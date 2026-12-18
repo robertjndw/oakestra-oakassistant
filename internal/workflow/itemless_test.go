@@ -19,14 +19,14 @@ func TestItemLessAccepted(t *testing.T) {
 	c := blocks.MustCatalog()
 	for name, src := range map[string]string{
 		"webhook to agent without workspace": itemLessDoc(hookTrigger,
-			"  - {id: a, uses: agent, with: {workspace: none, prompt: 'Summarize {{ event.body }} from {{ event.delivery }}', output: {summary: string}}}\n"),
+			"  - {id: a, uses: agent.run, with: {workspace: none, prompt: 'Summarize {{ event.body }} from {{ event.delivery }}', output: {summary: string}}}\n"),
 		"schedule to agent in a named repository": itemLessDoc("[{event: schedule.due, with: {cron: '0 6 * * 1', timezone: Europe/Berlin}}]",
-			"  - {id: a, uses: agent, with: {repository: 'github:o/r', tools: edit, prompt: 'Tidy up, due {{ event.scheduled_at }}'}}\n"+
+			"  - {id: a, uses: agent.run, with: {repository: 'github:o/r', tools: edit, prompt: 'Tidy up, due {{ event.scheduled_at }}'}}\n"+
 				"  - {uses: forge.open_pull, with: {repository: 'github:o/r', changes: '{{ steps.a.changes }}', title: Tidy}}\n"),
 		"manual form": itemLessDoc("[{event: manual.started, with: {fields: {topic: {type: text, required: true}, n: {type: integer, default: 3}}}}]",
-			"  - {uses: agent, with: {workspace: none, prompt: 'Write {{ event.inputs.n }} lines on {{ event.inputs.topic }} for {{ event.by }}'}}\n"),
+			"  - {uses: agent.run, with: {workspace: none, prompt: 'Write {{ event.inputs.n }} lines on {{ event.inputs.topic }} for {{ event.by }}'}}\n"),
 		"webhook data into a comment body": itemLessDoc(hookTrigger,
-			"  - {id: a, uses: agent, with: {repository: 'github:o/r', tools: edit, prompt: 'Fix {{ event.body }}'}}\n"+
+			"  - {id: a, uses: agent.run, with: {repository: 'github:o/r', tools: edit, prompt: 'Fix {{ event.body }}'}}\n"+
 				"  - {id: p, uses: forge.open_pull, with: {repository: 'github:o/r', changes: '{{ steps.a.changes }}', title: Fix}}\n"+
 				"  - {uses: forge.comment, with: {on: '{{ steps.p.pull }}', body: 'Called with {{ event.body }}'}}\n"),
 	} {
@@ -47,7 +47,7 @@ func TestItemLessAccepted(t *testing.T) {
 
 func TestItemLessRefused(t *testing.T) {
 	c := blocks.MustCatalog()
-	agentNone := "  - {uses: agent, with: {workspace: none, prompt: x}}\n"
+	agentNone := "  - {uses: agent.run, with: {workspace: none, prompt: x}}\n"
 	for _, tc := range []struct {
 		name, src, path, msg string
 	}{
@@ -63,9 +63,9 @@ func TestItemLessRefused(t *testing.T) {
 		{"once_per item", itemLessDoc("[{id: alerts, event: webhook.received, once_per: item}]", agentNone),
 			"triggers[0].once_per", "needs an item"},
 		{"webhook without id", itemLessDoc("[{event: webhook.received}]", agentNone), "triggers[0].id", "needs an id"},
-		{"step needs the item", itemLessDoc(hookTrigger, "  - {uses: triage}\n"), "steps[0].uses", "have none"},
-		{"step needs a repository", itemLessDoc(hookTrigger, "  - {uses: agent, with: {prompt: x}}\n"), "steps[0].with", "workspace: none"},
-		{"item is gone", itemLessDoc(hookTrigger, "  - {uses: agent, with: {workspace: none, prompt: '{{ item.title }}'}}\n"),
+		{"step needs the item", itemLessDoc(hookTrigger, "  - {uses: triage.run}\n"), "steps[0].uses", "have none"},
+		{"step needs a repository", itemLessDoc(hookTrigger, "  - {uses: agent.run, with: {prompt: x}}\n"), "steps[0].with", "workspace: none"},
+		{"item is gone", itemLessDoc(hookTrigger, "  - {uses: agent.run, with: {workspace: none, prompt: '{{ item.title }}'}}\n"),
 			"steps[0].with.prompt", "have no item"},
 		{"data as a label", itemLessDoc(hookTrigger,
 			"  - {uses: forge.add_labels, with: {repository: 'github:o/r', number: 1, labels: ['{{ event.body }}']}}\n"),
@@ -74,15 +74,15 @@ func TestItemLessRefused(t *testing.T) {
 			"  - {uses: forge.assign, with: {repository: 'github:o/r', number: 1, assignees: ['{{ event.body }}']}}\n"),
 			"steps[0].with.assignees[0]", ""},
 		{"data as a repository", itemLessDoc(hookTrigger,
-			"  - {uses: agent, with: {repository: '{{ event.body }}', prompt: x}}\n"), "steps[0].with.repository", ""},
-		{"tools without a workspace", itemLessDoc(hookTrigger, "  - {uses: agent, with: {workspace: none, tools: edit, prompt: x}}\n"),
+			"  - {uses: agent.run, with: {repository: '{{ event.body }}', prompt: x}}\n"), "steps[0].with.repository", ""},
+		{"tools without a workspace", itemLessDoc(hookTrigger, "  - {uses: agent.run, with: {workspace: none, tools: edit, prompt: x}}\n"),
 			"steps[0].with.tools", "no tools but finish"},
 		{"wait without of", itemLessDoc(hookTrigger, "  - {wait: {for: {x: [{event: issue.closed}]}}}\n"),
 			"steps[0].wait.for.x[0]", "add of"},
 		{"bad form", itemLessDoc("[{event: manual.started, with: {fields: {n: {type: color}}}}]", agentNone),
 			"triggers[0].with.fields.n.type", "type is one of"},
 		{"unknown form field", itemLessDoc("[{event: manual.started, with: {fields: {n: {type: text}}}}]",
-			"  - {uses: agent, with: {workspace: none, prompt: '{{ event.inputs.m }}'}}\n"), "steps[0].with.prompt", ""},
+			"  - {uses: agent.run, with: {workspace: none, prompt: '{{ event.inputs.m }}'}}\n"), "steps[0].with.prompt", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wantProblem(t, problemsWith(t, c, tc.src), tc.path, tc.msg)

@@ -128,16 +128,17 @@ steps:
             state: done
             outcome: cannot_plan
             reason: "{{ steps.plan.reason }}"
-  - id: approved
+  - id: building
     uses: fix.post_status
     on_failure: continue
     with:
-      status: approved
+      status: building
       posted: "{{ steps.post.state }}"
   - id: code
     uses: fix.implement
     with:
       plan: "{{ steps.plan.plan }}"
+      commands: feedback
       instructions: "{{ settings.instructions }}"
       protected_paths: "{{ settings.protected_paths }}"
       max_changed_files: "{{ settings.max_changed_files }}"
@@ -227,7 +228,7 @@ steps:
               - not:
                   field: steps.hand_over.handed
                   is: true
-          uses: fix.feedback
+          uses: fix.answer_feedback
           on_failure: continue
           with:
             pull: "{{ steps.pr.pull }}"

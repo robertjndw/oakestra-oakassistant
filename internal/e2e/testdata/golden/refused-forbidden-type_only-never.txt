@@ -1,5 +1,5 @@
 === comments: 1
-oak-bot[bot]|<!-- oakassistant:bug_enrichment -->
+oak-bot[bot]|<!-- oakassistant:enrich -->
 **OakAssistant bug report notes**
 
 _Static analysis of the report and the code; nothing was run._

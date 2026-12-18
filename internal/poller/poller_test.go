@@ -186,7 +186,7 @@ func TestEvents(t *testing.T) {
 				}
 			}},
 		{"bot comment ignored", func() {
-			if _, err := e.fake.UpsertComment(t.Context(), repoA, forge.IssueSubject(oldIssue.Number), "oakassistant:issue_triage", "/oak triage"); err != nil {
+			if _, err := e.fake.UpsertComment(t.Context(), repoA, forge.IssueSubject(oldIssue.Number), "oakassistant:triage", "/oak triage"); err != nil {
 				t.Fatal(err)
 			}
 		}, nil, nil},
@@ -462,10 +462,10 @@ func TestPollErrorsArePlain(t *testing.T) {
 		want       string
 		connection string // substring of the connection's last error, "" for none
 	}{
-		{"credentials", fmt.Errorf("%s: %w", raw, forge.ErrUnauthorized), "rejected the connection's credentials", "rejected the connection's credentials"},
+		{"credentials", fmt.Errorf("%s: %w", raw, forge.ErrUnauthorized), "rejected the account's credentials", "rejected the account's credentials"},
 		{"suspended", fmt.Errorf("%s: %w", raw, forge.ErrSuspended), "suspended", "suspended"},
 		{"not installed", fmt.Errorf("%s: %w", raw, forge.ErrNotInstalled), "not installed on the owner", ""},
-		{"not found", fmt.Errorf("%s: %w", raw, forge.ErrNotFound), "not found or the connection cannot access", ""},
+		{"not found", fmt.Errorf("%s: %w", raw, forge.ErrNotFound), "not found or the account cannot access", ""},
 		{"rate limited", &forge.RateLimitError{RetryAt: retry}, "until 2030-01-02 15:04 UTC", ""},
 		{"unreachable", &url.Error{Op: "Get", URL: "https://api.github.com/x?access_token=ghs_SECRET", Err: errors.New("no such host")}, "could not be reached", ""},
 		{"anything else", errors.New(raw), "unexpected reason", ""},

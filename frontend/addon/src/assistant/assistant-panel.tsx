@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog } from '@oakestra/ui';
+import { Button, ConfirmDialog, plural } from '@oakestra/ui';
 import { useEffect, useRef, useState } from 'react';
 
 import type { WorkflowDefinition } from '../api/types';
@@ -8,31 +8,36 @@ import { Composer } from './composer';
 import { Thread } from './thread';
 import type { Assistant } from './use-assistant';
 
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-
 /** What the proposal is and what it changes, with the two ways to answer it. */
-function ProposalBar({ definition, problems, changes, onUse, onDiscard }: { definition: WorkflowDefinition; problems: number; changes: Changes; onUse: () => void; onDiscard: () => void }) {
+function ProposalBar({ definition, problems, warnings, changes, onUse, onDiscard }: { definition: WorkflowDefinition; problems: number; warnings: string[]; changes: Changes; onUse: () => void; onDiscard: () => void }) {
   const removed = removedSummary(changes);
   return (
     <section aria-label="Proposal" className="oas:space-y-2 oas:border-b oas:bg-muted/40 oas:px-3 oas:py-2.5">
       <div className="oas:flex oas:items-start oas:justify-between oas:gap-2">
         <div className="oas:min-w-0 oas:text-sm">
           <p className="oas:font-medium">
-            Proposal: {count(definition.triggers?.length ?? 0, 'trigger')}, {count(listSteps(definition).length, 'step')}
-            {problems > 0 ? <span className="oas:font-normal oas:text-destructive">, {count(problems, 'problem')}</span> : null}
+            Proposal: {plural(definition.triggers?.length ?? 0, 'trigger')}, {plural(listSteps(definition).length, 'step')}
+            {problems > 0 ? <span className="oas:font-normal oas:text-destructive">, {plural(problems, 'problem')}</span> : null}
           </p>
           <p className="oas:text-xs oas:text-muted-foreground">{changeSummary(changes)}</p>
           {removed ? <p className="oas:text-xs oas:text-muted-foreground">{removed.charAt(0).toUpperCase() + removed.slice(1)}</p> : null}
         </div>
         <div className="oas:flex oas:shrink-0 oas:gap-1.5">
-          <Button type="button" size="sm" onClick={onUse}>
-            {problems > 0 ? 'Use it anyway' : 'Use this'}
-          </Button>
           <Button type="button" variant="outline" size="sm" onClick={onDiscard}>
             Discard
           </Button>
+          <Button type="button" size="sm" onClick={onUse}>
+            {problems > 0 ? 'Use it anyway' : 'Use this'}
+          </Button>
         </div>
       </div>
+      {warnings.length > 0 ? (
+        <ul aria-label="Warnings about the proposal" className="oas:list-disc oas:space-y-0.5 oas:pl-4 oas:text-xs oas:marker:text-warning">
+          {warnings.map((w, i) => (
+            <li key={`${w}-${i}`}>{w}</li>
+          ))}
+        </ul>
+      ) : null}
       <p className="oas:text-xs oas:text-muted-foreground">Nothing is saved until you use it and press Save.</p>
     </section>
   );
@@ -59,11 +64,13 @@ export function AssistantPanel({ assistant, draft, changes, onUse, onShow }: { a
   }, [pending]);
 
   const send = (message: string) => assistant.send(message, draft);
+  // A draft with something in it is changed, not written from nothing, so the panel speaks of changes.
+  const editing = (draft.triggers?.length ?? 0) > 0 || listSteps(draft).length > 0;
 
   return (
     <>
       <header className="oas:flex oas:items-center oas:justify-between oas:gap-2 oas:border-b oas:px-3 oas:py-2">
-        <h3 className="oas:text-sm oas:font-semibold">Describe the workflow</h3>
+        <h3 className="oas:text-sm oas:font-semibold">{editing ? 'Change this workflow' : 'Describe the workflow'}</h3>
         <Button
           type="button"
           variant="ghost"
@@ -76,13 +83,14 @@ export function AssistantPanel({ assistant, draft, changes, onUse, onShow }: { a
           Start over
         </Button>
       </header>
-      {proposal && changes ? <ProposalBar definition={proposal.definition} problems={proposal.problems.length} changes={changes} onUse={() => onUse(proposal.definition)} onDiscard={assistant.clearProposal} /> : null}
+      {proposal && changes ? <ProposalBar definition={proposal.definition} problems={proposal.problems.length} warnings={proposal.warnings} changes={changes} onUse={() => onUse(proposal.definition)} onDiscard={assistant.clearProposal} /> : null}
       <Thread
         rounds={rounds}
         pending={pending}
         onStop={assistant.stop}
         onSend={send}
         onShow={onShow}
+        editing={editing}
         onPick={(example) => {
           setText(example);
           input.current?.focus();

@@ -16,13 +16,13 @@ import (
 const hookFlow = `name: Alerts
 triggers: [{id: alerts, event: webhook.received}]
 steps:
-  - {id: sum, uses: agent, with: {workspace: none, prompt: 'Summarize {{ event.body }}', output: {answer: string}}}
+  - {id: sum, uses: agent.run, with: {workspace: none, prompt: 'Summarize {{ event.body }}', output: {answer: string}}}
 `
 
 const scheduleFlow = `name: Nightly
 triggers: [{id: nightly, event: schedule.due, with: {cron: '0 6 * * *', timezone: UTC}}]
 steps:
-  - {id: sum, uses: agent, with: {workspace: none, prompt: 'Report for {{ event.scheduled_at }}', output: {answer: string}}}
+  - {id: sum, uses: agent.run, with: {workspace: none, prompt: 'Report for {{ event.scheduled_at }}', output: {answer: string}}}
 `
 
 func (h *harness) saveItemLess(src string) Workflow {
@@ -393,7 +393,7 @@ func TestManualForm(t *testing.T) {
 	wf := h.saveItemLess(`name: Ask
 triggers: [{event: manual.started, with: {fields: {topic: {type: text, required: true}, n: {type: integer, default: 3, max: 9}}}}]
 steps:
-  - {uses: agent, with: {workspace: none, prompt: 'Write {{ event.inputs.n }} lines on {{ event.inputs.topic }}'}}
+  - {uses: agent.run, with: {workspace: none, prompt: 'Write {{ event.inputs.n }} lines on {{ event.inputs.topic }}'}}
 `)
 	_, err := h.e.StartItemLess(t.Context(), ManualTriggerStart{WorkflowID: wf.ID, Inputs: map[string]any{"n": 12}, By: "admin"})
 	fp, ok := errors.AsType[FieldProblems](err)

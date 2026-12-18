@@ -74,7 +74,7 @@ func TestRepositoryValidation(t *testing.T) {
 		{"bad cluster name", `{` + base + `,"placement_cluster":"a b"}`, 422, "placement_cluster"},
 		{"long command", `{` + base + `,"setup_command":"` + strings.Repeat("x", maxCommandLen+1) + `"}`, 422, "setup_command"},
 		{"long model", `{` + base + `,"model":"` + strings.Repeat("m", maxModelLen+1) + `"}`, 422, "model"},
-		{"features are gone", `{` + base + `,"features":{"pr_review":{"mode":"apply"}}}`, 400, ""},
+		{"features are gone", `{` + base + `,"features":{"review":{"mode":"apply"}}}`, 400, ""},
 		{"unknown llm endpoint", `{` + base + `,"llm_endpoint_id":"l_missing"}`, 422, "llm_endpoint_id"},
 		{"duplicate", `{"connection_id":"` + c.ID + `","full_name":"O/Taken"}`, 409, ""},
 		{"unknown field", `{` + base + `,"owner":"o"}`, 400, ""},

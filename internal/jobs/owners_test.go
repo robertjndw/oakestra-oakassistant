@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
-	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // engineName is the second owner's name in these tests.
@@ -77,7 +76,7 @@ func (o *engineOwner) preparedIDs() []string {
 func (h *harness) enqueueEngine(key string) Job {
 	h.t.Helper()
 	j, created, err := h.m.Enqueue(h.t.Context(), Enqueue{Owner: engineName, Key: key, RepositoryID: h.repo.ID,
-		Feature: featurekit.IssueTriageID, Subject: forge.IssueSubject(1), Title: "Step"})
+		Kit: kit.TriageID, Subject: forge.IssueSubject(1), Title: "Step"})
 	if err != nil || !created {
 		h.t.Fatalf("enqueue: created=%v err=%v", created, err)
 	}
@@ -91,7 +90,7 @@ func TestEnqueueKeyIsTheOwnersIdempotency(t *testing.T) {
 	if first.Owner != engineName || first.DedupeKey != "run1/step1" || first.State != StateQueued {
 		t.Fatalf("queued = %+v", first)
 	}
-	e := Enqueue{Owner: engineName, Key: "run1/step1", RepositoryID: h.repo.ID, Feature: featurekit.IssueTriageID,
+	e := Enqueue{Owner: engineName, Key: "run1/step1", RepositoryID: h.repo.ID, Kit: kit.TriageID,
 		Subject: forge.IssueSubject(1)}
 	again, created, err := h.m.Enqueue(t.Context(), e)
 	if err != nil || created || again.ID != first.ID {
@@ -101,11 +100,7 @@ func TestEnqueueKeyIsTheOwnersIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	if j, created, _ := h.m.Enqueue(t.Context(), e); created || j.State != StateCancelled {
-		t.Errorf("same key on a cancelled job without Requeue: created=%v state=%s", created, j.State)
-	}
-	e.Requeue = true
-	if j, created, _ := h.m.Enqueue(t.Context(), e); !created || j.ID != first.ID || j.State != StateQueued {
-		t.Errorf("Requeue of a cancelled job: created=%v id=%s state=%s", created, j.ID, j.State)
+		t.Errorf("same key on a cancelled job: created=%v state=%s", created, j.State)
 	}
 	if _, _, err := h.m.Enqueue(t.Context(), Enqueue{Key: "k", RepositoryID: h.repo.ID}); err == nil {
 		t.Error("a job without an owner was queued")
@@ -168,7 +163,7 @@ func TestOwnersCoexist(t *testing.T) {
 	}
 	h.tick()
 	got := h.wantState(next.ID, StateDone)
-	if !got.ServiceDeleted || h.serviceExists(got.ServiceID) || string(got.Result) != `{"answer":"yes"}` || len(got.Preview) != 0 {
+	if !got.ServiceDeleted || h.serviceExists(got.ServiceID) || string(got.Result) != `{"answer":"yes"}` {
 		t.Errorf("engine job after its result: %+v", got)
 	}
 	if n := eng.notices(); len(n) != 2 || n[1] != (endNotice{next.ID, StateDone}) {
@@ -177,23 +172,11 @@ func TestOwnersCoexist(t *testing.T) {
 }
 
 // TestOwnerSurvivesRestart: the owner is on the row, so a new Manager
-// hands each job back to the owner registered under that name, and rows
-// from before owners existed carry the column's default owner.
+// hands each job back to the owner registered under that name.
 func TestOwnerSurvivesRestart(t *testing.T) {
 	h := newHarness(t, nil)
 	h.m.AddOwner(engineName, &engineOwner{})
 	job := h.enqueueEngine("run1/step1")
-	now := store.Millis(h.clock.Now())
-	if _, err := h.db.ExecContext(t.Context(), `INSERT INTO jobs (id, repository_id, feature, dedupe_key, number, subject_kind,
-		state, mode, state_since, created_at, updated_at) VALUES ('j_old', ?, 'pr_review', 'old', 1, 'pull', 'done', 'apply', ?, ?, ?)`,
-		h.repo.ID, now, now, now); err != nil {
-		t.Fatal(err)
-	}
-	// 'features' is the column's default (migration 00015), fixed in the
-	// schema whatever the code calls it.
-	if old := h.job("j_old"); old.Owner != "features" {
-		t.Errorf("a row from before owners belongs to %q", old.Owner)
-	}
 
 	after := &engineOwner{}
 	h.restart(map[string]Owner{engineName: after})
@@ -271,16 +254,6 @@ func TestChangesKeptUntilReleased(t *testing.T) {
 		}
 		if cs, _ := h.m.Changes(t.Context(), j.ID); cs == nil {
 			t.Error("a keeper's cancelled job lost its changes")
-		}
-		// A requeue launches a new attempt, which never starts with them.
-		if _, created, err := h.m.Enqueue(t.Context(), Enqueue{Owner: engineName, Key: "run2/code", RepositoryID: h.repo.ID,
-			Feature: featurekit.IssueTriageID, Subject: forge.IssueSubject(1), Requeue: true}); err != nil || !created {
-			t.Fatalf("requeue: created=%v err=%v", created, err)
-		}
-		h.tick()
-		h.wantState(j.ID, StateLaunching)
-		if cs, _ := h.m.Changes(t.Context(), j.ID); cs != nil {
-			t.Error("the new attempt launched with the last one's changes")
 		}
 	})
 

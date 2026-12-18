@@ -27,7 +27,7 @@ export interface DesignerActions {
   popup?: (key: string | undefined, from?: string) => void;
 }
 
-export interface DesignerState {
+interface DesignerState {
   def: WorkflowDefinition;
   catalog: Catalog;
   problems: ProblemMap;

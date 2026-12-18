@@ -8,26 +8,26 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
-// TestFlowFixEndToEnd runs fix-issue-apply.yaml: an assignment, the plan, a
+// TestFlowFixEndToEnd runs the fix-with-approval template: an assignment, the plan, a
 // reader's void thumbs-up, the approval by thumbs-up, the pull request, one
 // round of review feedback and /oak stop on the pull request.
 func TestFlowFixEndToEnd(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue"))
+	f.save(fixFlowDef(t, "fix-with-approval"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
 	f.settle()
 
 	byPhase := f.fixJobs()
-	if len(byPhase[featurekit.PhasePlan]) != 1 || len(f.jobs()) != 1 {
+	if len(byPhase[kit.PhasePlan]) != 1 || len(f.jobs()) != 1 {
 		t.Fatalf("jobs after the assignment = %+v", byPhase)
 	}
-	f.doneJob(byPhase[featurekit.PhasePlan][0])
+	f.doneJob(byPhase[kit.PhasePlan][0])
 	run := f.only()
 	pp := f.preview(f.step(run, "post"))
 	plan := f.planComment(is.Number)
@@ -48,10 +48,10 @@ func TestFlowFixEndToEnd(t *testing.T) {
 	f.poll()
 	f.settle()
 	byPhase = f.fixJobs()
-	if len(byPhase[featurekit.PhaseImplement]) != 1 {
+	if len(byPhase[kit.PhaseImplement]) != 1 {
 		t.Fatalf("jobs after the approval = %+v\nlog:\n%s", byPhase, f.logs.String())
 	}
-	f.doneJob(byPhase[featurekit.PhaseImplement][0])
+	f.doneJob(byPhase[kit.PhaseImplement][0])
 	pulls := f.fake.OpenedPulls(repoA)
 	if len(pulls) != 1 {
 		t.Fatalf("opened pulls = %+v", pulls)
@@ -88,10 +88,10 @@ func TestFlowFixEndToEnd(t *testing.T) {
 	f.poll()
 	f.settle()
 	byPhase = f.fixJobs()
-	if len(byPhase[featurekit.PhaseFeedback]) != 1 {
+	if len(byPhase[kit.PhaseFeedback]) != 1 {
 		t.Fatalf("jobs after the review = %+v\nlog:\n%s", byPhase, f.logs.String())
 	}
-	f.doneJob(byPhase[featurekit.PhaseFeedback][0])
+	f.doneJob(byPhase[kit.PhaseFeedback][0])
 	fp := f.preview(f.step(run, "push"))
 	commits = f.fake.Commits(repoA)
 	if len(commits) != 2 || commits[1].Parent != commits[0].SHA || commits[1].Branch != fixBranch1 || fp.Commit != commits[1].SHA {
@@ -155,7 +155,7 @@ func fixPhaseOf(req agenttest.Request) string {
 		if m.Role != "user" {
 			continue
 		}
-		for _, p := range []string{featurekit.PhasePlan, featurekit.PhaseImplement, featurekit.PhaseFeedback} {
+		for _, p := range []string{kit.PhasePlan, kit.PhaseImplement, kit.PhaseFeedback} {
 			if strings.Contains(m.Content, "\nPhase: "+p+".\n") || strings.HasPrefix(m.Content, "Phase: "+p+".\n") {
 				return p
 			}
@@ -210,7 +210,7 @@ func (f *flow) prompts(phase string) []string {
 // the run.
 func TestFlowFixByCommandEndsWithMerge(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue"))
+	f.save(fixFlowDef(t, "fix-with-approval"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "reader", "/oak fix")
 	f.poll()
@@ -221,18 +221,18 @@ func TestFlowFixByCommandEndsWithMerge(t *testing.T) {
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak fix keep it small")
 	f.poll()
 	f.settle()
-	pj := f.doneJob(f.fixJobs()[featurekit.PhasePlan][0])
+	pj := f.doneJob(f.fixJobs()[kit.PhasePlan][0])
 	if pj.Author != "maintainer" {
 		t.Errorf("plan job author %q", pj.Author)
 	}
-	if ps := f.prompts(featurekit.PhasePlan); len(ps) != 1 || !strings.Contains(ps[0], "keep it small") {
+	if ps := f.prompts(kit.PhasePlan); len(ps) != 1 || !strings.Contains(ps[0], "keep it small") {
 		t.Errorf("the note is not in the plan prompt:\n%s", ps)
 	}
 
 	f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak approve")
 	f.poll()
 	f.settle()
-	f.doneJob(f.fixJobs()[featurekit.PhaseImplement][0])
+	f.doneJob(f.fixJobs()[kit.PhaseImplement][0])
 	pulls := f.fake.OpenedPulls(repoA)
 	if len(pulls) != 1 {
 		t.Fatalf("opened pulls = %+v", pulls)
@@ -265,7 +265,7 @@ func TestFlowFixSuggestOnlyPlans(t *testing.T) {
 	f.fake.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.Assignees = []string{fixHandle} })
 	f.poll()
 	f.settle()
-	f.doneJob(f.fixJobs()[featurekit.PhasePlan][0])
+	f.doneJob(f.fixJobs()[kit.PhasePlan][0])
 	plan := f.planComment(is.Number)
 	if !strings.Contains(plan.Body, "This is a plan only") {
 		t.Errorf("plan comment:\n%s", plan.Body)
@@ -304,7 +304,7 @@ func TestFlowFixNoApproval(t *testing.T) {
 	f.poll()
 	f.settle()
 	byPhase := f.fixJobs()
-	if len(byPhase[featurekit.PhasePlan]) != 1 || len(byPhase[featurekit.PhaseImplement]) != 1 {
+	if len(byPhase[kit.PhasePlan]) != 1 || len(byPhase[kit.PhaseImplement]) != 1 {
 		t.Fatalf("jobs = %+v\nlog:\n%s", byPhase, f.logs.String())
 	}
 	// The footer the plan was posted with; the status replaced it since.
@@ -327,7 +327,7 @@ func TestFlowFixNoApproval(t *testing.T) {
 // opened, short of the pull request's end, says nothing more on the plan
 // comment: no "No pull request" line under an open pull request.
 func TestFlowFixEndAfterThePullRequest(t *testing.T) {
-	for _, id := range []string{"fix-issue", "fix-now"} {
+	for _, id := range []string{"fix-with-approval", "fix-now"} {
 		t.Run(id, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
 			f.save(fixFlowDef(t, id))
@@ -335,7 +335,7 @@ func TestFlowFixEndAfterThePullRequest(t *testing.T) {
 			f.assign(is.Number)
 			f.poll()
 			f.settle()
-			if id == "fix-issue" {
+			if id == "fix-with-approval" {
 				f.fake.AddComment(repoA, forge.IssueSubject(is.Number), "maintainer", "/oak approve")
 				f.poll()
 				f.settle()
@@ -357,7 +357,7 @@ func TestFlowFixEndAfterThePullRequest(t *testing.T) {
 // after it approves.
 func TestFlowFixRevision(t *testing.T) {
 	f := newFixFlow(t, flowOpts{})
-	f.save(fixFlowDef(t, "fix-issue"))
+	f.save(fixFlowDef(t, "fix-with-approval"))
 	is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 	f.assign(is.Number)
 	f.poll()
@@ -368,13 +368,13 @@ func TestFlowFixRevision(t *testing.T) {
 	// Given while the plan is rewritten, so before the revised text.
 	f.fake.React(repoA, plan.ID, "writer", forge.ReactionThumbsUp)
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhasePlan]); n != 2 {
+	if n := len(f.fixJobs()[kit.PhasePlan]); n != 2 {
 		t.Fatalf("plan jobs after the revision = %d", n)
 	}
 	if !f.reacted(rev.ID, forge.ReactionEyes) {
 		t.Error("the revision got no eyes")
 	}
-	ps := f.prompts(featurekit.PhasePlan)
+	ps := f.prompts(kit.PhasePlan)
 	last := ps[len(ps)-1]
 	if !strings.Contains(last, "use a context instead\nand keep the old signature") || !strings.Contains(last, "Scripted plan by the fake model") {
 		t.Fatalf("revision prompt:\n%s", last)
@@ -387,13 +387,13 @@ func TestFlowFixRevision(t *testing.T) {
 	}
 	f.poll()
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhaseImplement]); n != 0 {
+	if n := len(f.fixJobs()[kit.PhaseImplement]); n != 0 {
 		t.Fatalf("an old thumbs-up approved the revised plan: %d implement jobs", n)
 	}
 	f.fake.React(repoA, plan.ID, "maintainer", forge.ReactionThumbsUp)
 	f.poll()
 	f.settle()
-	if n := len(f.fixJobs()[featurekit.PhaseImplement]); n != 1 {
+	if n := len(f.fixJobs()[kit.PhaseImplement]); n != 1 {
 		t.Fatalf("implement jobs after a new thumbs-up = %d", n)
 	}
 	if p := f.fake.OpenedPulls(repoA); len(p) != 1 || !slices.Equal(p[0].RequestedReviewers, []string{"maintainer"}) {

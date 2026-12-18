@@ -3,8 +3,8 @@ package triageplan
 import (
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // Option defaults.
@@ -54,12 +54,12 @@ func (o Options) Rules() map[string]string {
 }
 
 // DefaultDepth is the depth of a repository that sets none.
-const DefaultDepth = featurekit.DepthFast
+const DefaultDepth = kit.DepthFast
 
 // DepthMode is the repository's triage depth.
 func (o Options) DepthMode() string {
-	if o.Depth == featurekit.DepthThorough {
-		return featurekit.DepthThorough
+	if o.Depth == kit.DepthThorough {
+		return kit.DepthThorough
 	}
 	return DefaultDepth
 }
@@ -69,7 +69,7 @@ func (o Options) MaxCount() int {
 	if o.MaxLabels == nil {
 		return DefaultMaxLabels
 	}
-	return min(max(*o.MaxLabels, 0), featurekit.MaxTriageLabels)
+	return min(max(*o.MaxLabels, 0), kit.MaxTriageLabels)
 }
 
 // Threshold is the confidence labels and the assignee need.

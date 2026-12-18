@@ -6,11 +6,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
@@ -27,14 +27,14 @@ var (
 )
 
 // Phase implements steps.Phased.
-func (*Plan) Phase() string { return featurekit.PhasePlan }
+func (*Plan) Phase() string { return kit.PhasePlan }
 
 // StepsWording implements steps.Wording.
 func (*Plan) StepsWording() (what, setting string) { return "plan", "fix issue" }
 
 // ResultSchema implements steps.AgentStep.
 func (*Plan) ResultSchema(steps.Env) (json.RawMessage, error) {
-	return featurekit.FixIssueSchema(), nil
+	return kit.FixSchema(), nil
 }
 
 // Prepare implements steps.AgentStep. A change request within the run
@@ -54,34 +54,32 @@ func (*Plan) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error) 
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
-	in, err := baseInputs(env, featurekit.FixPlanPrompt)
+	in, err := baseInputs(env, kit.FixPlanPrompt)
 	if err != nil {
 		return jobs.Prepared{}, err
 	}
 	if change := textOf(env.Inputs["change_request"]); change != "" {
-		in.Note, in.NoteAuthor = change, strIn(env.Inputs, "change_request_author")
+		in.Note, in.NoteAuthor = change, steps.StringInput(env.Inputs, "change_request_author")
 		if p := planOf(env.Inputs["previous_plan"]); fixplan.Planned(p) {
-			in.Previous = &featurekit.FixPrevious{Plan: *p}
+			in.Previous = &kit.FixPrevious{Plan: *p}
 		}
 	} else if note := textOf(env.Inputs["note"]); note != "" {
-		in.Note, in.NoteAuthor = note, strIn(env.Inputs, "note_author")
+		in.Note, in.NoteAuthor = note, steps.StringInput(env.Inputs, "note_author")
 		prev, err := earlierPlan(ctx, env)
 		if err != nil {
 			return jobs.Prepared{}, err
 		}
 		in.Previous = prev
 	}
-	p, err := prepared(in, ic.Subject(), ic.Comments, ic.Refs(), jobapi.ToolSetReadOnly, jobs.CheckoutDefaultHead)
 	// A plan job writes nothing, whatever the workflow does with the plan.
-	p.Mode = "suggest"
-	return p, err
+	return prepared(in, ic.Subject(), ic.Comments, ic.Refs(), jobapi.ToolSetReadOnly, jobs.CheckoutDefaultHead)
 }
 
 // earlierPlan is the plan an earlier run of the workflow left on the
 // issue, with how that run ended: the plan comment's last line, which is
 // the status the run wrote. A run whose pull request was merged or closed
 // is done, and a new request plans afresh.
-func earlierPlan(ctx context.Context, env steps.Env) (*featurekit.FixPrevious, error) {
+func earlierPlan(ctx context.Context, env steps.Env) (*kit.FixPrevious, error) {
 	if env.Previous == nil {
 		return nil, nil
 	}
@@ -93,7 +91,7 @@ func earlierPlan(ctx context.Context, env steps.Env) (*featurekit.FixPrevious, e
 	if err != nil {
 		return nil, err
 	}
-	prev := &featurekit.FixPrevious{Plan: *p}
+	prev := &kit.FixPrevious{Plan: *p}
 	if found {
 		last := fixplan.LastLine(c.Body)
 		if fixplan.Done(last) {
@@ -108,11 +106,11 @@ func earlierPlan(ctx context.Context, env steps.Env) (*featurekit.FixPrevious, e
 
 // Finalize implements steps.AgentStep.
 func (*Plan) Finalize(_ context.Context, env steps.Env, res steps.AgentResult) (steps.Result, error) {
-	r, err := issuekit.DecodeResult[featurekit.FixResult](res.Result, "the fix result")
+	r, err := issuekit.DecodeResult[kit.FixResult](res.Result, "the fix result")
 	if err != nil {
 		return steps.Result{}, steps.Fail("The model's plan could not be read.", err)
 	}
-	if r.Phase != featurekit.PhasePlan || r.Plan == nil {
+	if r.Phase != kit.PhasePlan || r.Plan == nil {
 		return steps.Result{}, steps.Fail("The model's result is not a plan.", nil)
 	}
 	if env.Item.Subject.Pull {
@@ -122,9 +120,9 @@ func (*Plan) Finalize(_ context.Context, env steps.Env, res steps.AgentResult) (
 	if cannot == "" && (strings.TrimSpace(r.Plan.Summary) == "" || len(r.Plan.Steps) == 0) {
 		return steps.Result{}, steps.Fail("The plan has no summary or no steps and does not say why.", nil)
 	}
-	out := map[string]any{"plan": toMap(r.Plan), "summary": safetext.Line(r.Plan.Summary, featurekit.MaxPlanSummary)}
+	out := map[string]any{"plan": toMap(r.Plan), "summary": safetext.Line(r.Plan.Summary, kit.MaxPlanSummary)}
 	if cannot != "" {
-		out["reason"] = safetext.Line(cannot, featurekit.MaxFixReason)
+		out["reason"] = safetext.Line(cannot, kit.MaxFixReason)
 		return steps.Result{Outputs: out, Outcome: "cannot_plan"}, nil
 	}
 	return steps.Result{Outputs: out, Outcome: "planned"}, nil
@@ -133,10 +131,10 @@ func (*Plan) Finalize(_ context.Context, env steps.Env, res steps.AgentResult) (
 // PlanBlock is the catalog entry and implementation of the step type fix.plan.
 func PlanBlock() steps.Block {
 	return steps.Block{Impl: &Plan{}, Type: workflow.StepType{ID: PlanStep, Kind: workflow.KindAgent,
-		Title: "Plan fix", Category: workflow.CategoryFix, Icon: "clipboard-list", Needs: workflow.NeedsItem, Kit: "fix_issue", Reads: true, Outcomes: []string{"planned", "cannot_plan"},
+		Title: "Plan fix", Category: workflow.CategoryFix, Icon: "clipboard-list", Needs: workflow.NeedsItem, Kit: "fix", Reads: true, Outcomes: []string{"planned", "cannot_plan"},
 		Description: "Writes a short plan for fixing the run's issue, or says why it cannot.",
 		Inputs: []workflow.Input{
-			steps.PromptInput(featurekit.FixPlanPrompt),
+			steps.PromptInput(kit.FixPlanPrompt),
 			workflow.InstructionsInput("the plan"),
 			{Name: "note", Type: workflow.TypeString, MaxLength: 8000, Fenced: true,
 				Description: "What the person who asked wrote after the command; templated values are untrusted data, fenced in the prompt."},

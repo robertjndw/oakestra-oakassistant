@@ -34,7 +34,7 @@ func TestClient(t *testing.T) {
 		gotAuth.Store(r.Header.Get("Authorization"))
 		switch r.URL.Path {
 		case "/internal/v1/jobs/j_1/spec":
-			_, _ = io.WriteString(w, `{"job_id":"j_1","feature":"pr_review","model":"m","session_token":"sess"}`)
+			_, _ = io.WriteString(w, `{"job_id":"j_1","feature":"review","model":"m","session_token":"sess"}`)
 		case "/internal/v1/jobs/j_1/result":
 			if fails.Add(-1) >= 0 {
 				w.WriteHeader(http.StatusBadGateway)

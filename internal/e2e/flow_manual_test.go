@@ -22,7 +22,7 @@ func TestWorkflowManualRunIsSomeoneAsking(t *testing.T) {
 	}{
 		{"review of a draft", reviewFlowOf(t, "review", true, false), true},
 		{"enrichment without the bug label", template("enrichment"), false},
-		{"enrichment that applies", template("enrichment-apply"), false},
+		{"enrichment that applies", template("enrichment-verdict-label"), false},
 		{"fix", template("plan-fix"), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

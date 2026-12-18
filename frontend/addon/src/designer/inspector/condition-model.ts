@@ -1,5 +1,5 @@
 import type { Condition, Json } from '../../api/types';
-import { type DataNode, elemOf, typeWords } from '../data';
+import { type DataNode, elemOf } from '../data';
 
 /*
  * What the condition editor reads and writes, kept apart from its controls so the round trips can be
@@ -8,8 +8,8 @@ import { type DataNode, elemOf, typeWords } from '../data';
 
 export type Kind = 'check' | 'all' | 'any' | 'not' | 'ask' | 'unsupported';
 
-export const OPERATORS = ['is', 'in', 'contains', 'exists', 'gt', 'gte', 'lt', 'lte'] as const;
-export type Operator = (typeof OPERATORS)[number];
+const OPERATORS = ['is', 'in', 'contains', 'exists', 'gt', 'gte', 'lt', 'lte'] as const;
+type Operator = (typeof OPERATORS)[number];
 
 const isRecord = (v: unknown): v is Condition => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -24,22 +24,6 @@ export function kindOf(c: unknown): Kind {
   const ops = keys.filter((k) => (OPERATORS as readonly string[]).includes(k));
   if (typeof c.field === 'string' && ops.length === 1 && keys.length === 2) return 'check';
   return 'unsupported';
-}
-
-/** True when the editor can show every part of the condition. */
-export function representable(c: unknown): boolean {
-  switch (kindOf(c)) {
-    case 'check':
-    case 'ask':
-      return true;
-    case 'not':
-      return representable((c as Condition).not);
-    case 'all':
-    case 'any':
-      return (((c as Condition).all ?? (c as Condition).any) as unknown[]).every(representable);
-    default:
-      return false;
-  }
 }
 
 /** One field check, with a `not` around it folded into its wording. */
@@ -153,7 +137,7 @@ export function fits(ch: Check, family: Family, node?: Pick<DataNode, 'enum'>): 
 }
 
 /** A starting value for an operator on a field of this family. */
-export function emptyValue(op: Operator, family: Family, node?: Pick<DataNode, 'enum'>): Json {
+function emptyValue(op: Operator, family: Family, node?: Pick<DataNode, 'enum'>): Json {
   if (op === 'exists') return true;
   const first: Json = family === 'number' ? 0 : family === 'boolean' ? true : family === 'enum' ? (node?.enum?.[0] ?? '') : '';
   return op === 'in' ? (family === 'enum' ? [] : [first]) : op === 'gt' || op === 'gte' || op === 'lt' || op === 'lte' ? 0 : first;
@@ -237,35 +221,3 @@ export function writeGroup(g: Group): Condition {
 
 /** The heading of a group. */
 export const groupWords = (g: Pick<Group, 'join' | 'negated'>): string => (g.join === 'all' ? (g.negated ? 'Not all of' : 'All of') : g.negated ? 'None of' : 'At least one of');
-
-const shown = (v: Json): string => (typeof v === 'string' ? `"${v}"` : Array.isArray(v) ? v.map(shown).join(', ') : JSON.stringify(v));
-
-/** A condition as a sentence, for its summary: `item.labels contains "bug" and not ask ...`. */
-export function sentence(c: Condition | undefined, depth = 0): string {
-  if (c === undefined) return '';
-  const wrap = (s: string) => (depth > 0 ? `(${s})` : s);
-  const ch = readCheck(c);
-  if (ch) {
-    const words = choiceOf(ch).words;
-    if (ch.op === 'exists') return `${ch.field} ${words}`;
-    return `${ch.field} ${words} ${shown(ch.value)}`;
-  }
-  switch (kindOf(c)) {
-    case 'all':
-      return c.all!.length === 0 ? 'always' : wrap(c.all!.map((x) => sentence(x, depth + 1)).join(' and '));
-    case 'any':
-      return c.any!.length === 0 ? 'never' : wrap(c.any!.map((x) => sentence(x, depth + 1)).join(' or '));
-    case 'not':
-      return `not ${sentence(c.not, depth + 1)}`;
-    case 'ask':
-      return `the model answers yes to "${c.ask ?? ''}"`;
-    default:
-      return 'a condition shown as it is written';
-  }
-}
-
-/** A condition in one readable line, for a node's subtitle or a summary. */
-export const conditionSummary = (c: Condition | undefined): string => sentence(c);
-
-/** A field as people read it in a picker: its name, where it comes from and its type. */
-export const fieldWords = (node: DataNode, source: string): string => `${node.name} (${source}, ${typeWords(node.type)})`;

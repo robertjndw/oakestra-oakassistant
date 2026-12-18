@@ -159,11 +159,11 @@
       }
     },
     {
-      "id": "approved",
+      "id": "building",
       "uses": "fix.post_status",
       "with": {
         "posted": "{{ steps.post.state }}",
-        "status": "approved"
+        "status": "building"
       },
       "on_failure": "continue"
     },
@@ -171,6 +171,7 @@
       "id": "code",
       "uses": "fix.implement",
       "with": {
+        "commands": "feedback",
         "instructions": "{{ settings.instructions }}",
         "max_changed_files": "{{ settings.max_changed_files }}",
         "plan": "{{ steps.plan.plan }}",
@@ -316,7 +317,7 @@
                 }
               ]
             },
-            "uses": "fix.feedback",
+            "uses": "fix.answer_feedback",
             "with": {
               "answered": "{{ loop.previous.push.answered }}",
               "instructions": "{{ settings.instructions }}",

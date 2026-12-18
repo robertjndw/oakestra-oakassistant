@@ -37,7 +37,8 @@ export function YamlEditor({ engine = 'auto', className = '', ...props }: YamlEd
   const plain = engine === 'plain' || (engine === 'auto' && import.meta.env.MODE === 'test');
   return (
     <div
-      className={`${className} oas:overflow-hidden oas:rounded-lg oas:border oas:border-input oas:bg-background oas:focus-within:border-ring oas:focus-within:ring-[3px] oas:focus-within:ring-ring/50 ${props.readOnly ? 'oas:bg-muted/40' : ''}`}
+      // No border of its own: it fills the editor's box, which has one, so focus shows as a ring inside it.
+      className={`${className} oas:overflow-hidden oas:bg-background oas:focus-within:ring-2 oas:focus-within:ring-inset oas:focus-within:ring-ring/50 ${props.readOnly ? 'oas:bg-muted/40' : ''}`}
     >
       {plain ? (
         <PlainField {...props} />

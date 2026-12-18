@@ -5,6 +5,7 @@ import {
   AlertTitle,
   Button,
   CardGrid,
+  ConfirmDialog,
   EmptyState,
   CopyButton,
   Fact,
@@ -19,24 +20,24 @@ import { CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, SquareIcon } from 'luc
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { type JobDetail, isActiveJob, type RunStep, useCancelJob, useIsAdmin, useJob, useRepositories, useRun } from '../api';
+import { errorText, type JobDetail, isActiveJob, useCancelJob, useIsAdmin, useJob, useRepositories, useRun } from '../api';
 import { FailedCalls, JobLog, type LogTab, toolCallsOf } from '../components/job-log';
 import { JobPreview } from '../components/job-preview';
 import { LabelsRepository } from '../components/label-picker';
+import { useRunNamesOf } from '../components/run-steps';
 import {
   decidedFields,
   decisionTime,
   decisionsOf,
+  hasSubject,
   jobDuration,
   JOB_PHASE_LABELS,
   kitLabel,
   JobStateBadge,
-  MODE_LABELS,
   plural,
   previewSummary,
   safeHref,
   splitEvent,
-  SubjectTitle,
   subjectName,
   usageLine,
 } from '../lib';
@@ -55,24 +56,22 @@ function useNow(ticking: boolean): number {
   return now;
 }
 
-const stepLabel = (step: Pick<RunStep, 'step_id' | 'uses' | 'kind'>) => step.step_id || step.uses || step.kind;
-
-/** The run's row for this job, which carries the step's name. */
+/** The run's row for this job, which carries the step's name, and that name as the run views show it. */
 function useStepRow(runId: string | undefined, jobId: string | undefined) {
-  const run = useRun(runId);
-  return { run: run.data, step: run.data?.steps.find((s) => s.job_id === jobId) };
+  const run = useRun(runId).data;
+  const names = useRunNamesOf(run);
+  const step = run?.steps.find((s) => s.job_id === jobId);
+  return { run, step, title: step ? names.step(step) : undefined };
 }
 
-// Shares the run page's query, so the crumb costs no extra request.
+// Shares the run page's queries, so the crumb costs no extra request.
 export function StepCrumb({ params }: AddonCrumbProps) {
-  const { step } = useStepRow(params.runId, params.jobId);
-  return step ? stepLabel(step) : 'Step';
+  return useStepRow(params.runId, params.jobId).title ?? 'Step';
 }
 
-function StepBody({ job, runId }: { job: JobDetail; runId: string }) {
+function StepBody({ job }: { job: JobDetail }) {
   const decisions = decisionsOf(job.result);
   const { name: forge } = useRepositoryWording(job.repository_id || undefined);
-  const path = useAddonPath();
   const admin = useIsAdmin();
   const fast = decisions?.depth === 'fast';
   // Fast or Thorough is only known from the result's decisions block. Until the result is in,
@@ -121,11 +120,6 @@ function StepBody({ job, runId }: { job: JobDetail; runId: string }) {
                 <RelativeTime value={latest.at} />
               </Fact>
             ) : null}
-            <Fact label="Run">
-              <Link to={path('runs', runId)} className="oas:underline oas:underline-offset-2">
-                Back to the run
-              </Link>
-            </Fact>
             <Fact label="Commit">{job.head_sha ? <InlineCode>{job.head_sha.slice(0, 7)}</InlineCode> : undefined}</Fact>
             <Fact label="ID">
               <span className="oas:inline-flex oas:items-center oas:gap-1">
@@ -167,7 +161,7 @@ function StepBody({ job, runId }: { job: JobDetail; runId: string }) {
               {job.transcript && !fast ? (
                 <span className="oas:inline-flex oas:flex-wrap oas:items-center oas:gap-x-2 oas:gap-y-1">
                   <span>
-                    {plural(job.transcript.steps, 'step')}, {plural(job.transcript.tool_calls, 'tool call')}
+                    {plural(job.transcript.steps, 'turn')}, {plural(job.transcript.tool_calls, 'tool call')}
                   </span>
                   <FailedCalls calls={calls} total={job.transcript.tool_calls} onShow={() => setLogTab('calls')} />
                 </span>
@@ -204,38 +198,30 @@ export function StepPage() {
   const query = useJob(jobId);
   const repositories = useRepositories();
   const cancel = useCancelJob();
-  const { run, step } = useStepRow(runId, jobId);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const { run, title } = useStepRow(runId, jobId);
   // The run is in the address and in the crumb, so a step of another run, or of none, must not borrow
   // it: nothing of it may reach the header or its actions, which could stop another run's step.
   const foreign = !!query.data && query.data.run_id !== runId;
   const job = foreign ? undefined : query.data;
   const { name: forge } = useRepositoryWording(job?.repository_id || undefined);
-  const href = safeHref(job?.subject?.url);
-  const feature = job ? kitLabel(job.feature) : undefined;
+  const href = hasSubject(job?.subject) ? safeHref(job.subject.url) : undefined;
   const repository = repositories.data?.find((r) => r.id === job?.repository_id)?.full_name;
-  const name = step ? stepLabel(step) : (feature ?? 'Step');
+  const name = title ?? (job ? kitLabel(job.kit) : 'Step');
   const back = { href: path('runs', runId), label: 'Back to the run' };
 
   return (
     <Page
-      title={
-        job ? (
-          // One element: the page heading is a flex row, which would drop the space between two.
-          <span>
-            <SubjectTitle subject={job.subject} fallback={name} />
-          </span>
-        ) : undefined
-      }
-      fallbackTitle={job ? subjectName(job.subject, name) : 'Step'}
+      title={job ? name : undefined}
+      fallbackTitle={job ? name : 'Step'}
       pending={query.isPending}
-      description={job ? [name, run?.workflow_name, repository].filter(Boolean).join(', ') : undefined}
+      description={job ? [subjectName(job.subject, ''), run?.workflow_name, repository].filter(Boolean).join(', ') : undefined}
       meta={
         job ? (
           <>
             <JobStateBadge state={job.state} />
             {job.phase && JOB_PHASE_LABELS[job.phase] ? <span>{JOB_PHASE_LABELS[job.phase]}</span> : null}
             {job.dry_run ? <span>Dry run</span> : null}
-            {job.mode ? <span>{MODE_LABELS[job.mode]} mode</span> : null}
             {job.attempt > 1 ? <span>Attempt {job.attempt}</span> : null}
           </>
         ) : null
@@ -252,8 +238,8 @@ export function StepPage() {
               </Button>
             ) : null}
             {admin && isActiveJob(job.state) ? (
-              <Button type="button" variant="outline" onClick={() => cancel.mutate(job.id)} loading={cancel.isPending}>
-                <SquareIcon aria-hidden /> Stop this step
+              <Button type="button" variant="outline" onClick={() => setConfirmCancel(true)}>
+                <SquareIcon aria-hidden /> Cancel step
               </Button>
             ) : null}
           </>
@@ -282,10 +268,28 @@ export function StepPage() {
               }
             />
           ) : (
-            <StepBody job={found} runId={runId} />
+            <StepBody job={found} />
           )
         }
       </QueryState>
+      {job ? (
+        <ConfirmDialog
+          open={confirmCancel}
+          onOpenChange={(open) => {
+            setConfirmCancel(open);
+            if (!open) cancel.reset();
+          }}
+          title={`Cancel ${name}?`}
+          description="The step's container is stopped and the step ends as cancelled. That usually ends the run; steps the workflow runs after the run (finally) still run."
+          confirmLabel="Cancel step"
+          cancelLabel="Keep running"
+          pendingLabel="Cancelling..."
+          destructive
+          pending={cancel.isPending}
+          error={cancel.error ? errorText(cancel.error) : undefined}
+          onConfirm={() => cancel.mutate(job.id, { onSuccess: () => setConfirmCancel(false) })}
+        />
+      ) : null}
     </Page>
   );
 }

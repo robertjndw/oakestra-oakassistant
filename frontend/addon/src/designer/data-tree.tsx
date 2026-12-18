@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { type DataNode, type Samples, sampleOf, typeWords } from './data';
 
 /** What a path typed below open data is: the element of a map, else the same open data. */
-export function openChild(node: DataNode): DataNode {
+function openChild(node: DataNode): DataNode {
   const type = /^map<(.+)>$/.exec(node.type)?.[1] ?? node.type;
   return { path: `${node.path}.*`, name: '*', type, description: node.description };
 }

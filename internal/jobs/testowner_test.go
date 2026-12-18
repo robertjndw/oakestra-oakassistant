@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -74,7 +74,7 @@ func (o *testOwner) Prepare(ctx context.Context, j Job) (Prepared, error) {
 		}
 		subj := jobapi.Subject{Kind: jobapi.SubjectPull, Number: p.Number, Title: p.Title, Body: p.Body,
 			Author: p.Author.Login, URL: p.URL, Draft: p.Draft, Fork: p.IsFork, Labels: p.Labels}
-		return Prepared{Mode: j.Mode, Subject: subj, Inputs: json.RawMessage(`{}`), ToolSet: tools, Checkout: checkoutOf(subj),
+		return Prepared{Subject: subj, Inputs: json.RawMessage(`{}`), ToolSet: tools, Checkout: checkoutOf(subj),
 			Refs: jobapi.Repo{HeadSHA: j.HeadSHA, HeadRef: p.HeadRef, BaseSHA: p.BaseSHA, BaseRef: p.BaseRef}}, nil
 	}
 	is, err := fg.GetIssue(ctx, repo.Repo, j.Number)
@@ -96,7 +96,7 @@ func (o *testOwner) Prepare(ctx context.Context, j Job) (Prepared, error) {
 		}
 	}
 	subj := jobapi.Subject{Kind: jobapi.SubjectIssue, Number: is.Number, Title: is.Title, Body: is.Body, Author: is.Author.Login}
-	return Prepared{Mode: j.Mode, Subject: subj, Comments: comments, Inputs: json.RawMessage(`{}`), ToolSet: jobapi.ToolSetRun,
+	return Prepared{Subject: subj, Comments: comments, Inputs: json.RawMessage(`{}`), ToolSet: jobapi.ToolSetRun,
 		Checkout: CheckoutDefaultHead, Refs: jobapi.Repo{HeadSHA: b.SHA, HeadRef: b.Name}}, nil
 }
 
@@ -119,9 +119,9 @@ func (o *testOwner) ResultSchema(j Job) (json.RawMessage, error) {
 	if o.prep != nil {
 		return json.RawMessage(`{"type":"object"}`), nil
 	}
-	k, ok := featurekit.Lookup(j.Feature)
+	k, ok := kit.Lookup(j.Kit)
 	if !ok {
-		return nil, fmt.Errorf("no kit %q", j.Feature)
+		return nil, fmt.Errorf("no kit %q", j.Kit)
 	}
 	return k.Schema(), nil
 }
@@ -135,16 +135,16 @@ func (o *testOwner) JobEnded(_ context.Context, id string, to State) {
 func (o *testOwner) KeepsChanges() bool { return o.keep }
 
 func (o *testOwner) StepsWording(j Job) (what, setting string) {
-	if j.Feature == featurekit.PRReviewID {
+	if j.Kit == kit.ReviewID {
 		return "review", "pull request reviews"
 	}
-	return "job", j.Feature
+	return "job", j.Kit
 }
 
 // testJob is a job the harness queues for the test owner.
 type testJob struct {
 	Repo    forge.Repository
-	Feature string
+	Kit     string
 	Subject forge.Subject
 	HeadSHA string
 	// Key is the last part of the dedupe key.
@@ -152,25 +152,22 @@ type testJob struct {
 	Title  string
 	Phase  string
 	Author string
-	// Manual requeues a failed or cancelled job under the same key, as a
-	// comment command does.
-	Manual bool
 	DryRun bool
 }
 
 func (h *harness) queue(e testJob) (Job, bool, error) {
-	key := fmt.Sprintf("%s|%s|%d|%s", e.Repo.ID, e.Feature, e.Subject.Number, e.Key)
+	key := fmt.Sprintf("%s|%s|%d|%s", e.Repo.ID, e.Kit, e.Subject.Number, e.Key)
 	if e.DryRun {
 		key += "|dry|" + store.NewID("")
 	}
-	return h.m.Enqueue(h.t.Context(), Enqueue{Owner: testOwnerName, Key: key, RepositoryID: e.Repo.ID, Feature: e.Feature,
-		Phase: e.Phase, Subject: e.Subject, HeadSHA: e.HeadSHA, Title: e.Title, Mode: "apply",
-		DryRun: e.DryRun, Author: e.Author, Requeue: e.Manual})
+	return h.m.Enqueue(h.t.Context(), Enqueue{Owner: testOwnerName, Key: key, RepositoryID: e.Repo.ID, Kit: e.Kit,
+		Phase: e.Phase, Subject: e.Subject, HeadSHA: e.HeadSHA, Title: e.Title,
+		DryRun: e.DryRun, Author: e.Author})
 }
 
 // pullJob is a review job on pr at its head.
 func (h *harness) pullJob(repo forge.Repository, pr forge.PullRequest) testJob {
-	return testJob{Repo: repo, Feature: featurekit.PRReviewID, Subject: forge.PullSubject(pr.Number), HeadSHA: pr.HeadSHA,
+	return testJob{Repo: repo, Kit: kit.ReviewID, Subject: forge.PullSubject(pr.Number), HeadSHA: pr.HeadSHA,
 		Key: pr.HeadSHA, Title: pr.Title}
 }
 

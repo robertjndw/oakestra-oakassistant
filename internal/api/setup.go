@@ -30,14 +30,6 @@ const DefaultSetupCacheTTL = 20 * time.Second
 // the slow part.
 const stepTimeout = llmVerifyTimeout
 
-// TestRunSource tells the test_run step whether a dry run finished:
-// a workflow's dry run (*engine.Engine), or on an installation that did
-// its test run before workflows, a dry-run job (*jobs.Manager).
-type TestRunSource interface {
-	// SuccessfulDryRun reports whether any dry run finished successfully.
-	SuccessfulDryRun(ctx context.Context) (bool, error)
-}
-
 type checkJSON struct {
 	ID      string `json:"id"`
 	OK      bool   `json:"ok"`
@@ -45,7 +37,7 @@ type checkJSON struct {
 	Hint    string `json:"hint,omitempty"`
 }
 
-// verifyChecksJSON is the body of the verify routes of the LLM endpoints.
+// verifyChecksJSON is the body of the verify routes of the model servers.
 type verifyChecksJSON struct {
 	Checks []checkJSON `json:"checks"`
 }

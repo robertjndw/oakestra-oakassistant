@@ -4,9 +4,9 @@ import { sample } from '../../../test/designer';
 import { templateDefinition } from '../../../test/fixtures';
 import type { Condition, WorkflowDefinition } from '../../api/types';
 import { listSteps } from '../model';
-import { checkWords, choiceOf, choicesFor, comparisons, type Family, familyOf, fits, groupWords, readCheck, readGroup, sentence, withField, writeCheck, writeGroup } from './condition-model';
+import { checkWords, choiceOf, choicesFor, comparisons, type Family, familyOf, fits, groupWords, readCheck, readGroup, withField, writeCheck, writeGroup } from './condition-model';
 
-const TEMPLATES = ['review', 'triage', 'enrichment', 'fix-issue', 'alert-to-issue', 'weekly-docs', 'question-to-chat'];
+const TEMPLATES = ['review', 'triage', 'enrichment', 'fix-with-approval', 'alert-to-issue', 'weekly-docs', 'question-to-chat'];
 
 /** Every condition a definition holds, wherever an editor shows one. */
 function conditionsOf(def: WorkflowDefinition): Condition[] {
@@ -52,7 +52,6 @@ describe('reading and writing a check', () => {
         const ch = readCheck(part);
         if (ch) expect(writeCheck(ch)).toEqual(part);
       }
-      expect(sentence(c)).not.toBe('');
     }
   });
 });
@@ -89,14 +88,6 @@ describe('operators by type', () => {
     // Text that reads as a number is not a number.
     expect(fits({ field: 'n', op: 'is', value: '7', negated: false }, 'number')).toBe(false);
     expect(fits({ field: 'e', op: 'in', value: ['A'], negated: false }, 'enum', { enum: ['a'] })).toBe(true);
-  });
-});
-
-describe('the summary', () => {
-  it('reads as a sentence', () => {
-    expect(sentence({ all: [{ field: 'item.labels', contains: 'bug' }, { not: { field: 'item.body', exists: true } }, { any: [{ field: 'event.name', in: ['a', 'b'] }, { ask: 'Is it a bug?' }] }] })).toBe(
-      'item.labels contains "bug" and item.body does not exist and (event.name is one of "a", "b" or the model answers yes to "Is it a bug?")',
-    );
   });
 });
 

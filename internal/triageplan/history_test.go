@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 func TestSearchWords(t *testing.T) {
@@ -35,7 +35,7 @@ func TestDuplicateHints(t *testing.T) {
 	matches := []forge.Issue{is(7, forge.StateClosed), is(5, forge.StateOpen), is(9, forge.StateOpen)}
 	recent := []forge.Issue{is(9, forge.StateOpen), is(8, forge.StateOpen), is(5, forge.StateOpen), is(3, forge.StateOpen)}
 	got := duplicateHints(9, matches, recent)
-	want := []featurekit.IssueRef{{Number: 7, Title: "t7", Closed: true}, {Number: 5, Title: "t5"}, {Number: 8, Title: "t8"}, {Number: 3, Title: "t3"}}
+	want := []kit.IssueRef{{Number: 7, Title: "t7", Closed: true}, {Number: 5, Title: "t5"}, {Number: 8, Title: "t8"}, {Number: 3, Title: "t3"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("hints = %+v, want %+v", got, want)
 	}
@@ -130,7 +130,7 @@ func TestLabelHistoryCaps(t *testing.T) {
 	}
 	slices.Reverse(events)
 	ex, co := labelHistory(events, 0, bot, map[string]forge.Label{"bug": {Name: "bug"}})
-	if len(ex) != featurekit.MaxTriageExamples || len(co) != featurekit.MaxTriageCorrections {
+	if len(ex) != kit.MaxTriageExamples || len(co) != kit.MaxTriageCorrections {
 		t.Fatalf("examples %d, corrections %d", len(ex), len(co))
 	}
 	if ex[0].Number != 30 || co[0].Number != 130 {

@@ -3,11 +3,11 @@ import { useId } from 'react';
 
 import { useRepositoryLabels } from '../../api';
 import type { Json } from '../../api/types';
+import { useFirstRepository } from '../../components/label-picker';
 import { useDesigner } from '../context';
 import type { DataNode } from '../data';
 import type { Check, Family } from './condition-model';
 import { ListRows } from './controls';
-import { useFirstRepository } from './setting-field';
 
 /** The labels of the first repository the triggers name, as suggestions; empty while unknown. */
 function useTriggerLabels(enabled: boolean): string[] {

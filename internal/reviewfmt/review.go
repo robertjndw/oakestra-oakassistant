@@ -10,19 +10,19 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 )
 
 // Marker is the hidden key in every review body the assistant posts. It
 // carries the head SHA, so a human (or a later tool) can tell which commit
 // a review was about.
-func Marker(headSHA string) string { return "oakassistant:" + featurekit.PRReviewID + ":" + headSHA }
+func Marker(headSHA string) string { return "oakassistant:" + kit.ReviewID + ":" + headSHA }
 
 // Layout defaults.
 const (
-	DefaultInlineMinSeverity = featurekit.SeverityMinor
+	DefaultInlineMinSeverity = kit.SeverityMinor
 	DefaultMaxInlineComments = 15
 )
 
@@ -43,8 +43,8 @@ type Layout struct {
 	SummaryTemplate string
 }
 
-// InlineMinRank is the severity rank of InlineMinSeverity; an unknown
-// stored value counts as the default.
+// InlineMinRank is the severity rank of InlineMinSeverity; "" counts as
+// the default.
 func (l Layout) InlineMinRank() int {
 	if r, ok := severityRank[l.InlineMinSeverity]; ok {
 		return r
@@ -52,28 +52,17 @@ func (l Layout) InlineMinRank() int {
 	return severityRank[DefaultInlineMinSeverity]
 }
 
-// MaxInline is MaxInlineComments, kept within the bounds validation
-// enforces in case an older stored value is outside them.
+// MaxInline is MaxInlineComments, DefaultMaxInlineComments when unset.
 func (l Layout) MaxInline() int {
 	if l.MaxInlineComments == nil {
 		return DefaultMaxInlineComments
 	}
-	return min(max(*l.MaxInlineComments, 0), featurekit.MaxFindings)
+	return *l.MaxInlineComments
 }
-
-// ValidSeverity reports whether s is one of the schema's severities.
-func ValidSeverity(s string) bool {
-	_, ok := severityRank[s]
-	return ok
-}
-
-// Rank orders a severity from most (0) to least severe; one the schema does
-// not know sorts last.
-func Rank(severity string) int { return rank(severity) }
 
 // AllowsRequestChanges reports whether a request_changes verdict is posted
-// as such: the caller's switch (apply mode and its option, or review.post's
-// input) and a forge that supports it. Otherwise it is posted as a comment.
+// as such: the caller's switch (review.post's input) and a code host
+// that supports it. Otherwise it is posted as a comment.
 func AllowsRequestChanges(want bool, caps forge.Capabilities) bool {
 	return want && caps.RequestChanges
 }
@@ -82,7 +71,7 @@ func AllowsRequestChanges(want bool, caps forge.Capabilities) bool {
 type Input struct {
 	// Result is the validated review; its verdict is comment or
 	// request_changes.
-	Result featurekit.ReviewResult
+	Result kit.ReviewResult
 	// HeadSHA is the commit the review is about; never empty.
 	HeadSHA string
 	Layout  Layout
@@ -116,9 +105,9 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, in 
 	}
 
 	findings := res.Findings
-	if len(findings) > featurekit.MaxFindings {
-		notes = append(notes, fmt.Sprintf("Kept the first %d of %d findings.", featurekit.MaxFindings, len(findings)))
-		findings = findings[:featurekit.MaxFindings]
+	if len(findings) > kit.MaxFindings {
+		notes = append(notes, fmt.Sprintf("Kept the first %d of %d findings.", kit.MaxFindings, len(findings)))
+		findings = findings[:kit.MaxFindings]
 	}
 	placed, placeNotes := place(findings, lines, caps.InlineReviews, in.Layout)
 	notes = append(notes, placeNotes...)
@@ -126,12 +115,12 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, in 
 	commentTmpl, err := compileTemplate("comment_template", in.Layout.CommentTemplate, DefaultCommentTemplate,
 		CommentPlaceholders, MaxCommentTemplate, "suggestion")
 	if err != nil {
-		notes = append(notes, "Used the default comment layout because the comment_template option is invalid: "+err.Error()+".")
+		notes = append(notes, "Used the default comment layout because the comment_template input is invalid: "+err.Error()+".")
 	}
 	summaryTmpl, err := compileTemplate("summary_template", in.Layout.SummaryTemplate, DefaultSummaryTemplate,
 		SummaryPlaceholders, MaxSummaryTemplate, "findings")
 	if err != nil {
-		notes = append(notes, "Used the default summary layout because the summary_template option is invalid: "+err.Error()+".")
+		notes = append(notes, "Used the default summary layout because the summary_template input is invalid: "+err.Error()+".")
 	}
 
 	r := renderer{tmpl: commentTmpl, suggestions: caps.Suggestions}
@@ -146,28 +135,28 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, in 
 	notes = append(notes, r.notes...)
 
 	verdict := forge.VerdictComment
-	summary, cut := safetext.Clip(strings.TrimSpace(res.Summary), featurekit.MaxSummaryLen)
+	summary, cut := safetext.Clip(strings.TrimSpace(res.Summary), kit.MaxSummaryLen)
 	if cut {
 		notes = append(notes, "Shortened the summary to the length limit.")
 	}
 	verdictNote := ""
-	if res.Verdict == featurekit.VerdictRequestChanges {
+	if res.Verdict == kit.VerdictRequestChanges {
 		if AllowsRequestChanges(in.RequestChanges, caps) {
 			verdict = forge.VerdictRequestChanges
 		} else {
-			verdictNote = "_The reviewer asked for changes before merging. This repository only lets OakAssistant comment, so the review does not block the merge._"
-			notes = append(notes, "Posted request_changes as a comment (the request_changes setting is off, or the forge cannot request changes).")
+			verdictNote = "_The reviewer asked for changes before merging. OakAssistant only comments here, so this review does not block the merge._"
+			notes = append(notes, "Posted request_changes as a comment (the step's request_changes input is off, or the code host cannot request changes).")
 		}
 	}
 	body := summaryTmpl.render(map[string]string{
-		"sha":          featurekit.ShortSHA(head),
+		"sha":          kit.ShortSHA12(head),
 		"summary":      safetext.SafeText(summary),
 		"verdict_note": verdictNote,
 		"stats":        stats(findings),
 		"findings":     findingsBlock,
 	})
 	if utf8.RuneCountInString(body) > forge.MaxReviewBodyRunes {
-		notes = append(notes, "Shortened the review body to fit the forge's size limit.")
+		notes = append(notes, "Shortened the review body to fit the code host's size limit.")
 	}
 	return Plan{Notes: notes, Review: forge.Review{HeadSHA: head, Verdict: verdict, Body: body,
 		Footer: forge.MarkerText(Marker(head)), Comments: comments}}, nil
@@ -199,7 +188,7 @@ func (p Plan) After(posted forge.PostedReview) Preview {
 	if !posted.AlreadyPosted {
 		pv.Body, pv.Comments = posted.Body, posted.Inline
 		if n := len(posted.Folded); n > 0 {
-			pv.Notes = append(pv.Notes, fmt.Sprintf("The forge did not accept %d inline comment(s); they were added to the review body instead.", n))
+			pv.Notes = append(pv.Notes, fmt.Sprintf("The code host did not accept %d inline comment(s); they were added to the review body instead.", n))
 		}
 	}
 	return pv
@@ -240,17 +229,17 @@ func ClearHandleRequest(ctx context.Context, fg forge.Forge, repo forge.Repo, nu
 // Severities from most to least severe, with their labels.
 var (
 	severityRank = map[string]int{
-		featurekit.SeverityCritical: 0,
-		featurekit.SeverityMajor:    1,
-		featurekit.SeverityMinor:    2,
-		featurekit.SeverityNit:      3,
+		kit.SeverityCritical: 0,
+		kit.SeverityMajor:    1,
+		kit.SeverityMinor:    2,
+		kit.SeverityNit:      3,
 	}
-	severityOrder = []string{featurekit.SeverityCritical, featurekit.SeverityMajor, featurekit.SeverityMinor, featurekit.SeverityNit}
+	severityOrder = []string{kit.SeverityCritical, kit.SeverityMajor, kit.SeverityMinor, kit.SeverityNit}
 	severityLabel = map[string]string{
-		featurekit.SeverityCritical: "Critical",
-		featurekit.SeverityMajor:    "Major",
-		featurekit.SeverityMinor:    "Minor",
-		featurekit.SeverityNit:      "Nit",
+		kit.SeverityCritical: "Critical",
+		kit.SeverityMajor:    "Major",
+		kit.SeverityMinor:    "Minor",
+		kit.SeverityNit:      "Nit",
 	}
 )
 
@@ -276,7 +265,7 @@ const (
 
 // placed is a finding with its cleaned path and its place.
 type placed struct {
-	f     featurekit.ReviewFinding
+	f     kit.ReviewFinding
 	path  string
 	where placement
 	// start opens the range of an inline comment; 0 for a single line.
@@ -293,11 +282,11 @@ func (p placed) isRange() bool { return p.f.StartLine > 0 && p.f.StartLine < p.f
 // because the rendering depends on it (only an inline comment on a valid
 // range can carry an applicable suggestion). The result is sorted by
 // severity, then path and line, which is also the order of the comments.
-func place(findings []featurekit.ReviewFinding, lines map[string]map[int]int, inlineReviews bool, l Layout) (out []placed, notes []string) {
+func place(findings []kit.ReviewFinding, lines map[string]map[int]int, inlineReviews bool, l Layout) (out []placed, notes []string) {
 	out = make([]placed, 0, len(findings))
 	outside := 0
 	for _, f := range findings {
-		p := placed{f: f, path: forge.CleanPath(safetext.ClipText(f.Path, featurekit.MaxPathLen))}
+		p := placed{f: f, path: forge.CleanPath(safetext.ClipText(f.Path, kit.MaxPathLen))}
 		_, onDiff := lines[p.path][f.Line]
 		switch {
 		case p.path == "":
@@ -361,7 +350,7 @@ func place(findings []featurekit.ReviewFinding, lines map[string]map[int]int, in
 }
 
 // stats counts the findings per severity, on one line.
-func stats(findings []featurekit.ReviewFinding) string {
+func stats(findings []kit.ReviewFinding) string {
 	if len(findings) == 0 {
 		return "No findings."
 	}
@@ -465,8 +454,8 @@ func codeSpan(s string) string { return safetext.NoMarkers(safetext.Code(s)) }
 // (see quotable).
 func (r *renderer) finding(p placed, inline bool) string {
 	f := p.f
-	title, c1 := safetext.Clip(safetext.OneLine(f.Title), featurekit.MaxFindingTitle)
-	body, c2 := safetext.Clip(strings.TrimSpace(f.Body), featurekit.MaxFindingBody)
+	title, c1 := safetext.Clip(safetext.OneLine(f.Title), kit.MaxFindingTitle)
+	body, c2 := safetext.Clip(strings.TrimSpace(f.Body), kit.MaxFindingBody)
 	if c1 || c2 {
 		r.notes = append(r.notes, fmt.Sprintf("Shortened the finding %q to the length limits.", safetext.ClipText(f.Title, 80)))
 	}
@@ -509,7 +498,7 @@ func (r *renderer) finding(p placed, inline bool) string {
 // lines it was meant for.
 func (r *renderer) suggestion(p placed, applicable bool) string {
 	f := p.f
-	sugg, cut := safetext.Clip(strings.TrimRight(f.Suggestion, "\n"), featurekit.MaxSuggestionLen)
+	sugg, cut := safetext.Clip(strings.TrimRight(f.Suggestion, "\n"), kit.MaxSuggestionLen)
 	if strings.TrimSpace(sugg) == "" {
 		return ""
 	}

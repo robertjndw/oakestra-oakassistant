@@ -1,12 +1,10 @@
-// Shapes of the admin API (internal/api). Where this file and the backend differ, the backend wins.
+// Shapes of the admin API, copied from the Go handlers in internal/api: the handlers are the reference, so
+// change them first and this file after.
 
 export interface Me {
   username: string;
   admin: boolean;
 }
-
-/** Only old jobs of the removed fixed features carry a mode. */
-export type Mode = 'off' | 'suggest' | 'apply';
 
 /** One line of a verification: what was looked at and, when it failed, how to fix it. */
 export interface Check {
@@ -43,8 +41,6 @@ export interface Platform {
   secret: PlatformSecret;
   /** Whether the stand-in account field is offered. */
   handle: boolean;
-  /** Whether the registration routes work for this platform. */
-  registration: boolean;
 }
 
 export interface Connection {
@@ -142,7 +138,7 @@ export interface Repository {
   placement_node: string;
   /** Empty means the default endpoint. */
   llm_endpoint_id?: string;
-  /** Empty means the endpoint's model for the feature. */
+  /** Empty means the endpoint's model for the step type. */
   model: string;
   /** Unix milliseconds. */
   last_polled_at?: number;
@@ -171,8 +167,8 @@ export interface LLMEndpoint {
   name: string;
   base_url: string;
   default_model: string;
-  /** Model override per runner kit id. */
-  feature_models: Record<string, string>;
+  /** Model override per runner kit id (the step type's kit, such as review). */
+  kit_models: Record<string, string>;
   is_default: boolean;
   /** The key itself is never returned. */
   has_api_key: boolean;
@@ -224,7 +220,7 @@ export interface LLMEndpointInput {
   api_key?: string;
   /** Empty only together with a decision model (a decisions-only server). */
   default_model: string;
-  feature_models?: Record<string, string>;
+  kit_models?: Record<string, string>;
   is_default?: boolean;
   /** Empty clears it. */
   decision_model?: string;
@@ -241,7 +237,6 @@ export type JobState =
   | 'queued'
   | 'launching'
   | 'running'
-  | 'publishing'
   | 'done'
   | 'failed'
   | 'cancelled';
@@ -280,11 +275,11 @@ export interface Job {
   id: string;
   /** Null for a job of a run that has no repository. */
   repository_id: string | null;
-  /** The runner kit: pr_review, issue_triage, bug_enrichment, fix_issue or agent. */
-  feature: string;
+  /** The runner kit: review, triage, enrich, fix or agent. */
+  kit: string;
   /** The run of a workflow this job belongs to; absent on old jobs of the removed features. */
   run_id?: string;
-  /** fix_issue only: which step of the fix this job is. */
+  /** fix only: which step of the fix this job is. */
   phase?: JobPhase;
   /** Null for a job of a run that has no item. */
   subject: JobSubject | null;
@@ -297,8 +292,6 @@ export interface Job {
   started_at?: number;
   finished_at?: number;
   dry_run: boolean;
-  /** Only on jobs of the removed fixed features. */
-  mode?: Mode;
   head_sha?: string;
   attempt: number;
   model?: string;
@@ -412,8 +405,6 @@ export type SetupStatus = 'done' | 'todo' | 'failing' | 'blocked';
 export interface SetupAction {
   kind: string;
   label?: string;
-  method?: string;
-  route?: string;
   /** The platform the action belongs to. */
   platform?: string;
   /** For `install`: the page on the forge where the installation happens. */
@@ -488,11 +479,6 @@ export interface TriageOutcomes {
   pending: number;
   /** Null while no triage in the window has been checked. */
   summary: TriageOutcomeSummary | null;
-}
-
-/** The backend's error envelope. */
-export interface ErrorBody {
-  error?: { code?: string; message?: string; details?: Record<string, unknown> };
 }
 
 // Workflows. A definition is edited as the backend's canonical JSON; only the parts the settings form
@@ -732,7 +718,7 @@ export interface CatalogStep {
   kind: 'agent' | 'action' | (string & {});
   title?: string;
   /** Groups the palette. */
-  category?: string;
+  category: string;
   /** A lucide icon name. */
   icon?: string;
   description: string;
@@ -793,7 +779,7 @@ export interface CatalogTrigger {
   title: string;
   description: string;
   icon?: string;
-  category?: string;
+  category: string;
   /** The event types this node starts runs on. */
   events: string[];
   /** What has to exist before it can be used. */
@@ -801,12 +787,10 @@ export interface CatalogTrigger {
 }
 
 export interface Catalog {
-  /** Absent from servers older than the grouped triggers. */
-  triggers?: CatalogTrigger[];
+  triggers: CatalogTrigger[];
   events: CatalogEvent[];
   steps: CatalogStep[];
-  /** Absent from older servers, where the categories are listed without tabs. */
-  groups?: CatalogGroup[];
+  groups: CatalogGroup[];
   types: { name: string; description: string; fields?: CatalogOutput[] }[];
   settings?: { name: string; description: string; max_length?: number; max_items?: number }[];
 }
@@ -843,8 +827,8 @@ export interface Run {
   workflow_id: string;
   workflow_name: string;
   version: number;
-  /** Empty (or null) for a run of a workflow without an item. */
-  repository_id: string | null;
+  /** Empty for a run of a workflow without an item. */
+  repository_id: string;
   item: RunItem | null;
   /** The event that started the run; for a run without an item, the one thing that says what it was about. */
   trigger_event?: string;

@@ -137,7 +137,7 @@ func eventData(name, author string, item, comment, command map[string]any) map[s
 	return m
 }
 
-// repoRef is a repository as workflows name it: connection:owner/name.
+// repoRef is a repository as workflows name it: account:owner/name.
 func (e *Engine) repoRef(ctx context.Context, repo forge.Repository) (string, error) {
 	conns, err := e.o.Repos.ListConnections(ctx)
 	if err != nil {

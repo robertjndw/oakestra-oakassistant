@@ -5,7 +5,6 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	agentstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/agent"
-	"github.com/robertjndw/oakestra-oakassistant/internal/steps/createissue"
 	enrichstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/enrich"
 	fixstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/fix"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps/forgeact"
@@ -36,20 +35,20 @@ func Steps() []steps.Block {
 		forgeact.AssignBlock(),
 		forgeact.UnassignBlock(),
 		forgeact.SetIssueTypeBlock(),
-		createissue.Block(),
+		forgeact.OpenIssueBlock(),
 		forgeact.OpenPullBlock(),
 		reviewstep.Block(),
 		reviewstep.PostBlock(),
-		triagestep.Block(""),
+		triagestep.Block(),
 		triagestep.PostBlock(),
 		enrichstep.Block(),
 		fixstep.PlanBlock(),
-		fixstep.PostPlanBlock(""),
-		fixstep.ImplementBlock(""),
+		fixstep.PostPlanBlock(),
+		fixstep.ImplementBlock(),
 		fixstep.FeedbackBlock(),
 		fixstep.PushBlock(),
 		fixstep.HandOverBlock(),
-		fixstep.PostStatusBlock(""),
+		fixstep.PostStatusBlock(),
 	}
 }
 

@@ -1,21 +1,23 @@
 import { Alert, AlertDescription, Button, Input, OptionSelect, Switch, Textarea } from '@oakestra/ui';
 
-import type { Condition, WorkflowDefinition } from '../../api/types';
-import { lacksItem } from '../catalog';
+import type { Condition } from '../../api/types';
+import { lacksItem, ONCE_PER_WORDS } from '../catalog';
 import { dataAt } from '../data';
 import { useDesigner } from '../context';
-import { fieldProblem } from '../problems';
+import { withKey } from '../model';
+import { fieldProblem, whereText } from '../problems';
 import { casesEditable, CasesEditor } from './cases-editor';
 import { ConditionEditor } from './condition-editor';
 import { FieldRow, ReadOnlyValue, UnknownKeys } from './controls';
 import { SettingsEditor } from './settings-editor';
 
-const KNOWN = ['name', 'description', 'triggers', 'once_per', 'if_running', 'cancel_on', 'if', 'steps', 'finally', 'allow_private_to_public', 'settings'];
+const IF_RUNNING = [
+  { value: 'skip', label: 'Skip the new run' },
+  { value: 'replace', label: 'Cancel the old run and start the new one' },
+  { value: 'allow', label: 'Run both' },
+];
 
-function withKey(d: WorkflowDefinition, key: string, value: unknown): WorkflowDefinition {
-  if (value === undefined) return Object.fromEntries(Object.entries(d).filter(([k]) => k !== key)) as WorkflowDefinition;
-  return (key in d ? Object.fromEntries(Object.entries(d).map(([k, v]) => [k, k === key ? value : v])) : { ...d, [key]: value }) as WorkflowDefinition;
-}
+const KNOWN = ['name', 'description', 'triggers', 'once_per', 'if_running', 'cancel_on', 'if', 'steps', 'finally', 'allow_private_to_public', 'settings'];
 
 /** The "Only when" card alone: the same condition the workflow's panel holds, without the rest of that form around it. */
 export function ConditionPanel() {
@@ -47,7 +49,7 @@ export function WorkflowPanel() {
       {placed.filter((p) => !['name', 'description', 'once_per', 'if_running', 'settings'].includes(p.field.split(/[.[]/)[0] ?? '')).map((p, i) => (
         <Alert key={i} variant="destructive">
           <AlertDescription>
-            {p.field ? `${p.field}: ` : ''}
+            {p.field ? `${whereText(def, catalog, p)}: ` : ''}
             {p.message}
           </AlertDescription>
         </Alert>
@@ -66,15 +68,15 @@ export function WorkflowPanel() {
       ) : null}
       {!itemless || (def.once_per !== undefined && def.once_per !== 'event') ? (
         <FieldRow label="One run per" htmlFor="wf-once-per" description={itemless ? 'Without an item each event starts its own run; the server refuses anything but event.' : undefined} error={error('once_per')}>
-          <OptionSelect id="wf-once-per" disabled={readOnly} value={def.once_per ?? 'item'} options={(itemless ? ['event', def.once_per ?? 'event'].filter((v, i, all) => all.indexOf(v) === i) : ['item', 'head', 'event']).map((v) => ({ value: v, label: v }))} onValueChange={(v) => set('once_per', v)} />
+          <OptionSelect id="wf-once-per" disabled={readOnly} value={def.once_per ?? 'item'} options={(itemless ? ['event', def.once_per ?? 'event'].filter((v, i, all) => all.indexOf(v) === i) : ['item', 'head', 'event']).map((v) => ({ value: v, label: ONCE_PER_WORDS[v] ?? v }))} onValueChange={(v) => set('once_per', v)} />
         </FieldRow>
       ) : null}
-      <FieldRow label="When a run is already going" htmlFor="wf-if-running" description={itemless ? 'Skip drops a new call while a run is going, replace cancels the old run, allow runs both (the default here).' : 'Skip drops the new one, replace cancels the old one, allow runs both.'} error={error('if_running')}>
-        <OptionSelect id="wf-if-running" disabled={readOnly} value={def.if_running ?? (itemless ? 'allow' : 'skip')} options={['skip', 'replace', 'allow'].map((v) => ({ value: v, label: v }))} onValueChange={(v) => set('if_running', v)} />
+      <FieldRow label="When a run is already going" htmlFor="wf-if-running" description={itemless ? 'Allow is the default here: every call starts its own run.' : undefined} error={error('if_running')}>
+        <OptionSelect id="wf-if-running" disabled={readOnly} value={def.if_running ?? (itemless ? 'allow' : 'skip')} options={IF_RUNNING} onValueChange={(v) => set('if_running', v)} />
       </FieldRow>
       <ConditionEditor label="Only when" allowAsk value={def.if} readOnly={readOnly} data={dataAt(def, catalog, undefined)} onChange={(c: Condition | undefined) => set('if', c, 'if')} />
       {itemless && def.cancel_on === undefined ? null : def.cancel_on !== undefined && !casesEditable(def.cancel_on) ? (
-        <ReadOnlyValue label="Cancel on" value={def.cancel_on} />
+        <ReadOnlyValue label="Cancel the run when" value={def.cancel_on} />
       ) : (
         <>
           {itemless ? <p className="oas:text-sm oas:text-destructive">Cancel conditions match events on the run&apos;s item and these runs have none, so the server refuses them.</p> : null}

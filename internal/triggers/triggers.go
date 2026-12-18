@@ -45,9 +45,11 @@ type Addressed interface {
 }
 
 // Secretive is the optional part of a Trigger that needs a shared secret
-// before it accepts anything; MinSecret is the shortest secret it takes.
+// before it accepts anything; MinSecret is the shortest secret it takes and
+// MaxSecret the longest.
 type Secretive interface {
 	MinSecret() int
+	MaxSecret() int
 }
 
 // Problem is one thing wrong with a trigger's input or a manual request:

@@ -89,9 +89,17 @@ describe('WorkflowsPage', () => {
     expect(screen.getAllByText('Version 3').length).toBeGreaterThan(0);
     expect(screen.getByText('oakestra/oakestra')).toBeInTheDocument();
     expect(screen.getByText('No repository chosen')).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: 'Run Issue triage' })).not.toBeChecked();
-    await user.click(screen.getByRole('switch', { name: 'Run Pull request review' }));
+    expect(screen.getByRole('switch', { name: 'Switch Issue triage on or off' })).not.toBeChecked();
+    await user.click(screen.getByRole('switch', { name: 'Switch Pull request review on or off' }));
     await waitFor(() => expect(calls('POST', '/v1/workflows/w1/disable')).toHaveLength(1));
+  });
+
+  it('says why a workflow without a repository cannot be switched on, before the server refuses', async () => {
+    const empty = { name: 'Empty', triggers: [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }], steps: [] };
+    render({ 'GET /v1/workflows': () => [workflow({ id: 'w3', name: 'Empty', repository_ids: [], enabled: false, definition: empty })] });
+    const toggle = await screen.findByRole('switch', { name: 'Switch Empty on or off' });
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText('To switch it on, choose at least one repository in its Repository trigger.')).toBeInTheDocument();
   });
 
   it('shows a badge instead of the switch to someone who is not an administrator', async () => {
@@ -126,7 +134,7 @@ describe('WorkflowsPage', () => {
   it('says in plain words whether a workflow changes things or only comments, where it can tell', async () => {
     const triage = templateDefinition('triage');
     triage.steps.splice(1, 0, { id: 'labels', uses: 'forge.add_labels' }, { id: 'type', uses: 'forge.set_issue_type' });
-    const agentOnly: WorkflowDefinition = { name: 'Own', triggers: [], steps: [{ id: 'a', uses: 'agent' }] };
+    const agentOnly: WorkflowDefinition = { name: 'Own', triggers: [], steps: [{ id: 'a', uses: 'agent.run' }] };
     render({
       'GET /v1/workflows': () => [
         workflow({ id: 'w1', name: 'Review', definition: templateDefinition('review') }),
@@ -135,9 +143,9 @@ describe('WorkflowsPage', () => {
       ],
     });
     await screen.findByRole('link', { name: 'Review' });
-    expect(screen.getAllByText('Only comments.')).toHaveLength(1);
-    expect(screen.getByText('Changes things: Add labels, Set issue type.')).toBeInTheDocument();
-    expect(screen.queryByText(/Only comments\.$/, { selector: 'li' })).toBeNull();
+    expect(screen.getAllByText('Writes comments only.')).toHaveLength(1);
+    expect(screen.getByText('Changes the repository: add labels, set issue type.')).toBeInTheDocument();
+    expect(screen.queryByText(/Writes comments only\.$/, { selector: 'li' })).toBeNull();
   });
 
 });

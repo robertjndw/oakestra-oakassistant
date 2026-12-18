@@ -980,19 +980,19 @@ func (e *Engine) freeCheck(ctx context.Context, name string, c *workflow.Conditi
 
 var errUndecided = errors.New("engine: needs a model")
 
-// floodCaps are the settings max_auto_jobs_per_repo and
-// max_auto_jobs_per_author_hour, which count runs now.
+// floodCaps are the settings max_auto_runs_per_repo and
+// max_auto_runs_per_author_hour.
 type floodCaps struct {
 	perRepo       int
 	perAuthorHour int
 }
 
 func (e *Engine) caps(ctx context.Context) floodCaps {
-	c := floodCaps{perRepo: store.DefaultMaxAutoJobsPerRepo, perAuthorHour: store.DefaultMaxAutoJobsPerAuthorHour}
-	if v, ok, err := store.GetSettingAs[int](ctx, e.o.DB, store.SettingMaxAutoJobsPerRepo); err == nil && ok && v > 0 {
+	c := floodCaps{perRepo: store.DefaultMaxAutoRunsPerRepo, perAuthorHour: store.DefaultMaxAutoRunsPerAuthorHour}
+	if v, ok, err := store.GetSettingAs[int](ctx, e.o.DB, store.SettingMaxAutoRunsPerRepo); err == nil && ok && v > 0 {
 		c.perRepo = v
 	}
-	if v, ok, err := store.GetSettingAs[int](ctx, e.o.DB, store.SettingMaxAutoJobsPerAuthorHour); err == nil && ok && v > 0 {
+	if v, ok, err := store.GetSettingAs[int](ctx, e.o.DB, store.SettingMaxAutoRunsPerAuthorHour); err == nil && ok && v > 0 {
 		c.perAuthorHour = v
 	}
 	return c
@@ -1011,7 +1011,7 @@ func capCheck(ctx context.Context, tx *sql.Tx, c floodCaps, nr newRun, now time.
 	}
 	if live >= c.perRepo {
 		return &forge.SkippedEvent{Reason: fmt.Sprintf("%d automatic runs are running on this repository "+
-			"(setting max_auto_jobs_per_repo), so a trigger of %q on #%d was skipped. Run it by hand or with a comment command if it is needed.",
+			"(setting max_auto_runs_per_repo), so a trigger of %q on #%d was skipped. Run it by hand or with a comment command if it is needed.",
 			live, name, nr.subject.Number)}
 	}
 	if nr.author == "" {
@@ -1024,7 +1024,7 @@ func capCheck(ctx context.Context, tx *sql.Tx, c floodCaps, nr newRun, now time.
 	}
 	if recent >= c.perAuthorHour {
 		return &forge.SkippedEvent{Reason: fmt.Sprintf("%s started %d automatic runs on this repository within the last hour "+
-			"(setting max_auto_jobs_per_author_hour), so a trigger of %q on #%d was skipped.", nr.author, recent, name, nr.subject.Number)}
+			"(setting max_auto_runs_per_author_hour), so a trigger of %q on #%d was skipped.", nr.author, recent, name, nr.subject.Number)}
 	}
 	return nil
 }
@@ -1034,8 +1034,8 @@ func capCheck(ctx context.Context, tx *sql.Tx, c floodCaps, nr newRun, now time.
 const maxCreatedChain = 10
 
 // createdByWorkflow reports whether item is an issue the assistant opened
-// with forge.create_issue in a run that goes back to the workflow wfID: in
-// a run of it, or in a run started by such an issue (or by start_workflow)
+// with forge.open_issue in a run that goes back to the workflow wfID: in
+// a run of it, or in a run started by such an issue (or by workflow.start)
 // in turn. Its automatic triggers must not start that workflow again, or an
 // issue.opened trigger that opens an issue would loop, alone or through
 // other workflows. Only the assistant's own issues count, since anyone can

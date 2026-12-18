@@ -17,17 +17,17 @@ type Block struct {
 // StartWorkflow is the id of the one step type the engine implements
 // itself: it starts runs, which only the engine may, so its entry lives
 // here, beside the contract, instead of in a step package.
-const StartWorkflow = "start_workflow"
+const StartWorkflow = "workflow.start"
 
 // EngineImplemented reports whether the engine implements step type id
 // itself, so its block carries no implementation.
 func EngineImplemented(id string) bool { return id == StartWorkflow }
 
-// StartWorkflowBlock is the catalog entry of start_workflow.
+// StartWorkflowBlock is the catalog entry of workflow.start.
 func StartWorkflowBlock() Block {
 	return Block{Type: workflow.StepType{ID: StartWorkflow, Kind: workflow.KindAction,
 		Title: "Start workflow", Category: workflow.CategoryFlow, Icon: "workflow", Needs: workflow.NeedsItem,
-		Description: "Starts another workflow on the same item, if it has the workflow.started trigger, under that workflow's own dedupe key. A run started this way cannot start another.",
+		Description: "Starts another workflow on the same item, if it has the workflow.started trigger; a repeated start never gives a second run. A run started this way cannot start another.",
 		Inputs: []workflow.Input{
 			{Name: "workflow", Type: workflow.TypeString, Literal: true, Required: true, MaxLength: workflow.MaxNameLength, Description: "The workflow's name."},
 		},

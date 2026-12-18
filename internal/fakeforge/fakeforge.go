@@ -223,9 +223,6 @@ func (s *Server) Close() {
 	}
 }
 
-// GitHub is the API fake, for tests that inspect it directly.
-func (s *Server) GitHub() *forgetest.GitHub { return s.gh }
-
 // PrivateKeyPEM is the App's private key.
 func (s *Server) PrivateKeyPEM() []byte { return s.gh.PrivateKeyPEM() }
 

@@ -29,7 +29,7 @@ triggers:
           on: issue
 steps:
   - id: code
-    uses: agent
+    uses: agent.run
     with:
       repository: fake:oak/docs
       tools: edit
@@ -71,7 +71,7 @@ func (h *harness) startDocs() (r Run, docs forge.Repository, docsPull, appPull f
 	for appPull.Number < 4 {
 		appPull = h.forge.AddPull(repoA, forge.PullRequest{Title: "Other", Author: forge.User{Login: "maint"}, HeadRef: "other"})
 	}
-	h.results["agent"] = func(int) string { return `{"changes":true,"outputs":{"output":{}}}` }
+	h.results["agent.run"] = func(int) string { return `{"changes":true,"outputs":{"output":{}}}` }
 	h.save(yamlDef(h.t, docsFlow))
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix"))
 	h.settle()
@@ -127,7 +127,7 @@ func TestDryRunTargetForgeIsReadOnly(t *testing.T) {
 	h := newHarness(t)
 	docs := h.addDocs()
 	is := h.issue("maint", "Docs are wrong", "")
-	h.results["agent"] = func(int) string { return `{"changes":true,"outputs":{"output":{}}}` }
+	h.results["agent.run"] = func(int) string { return `{"changes":true,"outputs":{"output":{}}}` }
 	wf := h.save(yamlDef(t, docsFlow))
 	var got []steps.Env
 	h.behave["forge.open_pull"] = func(ctx context.Context, env steps.Env, _ *steps.Claim) (steps.Result, error) {
@@ -162,7 +162,7 @@ func TestDryRunTargetForgeIsReadOnly(t *testing.T) {
 // taken by the wait, not left beside it.
 func TestEarlyCommandKeptWhileTheWaitOpens(t *testing.T) {
 	h := newHarness(t)
-	h.save(template(t, "fix-issue"))
+	h.save(template(t, "fix-with-approval"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix"))
 	var once sync.Once
@@ -199,7 +199,7 @@ func TestEarlyCommandKeptWhileTheWaitOpens(t *testing.T) {
 func TestRetryRefusals(t *testing.T) {
 	t.Run("another live run", func(t *testing.T) {
 		h := newHarness(t)
-		is, old := h.startFix("fix-issue")
+		is, old := h.startFix("fix-with-approval")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak stop"))
 		h.settle()
 		h.wantRun(old.ID, StateCancelled, "stopped")
@@ -216,7 +216,7 @@ func TestRetryRefusals(t *testing.T) {
 	})
 	t.Run("deleted workflow", func(t *testing.T) {
 		h := newHarness(t)
-		_, r := h.startFix("fix-issue")
+		_, r := h.startFix("fix-with-approval")
 		h.do(func(e *Engine) error { return e.Delete(t.Context(), r.WorkflowID, "admin") })
 		h.settle()
 		h.wantRun(r.ID, StateCancelled, "")
@@ -261,7 +261,7 @@ triggers:
           on: issue
 steps:
   - id: answer
-    uses: agent
+    uses: agent.run
     with:
       prompt: Answer it.
 `
@@ -298,7 +298,7 @@ func (h *harness) startAgentJob() (Run, jobs.Job) {
 func TestJobCleanupIndependentOfTheRow(t *testing.T) {
 	t.Run("retry before the release", func(t *testing.T) {
 		h := newHarness(t)
-		_, r := h.startFix("fix-issue")
+		_, r := h.startFix("fix-with-approval")
 		h.behave["forge.open_pull"] = failAction
 		post := h.wantStep(r.ID, "post", StateDone, "")
 		id, _ := post.Outputs["comment"].(map[string]any)["id"].(int64)
@@ -368,7 +368,7 @@ func TestJobCleanupIndependentOfTheRow(t *testing.T) {
 	})
 	t.Run("cancel after a crash before the job id", func(t *testing.T) {
 		h := newHarness(t)
-		h.save(template(t, "fix-issue"))
+		h.save(template(t, "fix-with-approval"))
 		is := h.issue("alice", "Crash", "It crashes.")
 		h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix"))
 		var once sync.Once
@@ -412,7 +412,7 @@ func TestJobCleanupIndependentOfTheRow(t *testing.T) {
 	})
 }
 
-// askTwice can be started by a command and by start_workflow, under the
+// askTwice can be started by a command and by workflow.start, under the
 // same key (once per item).
 const askTwice = `
 name: Ask
@@ -426,7 +426,7 @@ triggers:
 if_running: skip
 steps:
   - id: answer
-    uses: agent
+    uses: agent.run
     with:
       prompt: Answer it.
 `
@@ -440,7 +440,7 @@ triggers:
         - command: go
           on: issue
 steps:
-  - uses: start_workflow
+  - uses: workflow.start
     with:
       workflow: Ask
 `
@@ -451,12 +451,12 @@ func (h *harness) failedBesideLive() (failed, live Run, is forge.Issue) {
 	h.t.Helper()
 	ask := h.save(yamlDef(h.t, askTwice))
 	is = h.issue("alice", "Question", "Why?")
-	h.results["agent"] = func(int) string { return failJob }
+	h.results["agent.run"] = func(int) string { return failJob }
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak ask"))
 	h.settle()
 	failed = h.only()
 	h.wantRun(failed.ID, StateFailed, "")
-	delete(h.results, "agent")
+	delete(h.results, "agent.run")
 	h.do(func(e *Engine) error {
 		var err error
 		live, err = e.Start(h.t.Context(), StartRequest{WorkflowID: ask.ID, RepositoryID: h.repo.ID, Subject: forge.IssueSubject(is.Number), By: "admin"})
@@ -481,7 +481,7 @@ func TestSupersedeOnlyWhenARunStarts(t *testing.T) {
 			t.Errorf("%d runs, want 2", n)
 		}
 	})
-	t.Run("start_workflow", func(t *testing.T) {
+	t.Run("workflow.start", func(t *testing.T) {
 		h := newHarness(t)
 		failed, _, is := h.failedBesideLive()
 		h.save(yamlDef(t, goFlow))
@@ -527,7 +527,7 @@ triggers:
           on: issue
 steps:
   - id: look
-    uses: agent
+    uses: agent.run
     with:
       repository: fake:oak/app
       prompt: Look.

@@ -111,13 +111,13 @@ func (v *values) normalize(withSecret bool) error {
 
 func (v *values) normalizeChat(withSecret bool) error {
 	if v.Auth != AuthNone {
-		return fieldErrorf("auth", "must be none for %s integrations: the webhook URL is the credential", v.Kind)
+		return fieldErrorf("auth", "must be none for %s services: the webhook URL is the credential", v.Kind)
 	}
 	if v.Username != "" {
-		return fieldErrorf("username", "is not used for %s integrations", v.Kind)
+		return fieldErrorf("username", "is not used for %s services", v.Kind)
 	}
 	if v.HeaderName != "" {
-		return fieldErrorf("header_name", "is not used for %s integrations", v.Kind)
+		return fieldErrorf("header_name", "is not used for %s services", v.Kind)
 	}
 	if !withSecret {
 		return nil

@@ -4,7 +4,7 @@ import { listSteps } from '../designer/model';
 import { readSettings } from './settings';
 
 export interface Mode {
-  /** Whether the workflow does more on the forge than write comments. */
+  /** Whether the workflow does more on the code host than write comments. */
   changes: boolean;
   text: string;
 }
@@ -23,15 +23,19 @@ function booleanOf(def: WorkflowDefinition, value: unknown): boolean | undefined
   return typeof found?.value === 'boolean' ? found.value : undefined;
 }
 
-/** A step type that calls a service outside the forge: it takes the name of an integration. */
+/** A step type that calls a service outside the code host: it takes the name of a service. */
 const sendsOutside = (type: CatalogStep): boolean => type.inputs.some(isIntegrationInput);
 
 const unique = (items: string[]): string[] => [...new Set(items)];
 
+// Step titles are capitalised as names; inside a sentence they read as what the workflow does.
+// An acronym (HTTP) stays as it is.
+const lower = (title: string) => (/^[A-Z]{2}/.test(title) ? title : title.charAt(0).toLowerCase() + title.slice(1));
+
 /**
  * What a workflow does beyond writing comments, read from its steps and the catalog: every step type
  * the catalog marks as changing things, review.post when it requests changes, and the steps that send
- * to a service outside the forge. Undefined when a step is not in the catalog (the server cannot be
+ * to a service outside the code host. Undefined when a step is not in the catalog (the server cannot be
  * told what it does) or when the workflow has nothing to describe.
  */
 export function modeOf(definition: WorkflowDefinition, catalog: Catalog | undefined): Mode | undefined {
@@ -52,9 +56,9 @@ export function modeOf(definition: WorkflowDefinition, catalog: Catalog | undefi
   const changes = unique(changing);
   const sends = unique(sending);
   const parts = [
-    changes.length > 0 ? `Changes things: ${changes.join(', ')}.` : undefined,
-    sends.length > 0 ? `${changes.length > 0 || !writes ? 'Sends' : 'Comments and sends'} outside the forge: ${sends.join(', ')}.` : undefined,
+    changes.length > 0 ? `Changes the repository: ${changes.map(lower).join(', ')}.` : undefined,
+    sends.length > 0 ? `${changes.length > 0 || !writes ? 'Sends' : 'Writes comments and sends'} to services outside the code host: ${sends.map(lower).join(', ')}.` : undefined,
   ].filter((p): p is string => p !== undefined);
   if (parts.length > 0) return { changes: changes.length > 0, text: parts.join(' ') };
-  return writes ? { changes: false, text: 'Only comments.' } : undefined;
+  return writes ? { changes: false, text: 'Writes comments only.' } : undefined;
 }

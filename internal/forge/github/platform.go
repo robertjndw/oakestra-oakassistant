@@ -148,7 +148,7 @@ func (driver) SetupText() forge.SetupText {
 				"App names are unique across GitHub, so the App gets a name of your own, which you can change below. " +
 				"Choose the owner below and click the button: GitHub shows one page with everything filled in, press \"Create GitHub App\" there. " +
 				"GitHub then brings you back here and OakAssistant fetches the App's ID and key by itself; there is nothing to copy.",
-			Todo: "Press \"Create the GitHub App on GitHub\" and follow the steps above, then add the connection with the App ID and the private key.",
+			Todo: "Press \"Create the GitHub App on GitHub\" and follow the steps above; OakAssistant then adds the account by itself. If you created the App by hand, add the account with the App ID and the private key.",
 		},
 		RegistrationLabel: "Create the GitHub App on GitHub",
 		Access: forge.StepText{

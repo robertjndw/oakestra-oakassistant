@@ -201,7 +201,7 @@ func (e *Engine) targetID(ctx context.Context, st *state, s *workflow.Step) (str
 	return r.ID, nil
 }
 
-// repoByRef resolves a connection:owner/name reference. One that names
+// repoByRef resolves a account:owner/name reference. One that names
 // nothing any more (the repository or connection was removed after the
 // workflow was saved) is a problem that will not pass by itself.
 func (e *Engine) repoByRef(ctx context.Context, ref string) (forge.Repository, error) {
@@ -379,9 +379,9 @@ func jobsEnqueue(st *state, row *stepRow, target, kit, phase, head, title, url s
 		repoID = target
 	}
 	return jobs.Enqueue{
-		Owner: OwnerName, Key: row.JobKey, RepositoryID: repoID, Feature: kit, Phase: phase,
+		Owner: OwnerName, Key: row.JobKey, RepositoryID: repoID, Kit: kit, Phase: phase,
 		Subject: st.run.Subject, HeadSHA: head, Title: title, URL: url, Event: forgeEvent(st.run),
-		Mode: "workflow", DryRun: st.run.DryRun, Author: st.run.Author,
+		DryRun: st.run.DryRun, Author: st.run.Author,
 	}
 }
 

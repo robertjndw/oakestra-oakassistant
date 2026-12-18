@@ -1,5 +1,7 @@
 import {
   Button,
+  DisabledReason,
+  DialogFooter,
   Field,
   FieldDescription,
   FieldError,
@@ -19,16 +21,15 @@ import {
 } from '@oakestra/ui';
 import { useState } from 'react';
 
-import { type RunDetail, useRepositories, useStartRun, useWorkflows, type WorkflowDefinition } from '../api';
+import { type Repository, type RunDetail, useRepositories, useStartRun, useWorkflows, type Workflow, type WorkflowDefinition } from '../api';
 import { errorFor, formLevelError } from '../lib';
 import { repositoryEvents } from '../designer/model';
-import { useRepositoryWording } from '../platforms/wording';
 import { BackendErrorAlert } from './backend-error';
 
-export type ItemKind = 'issue' | 'pull';
+type ItemKind = 'issue' | 'pull';
 
 /** Whether a workflow is about pull requests or issues, from what starts it. Issues when it cannot tell. */
-export function defaultKind(definition: WorkflowDefinition): ItemKind {
+function defaultKind(definition: WorkflowDefinition): ItemKind {
   const first = repositoryEvents(definition).map((e) => e.match).find((m) => m.event || m.on);
   if (!first) return 'issue';
   if (first.on === 'pull' || first.event?.startsWith('pull.')) return 'pull';
@@ -53,11 +54,33 @@ export function runTargets(definition: WorkflowDefinition): { kinds: ItemKind[] 
   return { kinds: found.size === 0 ? BOTH_KINDS : BOTH_KINDS.filter((k) => found.has(k)) };
 }
 
+/** The repositories a run of the workflow can go to: not paused, and listened to by the workflow when it is known. */
+export function usableRepositoriesOf(repositories: Repository[], workflow: Workflow | undefined): Repository[] {
+  return repositories.filter((r) => r.enabled && (!workflow || workflow.repository_ids.includes(r.id)));
+}
+
+const DRY_RUN_ONLY = 'The workflow is switched off, so only a dry run can start.';
+
+/** The dry-run switch of every manual run form. A switched-off workflow only accepts a dry run, so there it stays on and cannot be changed. */
+export function DryRunSwitch({ id, checked, onCheckedChange, locked = false, className }: { id: string; checked: boolean; onCheckedChange: (on: boolean) => void; locked?: boolean; className?: string }) {
+  const on = locked || checked;
+  const control = <Switch id={id} checked={on} onCheckedChange={onCheckedChange} disabled={locked} />;
+  return (
+    <Field orientation="horizontal" className={className}>
+      {locked ? <DisabledReason reason={DRY_RUN_ONLY}>{control}</DisabledReason> : control}
+      <div className="oas:space-y-1">
+        <FieldLabel htmlFor={id}>Dry run</FieldLabel>
+        <FieldDescription>{locked ? DRY_RUN_ONLY : on ? 'Nothing is written. You only see what would have been done.' : 'The workflow acts as its steps say.'}</FieldDescription>
+      </div>
+    </Field>
+  );
+}
+
 /** Starts one run of a workflow by hand on an issue or pull request. */
 export function RunWorkflowForm({
   idPrefix,
   workflowId,
-  repositoryId,
+  enabled = true,
   forceDryRun = false,
   submitLabel = 'Start run',
   autoFocusNumber = false,
@@ -67,8 +90,8 @@ export function RunWorkflowForm({
   idPrefix: string;
   /** Fixes the workflow, as on a workflow's own page. */
   workflowId?: string;
-  /** Preselects the repository. */
-  repositoryId?: string;
+  /** Whether the workflow is switched on; the server only accepts a dry run for one that is off. */
+  enabled?: boolean;
   /** The checklist's test run never posts, so it has no switch. */
   forceDryRun?: boolean;
   submitLabel?: string;
@@ -81,14 +104,13 @@ export function RunWorkflowForm({
   const workflows = useWorkflows();
   const start = useStartRun();
   const [workflow, setWorkflow] = useState(workflowId ?? '');
-  const [repository, setRepository] = useState(repositoryId ?? '');
+  const [repository, setRepository] = useState('');
   const [kind, setKind] = useState<ItemKind>();
   const [number, setNumber] = useState('');
   const [dryRun, setDryRun] = useState(true);
   const [localError, setLocalError] = useState<{ field: string; message: string }>();
   const id = (field: string) => `${idPrefix}-${field}`;
   const error = (field: string, ...backend: string[]) => (localError?.field === field ? localError.message : errorFor(start.error, ...backend));
-  const { name: forge } = useRepositoryWording(repository || undefined);
 
   if (repositories.isPending || workflows.isPending) return <Skeleton className="oas:h-32 oas:w-full" />;
   if (repositories.isError || workflows.isError) {
@@ -98,7 +120,7 @@ export function RunWorkflowForm({
   const usableWorkflows = workflows.data.filter((w) => w.enabled && w.repository_ids.length > 0);
   const chosenWorkflow = workflowId ?? (workflow || (usableWorkflows.length === 1 ? (usableWorkflows[0]?.id ?? '') : ''));
   const current = workflows.data.find((w) => w.id === chosenWorkflow);
-  const usableRepositories = repositories.data.filter((r) => r.enabled && (!current || current.repository_ids.includes(r.id)));
+  const usableRepositories = usableRepositoriesOf(repositories.data, current);
   const chosenRepository = repository || (usableRepositories.length === 1 ? (usableRepositories[0]?.id ?? '') : '');
   const kinds = current ? runTargets(current.definition).kinds : BOTH_KINDS;
   // With one possible kind the label and the kind sent come from the same place; defaultKind only preselects between two.
@@ -109,12 +131,15 @@ export function RunWorkflowForm({
   const noun = kindFixed ? (chosenKind === 'pull' ? "pull request's" : "issue's") : 'number of the issue or pull request';
   const numberLabel = kindFixed ? (chosenKind === 'pull' ? 'Pull request number' : 'Issue number') : 'Number';
 
+  // A repository is paused from its own page (stored as enabled: false), so that is where the way back is.
+  const noRepository = current ? 'Every repository of this workflow is paused. Resume one on its page under Integrations to run here.' : 'Every repository is paused or none is added yet. Resume or add one under Integrations.';
+
   function fail(field: string, message: string) {
     setLocalError({ field, message });
     document.getElementById(id(field))?.focus();
   }
 
-  function submit(event: React.FormEvent) {
+  function send(event: React.FormEvent) {
     event.preventDefault();
     setLocalError(undefined);
     const n = Number(number);
@@ -123,11 +148,19 @@ export function RunWorkflowForm({
     if (!/^\d+$/.test(number.trim()) || !Number.isInteger(n) || n <= 0) {
       return fail('number', `Enter the ${noun}${kindFixed ? ' number' : ''}, for example 42. It is shown after the # in its title.`);
     }
-    start.mutate({ workflowId: chosenWorkflow, repository_id: chosenRepository, kind: chosenKind, number: n, dry_run: forceDryRun || dryRun }, { onSuccess: onStarted });
+    start.mutate({ workflowId: chosenWorkflow, repository_id: chosenRepository, kind: chosenKind, number: n, dry_run: forceDryRun || !enabled || dryRun }, { onSuccess: onStarted });
   }
 
+  const submitButton = (
+    <DisabledReason className="oas:w-fit" reason={usableRepositories.length === 0 ? noRepository : undefined}>
+      <SubmitButton pending={start.isPending} pendingLabel="Starting..." disabled={usableRepositories.length === 0}>
+        {submitLabel}
+      </SubmitButton>
+    </DisabledReason>
+  );
+
   return (
-    <form onSubmit={submit} noValidate className="oas:space-y-4">
+    <form onSubmit={send} noValidate className="oas:space-y-4">
       <FieldGroup className="oas:gap-4">
         <BackendErrorAlert title="Could not start the run" error={formLevelError(start.error, 'repository_id', 'kind', 'number')} />
         {silentRepository ? <p className="oas:text-sm oas:text-muted-foreground">Runs on {silentRepository.full_name}.</p> : null}
@@ -174,7 +207,7 @@ export function RunWorkflowForm({
                 ))}
               </SelectContent>
             </Select>
-            {usableRepositories.length === 0 ? <FieldDescription>{current ? 'This workflow runs on no repository that is switched on.' : 'No repository is switched on yet. Add one first.'}</FieldDescription> : null}
+            {usableRepositories.length === 0 ? <FieldDescription>{noRepository}</FieldDescription> : null}
             <FieldError>{error('repository', 'repository_id')}</FieldError>
           </Field>
         )}
@@ -219,30 +252,19 @@ export function RunWorkflowForm({
           />
           <FieldError>{error('number')}</FieldError>
         </Field>
-        {forceDryRun ? null : (
-          <Field orientation="horizontal">
-            <Switch id={id('dry-run')} checked={dryRun} onCheckedChange={setDryRun} />
-            <div className="oas:space-y-1">
-              <FieldLabel htmlFor={id('dry-run')}>Dry run</FieldLabel>
-              <FieldDescription>
-                {dryRun
-                  ? `Nothing is posted to ${forge}. You only see what would have been written.`
-                  : `The workflow writes to ${forge} as its steps say.`}
-              </FieldDescription>
-            </div>
-          </Field>
-        )}
+        {forceDryRun ? null : <DryRunSwitch id={id('dry-run')} checked={dryRun} onCheckedChange={setDryRun} locked={!enabled} />}
       </FieldGroup>
-      <div className="oas:flex oas:gap-2">
-        <SubmitButton pending={start.isPending} pendingLabel="Starting..." disabled={usableRepositories.length === 0}>
-          {submitLabel}
-        </SubmitButton>
-        {onCancel ? (
+      {/* In a dialog the buttons sit in its footer, Cancel first; on a page (the setup's test run) the one button stays with the form. */}
+      {onCancel ? (
+        <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel} disabled={start.isPending}>
             Cancel
           </Button>
-        ) : null}
-      </div>
+          {submitButton}
+        </DialogFooter>
+      ) : (
+        submitButton
+      )}
     </form>
   );
 }

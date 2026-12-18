@@ -27,10 +27,9 @@ func (e *Engine) RepositoryIDs(ctx context.Context, workflowID string) ([]string
 	return out, rows.Err()
 }
 
-// SummarizeOutcomes aggregates outcomes with the step type uses, as
-// OutcomeSummaries does for a window; ok is false for a step type without
-// outcome checks. The admin API adds outcomes from before workflows (the
-// features' jobs) to a window and summarizes them together.
+// SummarizeOutcomes aggregates outcomes with the step type uses; ok is
+// false for a step type without outcome checks. The admin API summarizes
+// each window of OutcomeWindows with it.
 func (e *Engine) SummarizeOutcomes(uses string, outcomes []json.RawMessage) (summary json.RawMessage, ok bool, err error) {
 	c, ok := e.impl(uses).(steps.OutcomeChecker)
 	if !ok {

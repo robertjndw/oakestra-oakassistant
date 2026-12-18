@@ -14,7 +14,7 @@ const NEEDS_WORKSPACE = ['repository', 'tools', 'context'];
  * The order inputs are shown in: an agent's prompt first, then what is required, then what is set;
  * the rest goes under "More options".
  */
-export function arrangeInputs(type: CatalogStep, withValues: Record<string, Json>): { prompt?: CatalogInput; main: CatalogInput[]; more: CatalogInput[] } {
+function arrangeInputs(type: CatalogStep, withValues: Record<string, Json>): { prompt?: CatalogInput; main: CatalogInput[]; more: CatalogInput[] } {
   const prompt = type.kind === 'agent' ? type.inputs.find((i) => i.name === 'prompt') : undefined;
   const rest = type.inputs.filter((i) => i !== prompt);
   const required = rest.filter((i) => i.required);
@@ -86,7 +86,7 @@ export function InputsForm({
       ) : null}
       {order.main.map(control)}
       {moreShown.length > 0 ? (
-        <details open={moreHasProblem ? true : undefined} className="oas:group oas:flex oas:flex-col oas:gap-4">
+        <details open={moreHasProblem ? true : undefined} className="oas:flex oas:flex-col oas:gap-4">
           <summary className="oas:cursor-pointer oas:text-sm oas:font-medium">More options ({moreShown.length})</summary>
           <div className="oas:mt-3 oas:flex oas:flex-col oas:gap-4">{moreShown.map(control)}</div>
         </details>

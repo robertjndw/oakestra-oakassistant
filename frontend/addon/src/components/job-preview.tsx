@@ -73,8 +73,11 @@ function DecisionProbabilities({ decisions, headingLevel }: { decisions: Decisio
   );
 }
 
+/** The sentence a writing step adds to its result in a dry run, which the dry-run notice already covers. */
+export const isDryRunNote = (note: string) => note.startsWith('Dry run:');
+
 /**
- * What a job wrote to the forge, or would have written on a dry run, laid out the way it appears
+ * What a job wrote to the code host, or would have written on a dry run, laid out the way it appears
  * there. The notice on top says which of the two it is, because that is the first thing to know.
  * Labels take the repository's colours when a `LabelsRepository` above names it.
  */
@@ -83,7 +86,7 @@ export function JobPreview({
   dryRun,
   decisions,
   headingLevel,
-  forge = 'the forge',
+  forge = 'the code host',
 }: {
   preview: Preview;
   dryRun: boolean;
@@ -94,6 +97,8 @@ export function JobPreview({
   forge?: string;
 }) {
   const href = safeHref(preview.url);
+  // The notice on top already says a dry run wrote nothing; the step's own "Dry run: ..." note would say it again.
+  const notes = (preview.notes ?? []).filter((n) => !(dryRun && isDryRunNote(n)));
   return (
     <Stack>
       {/* An agent writes nothing itself; a later step may, and has a preview of its own. */}
@@ -218,9 +223,9 @@ export function JobPreview({
         </Fact>
       </FactList>
       {decisions ? <DecisionProbabilities decisions={decisions} headingLevel={headingLevel} /> : null}
-      {preview.notes && preview.notes.length > 0 ? (
+      {notes.length > 0 ? (
         <ul className="oas:list-disc oas:space-y-1 oas:pl-5 oas:text-sm oas:text-muted-foreground" aria-label="Notes">
-          {preview.notes.map((n) => (
+          {notes.map((n) => (
             <li key={n}>{n}</li>
           ))}
         </ul>

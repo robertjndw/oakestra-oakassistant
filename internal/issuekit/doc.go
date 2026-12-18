@@ -4,5 +4,5 @@
 // ValidLabelName), whether the bot left a comment with a marker
 // (HasBotComment), confidence text (Percent) and the strict result decoder.
 // There is one copy of each, so the step types cannot drift apart. The package
-// imports forge, featurekit and jobapi only, and no step or engine.
+// imports forge, kit and jobapi only, and no step or engine.
 package issuekit

@@ -4,23 +4,11 @@ import { useState } from 'react';
 
 import type { Cases, Catalog, Match, WorkflowDefinition } from '../../api/types';
 import { eventOf, ITEMLESS_SOURCES } from '../catalog';
-import { settingsGroup } from '../data';
-import { listSteps, stepsBefore } from '../model';
+import { listSteps, stepsBefore, withKey } from '../model';
 import { FieldRow, ListRows, UnknownKeys } from './controls';
-
-/** The settings as the one group of values a trigger input may take. */
-export const settingsData = (def: WorkflowDefinition) => {
-  const g = settingsGroup(def);
-  return g ? [g] : [];
-};
 
 const CASE_NAME = /^[a-z][a-z0-9_]*$/;
 const KNOWN = ['event', 'command', 'of', 'from', 'early'];
-
-function withKey<T extends object>(obj: T, key: string, value: unknown): T {
-  if (value === undefined) return Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key)) as T;
-  return (key in obj ? Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, k === key ? value : v])) : { ...obj, [key]: value }) as T;
-}
 
 /** Renames a case where it stands, so the order the author wrote is kept. */
 const rename = (cases: Cases, from: string, to: string): Cases => Object.fromEntries(Object.entries(cases).map(([k, v]) => [k === from ? to : k, v]));
@@ -40,7 +28,7 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; m
   const { catalog, def, path, kind, readOnly } = ctx;
   const isCommand = match.command !== undefined;
   const event = eventOf(catalog, match.event);
-  // Events with no item cannot happen on a run's item; the one the matcher has stays listed so it is never hidden.
+  // Events with no item cannot happen on a run's item; the one already chosen stays listed so it is never hidden.
   const events = catalog.events.filter((e) => !ITEMLESS_SOURCES.has(e.source ?? '') || e.name === match.event);
   const earlier = path ? stepsBefore(def, path).map((r) => r.id) : listSteps(def).flatMap((v) => (v.step.id ? [v.step.id] : []));
   const ofOptions = match.of && !earlier.includes(match.of) ? [match.of, ...earlier] : earlier;
@@ -48,7 +36,7 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; m
   const unknown = Object.keys(match).filter((k) => !KNOWN.includes(k));
   const sender = isCommand || event?.sender === true;
   return (
-    <div className="oas:flex oas:flex-col oas:gap-3 oas:rounded-md oas:border oas:p-2" role="group" aria-label={`Matcher ${id}`}>
+    <div className="oas:flex oas:flex-col oas:gap-3 oas:rounded-md oas:border oas:p-2" role="group" aria-label={`Event or command ${id}`}>
       <div className="oas:flex oas:items-center oas:gap-1.5">
         <OptionSelect
           aria-label={`${id} kind`}
@@ -64,7 +52,7 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; m
           }}
         />
         {readOnly ? null : (
-          <Button type="button" variant="ghost" size="icon" aria-label={`Remove matcher ${id}`} onClick={onRemove}>
+          <Button type="button" variant="ghost" size="icon" aria-label={`Remove event or command ${id}`} onClick={onRemove}>
             <Trash2Icon aria-hidden />
           </Button>
         )}
@@ -122,6 +110,13 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; m
 function CaseEditor({ ctx, name, matchers, cases, onCases }: { ctx: Context; name: string; matchers: Match[]; cases: Cases; onCases: (next: Cases) => void }) {
   const [text, setText] = useState(name);
   const [error, setError] = useState<string>();
+  // Undo or the YAML can rename the case under the field; then it shows the new name.
+  const [seen, setSeen] = useState(name);
+  if (name !== seen) {
+    setSeen(name);
+    setText(name);
+    setError(undefined);
+  }
   const commit = () => {
     if (text === name) return setError(undefined);
     if (!CASE_NAME.test(text)) return setError('Use lowercase letters, digits and underscores, starting with a letter.');
@@ -133,7 +128,12 @@ function CaseEditor({ ctx, name, matchers, cases, onCases }: { ctx: Context; nam
   const setMatchers = (next: Match[]) => onCases({ ...cases, [name]: next });
   return (
     <div className="oas:flex oas:flex-col oas:gap-3 oas:rounded-md oas:border oas:bg-muted/30 oas:p-3" role="group" aria-label={`Case ${name}`}>
-      <FieldRow label="Outcome name" htmlFor={`case-${name}`} description="The wait's outcome when any matcher below matches." error={error}>
+      <FieldRow
+        label={ctx.kind === 'wait' ? 'Outcome name' : 'Reason name'}
+        htmlFor={`case-${name}`}
+        description={ctx.kind === 'wait' ? "The wait's outcome when any event or command below happens." : 'Why the run was cancelled, when any event or command below happens.'}
+        error={error}
+      >
         <div className="oas:flex oas:gap-1.5">
           <Input
             id={`case-${name}`}
@@ -147,7 +147,6 @@ function CaseEditor({ ctx, name, matchers, cases, onCases }: { ctx: Context; nam
                 e.preventDefault();
                 commit();
               } else if (e.key === 'Escape') {
-                e.stopPropagation();
                 setText(name);
                 setError(undefined);
               }
@@ -160,26 +159,26 @@ function CaseEditor({ ctx, name, matchers, cases, onCases }: { ctx: Context; nam
           )}
         </div>
       </FieldRow>
-      {matchers.length === 0 ? <p className="oas:text-sm oas:text-destructive">List at least one matcher.</p> : null}
+      {matchers.length === 0 ? <p className="oas:text-sm oas:text-destructive">List at least one event or command.</p> : null}
       {matchers.map((m, i) => (
         <MatcherEditor key={i} ctx={ctx} id={`${name} ${i + 1}`} match={m} onChange={(next) => setMatchers(matchers.map((x, j) => (j === i ? next : x)))} onRemove={() => setMatchers(matchers.filter((_x, j) => j !== i))} />
       ))}
       {ctx.readOnly ? null : (
         <Button type="button" variant="outline" size="sm" className="oas:self-start" onClick={() => setMatchers([...matchers, { command: 'approve' }])}>
-          <PlusIcon aria-hidden /> Add a matcher to {name}
+          <PlusIcon aria-hidden /> Add an event or command to {name}
         </Button>
       )}
     </div>
   );
 }
 
-/** True when every case holds only matchers the editor can show whole. */
+/** True when every case holds only events and commands the editor can show whole. */
 export function casesEditable(cases: unknown): cases is Cases {
   if (typeof cases !== 'object' || cases === null || Array.isArray(cases)) return false;
   return Object.values(cases).every((list) => Array.isArray(list) && list.every((m) => typeof m === 'object' && m !== null && !Array.isArray(m) && !((m as Match).event !== undefined && (m as Match).command !== undefined)));
 }
 
-/** Named outcomes, each a list of matchers: the shape of a wait's `for` and of `cancel_on`. */
+/** Named outcomes, each a list of events and commands: the shape of a wait's `for` and of `cancel_on`. */
 export function CasesEditor({ label, value, onChange, ...ctx }: Context & { label: string; value: Cases | undefined; onChange: (next: Cases | undefined) => void }) {
   const cases = value ?? {};
   const names = Object.keys(cases);

@@ -1,4 +1,5 @@
-import type { Connection, Integration, IntegrationKind, Repository, WorkflowDefinition } from '../api';
+import type { Connection, Integration, Repository, WorkflowDefinition } from '../api';
+import { integrationKinds } from '../designer/inspector/integration-input';
 import { listSteps, stepAt, updateStep } from '../designer/model';
 import { setSetting, settingValue } from './settings';
 
@@ -14,10 +15,6 @@ export interface Need {
 
 const SETTING = /^\{\{\s*settings\.([a-z][a-z0-9_]*)\s*\}\}$/;
 
-const CHAT: readonly IntegrationKind[] = ['slack', 'mattermost', 'discord'];
-
-/** The kinds of integration that fit a step: chat services for the notify steps, else HTTP. */
-export const kindsOf = (uses: string): readonly IntegrationKind[] => (uses.startsWith('notify.') ? CHAT : ['http']);
 
 /** Where a template names an integration or a repository, whatever it names: it is the creator's to choose, never preset. */
 export function needsOf(definition: WorkflowDefinition): Need[] {
@@ -39,7 +36,7 @@ export function needsOf(definition: WorkflowDefinition): Need[] {
 
 /** The choices for a need: integrations of a fitting kind by name, or repositories as `connection:owner/name`. */
 export function choicesFor(need: Need, integrations: readonly Integration[], repositories: readonly Repository[], connections: readonly Connection[]): { value: string; label: string }[] {
-  if (need.input === 'integration') return integrations.filter((i) => kindsOf(need.uses).includes(i.kind)).map((i) => ({ value: i.name, label: `${i.name} (${i.kind})` }));
+  if (need.input === 'integration') return integrations.filter((i) => integrationKinds(need.uses).includes(i.kind)).map((i) => ({ value: i.name, label: `${i.name} (${i.kind})` }));
   return repositories.flatMap((r) => {
     const c = connections.find((x) => x.id === r.connection_id);
     return c ? [{ value: `${c.name}:${r.full_name}`, label: r.full_name }] : [];

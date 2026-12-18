@@ -110,7 +110,7 @@ func TestChangesFlag(t *testing.T) {
 		// Takes only the assistant's own account off an issue.
 		"forge.unassign_assistant",
 	}
-	changes := []string{"forge.add_labels", "forge.assign", "forge.set_issue_type", "forge.open_pull", "forge.create_issue", "fix.push_and_reply"}
+	changes := []string{"forge.add_labels", "forge.assign", "forge.set_issue_type", "forge.open_pull", "forge.open_issue", "fix.push_and_reply"}
 	for _, st := range MustCatalog().Steps {
 		switch {
 		case st.Changes && !st.Writes:
@@ -132,9 +132,9 @@ func TestCatalogOrder(t *testing.T) {
 	for _, st := range MustCatalog().Steps {
 		ids = append(ids, st.ID)
 	}
-	want := []string{"agent", "http.request", "notify.send", "start_workflow", "forge.comment", "forge.add_labels", "forge.assign",
-		"forge.unassign_assistant", "forge.set_issue_type", "forge.create_issue", "forge.open_pull", "review", "review.post", "triage",
-		"triage.post", "enrich", "fix.plan", "fix.post_plan", "fix.implement", "fix.feedback", "fix.push_and_reply", "fix.hand_over", "fix.post_status"}
+	want := []string{"agent.run", "http.request", "notify.send", "workflow.start", "forge.comment", "forge.add_labels", "forge.assign",
+		"forge.unassign_assistant", "forge.set_issue_type", "forge.open_issue", "forge.open_pull", "review.run", "review.post", "triage.run",
+		"triage.post", "enrich.run", "fix.plan", "fix.post_plan", "fix.implement", "fix.answer_feedback", "fix.push_and_reply", "fix.hand_over", "fix.post_status"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("catalog order = %v, want %v", ids, want)
 	}

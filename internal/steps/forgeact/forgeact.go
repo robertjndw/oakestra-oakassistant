@@ -1,10 +1,7 @@
 package forgeact
 
 import (
-	"encoding/json"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -18,6 +15,7 @@ const (
 	SetIssueTypeStep = "forge.set_issue_type"
 	OpenPullStep     = "forge.open_pull"
 	UnassignStep     = "forge.unassign_assistant"
+	OpenIssueStep    = "forge.open_issue"
 )
 
 // target is the issue or pull request an action writes to: the on input, or
@@ -37,7 +35,7 @@ func target(env steps.Env) (forge.Subject, error) {
 		return forge.Subject{}, steps.Fail("The step can only act on an item of the repository the run is about.",
 			fmt.Errorf("on names %q, the run is on %q", repo, env.RepositoryRef))
 	}
-	n, ok := intOf(m["number"])
+	n, ok := steps.Int(m["number"])
 	if !ok || n < 1 {
 		return forge.Subject{}, steps.Fail("The item to act on has no number.", nil)
 	}
@@ -48,50 +46,4 @@ func target(env steps.Env) (forge.Subject, error) {
 		return forge.PullSubject(n), nil
 	}
 	return forge.Subject{}, steps.Fail("The item to act on is neither an issue nor a pull request.", nil)
-}
-
-func intOf(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), true
-	case float64:
-		return int(n), true
-	case json.Number:
-		i, err := n.Int64()
-		return int(i), err == nil
-	}
-	return 0, false
-}
-
-// stringList reads a list of strings input, dropping blanks and repeats
-// (case-insensitively, first spelling wins).
-func stringList(v any) []string {
-	var raw []any
-	switch t := v.(type) {
-	case []any:
-		raw = t
-	case []string:
-		for _, s := range t {
-			raw = append(raw, s)
-		}
-	}
-	var out []string
-	for _, e := range raw {
-		s, ok := e.(string)
-		s = strings.TrimSpace(s)
-		if !ok || s == "" || slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, s) }) {
-			continue
-		}
-		out = append(out, s)
-	}
-	return out
-}
-
-func boolInput(in map[string]any, name string, def bool) bool {
-	if b, ok := in[name].(bool); ok {
-		return b
-	}
-	return def
 }

@@ -61,7 +61,7 @@ func TestSecretBoxEmptyMeansUnset(t *testing.T) {
 
 func TestSecretBoxRejects(t *testing.T) {
 	box := testBox(t, 1)
-	sealed := box.Seal([]byte("private key"), "connections.private_key:c_1")
+	sealed := box.Seal([]byte("private key"), "connections.secret:c_1")
 	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(sealed, sealedPrefix))
 	if err != nil {
 		t.Fatal(err)
@@ -78,14 +78,14 @@ func TestSecretBoxRejects(t *testing.T) {
 		sealed string
 		aad    string
 	}{
-		{"wrong key", testBox(t, 2), sealed, "connections.private_key:c_1"},
-		{"wrong aad", box, sealed, "connections.private_key:c_2"},
-		{"tampered ciphertext", box, flip(len(raw) - 1), "connections.private_key:c_1"},
-		{"tampered nonce", box, flip(0), "connections.private_key:c_1"},
-		{"truncated", box, sealed[:len(sealedPrefix)+10], "connections.private_key:c_1"},
-		{"not base64", box, sealedPrefix + "!!!", "connections.private_key:c_1"},
-		{"unknown version", box, "v9:" + strings.TrimPrefix(sealed, sealedPrefix), "connections.private_key:c_1"},
-		{"plaintext", box, "private key", "connections.private_key:c_1"},
+		{"wrong key", testBox(t, 2), sealed, "connections.secret:c_1"},
+		{"wrong aad", box, sealed, "connections.secret:c_2"},
+		{"tampered ciphertext", box, flip(len(raw) - 1), "connections.secret:c_1"},
+		{"tampered nonce", box, flip(0), "connections.secret:c_1"},
+		{"truncated", box, sealed[:len(sealedPrefix)+10], "connections.secret:c_1"},
+		{"not base64", box, sealedPrefix + "!!!", "connections.secret:c_1"},
+		{"unknown version", box, "v9:" + strings.TrimPrefix(sealed, sealedPrefix), "connections.secret:c_1"},
+		{"plaintext", box, "private key", "connections.secret:c_1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

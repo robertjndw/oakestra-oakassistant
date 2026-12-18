@@ -2,17 +2,17 @@
 # the assistant answers it without any repository and posts question and
 # answer to the team's chat.
 #
-# The chat integration is a setting whose value is a placeholder: the
+# The chat service is a setting whose value is a placeholder: the
 # workflow cannot be saved until it names a Slack, Mattermost or Discord
-# integration set up under Integrations.
+# service set up under Integrations.
 name: Question to chat
 description: Answers a question from a form and posts the answer to the team's chat.
 settings:
   chat:
     value: team-chat
     type: text
-    label: Chat integration
-    help: Where the answer goes, as the integration is called under Integrations.
+    label: Chat service
+    help: Where the answer goes, as the service is called under Integrations.
 triggers:
   - id: ask
     event: manual.started
@@ -25,7 +25,7 @@ triggers:
           max_length: 4000
 steps:
   - id: answer
-    uses: agent
+    uses: agent.run
     with:
       workspace: none
       prompt: |-

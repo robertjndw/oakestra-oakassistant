@@ -164,7 +164,7 @@ function WorstLabels({ labels }: { labels: LabelOutcome[] }) {
       </div>
       <p className={captionClassName}>
         A label that is often removed or missed is a good candidate for a label
-        instruction in the settings of the workflow.
+        instruction in the workflow's triage step.
       </p>
     </Subsection>
   );
@@ -281,7 +281,7 @@ export function TriageOutcomesSection({
     >
       <QueryState query={outcomes} scope="section" errorTitle="Could not load the triage results">
         {(data) => {
-          const windows = data.windows.filter((w) => w.uses === 'triage');
+          const windows = data.windows.filter((w) => w.uses === 'triage.run');
           return windows.length === 0 ? (
             <EmptyState size="sm" icon={<ListChecksIcon />} title="No triage step" description="This workflow has no step that triages." />
           ) : (

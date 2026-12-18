@@ -4,32 +4,26 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 )
 
-// CommandName is the comment command that asks for enrichment.
-const CommandName = "enrich"
-
-// Marker is the hidden key of the enrichment comment on an issue.
-const Marker = "oakassistant:" + featurekit.BugEnrichmentID
-
 // Option defaults.
 const (
-	DefaultReproducedLabel      = "reproduced"
-	DefaultCannotReproduceLabel = "cannot-reproduce"
+	DefaultReproducedLabel    = "reproduced"
+	DefaultNotReproducedLabel = "cannot-reproduce"
 )
 
 // Options are the enrich step's label inputs. Pointers tell an absent input
 // (default) from an explicit "" (off).
 type Options struct {
-	// ReproducedLabel and CannotReproduceLabel are the verdict label after
+	// ReproducedLabel and NotReproducedLabel are the verdict label after
 	// a reproduction attempt, if the repository has them; "" turns either
 	// off.
-	ReproducedLabel      *string
-	CannotReproduceLabel *string
+	ReproducedLabel    *string
+	NotReproducedLabel *string
 }
 
 func orDefault(p *string, def string) string {
@@ -44,9 +38,9 @@ func (o Options) ReproducedLabelName() string {
 	return orDefault(o.ReproducedLabel, DefaultReproducedLabel)
 }
 
-// CannotReproduceLabelName is the label for a bug that did not reproduce.
-func (o Options) CannotReproduceLabelName() string {
-	return orDefault(o.CannotReproduceLabel, DefaultCannotReproduceLabel)
+// NotReproducedLabelName is the label for a bug that did not reproduce.
+func (o Options) NotReproducedLabelName() string {
+	return orDefault(o.NotReproducedLabel, DefaultNotReproducedLabel)
 }
 
 // Run is what the runner reported about the job, which decides whether a
@@ -67,14 +61,14 @@ type Analysis struct {
 	// Notes say what was dropped or fell back.
 	Notes []string
 	// Repro is the reproduction attempt that stays, nil when none counts.
-	Repro *featurekit.ReproductionAttempt
+	Repro *kit.ReproductionAttempt
 }
 
 // Analyse renders the comment for res. Whether commands ran is the
 // runner's word, not the model's: a verdict from a job whose runner offered
 // no run tool, or in which no run call happened, was made up and is
 // dropped.
-func Analyse(res featurekit.EnrichResult, r Run, caps forge.Capabilities) Analysis {
+func Analyse(res kit.EnrichResult, r Run, caps forge.Capabilities) Analysis {
 	var notes []string
 	repro := res.Reproduction
 	mode := modeStatic
@@ -87,7 +81,7 @@ func Analyse(res featurekit.EnrichResult, r Run, caps forge.Capabilities) Analys
 		mode = modeNoSandbox
 	}
 	if repro != nil && mode != modeReproduced {
-		notes = append(notes, "Dropped the reproduction verdict: no command ran in this job.")
+		notes = append(notes, "Dropped the reproduction verdict: no command ran in this step.")
 		repro = nil
 	}
 	if mode == modeNoSandbox {
@@ -116,33 +110,33 @@ const (
 // checks it against the repository (forge.add_labels does).
 func VerdictLabelName(o Options, verdict string) string {
 	switch verdict {
-	case featurekit.VerdictReproduced:
+	case kit.VerdictReproduced:
 		return o.ReproducedLabelName()
-	case featurekit.VerdictNotReproduced:
-		return o.CannotReproduceLabelName()
+	case kit.VerdictNotReproduced:
+		return o.NotReproducedLabelName()
 	}
 	return ""
 }
 
 var severityText = map[string]string{
-	featurekit.BugSeverityCritical: "critical",
-	featurekit.BugSeverityHigh:     "high",
-	featurekit.BugSeverityMedium:   "medium",
-	featurekit.BugSeverityLow:      "low",
-	featurekit.BugSeverityUnknown:  "unknown",
+	kit.BugSeverityCritical: "critical",
+	kit.BugSeverityHigh:     "high",
+	kit.BugSeverityMedium:   "medium",
+	kit.BugSeverityLow:      "low",
+	kit.BugSeverityUnknown:  "unknown",
 }
 
 var verdictText = map[string]string{
-	featurekit.VerdictReproduced:    "reproduced",
-	featurekit.VerdictNotReproduced: "not reproduced",
-	featurekit.VerdictInconclusive:  "inconclusive",
+	kit.VerdictReproduced:    "reproduced",
+	kit.VerdictNotReproduced: "not reproduced",
+	kit.VerdictInconclusive:  "inconclusive",
 }
 
 // Render writes the comment: the short parts in the open, the long ones in
 // <details>. Model text goes through SafeText (no mentions, no hidden
 // markers); paths and SHAs are code spans; commands and the log are code
 // blocks.
-func Render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, mode string) string {
+func Render(res kit.EnrichResult, repro *kit.ReproductionAttempt, mode string) string {
 	var b strings.Builder
 	b.WriteString("**OakAssistant bug report notes**\n\n")
 	switch mode {
@@ -151,12 +145,12 @@ func Render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 	case modeNoAttempt:
 		b.WriteString("_Reproduction was possible, but the agent did not report an attempt; this is a static analysis._\n\n")
 	case modeNoSandbox:
-		b.WriteString("_Reproduction is enabled for this repository, but the job runner could not run commands in a " +
+		b.WriteString("_Reproduction is switched on for this step, but the runner could not run commands in a " +
 			"separate sandbox (its privilege separation was not active or it could not confine commands without network), so this is a static analysis only._\n\n")
 	default:
 		b.WriteString("_Static analysis of the report and the code; nothing was run._\n\n")
 	}
-	restatement, _ := safetext.Clip(strings.TrimSpace(res.Restatement), featurekit.MaxRestatement)
+	restatement, _ := safetext.Clip(strings.TrimSpace(res.Restatement), kit.MaxRestatement)
 	b.WriteString(safetext.SafeText(restatement))
 	sev := severityText[res.Severity]
 	if sev == "" {
@@ -167,13 +161,13 @@ func Render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 	if len(res.MissingInformation) > 0 {
 		b.WriteString("\n**Missing information.** It would help if the reporter added:\n")
 		for _, m := range res.MissingInformation {
-			fmt.Fprintf(&b, "- [ ] %s\n", safetext.Line(m, featurekit.MaxMissingInfoItem))
+			fmt.Fprintf(&b, "- [ ] %s\n", safetext.Line(m, kit.MaxMissingInfoItem))
 		}
 	}
 	if len(res.SuspectedFiles) > 0 {
 		fmt.Fprintf(&b, "\n<details><summary>Suspected files (%d)</summary>\n\n", len(res.SuspectedFiles))
 		for _, f := range res.SuspectedFiles {
-			fmt.Fprintf(&b, "- %s: %s\n", safetext.Code(forge.CleanPath(f.Path)), safetext.Line(f.Reason, featurekit.MaxReasonLen))
+			fmt.Fprintf(&b, "- %s: %s\n", safetext.Code(forge.CleanPath(f.Path)), safetext.Line(f.Reason, kit.MaxReasonLen))
 		}
 		b.WriteString("\n</details>\n")
 	}
@@ -181,12 +175,12 @@ func Render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 		fmt.Fprintf(&b, "\n<details><summary>Suspected commits (%d)</summary>\n\n", len(res.SuspectedCommits))
 		b.WriteString("Suspected from the history of the files above, not confirmed causes.\n\n")
 		for _, c := range res.SuspectedCommits {
-			fmt.Fprintf(&b, "- %s %s: %s\n", safetext.Code(c.SHA), safetext.Line(c.Summary, featurekit.MaxCommitSummary),
-				safetext.Line(c.Reason, featurekit.MaxReasonLen))
+			fmt.Fprintf(&b, "- %s %s: %s\n", safetext.Code(c.SHA), safetext.Line(c.Summary, kit.MaxCommitSummary),
+				safetext.Line(c.Reason, kit.MaxReasonLen))
 		}
 		b.WriteString("\n</details>\n")
 	}
-	recipe, _ := safetext.Clip(strings.TrimSpace(res.ReproductionRecipe), featurekit.MaxRecipe)
+	recipe, _ := safetext.Clip(strings.TrimSpace(res.ReproductionRecipe), kit.MaxRecipe)
 	b.WriteString("\n<details><summary>Suggested minimal reproduction</summary>\n\n")
 	b.WriteString(safetext.SafeText(recipe))
 	b.WriteString("\n\n</details>\n")
@@ -198,7 +192,7 @@ func Render(res featurekit.EnrichResult, repro *featurekit.ReproductionAttempt, 
 			b.WriteString("\n\n")
 		}
 		if n := strings.TrimSpace(repro.Notes); n != "" {
-			notes, _ := safetext.Clip(n, featurekit.MaxReproNotes)
+			notes, _ := safetext.Clip(n, kit.MaxReproNotes)
 			b.WriteString(safetext.SafeText(notes))
 			b.WriteString("\n\n")
 		}

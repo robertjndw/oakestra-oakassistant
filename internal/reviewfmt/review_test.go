@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 func TestCodeFenceOutlastsBackticks(t *testing.T) {
@@ -18,7 +18,7 @@ func TestCodeFenceOutlastsBackticks(t *testing.T) {
 }
 
 func TestStats(t *testing.T) {
-	got := stats([]featurekit.ReviewFinding{{Severity: "nit"}, {Severity: "critical"}, {Severity: "nit"}, {Severity: "odd"}})
+	got := stats([]kit.ReviewFinding{{Severity: "nit"}, {Severity: "critical"}, {Severity: "nit"}, {Severity: "odd"}})
 	if got != "Findings: 1 critical, 2 nit, 1 other" {
 		t.Errorf("stats = %q", got)
 	}
@@ -40,7 +40,7 @@ func TestTemplateValidation(t *testing.T) {
 		{"unknown named", "{{title}} {{author}} {{who}} {{author}}", false, "{{author}}, {{who}};"},
 		{"summary name in a comment", "{{findings}}", false, "{{findings}}"},
 		{"unclosed", "{{title}} {{body", false, "without a closing"},
-		{"marker", "x <!-- oakassistant:pr_review:abc -->", true, "must not contain"},
+		{"marker", "x <!-- oakassistant:review:abc -->", true, "must not contain"},
 		{"too long", strings.Repeat("é", MaxCommentTemplate+1), false, "at most 2000 characters"},
 		{"lone closing braces are text", "a }} b {{title}}", false, ""},
 		{"suggestion after text", "Fix: {{suggestion}}", false, "must have {{suggestion}} on a line of its own"},

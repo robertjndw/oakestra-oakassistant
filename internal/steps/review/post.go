@@ -24,7 +24,7 @@ var (
 )
 
 // postClaim is what Run saves before it writes: the head commit it is about
-// to review. The forge recognises its own earlier review by the bot's login
+// to review. The code host recognises its own earlier review by the bot's login
 // and the head (forge.PostedReview.AlreadyPosted), which cannot tell a
 // review this step wrote before a crash from one an earlier run wrote; the
 // claim can, so a retried step reports what it did.
@@ -49,17 +49,17 @@ func (*Post) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.
 	if v.HeadSHA == "" {
 		return steps.Result{}, steps.Fail("The review does not say which commit it is about.", errors.New("the review has no head commit"))
 	}
-	maxInline := intInput(env.Inputs, "max_inline_comments", reviewfmt.DefaultMaxInlineComments)
+	maxInline := steps.IntInput(env.Inputs, "max_inline_comments", reviewfmt.DefaultMaxInlineComments)
 	plan, err := reviewfmt.Build(ctx, env.Forge, env.Repository.Repo, env.Item.Subject.Number, reviewfmt.Input{
-		Result:  featurekitResult(v),
+		Result:  kitResult(v),
 		HeadSHA: v.HeadSHA,
 		Layout: reviewfmt.Layout{
-			InlineMinSeverity: stringInput(env.Inputs, "inline_min_severity"),
+			InlineMinSeverity: steps.StringInput(env.Inputs, "inline_min_severity"),
 			MaxInlineComments: &maxInline,
-			CommentTemplate:   stringInput(env.Inputs, "comment_template"),
-			SummaryTemplate:   stringInput(env.Inputs, "summary_template"),
+			CommentTemplate:   steps.StringInput(env.Inputs, "comment_template"),
+			SummaryTemplate:   steps.StringInput(env.Inputs, "summary_template"),
 		},
-		RequestChanges: boolInput(env.Inputs, "request_changes", true),
+		RequestChanges: steps.BoolInput(env.Inputs, "request_changes", false),
 	})
 	if err != nil {
 		return steps.Result{}, err
@@ -95,7 +95,7 @@ func (*Post) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.
 		pv.AlreadyPosted, pv.Posted = false, true
 		pv.Notes = append(pv.Notes, "The review had been posted already before the step was tried again.")
 	case posted.AlreadyPosted:
-		note = "The forge already had a review of this head commit; nothing new was posted."
+		note = "The code host already had a review of this head commit; nothing new was posted."
 	}
 	// The review is out either way, so a failure to take the handle's
 	// request off is only a note.
@@ -174,7 +174,7 @@ func PostBlock() steps.Block {
 		Description: "Posts a review on the run's pull request: one per head commit, never an approval.",
 		Inputs: []workflow.Input{
 			{Name: "review", Type: "review", Required: true, Description: "The review step's result."},
-			{Name: "request_changes", Type: workflow.TypeBoolean, Default: true,
+			{Name: "request_changes", Type: workflow.TypeBoolean, Default: false,
 				Description: "Lets the review request changes when the model says so; off, it always comments."},
 			{Name: "inline_min_severity", Type: workflow.TypeString, Default: "minor", Enum: []string{"critical", "major", "minor", "nit"},
 				Description: "The least severe finding still placed on a line; less severe ones go to a collapsed section."},

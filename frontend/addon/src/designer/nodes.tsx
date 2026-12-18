@@ -1,17 +1,17 @@
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, type EdgeProps, type NodeProps, Position, useConnection } from '@xyflow/react';
-import { StatusDot } from '@oakestra/ui';
+import { plural, StatusDot } from '@oakestra/ui';
 import { CircleAlertIcon, ContainerIcon, PlusIcon } from 'lucide-react';
 import { type DragEvent, type MouseEvent, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 
 import type { Condition, Trigger, WorkflowStep } from '../api/types';
 import type { Mark } from '../assistant/changes';
-import { conditionWords, eventOf, isFilter, matchWords, runsInContainer, titleOf, triggerTitle } from './catalog';
+import { CONTAINER_TEXT, conditionWords, eventOf, isFilter, matchWords, runsInContainer, titleOf, triggerTitle } from './catalog';
 import { DRAG_TYPE, useDesigner } from './context';
 import { EdgeData } from './edge-data';
 import { NamedIcon } from './icons';
 import { type FlowData, type FlowEdge, type FlowNode, SIZE, type Slot } from './layout';
 import { lacksSecret, savedTrigger, triggerState } from './live';
-import { moveOnto, repositoryOf, stepAt } from './model';
+import { moveOnto, repositoryName, repositoryOf, stepAt, triggerIndexOf } from './model';
 import { StateMark } from './run-overlay';
 
 // An outline outside the border, so it shows beside the selection ring and the problem border; solid for
@@ -117,7 +117,7 @@ function Card({
         {subtitle}
       </span>
       {problems ? (
-        <span className="oas:absolute oas:-top-2 oas:-right-2 oas:flex oas:size-5 oas:items-center oas:justify-center oas:rounded-full oas:bg-destructive oas:text-destructive-foreground" role="img" aria-label={`${problems} ${problems === 1 ? 'problem' : 'problems'}`}>
+        <span className="oas:absolute oas:-top-2 oas:-right-2 oas:flex oas:size-5 oas:items-center oas:justify-center oas:rounded-full oas:bg-destructive oas:text-destructive-foreground" role="img" aria-label={plural(problems, 'problem')}>
           <CircleAlertIcon className="oas:size-3.5" aria-hidden />
         </span>
       ) : null}
@@ -125,9 +125,6 @@ function Card({
   );
 }
 
-export const CONTAINER_TEXT = 'Runs in its own container on Oakestra';
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** One line on what a control step does, for the card's subtitle. */
 function detailOf(step: WorkflowStep, fallback?: string): string | undefined {
@@ -192,13 +189,6 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
   );
 }
 
-/**
- * `connection:owner/name` as people say it: the name on the forge. A connection's name may hold
- * anything, colons and spaces included ("GitHub App"), while a repository's name holds no colon, so
- * the cut is at the last one.
- */
-export const repositoryName = (ref: string): string => ref.slice(ref.lastIndexOf(':') + 1);
-
 /** What a trigger without an item is about, in one line: its schedule, its id or what its event means. */
 function triggerDetail(trigger: Trigger, description: string | undefined): string | undefined {
   const cron = trigger.with?.cron;
@@ -223,11 +213,11 @@ function LiveTag({ state }: { state: 'active' | 'off' | undefined }) {
 export function TriggerNode({ data }: NodeProps<FlowNode>) {
   const { def, catalog, problems, selected, marks, live } = useDesigner();
   const path = data.path ?? '';
-  const trigger = def.triggers?.[Number(/\[(\d+)\]/.exec(path)?.[1])];
+  const index = triggerIndexOf(path) ?? -1;
+  const trigger = def.triggers?.[index];
   if (!trigger) return null;
   const repository = repositoryOf(trigger);
   const title = triggerTitle(catalog, trigger);
-  const index = Number(/\[(\d+)\]/.exec(path)?.[1]);
   const state = triggerState(trigger, index, live);
   if (repository) {
     const names = repository.repositories.map(repositoryName);
@@ -242,7 +232,7 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
           problems={problems.byNode.get(path)?.length}
           mark={marks?.get(path)}
           icon="folder-git-2"
-          title="Repository"
+          title={title}
           subtitle={line}
           subtitleTitle={[names.join(', '), events.join(', ')].filter(Boolean).join('\n') || line}
           subtitleTone={missing ? 'destructive' : 'muted'}
@@ -396,12 +386,13 @@ export function TriggerSlotNode({ data }: NodeProps<FlowNode>) {
   );
 }
 
-export function SlotEdge({ id, source, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, label, data }: EdgeProps<FlowEdge>) {
+export function SlotEdge({ id, source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, label, data }: EdgeProps<FlowEdge>) {
   const [path, midX, midY] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 12 });
   const slot = data?.slot;
   // An arm's name and its plus sit right above the arm's first step, so it is clear which arm they belong to.
   const x = label ? targetX : midX;
-  const button = useSlotButton(slot);
+  // An empty list's placeholder is its one add control; a plus on the lines into and out of it would add at the same place.
+  const button = useSlotButton(source.startsWith('slot:') || target.startsWith('slot:') ? undefined : slot);
   const { def } = useDesigner();
   // A repeat's flow leaves inside its frame, so the data waits until it is past the border.
   const dataY = sourceY + (source.startsWith('join:') && data?.from && stepAt(def, data.from)?.repeat ? SIZE.pad + 18 : 22);
@@ -437,4 +428,3 @@ export function SlotEdge({ id, source, sourceX, sourceY, targetX, targetY, sourc
   );
 }
 
-export type { FlowData };

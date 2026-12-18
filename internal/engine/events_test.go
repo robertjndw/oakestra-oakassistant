@@ -163,7 +163,7 @@ func TestConcurrentDeliveryOfOneEvent(t *testing.T) {
 
 func TestIfRunningSkipRefusesASecondRun(t *testing.T) {
 	h := newHarness(t)
-	is, r := h.startFix("fix-issue")
+	is, r := h.startFix("fix-with-approval")
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 	h.settle()
 	h.wantRun(r.ID, StateWaiting, "")
@@ -182,7 +182,7 @@ func TestIfRunningSkipRefusesASecondRun(t *testing.T) {
 
 func TestEarlyCommands(t *testing.T) {
 	h := newHarness(t)
-	h.save(template(t, "fix-issue"))
+	h.save(template(t, "fix-with-approval"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak fix"))
 	h.do(func(e *Engine) error { return e.Tick(t.Context()) })
@@ -235,7 +235,7 @@ func TestEarlyCommands(t *testing.T) {
 
 func TestThumbsUpBeforeARevisionIsIgnored(t *testing.T) {
 	h := newHarness(t)
-	is, r := h.startFix("fix-issue")
+	is, r := h.startFix("fix-with-approval")
 	post := h.wantStep(r.ID, "post", StateDone, "")
 	id, _ := post.Outputs["comment"].(map[string]any)["id"].(int64)
 	h.forge.React(repoA, id, "maint", forge.ReactionThumbsUp)
@@ -264,7 +264,7 @@ func TestThumbsUpBeforeARevisionIsIgnored(t *testing.T) {
 func TestFloodCaps(t *testing.T) {
 	t.Run("per repository under concurrent triggers", func(t *testing.T) {
 		h := newHarness(t)
-		if err := store.PutSetting(t.Context(), h.db, store.SettingMaxAutoJobsPerRepo, 2); err != nil {
+		if err := store.PutSetting(t.Context(), h.db, store.SettingMaxAutoRunsPerRepo, 2); err != nil {
 			t.Fatal(err)
 		}
 		h.save(template(t, "triage"))
@@ -308,10 +308,10 @@ func TestFloodCaps(t *testing.T) {
 	})
 	t.Run("waiting runs do not count; per author and hour", func(t *testing.T) {
 		h := newHarness(t)
-		if err := store.PutSetting(t.Context(), h.db, store.SettingMaxAutoJobsPerRepo, 1); err != nil {
+		if err := store.PutSetting(t.Context(), h.db, store.SettingMaxAutoRunsPerRepo, 1); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.PutSetting(t.Context(), h.db, store.SettingMaxAutoJobsPerAuthorHour, 2); err != nil {
+		if err := store.PutSetting(t.Context(), h.db, store.SettingMaxAutoRunsPerAuthorHour, 2); err != nil {
 			t.Fatal(err)
 		}
 		h.save(template(t, "fix-now"))
@@ -337,12 +337,12 @@ func TestFloodCaps(t *testing.T) {
 
 func TestRunKeepsItsVersion(t *testing.T) {
 	h := newHarness(t)
-	_, r := h.startFix("fix-issue")
+	_, r := h.startFix("fix-with-approval")
 	w, err := h.e.Workflow(t.Context(), r.WorkflowID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := template(t, "fix-issue")
+	d := template(t, "fix-with-approval")
 	if err := d.SetSetting("plan_expiry_days", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestDecisions(t *testing.T) {
 
 func TestDryRun(t *testing.T) {
 	h := newHarness(t)
-	w := h.save(template(t, "fix-issue"))
+	w := h.save(template(t, "fix-with-approval"))
 	is := h.issue("alice", "Crash", "It crashes.")
 	r, err := h.e.Start(t.Context(), StartRequest{WorkflowID: w.ID, RepositoryID: h.repo.ID, Subject: forge.IssueSubject(is.Number),
 		DryRun: true, By: "admin"})
@@ -509,7 +509,7 @@ func TestSaveChecks(t *testing.T) {
 				Events: []workflow.Match{{Command: "go", On: workflow.OnIssue}}}}}, OncePer: workflow.OncePerEvent,
 			IfRunning: workflow.IfRunningSkip,
 			Steps: []workflow.Step{
-				{ID: "a", Uses: "agent", With: map[string]any{"tools": "edit", "prompt": "Fix it."}},
+				{ID: "a", Uses: "agent.run", With: map[string]any{"tools": "edit", "prompt": "Fix it."}},
 				{ID: "c", Uses: "forge.open_pull", With: map[string]any{"repository": "fake:oak/public",
 					"changes": "{{ steps.a.changes }}", "title": "t"}}}}
 	}
@@ -540,7 +540,7 @@ func TestSaveChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Any second fix template enabled on the repository is refused.
-	for _, id := range []string{"plan-fix", "fix-issue", "fix-now"} {
+	for _, id := range []string{"plan-fix", "fix-with-approval", "fix-now"} {
 		second := template(t, id)
 		second.Name += " 2"
 		second.SetRepositories(repoRefA)
@@ -548,7 +548,7 @@ func TestSaveChecks(t *testing.T) {
 			t.Errorf("second assignment listener %s: %v", id, err)
 		}
 	}
-	b := template(t, "fix-issue")
+	b := template(t, "fix-with-approval")
 	b.Name = "Fix issue 2"
 	b.SetRepositories(repoRefA)
 	off := false
@@ -597,7 +597,7 @@ func TestChangeSetsReleasedWhenTheRunEnds(t *testing.T) {
 	h.behave["forge.open_pull"] = func(context.Context, steps.Env, *steps.Claim) (steps.Result, error) {
 		return steps.Result{}, steps.Retry("The forge is busy.", forge.ErrUnavailable)
 	}
-	is, r := h.startFix("fix-issue")
+	is, r := h.startFix("fix-with-approval")
 	h.handle(h.command(forge.IssueSubject(is.Number), "maint", "/oak approve"))
 	h.settle()
 	code := h.wantStep(r.ID, "code", StateDone, "")

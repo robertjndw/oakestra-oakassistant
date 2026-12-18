@@ -1,6 +1,6 @@
 import { type Platform, useConnections, usePlatforms, useRepositories } from '../api';
 
-/** How the UI names a forge and what OakAssistant is on it. */
+/** How the UI names a code host and what OakAssistant is on it. */
 export interface Wording {
   /** "GitHub". */
   name: string;
@@ -8,11 +8,11 @@ export interface Wording {
   identity: string;
 }
 
-/** For a sentence that starts with a forge's name, which falls back to "the forge". */
+/** For a sentence that starts with a code host's name, which falls back to "the code host". */
 export const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** Used while the descriptors load or when a connection's kind is unknown. */
-export const NEUTRAL_WORDING: Wording = { name: 'the forge', identity: 'connection' };
+/** Used while the descriptors load or when an account's kind is unknown. */
+export const NEUTRAL_WORDING: Wording = { name: 'the code host', identity: 'account' };
 
 export function wordingOf(kind: string | undefined, platforms: readonly Platform[] | undefined): Wording {
   const platform = platforms?.find((p) => p.kind === kind);

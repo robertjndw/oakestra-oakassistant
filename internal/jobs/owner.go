@@ -49,7 +49,7 @@ type ChangeKeeper interface {
 // Wording is the optional part of an Owner that names a job's work in the
 // sentence of a job that ran out of steps: "The <what> was not finished
 // after 80 steps. Raise the steps for <setting> under Settings". Without
-// it the sentence says "job" and the feature id.
+// it the sentence says "job" and the kit id.
 type Wording interface {
 	StepsWording(j Job) (what, setting string)
 }
@@ -78,8 +78,6 @@ const (
 // leaves it out, the model, the limits, the schema and the reproduction
 // commands.
 type Prepared struct {
-	// Mode is handed to the runner as the spec's mode.
-	Mode     string
 	Subject  jobapi.Subject
 	Comments []jobapi.Comment
 	// Refs: HeadSHA, HeadRef, BaseSHA, BaseRef, DefaultRef, DefaultSHA.
@@ -143,5 +141,5 @@ func (m *Manager) stepsWording(j Job) (what, setting string) {
 	if w, ok := m.owners[j.Owner].(Wording); ok {
 		return w.StepsWording(j)
 	}
-	return "job", j.Feature
+	return "job", j.Kit
 }

@@ -77,6 +77,9 @@ func (Webhook) Path(id string) string { return PathPrefix + id }
 // MinSecret implements triggers.Secretive.
 func (Webhook) MinSecret() int { return MinSecret }
 
+// MaxSecret implements triggers.Secretive.
+func (Webhook) MaxSecret() int { return MaxSecret }
+
 // Manual implements triggers.Trigger: an admin's sample body stands in for
 // a call, so a dry run sees what a real call would bring.
 func (Webhook) Manual(m triggers.ManualStart) (map[string]any, []triggers.Problem) {
@@ -107,7 +110,7 @@ func Block() triggers.Block {
 	return triggers.Block{Impl: Webhook{}, Event: workflow.EventType{
 		Name: Event, Title: "Webhook", Category: workflow.CategoryGeneral, Icon: "webhook", Source: workflow.SourceWebhook, NeedsID: true,
 		TriggerSummary: "Starts when another service sends a request.",
-		Description: "An outside service calls POST /hooks/<address> on the public listener with a JSON body of at most 256 KiB, " +
+		Description: "An outside service calls POST /hooks/<address> on the public address with a JSON body of at most 256 KiB, " +
 			"authenticated with the trigger's secret as Authorization: Bearer or as an X-Hub-Signature-256 HMAC of the body. " +
 			"A delivery id header (X-GitHub-Delivery, Idempotency-Key or X-Delivery-ID) keeps a repeated call from starting a second run. " +
 			"Until an admin sets the secret, every call is refused.",

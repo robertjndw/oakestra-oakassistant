@@ -63,14 +63,10 @@ func HasCapability(header, c string) bool {
 	return false
 }
 
-// Workspaces of a spec.
-const (
-	// WorkspaceRepository, the default (""), checks out Repo.
-	WorkspaceRepository = ""
-	// WorkspaceNone checks nothing out: Repo is empty, there is no clone
-	// token, and the agent has no tool but finish.
-	WorkspaceNone = "none"
-)
+// WorkspaceNone is the spec's workspace for a job that checks nothing out:
+// Repo is empty, there is no clone token, and the agent has no tool but
+// finish. The default ("") checks out Repo.
+const WorkspaceNone = "none"
 
 // Size caps the server enforces.
 const (
@@ -117,24 +113,20 @@ const (
 type Spec struct {
 	JobID        string `json:"job_id"`
 	SessionToken string `json:"session_token,omitempty"`
-	Feature      string `json:"feature"`
-	// Mode is off, suggest or apply; prompts may mention what will happen
-	// with the result.
-	Mode   string `json:"mode"`
-	DryRun bool   `json:"dry_run,omitempty"`
-	// Phase is the step of a feature that runs as several jobs (for
-	// example plan, implement, feedback); the feature defines the values.
+	Kit          string `json:"kit"`
+	// Phase is the step of a step type that runs as several jobs (for
+	// example plan, implement, feedback); the step type defines the values.
 	Phase string `json:"phase,omitempty"`
 	// Model is the resolved model; the proxy enforces it whatever the
 	// runner sends.
 	Model string `json:"model"`
-	// Workspace is WorkspaceRepository or WorkspaceNone.
+	// Workspace is "" (check out Repo) or WorkspaceNone.
 	Workspace string    `json:"workspace,omitempty"`
 	Repo      Repo      `json:"repo"`
 	Subject   Subject   `json:"subject"`
 	Comments  []Comment `json:"comments,omitempty"`
-	// Inputs are feature specific prompt inputs prepared by the server
-	// (featurekit decodes them).
+	// Inputs are prompt inputs specific to the step type prepared by the server
+	// (kit decodes them).
 	Inputs       json.RawMessage `json:"inputs,omitempty"`
 	ToolSet      string          `json:"tool_set"`
 	ResultSchema json.RawMessage `json:"result_schema"`
@@ -213,8 +205,7 @@ type Limits struct {
 	// RunTimeoutSeconds bounds one run command, RunBudgetSeconds all run
 	// commands of the job together. RunMemoryMB is the resident memory all
 	// processes of the run tool may use at once before the runner's
-	// watchdog kills the command; zero (an older server) takes the
-	// runner's default.
+	// watchdog kills the command; zero takes the runner's default.
 	RunTimeoutSeconds int `json:"run_timeout_seconds,omitempty"`
 	RunBudgetSeconds  int `json:"run_budget_seconds,omitempty"`
 	RunMemoryMB       int `json:"run_memory_mb,omitempty"`
@@ -234,7 +225,7 @@ type Reproduction struct {
 
 // Result statuses.
 const (
-	// StatusCompleted: Result holds the feature's result.
+	// StatusCompleted: Result holds the step type's result.
 	StatusCompleted = "completed"
 	// StatusIncomplete: the run ended without a result (Stop, Detail and
 	// ErrorKind say why). It is still a delivered result.

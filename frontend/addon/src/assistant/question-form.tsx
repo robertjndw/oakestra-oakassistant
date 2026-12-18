@@ -82,7 +82,7 @@ function Item({ q, index, state, onChange, onShow }: { q: AssistQuestion; index:
 }
 
 /** The newest assistant turn's questions, answered in one message. */
-export function QuestionForm({ questions, disabled, onSend, onShow }: { questions: AssistQuestion[]; disabled?: boolean; onSend: (message: string) => void; onShow?: (path: string) => void }) {
+export function QuestionForm({ questions, onSend, onShow }: { questions: AssistQuestion[]; onSend: (message: string) => void; onShow?: (path: string) => void }) {
   const [states, setStates] = useState<State[]>(() => questions.map(() => ({ text: '', changing: false })));
   return (
     <form
@@ -98,7 +98,7 @@ export function QuestionForm({ questions, disabled, onSend, onShow }: { question
           <Item key={i} q={q} index={i} state={states[i]!} onChange={(next) => setStates((all) => all.map((s, j) => (j === i ? next : s)))} onShow={onShow} />
         ))}
       </ol>
-      <Button type="submit" size="sm" disabled={disabled}>
+      <Button type="submit" size="sm">
         Send answers
       </Button>
     </form>

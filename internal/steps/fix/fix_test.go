@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/fixplan"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 )
 
@@ -25,7 +25,7 @@ const (
 	base = forgetest.DefaultHeadSHA
 )
 
-var demoPlan = featurekit.FixPlan{Summary: "Stop the retry loop.", Steps: []featurekit.FixStep{{Path: "a.go", Change: "check expiry"}}}
+var demoPlan = kit.FixPlan{Summary: "Stop the retry loop.", Steps: []kit.FixStep{{Path: "a.go", Change: "check expiry"}}}
 
 func setup(t *testing.T) (*forgetest.Fake, steps.Env, forge.Issue) {
 	t.Helper()
@@ -285,17 +285,17 @@ func TestPlanFinalize(t *testing.T) {
 // or closed, and the earlier run's ending goes with it.
 func TestPlanPrepare(t *testing.T) {
 	planOut := map[string]any{"summary": "Old plan.", "steps": []any{map[string]any{"path": "a.go", "change": "x"}}}
-	inputsOf := func(t *testing.T, env steps.Env) featurekit.FixInputs {
+	inputsOf := func(t *testing.T, env steps.Env) kit.FixInputs {
 		t.Helper()
 		p, err := (&Plan{}).Prepare(t.Context(), env)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var in featurekit.FixInputs
+		var in kit.FixInputs
 		if err := json.Unmarshal(p.Inputs, &in); err != nil {
 			t.Fatal(err)
 		}
-		if p.ToolSet != jobapi.ToolSetReadOnly || p.Mode != "suggest" {
+		if p.ToolSet != jobapi.ToolSetReadOnly {
 			t.Errorf("prepared = %+v", p)
 		}
 		return in
@@ -428,7 +428,7 @@ func TestFeedbackRound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var in featurekit.FixInputs
+	var in kit.FixInputs
 	if err := json.Unmarshal(prep.Inputs, &in); err != nil {
 		t.Fatal(err)
 	}

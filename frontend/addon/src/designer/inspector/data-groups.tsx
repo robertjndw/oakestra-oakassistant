@@ -2,7 +2,7 @@ import type { DataGroup, DataNode, Samples } from '../data';
 import { DataTree, nodeMatches } from '../data-tree';
 
 /** The nodes `keep` accepts, with the parents on the way to them; the parents stay as headings. */
-export function pruneNodes(nodes: readonly DataNode[], keep: (n: DataNode) => boolean): DataNode[] {
+function pruneNodes(nodes: readonly DataNode[], keep: (n: DataNode) => boolean): DataNode[] {
   return nodes.flatMap((n) => {
     const children = pruneNodes(n.children ?? [], keep);
     if (!keep(n) && children.length === 0) return [];

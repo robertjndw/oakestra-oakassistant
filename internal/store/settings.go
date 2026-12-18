@@ -30,8 +30,8 @@ const (
 	// safety net against a model that goes in circles. Unset means
 	// automatic: derived from the job's steps and context size.
 	SettingJobTokenBudget = "job_token_budget"
-	// SettingJobMaxSteps (map[string]int) maps a feature id to the model
-	// requests one job of it may make; features not in it use their kit's
+	// SettingJobMaxSteps (map[string]int) maps a kit id to the model
+	// requests one job of it may make; kits not in it use their
 	// default.
 	SettingJobMaxSteps = "job_max_steps"
 
@@ -48,14 +48,14 @@ const (
 	// "owner/name" to a runner image for its jobs, for repositories whose
 	// reproduction needs toolchains the default image lacks.
 	SettingRunnerImageOverrides = "runner_image_overrides"
-	// SettingMaxAutoJobsPerRepo (int) caps the automatic jobs of one
-	// repository that are queued, launching or running at once. Triggers
+	// SettingMaxAutoRunsPerRepo (int) caps the automatic runs of one
+	// repository that are running at once (waiting ones excluded). Triggers
 	// over it are skipped with a warning on the repository.
-	SettingMaxAutoJobsPerRepo = "max_auto_jobs_per_repo"
-	// SettingMaxAutoJobsPerAuthorHour (int) caps the automatic jobs one
+	SettingMaxAutoRunsPerRepo = "max_auto_runs_per_repo"
+	// SettingMaxAutoRunsPerAuthorHour (int) caps the automatic runs one
 	// author's issues, pull requests and comments may start on one
 	// repository within an hour.
-	SettingMaxAutoJobsPerAuthorHour = "max_auto_jobs_per_author_hour"
+	SettingMaxAutoRunsPerAuthorHour = "max_auto_runs_per_author_hour"
 	// SettingMaxAutoRunsPerWorkflow (int) caps the automatic runs without a
 	// repository (webhook and schedule triggers) of one workflow that are
 	// running at once. A trigger over it is refused: a webhook answers 429.
@@ -67,8 +67,8 @@ const (
 	DefaultMaxConcurrentJobsPerRepo = 2
 	DefaultJobLaunchTimeout         = "10m"
 	DefaultJobMemoryMB              = 2048
-	DefaultMaxAutoJobsPerRepo       = 20
-	DefaultMaxAutoJobsPerAuthorHour = 10
+	DefaultMaxAutoRunsPerRepo       = 20
+	DefaultMaxAutoRunsPerAuthorHour = 10
 	DefaultMaxAutoRunsPerWorkflow   = 10
 )
 

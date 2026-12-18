@@ -1,4 +1,4 @@
-import { Alert, AlertDescription, AlertTitle, Button, InlineCode, Skeleton, Tabs, TabsList, TabsTrigger } from '@oakestra/ui';
+import { Alert, AlertDescription, AlertTitle, Button, ConfirmDialog, DisabledReason, InlineCode, Skeleton, Tabs, TabsList, TabsTrigger } from '@oakestra/ui';
 import { CircleAlertIcon, CircleCheckIcon, Redo2Icon, SaveIcon, SparklesIcon, TriangleAlertIcon, Undo2Icon } from 'lucide-react';
 import { type ComponentProps, lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -20,8 +20,9 @@ import {
 import type { WorkflowDefinition } from '../api/types';
 import { AssistantPanel } from '../assistant/assistant-panel';
 import { type Changes, changesOf, changeSummary } from '../assistant/changes';
-import { useAssistant } from '../assistant/use-assistant';
+import { type Assistant, useAssistant } from '../assistant/use-assistant';
 import { useDraft } from '../designer/draft';
+import { placeProblem, whereText } from '../designer/problems';
 import type { LiveState } from '../designer/live';
 import { newestDoneRun, samplesOfRun } from '../designer/samples';
 import { useBaseline } from '../workflows/baseline';
@@ -52,12 +53,12 @@ const isConflict = (error: unknown) => (error as { status?: number } | null)?.st
 export type View = 'designer' | 'yaml' | 'assistant';
 
 /** What a save or a check sends: the side of the draft that holds the edits. */
-export type DraftBody = { definition: WorkflowDefinition } | { yaml: string };
+type DraftBody = { definition: WorkflowDefinition } | { yaml: string };
 
 /** How long the designer waits after an edit before it asks the server what it thinks. */
 const CHECK_DELAY_MS = 700;
 
-export interface EditorOptions {
+interface EditorOptions {
   base: WorkflowDefinition;
   /** The base as the server writes it. A new workflow has none, and the first switch to YAML asks the server for it. */
   exported?: string;
@@ -77,13 +78,15 @@ export interface EditorOptions {
   quietWhenEmpty?: boolean;
   initialWarnings?: string[];
   onDirty?: (dirty: boolean) => void;
+  /** Held by a caller that outlives this editor (a save remounts a saved workflow's), so the conversation survives. */
+  assistant?: Assistant;
 }
 
 /**
  * The state of the workflow editor, over one draft for every view. The pages own it, so what only one
  * of them needs (a template's open choices, the page's title) reads the same draft.
  */
-export function useWorkflowEditor({ base, exported, exportPending = false, exportError, admin, view, onView, onSave, saveNeedsEdits = false, checkUnedited = false, quietWhenEmpty = false, initialWarnings = [], onDirty }: EditorOptions) {
+export function useWorkflowEditor({ base, exported, exportPending = false, exportError, admin, view, onView, onSave, saveNeedsEdits = false, checkUnedited = false, quietWhenEmpty = false, initialWarnings = [], onDirty, assistant: held }: EditorOptions) {
   const catalog = useWorkflowCatalog();
   const validate = useValidateWorkflow();
   const check = useValidateWorkflow();
@@ -91,7 +94,8 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
   const [written, setWritten] = useState<string>();
   const draft = useDraft(base, exported ?? written);
   // Held here, above the views, so the conversation outlives a switch to another one.
-  const assistant = useAssistant();
+  const own = useAssistant();
+  const assistant = held ?? own;
   // What the assistant's proposal changed once it was used; kept until the draft is edited, since an edit can move every path.
   const [marks, setMarks] = useState<Changes>();
   // Counts every change of the draft, so an answer that was asked for an older draft can be told from a current one.
@@ -180,20 +184,20 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
       return true;
     };
     const unwritten = draft.source === undefined && exported === undefined && written === undefined && !exportPending;
-    if (next === 'yaml' && (draft.source === 'definition' || unwritten)) {
+    if (next === 'yaml' && ((draft.source === 'definition' && !draft.yamlCurrent) || unwritten)) {
       setSwitching(true);
       try {
         const result = await validate.mutateAsync({ definition: draft.definition });
         if (moved()) return;
         if (result.yaml === undefined) {
           setValidation(result);
-          setNotice('The server could not write this definition as YAML, so the view was not switched. Your edits are still on the canvas.');
+          setNotice('The server could not write this workflow as YAML, so the view was not switched. Your changes are still on the canvas.');
           return;
         }
         if (draft.source === 'definition') draft.adoptYaml(result.yaml);
         else setWritten(result.yaml);
       } catch {
-        setNotice('The server could not be asked to write this as YAML, so the view was not switched. Your edits are still on the canvas.');
+        setNotice('The server could not be asked to write this as YAML, so the view was not switched. Your changes are still on the canvas.');
         return;
       } finally {
         setSwitching(false);
@@ -212,7 +216,7 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
         draft.adoptDefinition(result.definition);
         setValidation(undefined);
       } catch {
-        setNotice('The server could not be asked to read this YAML, so the view was not switched. Your text is still here.');
+        setNotice('The server could not be asked to read this YAML, so the view was not switched. Your changes are still here.');
         return;
       } finally {
         setSwitching(false);
@@ -267,7 +271,6 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
     stale,
     validate,
     validation,
-    checked,
     problems,
     warnings: shownWarnings,
     notice,
@@ -283,7 +286,7 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
   };
 }
 
-export type WorkflowEditor = ReturnType<typeof useWorkflowEditor>;
+type WorkflowEditor = ReturnType<typeof useWorkflowEditor>;
 
 /** The side panel of the YAML view: what the last Validate or refused Save found. */
 function CheckPanel({ problems, warnings, clean }: { problems: Problem[]; warnings: string[]; clean: boolean }) {
@@ -298,7 +301,7 @@ function CheckPanel({ problems, warnings, clean }: { problems: Problem[]; warnin
           <ul aria-label="Problems" className="oas:space-y-1.5">
             {problems.map((p, i) => (
               <li key={`${p.path}-${i}`}>
-                <InlineCode>{p.path || 'definition'}</InlineCode> {p.message}
+                <InlineCode>{p.path || 'workflow'}</InlineCode> {p.message}
               </li>
             ))}
           </ul>
@@ -313,7 +316,7 @@ function CheckPanel({ problems, warnings, clean }: { problems: Problem[]; warnin
       {warnings.length > 0 ? (
         <div className="oas:space-y-1.5">
           <h4 className="oas:flex oas:items-center oas:gap-1.5 oas:font-medium">
-            <TriangleAlertIcon aria-hidden className="oas:size-4 oas:text-warning" /> {warnings.length === 1 ? 'A warning' : 'Warnings'}
+            <TriangleAlertIcon aria-hidden className="oas:size-4 oas:text-warning" /> {warnings.length === 1 ? 'Warning' : 'Warnings'}
           </h4>
           <ul aria-label="Warnings" className="oas:space-y-1.5">
             {warnings.map((w, i) => (
@@ -322,12 +325,14 @@ function CheckPanel({ problems, warnings, clean }: { problems: Problem[]; warnin
           </ul>
         </div>
       ) : null}
-      <p className="oas:text-muted-foreground">Comments and formatting are not kept: a saved definition is written out again in the server's own layout.</p>
+      <p className="oas:text-muted-foreground">Comments and formatting are not kept: a saved workflow is written out again in the server's own layout.</p>
     </div>
   );
 }
 
 const marksText = (changes: Changes) => `${changeSummary(changes)} by the assistant`;
+
+const PROPOSAL_PENDING = 'The canvas shows the assistant\'s proposal. Use it or discard it first.';
 
 /**
  * The workflow editor, the same for a saved workflow and a new one: one row of controls, then
@@ -344,9 +349,12 @@ export function EditorFrame({
   onLoadLatest,
   live,
   triggerExtra,
+  saveBlocked,
 }: {
   editor: WorkflowEditor;
   saveLabel: string;
+  /** Why the page cannot save this draft at all (a newer version exists); the page explains it in its notices. */
+  saveBlocked?: string;
   /** React Flow needs a box with a size, so the canvas is only mounted while the editor shows. */
   visible?: boolean;
   /** A saved workflow's id, for the samples of its newest run. */
@@ -361,13 +369,15 @@ export function EditorFrame({
 }) {
   const { admin, view, catalog, draft, act, assistant, problems, warnings, validation, saveError, switching } = editor;
   const [loading, setLoading] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [shown, setShown] = useState<string>();
   const frame = useRef<HTMLDivElement>(null);
   const proposal = view === 'assistant' ? assistant.proposal : undefined;
   const changes = useMemo(() => (assistant.proposal ? changesOf(draft.definition, assistant.proposal.definition) : undefined), [assistant.proposal, draft.definition]);
-  const conflict = isConflict(saveError) && onLoadLatest !== undefined;
+  const conflict = isConflict(saveError) && onLoadLatest !== undefined && saveBlocked === undefined;
   const clean = validation !== undefined && problems.length === 0 && !saveError;
   const history = view !== 'yaml' && !proposal && admin;
+  const saveReason = proposal ? PROPOSAL_PENDING : saveBlocked ?? (editor.saveNeedsEdits && !draft.dirty ? 'Nothing is changed yet.' : undefined);
 
   // "Use this" moves to the designer; its region takes the focus, so the shortcuts work at once and the marks are next.
   const focusDesigner = useRef(false);
@@ -390,7 +400,7 @@ export function EditorFrame({
             <Skeleton className="oas:size-full oas:rounded-none" />
           ) : editor.exportError !== undefined && !draft.dirty ? (
             <div className="oas:p-3">
-              <BackendErrorAlert title="Could not load the definition" error={editor.exportError} />
+              <BackendErrorAlert title="Could not load the workflow as YAML" error={editor.exportError} />
             </div>
           ) : (
             <YamlEditor
@@ -401,12 +411,13 @@ export function EditorFrame({
                 editor.stale();
               }}
               readOnly={!admin || switching}
-              className="oas:size-full oas:min-h-0 oas:resize-none oas:rounded-none oas:border-0 oas:shadow-none oas:focus-visible:ring-0"
+              className="oas:size-full oas:min-h-0"
             />
           )
         }
         sideLabel="Check"
         side={<CheckPanel problems={problems} warnings={warnings} clean={clean} />}
+        narrowSide={problems.length === 0 && warnings.length === 0}
       />
     );
   } else if (!visible) {
@@ -490,27 +501,36 @@ export function EditorFrame({
         </Tabs>
         {admin ? (
           <div className="oas:ml-auto oas:flex oas:items-center oas:gap-2">
-            <Button type="button" variant="outline" size="sm" loading={editor.validate.isPending && !switching} onClick={editor.runValidate}>
-              Validate
-            </Button>
-            <Button type="button" size="sm" disabled={editor.saveNeedsEdits && !draft.dirty} loading={editor.saving} onClick={() => void editor.runSave()}>
-              <SaveIcon aria-hidden /> {saveLabel}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={!draft.dirty}
-              onClick={() => {
-                act.discard();
-                editor.stale();
-              }}
-            >
+            <DisabledReason reason={proposal ? PROPOSAL_PENDING : undefined}>
+              <Button type="button" variant="outline" size="sm" disabled={proposal !== undefined} loading={editor.validate.isPending && !switching} onClick={editor.runValidate}>
+                Validate
+              </Button>
+            </DisabledReason>
+            <DisabledReason reason={saveReason}>
+              <Button type="button" size="sm" disabled={saveReason !== undefined} loading={editor.saving} onClick={() => void editor.runSave()}>
+                <SaveIcon aria-hidden /> {saveLabel}
+              </Button>
+            </DisabledReason>
+            <Button type="button" variant="ghost" size="sm" disabled={!draft.dirty} onClick={() => setDiscarding(true)}>
               Discard changes
             </Button>
           </div>
         ) : null}
       </div>
+      <ConfirmDialog
+        open={discarding}
+        onOpenChange={setDiscarding}
+        title="Discard your changes?"
+        description="The draft goes back to what was loaded, and undo cannot bring the changes back."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        destructive
+        onConfirm={() => {
+          act.discard();
+          editor.stale();
+          setDiscarding(false);
+        }}
+      />
       {/* Capped, so a long list of problems cannot take the canvas; beyond it the stack scrolls. */}
       <div className="oas:max-h-[min(14rem,30dvh)] oas:shrink-0 oas:space-y-2 oas:overflow-auto oas:empty:hidden">
         {editor.notice ? (
@@ -525,7 +545,7 @@ export function EditorFrame({
             <CircleAlertIcon aria-hidden />
             <AlertTitle>Someone saved a newer version</AlertTitle>
             <AlertDescription>
-              <p>{errorText(saveError)} Your text is still here.</p>
+              <p>{errorText(saveError)} Your changes are still here.</p>
               <div className="oas:mt-2">
                 <Button
                   variant="outline"
@@ -536,7 +556,7 @@ export function EditorFrame({
                     void onLoadLatest().finally(() => setLoading(false));
                   }}
                 >
-                  Load the newer version and drop my text
+                  Load the newer version and discard your changes
                 </Button>
               </div>
             </AlertDescription>
@@ -547,17 +567,23 @@ export function EditorFrame({
         {view !== 'yaml' ? (
           <>
             {/* The canvas places the draft's problems on its nodes; one about a draft it does not show is listed here. */}
-            <ProblemList problems={proposal ? (validation?.problems ?? []) : []} warnings={warnings} title="The draft has problems" />
+            <ProblemList
+              problems={proposal ? (validation?.problems ?? []) : []}
+              warnings={warnings}
+              title="The draft has problems"
+              where={catalog.data ? (p) => whereText(draft.definition, catalog.data, placeProblem(draft.definition, p)) : undefined}
+            />
             {clean ? (
               <Alert variant="success">
                 <CircleCheckIcon aria-hidden />
                 <AlertTitle>No problems</AlertTitle>
-                <AlertDescription>The server accepts this definition{warnings.length > 0 ? ', with the warnings above' : ''}. Nothing was saved yet.</AlertDescription>
+                <AlertDescription>The server accepts this draft{warnings.length > 0 ? ', with the warnings above' : ''}. Nothing was saved yet.</AlertDescription>
               </Alert>
             ) : null}
           </>
         ) : null}
-        <BackendErrorAlert title="Could not check the definition" error={editor.validate.error} />
+        {/* A failed switch already says so in its notice. */}
+        {editor.notice ? null : <BackendErrorAlert title="Could not check the workflow" error={editor.validate.error} />}
       </div>
       {main}
     </div>
@@ -581,6 +607,8 @@ function EditorBody({
   initialWarnings,
   notices,
   latest,
+  assistant,
+  saveBlocked,
 }: {
   /** The version this text was read at; saving is only allowed on top of it. */
   workflow: Workflow;
@@ -595,6 +623,8 @@ function EditorBody({
   onSaved: (saved: WorkflowSaved) => void;
   initialWarnings: string[];
   notices?: ReactNode;
+  assistant: Assistant;
+  saveBlocked?: string;
 }) {
   const exported = useWorkflowExport(workflow.id, workflow.version);
   const save = useSaveWorkflow();
@@ -608,7 +638,10 @@ function EditorBody({
     onView,
     onDirty,
     initialWarnings,
+    assistant,
     saveNeedsEdits: true,
+    // The server says what it warns about only when asked, so the saved version is checked once on load.
+    checkUnedited: true,
     onSave: async (body) => {
       onSaved(await save.mutateAsync({ id: workflow.id, ...body, base_version: workflow.version }));
       return true;
@@ -626,6 +659,7 @@ function EditorBody({
       live={live}
       triggerExtra={triggerExtra}
       saveLabel="Save as a new version"
+      saveBlocked={saveBlocked}
       notices={notices}
       onLoadLatest={onLoadLatest}
     />
@@ -642,6 +676,8 @@ export function DefinitionEditor({ workflow, admin, visible = true, onDirty }: {
   const [notes, setNotes] = useState<string[]>([]);
   const latest = useWorkflow(workflow.id);
   const { base, stale, adopt } = useBaseline(workflow, dirty);
+  // Above the editor, which a save remounts, so the conversation is still there after it.
+  const assistant = useAssistant();
   const report = useCallback(
     (next: boolean) => {
       setDirty(next);
@@ -661,6 +697,8 @@ export function DefinitionEditor({ workflow, admin, visible = true, onDirty }: {
       onView={setView}
       onDirty={report}
       initialWarnings={notes}
+      assistant={assistant}
+      saveBlocked={stale ? `Version ${workflow.version} was saved after the one you are editing.` : undefined}
       onSaved={(saved) => {
         setNotes(saved.warnings);
         adopt(saved);
@@ -678,10 +716,10 @@ export function DefinitionEditor({ workflow, admin, visible = true, onDirty }: {
             <CircleAlertIcon aria-hidden />
             <AlertTitle>A newer version exists</AlertTitle>
             <AlertDescription>
-              Version {workflow.version} was saved after the one you are editing (version {base.version}). Saving now is refused; copy what you need, then load the newer version.
+              Version {workflow.version} was saved after the one you are editing (version {base.version}), so this draft cannot be saved. Copy what you want to keep, then load the newer version.
               <div className="oas:mt-2">
                 <Button variant="outline" size="sm" onClick={() => adopt()}>
-                  Load version {workflow.version} and drop my text
+                  Load version {workflow.version} and discard your changes
                 </Button>
               </div>
             </AlertDescription>

@@ -1,24 +1,24 @@
-import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Skeleton } from '@oakestra/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, plural, Skeleton } from '@oakestra/ui';
 import { CircleDotIcon, ContainerIcon, FolderGit2Icon, LayoutGridIcon, type LucideIcon, PenLineIcon, SendIcon, ShapesIcon, SparklesIcon, SquareDashedIcon } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { useWorkflowCatalog, useWorkflowTemplates, type Catalog, type WorkflowTemplate } from '../api';
-import { catalogTriggers, eventOf, isFilter, matches, matchWords, runsInContainer, stepType, titleOf, triggerTitle } from '../designer/catalog';
+import { CONTAINER_TEXT, catalogTriggers, eventOf, isFilter, matches, matchWords, runsInContainer, stepType, titleOf, triggerTitle } from '../designer/catalog';
 import { NamedIcon } from '../designer/icons';
 import { listSteps, repositoryOf, stepKind } from '../designer/model';
-import { plural } from '../lib';
 import { modeOf } from '../workflows/mode';
-import { kindsOf, needKey, needsOf } from '../workflows/needs';
+import { integrationKinds } from '../designer/inspector/integration-input';
+import { needKey, needsOf } from '../workflows/needs';
 import { readSettings } from '../workflows/settings';
 import { listensToRepositories } from '../workflows/templates';
 import { BackendErrorAlert } from './backend-error';
-import { IconTile, KeyHint, PickerRail, PickerSearch, type RailGroup } from './picker-parts';
+import { focusSearchOnType, IconTile, KeyHint, onSearchKeys, PickerRail, PickerSearch, rankMatch, type RailGroup, rowId } from './picker-parts';
 
 /** What `workflows/new?template=` says for a workflow that starts empty. */
 export const BLANK_TEMPLATE = 'blank';
 
 /** Not a template: the choice to open a blank draft in the assistant. */
-export const ASSISTANT_CHOICE = 'assistant';
+const ASSISTANT_CHOICE = 'assistant';
 
 /** Where a choice of the dialog leads, below the addon's `workflows/new`. */
 export const newWorkflowQuery = (choice: string) => (choice === ASSISTANT_CHOICE ? `template=${BLANK_TEMPLATE}&view=assistant` : `template=${encodeURIComponent(choice)}`);
@@ -40,7 +40,6 @@ export function templateTabs(templates: readonly WorkflowTemplate[]): [string, W
 
 const ALL = 'all';
 const START = 'Start from scratch';
-const CONTAINER = 'Runs in a container';
 const CATEGORY_ICONS: Record<string, LucideIcon> = { Code: FolderGit2Icon, Issues: CircleDotIcon, 'Messages and alerts': SendIcon };
 /** The steps the details list before it sums up the rest, so a long template does not push the other facts out of sight. */
 const STEP_LINES = 10;
@@ -57,7 +56,7 @@ interface Choice {
   template?: WorkflowTemplate;
 }
 
-const ITEMLESS_WORDS: Record<string, string> = { 'webhook.received': 'Webhook', 'schedule.due': 'Schedule', 'manual.started': 'Manual' };
+const ITEMLESS_WORDS: Record<string, string> = { 'webhook.received': 'Webhook', 'schedule.due': 'Schedule', 'manual.started': 'Form' };
 
 /** What starts a template, in a word per kind of trigger, for the row's tag. Needs no catalog. */
 function startWord(template: WorkflowTemplate, catalog: Catalog | undefined): string | undefined {
@@ -74,7 +73,7 @@ function startWord(template: WorkflowTemplate, catalog: Catalog | undefined): st
 function iconOf(template: WorkflowTemplate, catalog: Catalog | undefined): string {
   if (!catalog) return 'workflow';
   const types = listSteps(template.definition).flatMap(({ step }) => stepType(catalog, step) ?? []);
-  const main = types.find((t) => t.kind === 'agent' && t.id !== 'agent');
+  const main = types.find((t) => t.kind === 'agent' && t.id !== 'agent.run');
   if (main?.icon) return main.icon;
   const itemless = (template.definition.triggers ?? []).find((t) => !repositoryOf(t));
   return eventOf(catalog, itemless?.event)?.icon ?? types[0]?.icon ?? 'workflow';
@@ -109,7 +108,7 @@ const START_CHOICES: Choice[] = [
   {
     id: BLANK_TEMPLATE,
     name: 'Blank workflow',
-    description: 'No trigger and no steps: build it yourself in the designer.',
+    description: 'An empty canvas: add a trigger and the steps yourself.',
     section: START,
     icon: <SquareDashedIcon aria-hidden className="oas:size-4" />,
     tags: [],
@@ -126,33 +125,20 @@ const START_CHOICES: Choice[] = [
   },
 ];
 
-/** Lowest first: a name that starts with the query beats one that only mentions it in its steps. */
-function rank(c: Choice, query: string): number {
-  const q = query.trim().toLowerCase();
-  const name = c.name.toLowerCase();
-  if (name.startsWith(q)) return 0;
-  if (name.split(/\W+/).some((w) => w.startsWith(q))) return 1;
-  if (name.includes(q)) return 2;
-  return 3;
-}
-
-const rowId = (base: string, id: string) => `${base}-${id.replace(/[^\w-]/g, '_')}`;
-
 function Row({ choice, base, highlighted, onSelect, onOpen }: { choice: Choice; base: string; highlighted: boolean; onSelect: (id: string) => void; onOpen: (id: string) => void }) {
   return (
+    // Focus stays in the search field, which owns the keyboard (Enter opens); the row only answers the pointer.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events
     <div
       id={rowId(base, choice.id)}
       role="option"
       aria-selected={highlighted}
       aria-label={choice.name}
-      // Focus stays in the search field, which drives the list from the keyboard; a click only moves the highlight.
+      // A click only moves the highlight.
       tabIndex={-1}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => onSelect(choice.id)}
       onDoubleClick={() => onOpen(choice.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onOpen(choice.id);
-      }}
       className={`oas:flex oas:cursor-default oas:items-center oas:gap-3 oas:rounded-md oas:px-2 oas:py-1.5 oas:outline-none ${highlighted ? 'oas:bg-accent' : 'oas:hover:bg-accent/50'}`}
     >
       <IconTile>{choice.icon}</IconTile>
@@ -197,7 +183,7 @@ function StepList({ template, catalog }: { template: WorkflowTemplate; catalog: 
             <span className="oas:flex oas:min-w-0 oas:items-center oas:gap-2 oas:text-sm" style={depth > 0 ? { paddingLeft: `${depth * 1.25}rem` } : undefined}>
               <NamedIcon name={icon} className="oas:size-3.5 oas:shrink-0 oas:text-muted-foreground" />
               <span className="oas:min-w-0 oas:flex-1 oas:truncate">{title}</span>
-              {runsInContainer(catalog, step) ? <ContainerIcon role="img" aria-label={CONTAINER} className="oas:size-3.5 oas:shrink-0 oas:text-muted-foreground" /> : null}
+              {runsInContainer(catalog, step) ? <ContainerIcon role="img" aria-label={CONTAINER_TEXT} className="oas:size-3.5 oas:shrink-0 oas:text-muted-foreground" /> : null}
             </span>
           </li>
         );
@@ -217,7 +203,7 @@ function choicesLeft(template: WorkflowTemplate, catalog: Catalog): string[] {
     if (seen.has(needKey(n))) continue;
     seen.add(needKey(n));
     const label = n.setting ? labels.get(n.setting) : undefined;
-    const what = n.input === 'repository' ? 'Repository' : kindsOf(n.uses).includes('http') ? 'HTTP integration' : 'Chat integration';
+    const what = n.input === 'repository' ? 'Repository' : integrationKinds(n.uses).includes('http') ? 'HTTP service' : 'Chat service';
     const step = catalog.steps.find((s) => s.id === n.uses)?.title ?? n.uses;
     out.push(label ?? `${what} for ${step}`);
   }
@@ -257,14 +243,10 @@ function Details({ choice, catalog }: { choice: Choice | undefined; catalog: Cat
         <IconTile>{choice.icon}</IconTile>
         <div className="oas:flex oas:min-w-0 oas:flex-col">
           <span className="oas:text-sm oas:font-medium">{choice.name}</span>
-          <span className="oas:text-xs oas:text-muted-foreground">{template ? choice.section : 'Start from scratch'}</span>
+          <span className="oas:text-xs oas:text-muted-foreground">{template ? choice.section : START}</span>
         </div>
       </div>
-      {choice.id === ASSISTANT_CHOICE ? (
-        <p className="oas:text-sm oas:text-muted-foreground">Say in plain words what the workflow should do, and the assistant asks about anything unclear. It builds the workflow on the canvas as you talk, and you review it before you save.</p>
-      ) : (
-        <p className="oas:text-sm oas:text-muted-foreground">{choice.id === BLANK_TEMPLATE ? 'An empty canvas: add a trigger and the steps yourself.' : choice.description}</p>
-      )}
+      <p className="oas:text-sm oas:text-muted-foreground">{choice.description}</p>
       {template && catalog ? (
         <>
           {(template.definition.triggers ?? []).length > 0 ? (
@@ -317,12 +299,12 @@ function Chooser({ search, onChoose, onCancel }: { search: RefObject<HTMLInputEl
   // One category says nothing a rail could sort by, so the list takes its room.
   const railed = tabs.length > 1;
   const groups: RailGroup[] = railed
-    ? [{ id: ALL, title: 'All', icon: LayoutGridIcon, count: found.length }, ...tabs.map(([c]) => ({ id: c, title: c, icon: CATEGORY_ICONS[c] ?? ShapesIcon, count: found.filter((x) => x.section === c).length }))]
+    ? [{ id: ALL, title: 'All', icon: LayoutGridIcon, count: found.filter((c) => c.template).length }, ...tabs.map(([c]) => ({ id: c, title: c, icon: CATEGORY_ICONS[c] ?? ShapesIcon, count: found.filter((x) => x.section === c).length }))]
     : [];
   const group = chosen !== undefined && groups.some((g) => g.id === chosen) ? chosen : ALL;
   const listed = group === ALL ? found : found.filter((c) => c.section === group);
   const sections: [string, Choice[]][] = searching
-    ? [['Results', [...listed].sort((a, b) => rank(a, query) - rank(b, query))]]
+    ? [['Results', [...listed].sort((a, b) => rankMatch(a.name, query, a.keywords) - rankMatch(b.name, query, b.keywords))]]
     : [...new Map(listed.map((c) => [c.section, listed.filter((x) => x.section === c.section)]))];
   const order = sections.flatMap(([, list]) => list);
   // Templates are the quickest way to something that works, so the first one is highlighted rather than Blank above it.
@@ -344,21 +326,12 @@ function Chooser({ search, onChoose, onCancel }: { search: RefObject<HTMLInputEl
     setChosen(id);
     setHighlight(undefined);
   };
-  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      move(e.key === 'ArrowDown' ? 1 : -1);
-    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
-      e.preventDefault();
-      move(e.key === 'PageDown' ? 8 : -8);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      open(active?.id);
-    } else if (e.key === 'ArrowLeft' && railed && query === '') {
-      e.preventDefault();
-      rail.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-    }
-  };
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) =>
+    onSearchKeys(e, {
+      move,
+      open: () => open(active?.id),
+      toRail: railed && query === '' ? () => rail.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus() : undefined,
+    });
 
   const listId = `${base}-list`;
   const loading = !templates.data && !templates.isError;
@@ -477,12 +450,7 @@ function Chooser({ search, onChoose, onCancel }: { search: RefObject<HTMLInputEl
 /** Only the choice of a template: the workflow is shaped and named in the designer, and nothing exists until it is saved there. */
 export function NewWorkflowDialog({ open, onOpenChange, onChoose }: { open: boolean; onOpenChange: (open: boolean) => void; onChoose: (template: string) => void }) {
   const search = useRef<HTMLInputElement>(null);
-  // Typing anywhere in the dialog searches: the field takes focus before the key lands, so the character goes into it.
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.target === search.current) return;
-    if (e.key === ' ' && e.target instanceof HTMLButtonElement) return;
-    search.current?.focus();
-  };
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => focusSearchOnType(e, search);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent

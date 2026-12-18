@@ -9,6 +9,8 @@ import { type LLMEndpoint, type Repository, type RepositoryPatch, useUpdateRepos
 import { useConnectionWording } from '../platforms/wording';
 
 interface Values {
+  /** The inverse of `enabled`, so the switch reads as the thing it does. */
+  paused: boolean;
   poll_interval_seconds: number | null;
   /** Empty for the default server. */
   llm_endpoint_id: string;
@@ -23,6 +25,7 @@ interface Values {
 
 function toValues(repository: Repository): Values {
   return {
+    paused: !repository.enabled,
     poll_interval_seconds: repository.poll_interval_seconds || null,
     llm_endpoint_id: repository.llm_endpoint_id ?? '',
     model: repository.model,
@@ -37,6 +40,7 @@ function toValues(repository: Repository): Values {
 
 const schema = z
   .object({
+    paused: z.boolean(),
     poll_interval_seconds: z
       .number({ error: 'Enter a number of seconds.' })
       .int('Use a whole number of seconds.')
@@ -60,6 +64,7 @@ const schema = z
 /** The PATCH body. Every field goes along, as the backend expects of this form. */
 function toPatch(values: Values): RepositoryPatch {
   return {
+    enabled: !values.paused,
     poll_interval_seconds: values.poll_interval_seconds,
     llm_endpoint_id: values.llm_endpoint_id,
     model: values.model.trim(),
@@ -97,7 +102,7 @@ function PlacementSummary() {
   return node.trim() ? `${cluster.trim()}, node ${node.trim()}` : cluster.trim();
 }
 
-/** The repository's own settings: how it is polled, which model, reproduction commands, notes and placement. What runs on it is a workflow's business. */
+/** The repository's own settings: whether and how it is polled, which model, the commands it may run, notes and placement. What runs on it is a workflow's business. */
 export function RepositorySettings({ repository, endpoints, admin }: { repository: Repository; endpoints: LLMEndpoint[]; admin: boolean }) {
   const update = useUpdateRepository();
   const { name: forge } = useConnectionWording(repository.connection_id);
@@ -111,6 +116,11 @@ export function RepositorySettings({ repository, endpoints, admin }: { repositor
   return (
     <SettingsForm form={form} errorTitle="Could not save the repository" readOnly={!admin} readOnlyNotice="Only an administrator can change these settings.">
       <FormSection id="polling" title="Polling and model" description={`How often ${forge} is asked for news, and which model does the work.`}>
+        <SwitchField
+          name="paused"
+          label="Pause checks for this repository"
+          description={`While paused, OakAssistant does not ask ${forge} for news here, so no workflow starts on it by itself and runs waiting for something on it wait longer. Runs started by hand still work. When you resume, what changed in the meantime is picked up.`}
+        />
         <PresetField
           name="poll_interval_seconds"
           label="Time between checks"
@@ -126,14 +136,18 @@ export function RepositorySettings({ repository, endpoints, admin }: { repositor
         />
         <SelectField
           name="llm_endpoint_id"
-          label="Language model server"
-          emptyOption={{ label: 'The default server' }}
+          label="Model server"
+          emptyOption={{ label: 'The default model server' }}
           options={endpoints.map((e) => ({ value: e.id, label: e.is_default ? `${e.name} (default)` : e.name }))}
         />
-        <TextField name="model" label="Model" description="Empty uses the model the server is set up with." placeholder="Model of the server" mono autoComplete="off" />
+        <TextField name="model" label="Model" description="Empty uses the model the model server is set up with." placeholder="Model of the model server" mono autoComplete="off" />
       </FormSection>
-      <FormSection id="reproduction" title="Reproducing bugs" description="For bug reports the assistant can run the repository's own commands and report whether the bug shows up. A fix workflow runs the same commands to test its changes.">
-        <SwitchField name="reproduction_enabled" label="Try to reproduce bug reports" />
+      <FormSection
+        id="reproduction"
+        title="Running commands"
+        description="Whether an agent step that checks out this repository may run commands in it, for example to reproduce a reported bug or to test a fix before it is pushed. Without it the assistant can only read the code."
+      >
+        <SwitchField name="reproduction_enabled" label="Let the assistant run commands in this repository" />
         <ReproductionCommands />
       </FormSection>
       <FormSection id="notes" title="Notes">

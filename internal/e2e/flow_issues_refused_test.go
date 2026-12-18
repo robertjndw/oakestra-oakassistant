@@ -37,7 +37,7 @@ func TestWorkflowCrashBetweenIssueTypeAndComment(t *testing.T) {
 		}
 		return real
 	}})
-	f.save(issueFlow(t, "triage-apply"))
+	f.save(issueFlow(t, "triage-with-writes"))
 	compareSetup(f.fake)
 	is := addIssue(f.fake, "erin", "Panic on start", "It panics.")
 	f.poll()
@@ -74,7 +74,7 @@ func TestWorkflowCrashAfterRefusedIssueType(t *testing.T) {
 		}
 		return real
 	}})
-	f.save(issueFlow(t, "triage-apply"))
+	f.save(issueFlow(t, "triage-with-writes"))
 	compareSetup(f.fake)
 	f.fake.FailNext("SetIssueType", forge.ErrForbidden)
 	f.fake.FailNext("SetIssueType", forge.ErrForbidden)

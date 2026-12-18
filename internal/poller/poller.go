@@ -100,9 +100,8 @@ type Poller struct {
 	// failed counts the failed deliveries of an event, by repository id
 	// and event key; in memory like backoff.
 	failed map[string]map[string]int
-	// running serializes polls of one repository: the loop and a manual
-	// PollRepository (the setup checklist) would otherwise read the same
-	// cursors and deliver the same events twice.
+	// running serializes polls of one repository: two polls would
+	// otherwise read the same cursors and deliver the same events twice.
 	running map[string]*sync.Mutex
 }
 
@@ -204,7 +203,8 @@ func (p *Poller) due(r forge.Repository, def time.Duration) bool {
 }
 
 // PollRepository polls one repository now, whatever its schedule, and
-// returns the poll's error (also recorded in last_error).
+// returns the poll's error (also recorded in last_error). The end-to-end
+// tests drive polls with it; it waits for a running scheduled poll.
 func (p *Poller) PollRepository(ctx context.Context, id string) error {
 	r, err := p.o.Repos.GetRepository(ctx, id)
 	if err != nil {
@@ -405,7 +405,6 @@ func (x *run) do(ctx context.Context) error {
 	}
 	x.self = self.Login
 	x.asked = []string{self.Login, x.f.Handle()}
-	x.st.markLegacy()
 	defer x.st.prune(x.p.o.Now())
 	if err := x.issues(ctx); err != nil {
 		return fmt.Errorf("issues: %w", err)
@@ -435,7 +434,7 @@ func (x *run) baseline(ctx context.Context) error {
 	// Anything stamped at or before now is history, hence the +1.
 	st := pollState{Version: stateVersion, Baseline: store.Millis(now) + 1}
 	cursor := store.Millis(now.Add(-skew))
-	st.Issues = issueStream{Cursor: cursor, Seen: map[int]issueSeen{}, Assignees: true}
+	st.Issues = issueStream{Cursor: cursor, Seen: map[int]issueSeen{}}
 	st.Pulls = pullStream{Cursor: cursor, Seen: map[int]pullSeen{}}
 	st.Comments = commentStream{Cursor: cursor}
 	for _, pr := range pulls {

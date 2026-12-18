@@ -37,9 +37,9 @@ type Endpoint struct {
 	HasAPIKey bool
 	// DefaultModel is the chat model; "" for a decisions-only endpoint.
 	DefaultModel string
-	// FeatureModels overrides DefaultModel per feature id.
-	FeatureModels map[string]string
-	IsDefault     bool
+	// KitModels overrides DefaultModel per kit id.
+	KitModels map[string]string
+	IsDefault bool
 	// DecisionModel is the structured decision model this endpoint serves,
 	// "" for none. At most one endpoint has one.
 	DecisionModel string
@@ -59,11 +59,11 @@ func (e Endpoint) ServesChat() bool { return e.DefaultModel != "" }
 // EndpointInput creates an endpoint. The first endpoint becomes the default
 // whatever MakeDefault says, so a fresh install always resolves.
 type EndpointInput struct {
-	Name          string
-	BaseURL       string
-	APIKey        string
-	DefaultModel  string
-	FeatureModels map[string]string
+	Name         string
+	BaseURL      string
+	APIKey       string
+	DefaultModel string
+	KitModels    map[string]string
 	// DecisionModel, when set, moves the decision model to this endpoint:
 	// every other endpoint loses its own (see EndpointStore.Update).
 	DecisionModel string
@@ -74,14 +74,14 @@ type EndpointInput struct {
 // to "" in APIKey removes the stored key. MakeDefault only ever sets the
 // default: an endpoint stops being the default when another becomes one.
 type EndpointPatch struct {
-	Name          *string
-	BaseURL       *string
-	APIKey        *string
-	DefaultModel  *string
-	FeatureModels map[string]string
-	// SetFeatureModels distinguishes "leave them" from "clear them" for a
-	// nil or empty FeatureModels.
-	SetFeatureModels bool
+	Name         *string
+	BaseURL      *string
+	APIKey       *string
+	DefaultModel *string
+	KitModels    map[string]string
+	// SetKitModels distinguishes "leave them" from "clear them" for a
+	// nil or empty KitModels.
+	SetKitModels bool
 	// DecisionModel, when not nil, sets the decision model; "" removes it.
 	DecisionModel *string
 	MakeDefault   bool
@@ -102,7 +102,7 @@ func NewEndpointStore(db *store.DB, box *store.SecretBox) *EndpointStore {
 // not open there.
 func keyAAD(id string) string { return "llm_endpoints.api_key:" + id }
 
-const endpointColumns = `id, name, base_url, api_key, default_model, feature_models, is_default, decision_model, decision_api, created_at, updated_at`
+const endpointColumns = `id, name, base_url, api_key, default_model, kit_models, is_default, decision_model, decision_api, created_at, updated_at`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -116,9 +116,9 @@ func scanEndpoint(row rowScanner) (Endpoint, string, error) {
 	if err := row.Scan(&e.ID, &e.Name, &e.BaseURL, &sealed, &e.DefaultModel, &models, &isDefault, &e.DecisionModel, &e.DecisionAPI, &createdAt, &updatedAt); err != nil {
 		return Endpoint{}, "", err
 	}
-	e.FeatureModels = map[string]string{}
-	if err := json.Unmarshal([]byte(models), &e.FeatureModels); err != nil {
-		return Endpoint{}, "", fmt.Errorf("llm: decode feature_models of %s: %w", e.ID, err)
+	e.KitModels = map[string]string{}
+	if err := json.Unmarshal([]byte(models), &e.KitModels); err != nil {
+		return Endpoint{}, "", fmt.Errorf("llm: decode kit_models of %s: %w", e.ID, err)
 	}
 	e.HasAPIKey = sealed != ""
 	e.IsDefault = isDefault == 1
@@ -167,7 +167,7 @@ func (s *EndpointStore) Create(ctx context.Context, in EndpointInput) (Endpoint,
 		}
 		_, err := tx.ExecContext(ctx,
 			`INSERT INTO llm_endpoints (`+endpointColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
-			id, in.Name, in.BaseURL, sealed, in.DefaultModel, encodeModels(in.FeatureModels), makeDefault, in.DecisionModel, now, now)
+			id, in.Name, in.BaseURL, sealed, in.DefaultModel, encodeModels(in.KitModels), makeDefault, in.DecisionModel, now, now)
 		return err
 	})
 	if store.IsUniqueViolation(err) {
@@ -267,8 +267,8 @@ func (s *EndpointStore) Update(ctx context.Context, id string, p EndpointPatch) 
 		if p.DefaultModel != nil {
 			cur.DefaultModel = *p.DefaultModel
 		}
-		if p.SetFeatureModels {
-			cur.FeatureModels = p.FeatureModels
+		if p.SetKitModels {
+			cur.KitModels = p.KitModels
 		}
 		if p.DecisionModel != nil {
 			cur.DecisionModel = *p.DecisionModel
@@ -316,9 +316,9 @@ func (s *EndpointStore) Update(ctx context.Context, id string, p EndpointPatch) 
 			cur.DecisionAPI = ""
 		}
 		_, err = tx.ExecContext(ctx,
-			`UPDATE llm_endpoints SET name = ?, base_url = ?, api_key = ?, default_model = ?, feature_models = ?, is_default = ?,
+			`UPDATE llm_endpoints SET name = ?, base_url = ?, api_key = ?, default_model = ?, kit_models = ?, is_default = ?,
 				decision_model = ?, decision_api = ?, updated_at = ? WHERE id = ?`,
-			cur.Name, cur.BaseURL, sealed, cur.DefaultModel, encodeModels(cur.FeatureModels), cur.IsDefault,
+			cur.Name, cur.BaseURL, sealed, cur.DefaultModel, encodeModels(cur.KitModels), cur.IsDefault,
 			cur.DecisionModel, cur.DecisionAPI, store.Millis(time.Now()), id)
 		return err
 	})

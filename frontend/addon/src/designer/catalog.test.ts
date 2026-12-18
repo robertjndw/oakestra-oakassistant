@@ -3,12 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { catalogFixture, sample } from '../../test/designer';
 import type { WorkflowDefinition } from '../api/types';
 import { groupByCategory, lacksItem, matches, matchWords, paletteEntries, paletteGroups, repositoryEventGroups, isFilter, runsInContainer, titleOf } from './catalog';
-import { emptyHistory, record, redo, undo } from './history';
 import { dataAt } from './data';
 
 // The top-level fields of each group: what the flat reference list offered before the data tree.
 const referencesAt = (...args: Parameters<typeof dataAt>) => dataAt(...args).flatMap((g) => g.nodes);
-import { repositoryName } from './nodes';
+import { repositoryName } from './model';
 
 const def = (over: Partial<WorkflowDefinition>): WorkflowDefinition => ({ ...sample(), ...over });
 
@@ -33,8 +32,8 @@ describe('catalog helpers', () => {
     expect(entries.find((e) => e.id === 'control:wait')!.make(d).wait!.timeout).toBe('7d');
     expect(entries.find((e) => e.id === 'control:end')!.make(d).end).toEqual({ state: 'done' });
     // The id of a new step is free in the definition.
-    expect(entries.find((e) => e.id === 'step:agent')!.make(d).id).toBe('agent');
-    expect(entries.find((e) => e.id === 'step:agent')!.make(def({ steps: [{ id: 'agent', uses: 'agent' }] })).id).toBe('agent_2');
+    expect(entries.find((e) => e.id === 'step:agent.run')!.make(d).id).toBe('agent');
+    expect(entries.find((e) => e.id === 'step:agent.run')!.make(def({ steps: [{ id: 'agent', uses: 'agent.run' }] })).id).toBe('agent_2');
   });
 
   it('offers no wait, end or parallel inside a lane', () => {
@@ -93,32 +92,6 @@ describe('the events of a repository trigger', () => {
   });
 });
 
-describe('history', () => {
-  it('undoes and redoes, and a new edit drops what could have been redone', () => {
-    let h = emptyHistory<number>();
-    h = record(h, 1, undefined, 0);
-    h = record(h, 2, undefined, 0);
-    const back = undo(h, 3)!;
-    expect(back.value).toBe(2);
-    const again = redo(back.history, 2)!;
-    expect(again.value).toBe(3);
-    expect(record(back.history, 2, undefined, 0).future).toEqual([]);
-    expect(undo(emptyHistory<number>(), 1)).toBeUndefined();
-  });
-
-  it('makes a run of edits to one field a single step', () => {
-    let h = emptyHistory<string>();
-    h = record(h, 'a', 'name', 0);
-    h = record(h, 'ab', 'name', 100);
-    h = record(h, 'abc', 'name', 200);
-    expect(h.past).toEqual(['a']);
-    h = record(h, 'abcd', 'other', 300);
-    expect(h.past).toEqual(['a', 'abcd']);
-    h = record(h, 'x', 'other', 5000);
-    expect(h.past).toHaveLength(3);
-  });
-});
-
 describe('groupByCategory', () => {
   it('puts categories with nothing to add last and keeps the order otherwise', () => {
     const groups = groupByCategory([
@@ -150,8 +123,8 @@ describe('runsInContainer', () => {
   const catalog = catalogFixture();
 
   it('is true only for steps whose step type is an agent', () => {
-    expect(runsInContainer(catalog, { id: 'a', uses: 'agent' })).toBe(true);
-    expect(runsInContainer(catalog, { id: 't', uses: 'triage' })).toBe(true);
+    expect(runsInContainer(catalog, { id: 'a', uses: 'agent.run' })).toBe(true);
+    expect(runsInContainer(catalog, { id: 't', uses: 'triage.run' })).toBe(true);
     expect(runsInContainer(catalog, { id: 'c', uses: 'forge.comment' })).toBe(false);
     expect(runsInContainer(catalog, { id: 'b', branch: { cases: [] } })).toBe(false);
     expect(runsInContainer(catalog, { id: 'u', uses: 'made.up' })).toBe(false);
@@ -168,19 +141,19 @@ describe('suggested entries', () => {
   const repo = (event: string) => def({ triggers: [{ repository: { repositories: [], events: [{ event }] } }] });
 
   it('follows the item the trigger brings, then the plain Agent and If / else', () => {
-    expect(suggested(repo('issue.opened'))).toEqual(['step:triage', 'step:forge.comment', 'step:forge.add_labels', 'step:agent', 'control:branch']);
-    expect(suggested(repo('pull.opened'))).toEqual(['step:review', 'step:review.post', 'step:forge.comment', 'step:agent', 'control:branch']);
-    expect(suggested(def({ triggers: [{ event: 'webhook.received' }] }))).toEqual(['step:http.request', 'step:notify.send', 'step:forge.create_issue', 'step:agent', 'control:branch']);
+    expect(suggested(repo('issue.opened'))).toEqual(['step:triage.run', 'step:forge.comment', 'step:forge.add_labels', 'step:agent.run', 'control:branch']);
+    expect(suggested(repo('pull.opened'))).toEqual(['step:review.run', 'step:review.post', 'step:forge.comment', 'step:agent.run', 'control:branch']);
+    expect(suggested(def({ triggers: [{ event: 'webhook.received' }] }))).toEqual(['step:http.request', 'step:notify.send', 'step:forge.open_issue', 'step:agent.run', 'control:branch']);
   });
 
   it('carries what the picker shows about each step type', () => {
     const entries = paletteEntries(repo('issue.opened'), catalog, 'steps');
-    expect(entries.find((e) => e.id === 'step:triage')).toMatchObject({ container: true, changes: false, needs: 'an issue or pull request', badge: 'AI' });
+    expect(entries.find((e) => e.id === 'step:triage.run')).toMatchObject({ container: true, changes: false, needs: 'an issue or pull request', badge: 'AI' });
     expect(entries.find((e) => e.id === 'step:forge.add_labels')).toMatchObject({ container: false, changes: true, outputs: ['added'] });
     expect(entries.find((e) => e.id === 'control:wait')?.container).toBeUndefined();
-    const preset = entries.find((e) => e.id.startsWith('preset:agent:'))!;
+    const preset = entries.find((e) => e.id.startsWith('preset:agent.run:'))!;
     expect(preset.variantOf).toBe('Agent');
-    expect(preset.outputs).toEqual(Object.keys(catalog.steps.find((s) => s.id === 'agent')!.presets!.find((p) => `preset:agent:${p.id}` === preset.id)!.with.output as object));
+    expect(preset.outputs).toEqual(Object.keys(catalog.steps.find((s) => s.id === 'agent.run')!.presets!.find((p) => `preset:agent.run:${p.id}` === preset.id)!.with.output as object));
   });
 });
 
@@ -190,10 +163,10 @@ describe('step picker entries', () => {
     c.groups = [
       { id: 'ai', title: 'AI', categories: ['AI'] },
       { id: 'flow', title: 'Flow control', categories: ['Flow control'] },
-      { id: 'code', title: 'Code and repositories', categories: ['Repository', 'Issues', 'Code review'] },
-      { id: 'messages', title: 'Messages and HTTP', categories: ['Messages and HTTP'] },
+      { id: 'code', title: 'Code', categories: ['Repository', 'Issues', 'Code review'] },
+      { id: 'messages', title: 'Messages and alerts', categories: ['Messages and alerts'] },
     ];
-    const agent = c.steps.find((s) => s.id === 'agent')!;
+    const agent = c.steps.find((s) => s.id === 'agent.run')!;
     agent.presets = [{ id: 'summarize', title: 'Summarize', description: 'Summarize the text.', icon: 'sparkles', with: { prompt: 'Summarize {{ event.name }}', output: { summary: 'string' } } }];
     return c;
   };
@@ -203,14 +176,14 @@ describe('step picker entries', () => {
     const catalog = withExtras();
     const entries = paletteEntries(d, catalog, 'steps');
     const ids = entries.map((e) => e.id);
-    expect(ids.indexOf('preset:agent:summarize')).toBe(ids.indexOf('step:agent') + 1);
-    const preset = entries.find((e) => e.id === 'preset:agent:summarize')!;
+    expect(ids.indexOf('preset:agent.run:summarize')).toBe(ids.indexOf('step:agent.run') + 1);
+    const preset = entries.find((e) => e.id === 'preset:agent.run:summarize')!;
     expect(preset).toMatchObject({ title: 'Summarize', category: 'AI', icon: 'sparkles', badge: 'AI' });
     const made = preset.make(d);
-    expect(made).toMatchObject({ id: 'summarize', uses: 'agent', with: { prompt: 'Summarize {{ event.name }}' } });
+    expect(made).toMatchObject({ id: 'summarize', uses: 'agent.run', with: { prompt: 'Summarize {{ event.name }}' } });
     (made.with!.output as Record<string, string>).summary = 'text';
-    expect(catalog.steps.find((s) => s.id === 'agent')!.presets![0]!.with.output).toEqual({ summary: 'string' });
-    expect(entries.find((e) => e.id === 'step:agent')!.description).toMatch(/prompt you write/);
+    expect(catalog.steps.find((s) => s.id === 'agent.run')!.presets![0]!.with.output).toEqual({ summary: 'string' });
+    expect(entries.find((e) => e.id === 'step:agent.run')!.description).toMatch(/prompt you write/);
   });
 
   it('makes a filter as an end step that stops on a failing check, and keeps it out of lanes and finally', () => {
@@ -219,21 +192,16 @@ describe('step picker entries', () => {
     expect(filter.make(d)).toMatchObject({ id: 'filter', if: { not: { field: expect.any(String) } }, end: { state: 'done', outcome: 'filtered' } });
     expect(paletteEntries(d, withExtras(), 'finally').find((e) => e.id === 'control:filter')!.disabled).toBeTruthy();
     expect(entries.find((e) => e.id === 'control:branch')).toMatchObject({ title: 'If / else', category: 'Flow control' });
-    expect(entries.filter((e) => e.id.startsWith('control:')).map((e) => e.title)).toEqual(['If / else', 'Filter', 'Wait', 'Repeat', 'Run in parallel', 'End the run']);
+    expect(entries.filter((e) => e.id.startsWith('control:')).map((e) => e.title)).toEqual(['If / else', 'Filter', 'Wait', 'Repeat', 'Parallel', 'End the run']);
   });
 
-  it('lists agent step types under AI as well as in their own tab, and falls back to four tabs without groups', () => {
+  it('lists agent step types under AI as well as in their own tab, ', () => {
     const entries = paletteEntries(d, withExtras(), 'steps');
     const tabsOf = (id: string) => entries.find((e) => e.id === id)!.tabs!.map((t) => t.title);
-    expect(tabsOf('step:triage')).toEqual(['AI', 'Code and repositories']);
+    expect(tabsOf('step:triage.run')).toEqual(['AI', 'Code']);
     expect(tabsOf('control:wait')).toEqual(['Flow control']);
-    expect(tabsOf('step:notify.send')).toEqual(['Messages and HTTP']);
-    const bare = catalogFixture();
-    delete bare.groups;
-    expect(paletteGroups(bare).map((g) => g.title)).toEqual(['AI', 'Flow control', 'Code and repositories', 'Messages and HTTP']);
-    const fallback = paletteEntries(d, bare, 'steps');
-    expect(fallback.every((e) => (e.tabs?.length ?? 0) > 0)).toBe(true);
-    expect(fallback.find((e) => e.id === 'step:forge.comment')!.tabs!.map((t) => t.title)).toEqual(['Code and repositories']);
+    expect(tabsOf('step:notify.send')).toEqual(['Messages and alerts']);
+    expect(paletteGroups(catalogFixture()).map((g) => g.title)).toEqual(['AI', 'Flow control', 'Code', 'Messages and alerts']);
   });
 
   it('finds Branch by search although the title says If / else', () => {
@@ -244,13 +212,13 @@ describe('step picker entries', () => {
 
   it('disables presets that read an item where there is none, and diff presets where only issues come', () => {
     const catalog = withExtras();
-    const agent = catalog.steps.find((s) => s.id === 'agent')!;
+    const agent = catalog.steps.find((s) => s.id === 'agent.run')!;
     agent.presets = [
       { id: 'summarize', title: 'Summarize', description: 'x', with: { context: ['item'], prompt: 'p' } },
       { id: 'review_diff', title: 'Review diff', description: 'x', with: { context: ['item', 'item.diff'], prompt: 'p' } },
       { id: 'free', title: 'Free', description: 'x', with: { prompt: 'p' } },
     ];
-    const reason = (dd: WorkflowDefinition, id: string) => paletteEntries(dd, catalog, 'steps').find((e) => e.id === `preset:agent:${id}`)!.disabled;
+    const reason = (dd: WorkflowDefinition, id: string) => paletteEntries(dd, catalog, 'steps').find((e) => e.id === `preset:agent.run:${id}`)!.disabled;
     const itemless = def({ triggers: [{ event: 'manual.started' }] });
     expect(reason(itemless, 'summarize')).toMatch(/plain Agent step works here/);
     expect(reason(itemless, 'free')).toBeUndefined();

@@ -27,7 +27,7 @@ func TestSafeText(t *testing.T) {
 		{"&#64;octocat and &#x40;hubot and &commat;bob", "&#64;\u200boctocat and &#x40;\u200bhubot and &commat;\u200bbob"},
 		{"&#064octocat", "&#064\u200boctocat"},
 		{"already " + zw + "alice", "already " + zw + "alice"},
-		{"hidden <!-- oakassistant:pr_review --> marker", "hidden <\u200b!-- oakassistant:pr_review --> marker"},
+		{"hidden <!-- oakassistant:review --> marker", "hidden <\u200b!-- oakassistant:review --> marker"},
 		{"(@bob)", "(" + zw + "bob)"},
 	}
 	for _, tt := range tests {

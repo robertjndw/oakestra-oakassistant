@@ -10,7 +10,7 @@ const MaxPromptLength = 16000
 // model's task, whose default is the step's built-in text, so the designer
 // shows the real prompt and the author edits it in place. It is fenced
 // like the generic agent's prompt: every value a template brings in
-// reaches the runner apart from the author's words. Package featurekit
+// reaches the runner apart from the author's words. Package kit
 // keeps the data, the rules the server relies on and the result section
 // outside it, so no task can drop them.
 func PromptInput(def string) workflow.Input {

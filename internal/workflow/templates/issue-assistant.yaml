@@ -26,7 +26,7 @@ if:
       is: open
 steps:
   - id: answer
-    uses: agent
+    uses: agent.run
     with:
       context: [item, item.comments]
       prompt: |-

@@ -102,7 +102,7 @@ describe('what a step can read', () => {
   });
 
   it('offers the triage draft as the output the triage comment step takes, and names its type', () => {
-    const d: WorkflowDefinition = { name: 'n', triggers: [], steps: [{ id: 'triage', uses: 'triage' }, { id: 'comment', uses: 'triage.post' }] };
+    const d: WorkflowDefinition = { name: 'n', triggers: [], steps: [{ id: 'triage', uses: 'triage.run' }, { id: 'comment', uses: 'triage.post' }] };
     const draft = outputsOf(catalog, d.steps[0]!).find((n) => n.name === 'draft');
     expect(draft?.type).toBe('triage_draft');
     expect(typeWords('triage_draft')).toBe('triage comment draft');
@@ -112,7 +112,7 @@ describe('what a step can read', () => {
   });
 
   it('gives an agent only the output fields the server types, and changes only when it edits', () => {
-    const step = { id: 'a', uses: 'agent', with: { output: { ok: 'boolean', odd: 'fancy' } } };
+    const step = { id: 'a', uses: 'agent.run', with: { output: { ok: 'boolean', odd: 'fancy' } } };
     const out = outputsOf(catalog, step).map((n) => n.path);
     expect(out).toContain('steps.a.output');
     expect(flatten([{ id: 'x', title: 'x', nodes: outputsOf(catalog, step) }]).map((n) => n.path)).toContain('steps.a.output.ok');
@@ -128,7 +128,7 @@ describe('what a step can read', () => {
     expect(findData(groups, 'event.nothing')).toBeUndefined();
   });
 
-  it.each(['review', 'triage', 'enrichment', 'fix-issue', 'alert-to-issue', 'weekly-docs', 'question-to-chat'])('finds every field the %s template reads', (id) => {
+  it.each(['review', 'triage', 'enrichment', 'fix-with-approval', 'alert-to-issue', 'weekly-docs', 'question-to-chat'])('finds every field the %s template reads', (id) => {
     const def = templateDefinition(id);
     const settings = new Set(Object.keys(def.settings ?? {}).map((n) => `settings.${n}`));
     for (const { path } of listSteps(def)) {

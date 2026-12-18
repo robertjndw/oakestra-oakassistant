@@ -40,7 +40,7 @@ func TestResolveInputs(t *testing.T) {
 
 func TestResolveInputsFencesPrompts(t *testing.T) {
 	cat := blocks.MustCatalog()
-	agent, _ := cat.Step("agent")
+	agent, _ := cat.Step("agent.run")
 	got, err := workflow.ResolveInputs(agent, map[string]any{"prompt": "Summarise {{ item.title }}"}, workflow.SampleData())
 	if err != nil {
 		t.Fatal(err)

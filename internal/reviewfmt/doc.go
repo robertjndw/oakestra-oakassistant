@@ -4,7 +4,7 @@
 // how the handle's review request is taken off afterwards, for the step
 // type review.post (internal/steps/review).
 //
-// Build turns a validated featurekit.ReviewResult into a Plan: it fetches
+// Build turns a validated kit.ReviewResult into a Plan: it fetches
 // the diff once (only on a forge with inline reviews), caps and places the
 // findings (place), renders them through the templates and sets the
 // verdict. Placement: a line on the diff gets an inline comment, a range

@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // jobServer is a job API for one job: it serves the spec, records events
@@ -117,12 +117,12 @@ func (s *jobServer) hasEvent(sub string) bool {
 
 func triageJobSpec(t *testing.T, depth, cloneURL, head string) jobapi.Spec {
 	t.Helper()
-	in, _ := json.Marshal(featurekit.TriageInputs{Labels: []featurekit.LabelInfo{{Name: "bug"}, {Name: "docs"}},
+	in, _ := json.Marshal(kit.TriageInputs{Labels: []kit.LabelInfo{{Name: "bug"}, {Name: "docs"}},
 		Assignable: []string{}, MaxLabels: 3, Depth: depth})
-	return jobapi.Spec{JobID: "j1", Feature: featurekit.IssueTriageID, Mode: "suggest", Model: "chat-model",
+	return jobapi.Spec{JobID: "j1", Kit: kit.TriageID, Model: "chat-model",
 		Repo:    jobapi.Repo{FullName: "oak/app", CloneURL: cloneURL, HeadSHA: head, HeadRef: "main", DefaultRef: "main"},
 		Subject: jobapi.Subject{Kind: jobapi.SubjectIssue, Number: 5, Title: "Crash on save", Body: "It crashes.", Author: "erin"},
-		Inputs:  in, ToolSet: jobapi.ToolSetReadOnly, ResultSchema: featurekit.IssueTriageSchema(),
+		Inputs:  in, ToolSet: jobapi.ToolSetReadOnly, ResultSchema: kit.TriageSchema(),
 		Decisions: &jobapi.DecisionSpec{Model: "judge"}}
 }
 
@@ -150,12 +150,12 @@ func judge(typ string) func(jobapi.DecideRequest) (int, any) {
 const agentTriage = `{"type":"bug","confidence":0.6,"summary":"The agent read the code.","labels":["docs"],
 	"duplicates":[],"suspected_area":["base.txt"],"assignee_candidates":[],"missing_information":["The agent's own question"]}`
 
-func decodeTriage(t *testing.T, env *jobapi.ResultEnvelope) featurekit.TriageResult {
+func decodeTriage(t *testing.T, env *jobapi.ResultEnvelope) kit.TriageResult {
 	t.Helper()
 	if env.Status != jobapi.StatusCompleted {
 		t.Fatalf("result = %+v", env)
 	}
-	var res featurekit.TriageResult
+	var res kit.TriageResult
 	if err := json.Unmarshal(env.Result, &res); err != nil {
 		t.Fatal(err)
 	}
@@ -164,12 +164,12 @@ func decodeTriage(t *testing.T, env *jobapi.ResultEnvelope) featurekit.TriageRes
 
 func TestRunFastTriageSkipsCheckoutAndAgent(t *testing.T) {
 	// The clone URL leads nowhere: a checkout would fail the job.
-	s := &jobServer{t: t, spec: triageJobSpec(t, featurekit.DepthFast, "file:///nonexistent/oas-repo", "abc123"),
-		decide: judge(featurekit.TypeBug), llm: agenttest.New(t)}
+	s := &jobServer{t: t, spec: triageJobSpec(t, kit.DepthFast, "file:///nonexistent/oas-repo", "abc123"),
+		decide: judge(kit.TypeBug), llm: agenttest.New(t)}
 	s.run()
 	res := decodeTriage(t, s.result)
-	if res.Type != featurekit.TypeBug || !slices.Equal(res.Labels, []string{"bug"}) || res.Confidence != 0.88 ||
-		res.Decisions == nil || res.Decisions.Depth != featurekit.DepthFast || res.Decisions.Model != "judge" {
+	if res.Type != kit.TypeBug || !slices.Equal(res.Labels, []string{"bug"}) || res.Confidence != 0.88 ||
+		res.Decisions == nil || res.Decisions.Depth != kit.DepthFast || res.Decisions.Model != "judge" {
 		t.Errorf("result = %+v decisions %+v", res, res.Decisions)
 	}
 	if n := len(s.llm.Requests()); n != 0 {
@@ -182,7 +182,7 @@ func TestRunFastTriageSkipsCheckoutAndAgent(t *testing.T) {
 
 func TestRunDecideFailureFallsBackToAgent(t *testing.T) {
 	src, base, _ := gitRepo(t, 1, 0)
-	s := &jobServer{t: t, spec: triageJobSpec(t, featurekit.DepthFast, "file://"+src, base),
+	s := &jobServer{t: t, spec: triageJobSpec(t, kit.DepthFast, "file://"+src, base),
 		decide: func(jobapi.DecideRequest) (int, any) {
 			return http.StatusNotImplemented, map[string]any{"error": map[string]any{"message": "the decision model answered HTTP 501"}}
 		},
@@ -205,18 +205,18 @@ func TestRunDecideFailureFallsBackToAgent(t *testing.T) {
 
 func TestRunThoroughOverwritesDecidedFields(t *testing.T) {
 	src, base, _ := gitRepo(t, 1, 0)
-	s := &jobServer{t: t, spec: triageJobSpec(t, featurekit.DepthThorough, "file://"+src, base),
-		decide: judge(featurekit.TypeFeature), llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
+	s := &jobServer{t: t, spec: triageJobSpec(t, kit.DepthThorough, "file://"+src, base),
+		decide: judge(kit.TypeFeature), llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
 	s.run()
 	res := decodeTriage(t, s.result)
 	// Type, confidence and labels are the decision model's; summary and
 	// area the agent's. A feature request keeps the agent's missing list.
-	if res.Type != featurekit.TypeFeature || res.Confidence != 0.88 || !slices.Equal(res.Labels, []string{"bug"}) ||
+	if res.Type != kit.TypeFeature || res.Confidence != 0.88 || !slices.Equal(res.Labels, []string{"bug"}) ||
 		res.Summary != "The agent read the code." || !slices.Equal(res.SuspectedArea, []string{"base.txt"}) ||
 		!slices.Equal(res.MissingInformation, []string{"The agent's own question"}) {
 		t.Errorf("result = %+v", res)
 	}
-	if res.Decisions == nil || res.Decisions.Depth != featurekit.DepthThorough || res.Decisions.Labels["bug"] != 0.93 {
+	if res.Decisions == nil || res.Decisions.Depth != kit.DepthThorough || res.Decisions.Labels["bug"] != 0.93 {
 		t.Errorf("decisions = %+v", res.Decisions)
 	}
 	reqs := s.llm.Requests()
@@ -227,9 +227,9 @@ func TestRunThoroughOverwritesDecidedFields(t *testing.T) {
 
 func TestRunWithoutDecisionSpecNeverDecides(t *testing.T) {
 	src, base, _ := gitRepo(t, 1, 0)
-	spec := triageJobSpec(t, featurekit.DepthFast, "file://"+src, base)
+	spec := triageJobSpec(t, kit.DepthFast, "file://"+src, base)
 	spec.Decisions = nil
-	s := &jobServer{t: t, spec: spec, decide: judge(featurekit.TypeBug), llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
+	s := &jobServer{t: t, spec: spec, decide: judge(kit.TypeBug), llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
 	s.run()
 	if res := decodeTriage(t, s.result); res.Decisions != nil || s.decides != 0 {
 		t.Errorf("decided without a decision model: %+v, %d requests", res.Decisions, s.decides)
@@ -241,12 +241,12 @@ func TestRunWithoutDecisionSpecNeverDecides(t *testing.T) {
 // agent runs under that task and decides everything.
 func TestRunCustomTaskTriageRunsAgent(t *testing.T) {
 	src, base, _ := gitRepo(t, 1, 0)
-	spec := triageJobSpec(t, featurekit.DepthFast, "file://"+src, base)
-	in, _ := json.Marshal(featurekit.TriageInputs{Labels: []featurekit.LabelInfo{{Name: "bug"}, {Name: "docs"}},
-		Assignable: []string{}, MaxLabels: 3, Depth: featurekit.DepthFast,
-		Prompt: []featurekit.PromptPart{{Kind: featurekit.PartText, Text: "Label only documentation reports."}}})
+	spec := triageJobSpec(t, kit.DepthFast, "file://"+src, base)
+	in, _ := json.Marshal(kit.TriageInputs{Labels: []kit.LabelInfo{{Name: "bug"}, {Name: "docs"}},
+		Assignable: []string{}, MaxLabels: 3, Depth: kit.DepthFast,
+		Prompt: []kit.PromptPart{{Kind: kit.PartText, Text: "Label only documentation reports."}}})
 	spec.Inputs = in
-	s := &jobServer{t: t, spec: spec, decide: judge(featurekit.TypeBug), llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
+	s := &jobServer{t: t, spec: spec, decide: judge(kit.TypeBug), llm: agenttest.New(t, agenttest.FinishTurn(agentTriage))}
 	s.run()
 	res := decodeTriage(t, s.result)
 	if res.Decisions != nil || s.decides != 0 || !slices.Equal(res.Labels, []string{"docs"}) {
@@ -254,7 +254,7 @@ func TestRunCustomTaskTriageRunsAgent(t *testing.T) {
 	}
 	reqs := s.llm.Requests()
 	if len(reqs) == 0 || !strings.HasPrefix(reqs[0].Decoded()[0].Content, "Label only documentation reports.\n\n") ||
-		strings.Contains(reqs[0].Decoded()[0].Content, featurekit.TriagePrompt) {
+		strings.Contains(reqs[0].Decoded()[0].Content, kit.TriagePrompt) {
 		t.Error("the agent did not get the author's task")
 	}
 	if !s.hasEvent("The step's prompt was changed") {

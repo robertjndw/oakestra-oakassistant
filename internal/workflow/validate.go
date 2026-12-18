@@ -65,24 +65,24 @@ func ConnectionNameProblem(name string) string {
 	return ""
 }
 
-// ParseRepository splits a repository reference "connection:owner/name".
+// ParseRepository splits a repository reference "account:owner/name".
 // The connection's name may hold colons, so the split is at the last one;
 // the owner may hold slashes (groups on some forges); the name is what
 // follows the last one.
 func ParseRepository(ref string) (connection, owner, name string, err error) {
 	c := strings.LastIndex(ref, ":")
 	if c < 0 {
-		return "", "", "", fmt.Errorf("%q is not a repository; write connection:owner/name, such as github:oakestra/oakestra", clip(ref, 80))
+		return "", "", "", fmt.Errorf("%q is not a repository; write account:owner/name, such as github:oakestra/oakestra", clip(ref, 80))
 	}
 	conn, path := ref[:c], ref[c+1:]
 	i := strings.LastIndex(path, "/")
 	if i <= 0 || ConnectionNameProblem(conn) != "" {
-		return "", "", "", fmt.Errorf("%q is not a repository; write connection:owner/name, such as github:oakestra/oakestra", clip(ref, 80))
+		return "", "", "", fmt.Errorf("%q is not a repository; write account:owner/name, such as github:oakestra/oakestra", clip(ref, 80))
 	}
 	owner, name = path[:i], path[i+1:]
 	for _, seg := range append(strings.Split(owner, "/"), name) {
 		if !segmentRe.MatchString(seg) || seg == "." || seg == ".." {
-			return "", "", "", fmt.Errorf("%q is not a repository; write connection:owner/name, such as github:oakestra/oakestra", clip(ref, 80))
+			return "", "", "", fmt.Errorf("%q is not a repository; write account:owner/name, such as github:oakestra/oakestra", clip(ref, 80))
 		}
 	}
 	return conn, owner, name, nil
@@ -422,7 +422,7 @@ func (v *validator) match(m Match, path string, sc scope, kind string) {
 			v.ps.add(path, "%s needs of: the step whose %s to watch.", et.Name, targetWord(et.Target))
 		}
 		if len(m.From) > 0 && !et.Sender {
-			v.ps.add(path+".from", "The forge does not say who caused %s, so from cannot apply to it.", et.Name)
+			v.ps.add(path+".from", "The code host does not say who caused %s, so from cannot apply to it.", et.Name)
 		}
 		if kind == "trigger" && len(et.Inputs) > 0 {
 			v.inputs(et.Name, et.Inputs, m.With, path, scope{})
@@ -1168,7 +1168,7 @@ const reservedOutput = "decisions"
 
 // MaxOutputFields bounds an agent step's declared output: at the kit's text
 // bound per field, the fields stay within what the engine stores for a
-// step (featurekit.MaxAgentFields is the same number).
+// step (kit.MaxAgentFields is the same number).
 const MaxOutputFields = 20
 
 func schemaType(v any) vtype {
@@ -1186,13 +1186,13 @@ func (v *validator) with(si *stepInfo, path string, sc scope) {
 	st, s := si.typ, si.step
 	v.inputs(st.ID, st.Inputs, s.With, path, sc)
 	switch st.ID {
-	case "agent":
+	case "agent.run":
 		v.agent(si, path)
-	case "triage":
+	case "triage.run":
 		if nonEmptyList(s.With["label_allowlist"]) && nonEmptyList(s.With["label_denylist"]) {
 			v.ps.add(path+".with", "label_allowlist and label_denylist cannot both be set; use one of them.")
 		}
-	case "start_workflow":
+	case "workflow.start":
 		if w, _ := s.With["workflow"].(string); w == v.d.Name {
 			v.ps.add(path+".with.workflow", "A workflow cannot start itself.")
 		}
@@ -1215,7 +1215,7 @@ func (v *validator) inputs(owner string, ins []Input, with map[string]any, path 
 		if in.Literal || in.Verbatim {
 			if !in.Verbatim && hasTemplate(val) {
 				if in.Type == TypeRepository {
-					v.ps.add(p, "%s must be written out as connection:owner/name, such as github:oakestra/docs, not filled from a template: where a step reads or writes is configuration, so text from an issue or a model can never move it.", in.Name)
+					v.ps.add(p, "%s must be written out as account:owner/name, such as github:oakestra/docs, not filled from a template: where a step reads or writes is configuration, so text from an issue or a model can never move it.", in.Name)
 				} else {
 					v.ps.add(p, "%s must be written out, not filled from a template: it decides where the step writes, on whose word it acts or what the model trusts.", in.Name)
 				}
@@ -1479,7 +1479,7 @@ func (v *validator) format(s, f, path string) {
 	switch f {
 	case FormatIntegration, FormatChat:
 		if strings.TrimSpace(s) == "" || strings.TrimSpace(s) != s || !plainLine(s) || utf8.RuneCountInString(s) > MaxIntegrationName {
-			v.ps.add(path, "%q is not an integration's name: one line of 1 to %d characters, as it is called under Integrations.", clip(s, 40), MaxIntegrationName)
+			v.ps.add(path, "%q is not a service's name: one line of 1 to %d characters, as it is called under Integrations.", clip(s, 40), MaxIntegrationName)
 		}
 	case FormatLabel:
 		if s != "" && (strings.TrimSpace(s) == "" || !plainLine(s)) {

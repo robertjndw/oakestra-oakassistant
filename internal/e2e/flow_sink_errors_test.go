@@ -62,7 +62,7 @@ func TestWorkflowPolledErrors(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixFlow(t, flowOpts{})
-			f.save(fixFlowDef(t, "fix-issue"))
+			f.save(fixFlowDef(t, "fix-with-approval"))
 			is := f.fake.AddIssue(repoA, "erin", "Main does nothing", "Running it does nothing at all.")
 			f.assign(is.Number)
 			f.poll()

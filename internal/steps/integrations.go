@@ -126,7 +126,7 @@ func (readOnly) Request(context.Context, string, HTTPRequest) (HTTPResponse, err
 
 func (readOnly) Send(context.Context, string, string) error { return ErrDryRun }
 
-// CreatedMarkerPrefix starts the marker of every issue forge.create_issue
+// CreatedMarkerPrefix starts the marker of every issue forge.open_issue
 // opens: "oakassistant:created/<run>/<step>", step being a hash of the
 // step's path and iteration (a path can be longer than a marker may be).
 // The engine reads

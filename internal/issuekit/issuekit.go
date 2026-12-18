@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
 // IssueContext is what Prepare of an issue job reads from the forge: the
@@ -97,9 +97,9 @@ func HasLabel(names []string, label string) bool {
 }
 
 // ValidLabelName reports whether l can name a forge label: not blank, at
-// most featurekit.MaxLabelLen bytes and free of control characters.
+// most kit.MaxLabelLen bytes and free of control characters.
 func ValidLabelName(l string) bool {
-	return strings.TrimSpace(l) != "" && len(l) <= featurekit.MaxLabelLen &&
+	return strings.TrimSpace(l) != "" && len(l) <= kit.MaxLabelLen &&
 		!strings.ContainsFunc(l, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 

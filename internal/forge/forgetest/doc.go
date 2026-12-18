@@ -1,7 +1,7 @@
 // Package forgetest holds test doubles for the forge layer.
 //
 // Fake is an in-memory forge.Forge for the poller, the admin API and the
-// later job and publisher phases. Tests add repositories, issues, pull
+// engine and step type tests. Tests add repositories, issues, pull
 // requests and comments, push new head SHAs, edit comments, and then
 // inspect what was posted: reviews (Reviews), comments (Comments), labels
 // and assignees (GetIssue, GetPull) and reactions (Reactions). Every
