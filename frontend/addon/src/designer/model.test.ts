@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { WorkflowDefinition } from '../api/types';
 import { sample } from '../../test/designer';
+import { layoutDefinition } from './layout';
 import {
   childLists,
   duplicateStep,
@@ -12,6 +13,7 @@ import {
   insertStep,
   listAt,
   listSteps,
+  moveOnto,
   moveStep,
   parsePath,
   previousIterationSteps,
@@ -19,6 +21,7 @@ import {
   removalImpact,
   removeStep,
   renameStep,
+  slotAfter,
   stepAt,
   stepsBefore,
   uniqueId,
@@ -170,6 +173,69 @@ describe('moveStep', () => {
     expect(moveStep(def, 'steps[2]', 'steps[2].parallel.lanes[0].steps', 0)).toBeUndefined();
     expect(moveStep(def, 'steps[0]', 'steps', 9)).toBeUndefined();
     expect(moveStep(def, 'steps[9]', 'steps', 0)).toBeUndefined();
+  });
+});
+
+describe('slotAfter and moveOnto', () => {
+  // The sample plus a repeat nested in a branch arm and an end step closing the else arm.
+  const nested = (): WorkflowDefinition => {
+    const def = sample();
+    const route = def.steps[1]!.branch!;
+    route.cases[0]!.steps.push({ id: 'inner', repeat: { max: 2, steps: [{ id: 'deep', uses: 'agent' }] } });
+    route.else!.push({ id: 'stop', end: { state: 'failed' } });
+    return def;
+  };
+
+  it.each([
+    ['a trigger leads to the first step, past the condition', 'triggers[0]', { list: 'steps', index: 0 }],
+    ['the condition leads to the first step', 'if', { list: 'steps', index: 0 }],
+    ['a plain step', 'steps[0]', { list: 'steps', index: 1 }],
+    ['a branch, after all of it', 'steps[1]', { list: 'steps', index: 2 }],
+    ['a step in a case', 'steps[1].branch.cases[0].steps[0]', { list: 'steps[1].branch.cases[0].steps', index: 1 }],
+    ['a repeat nested in a case, after all of it', 'steps[1].branch.cases[0].steps[2]', { list: 'steps[1].branch.cases[0].steps', index: 3 }],
+    ['a step in that repeat', 'steps[1].branch.cases[0].steps[2].repeat.steps[0]', { list: 'steps[1].branch.cases[0].steps[2].repeat.steps', index: 1 }],
+    ['the last step of the else', 'steps[1].branch.else[0]', { list: 'steps[1].branch.else', index: 1 }],
+    ['a parallel, after all of it', 'steps[2]', { list: 'steps', index: 3 }],
+    ['a step in a lane', 'steps[2].parallel.lanes[1].steps[0]', { list: 'steps[2].parallel.lanes[1].steps', index: 1 }],
+    ['the last main step, a repeat', 'steps[3]', { list: 'steps', index: 4 }],
+    ['a finally step', 'finally[0]', { list: 'finally', index: 1 }],
+    ['an end step', 'steps[1].branch.else[1]', undefined],
+    ['a path that is not there', 'steps[9]', undefined],
+  ])('%s', (_name, key, want) => {
+    const def = nested();
+    expect(slotAfter(def, layoutDefinition(def).edges, key)).toEqual(want);
+  });
+
+  it('agrees with the plus on the edge that leaves each node', () => {
+    const def = nested();
+    const { edges } = layoutDefinition(def);
+    for (const { path } of listSteps(def)) {
+      const step = stepAt(def, path)!;
+      if (step.end) continue;
+      const exit = step.repeat || step.branch || step.parallel ? `join:${path}` : `step:${path}`;
+      expect(slotAfter(def, edges, path)).toEqual(edges.find((e) => e.source === exit)!.data!.slot);
+    }
+  });
+
+  it('reaches the first step from each of several triggers, with or without a condition', () => {
+    const def: WorkflowDefinition = { name: 'Two', triggers: [{ event: 'manual.started' }, { event: 'webhook.received' }], steps: [{ id: 'a', uses: 'agent' }] };
+    expect(slotAfter(def, layoutDefinition(def).edges, 'triggers[1]')).toEqual({ list: 'steps', index: 0 });
+    const gated = { ...def, if: { field: 'event.name', is: 'manual' } };
+    expect(slotAfter(gated, layoutDefinition(gated).edges, 'triggers[0]')).toEqual({ list: 'steps', index: 0 });
+    expect(slotAfter(def, layoutDefinition(def).edges, 'if')).toBeUndefined();
+  });
+
+  it('says whether a step pulled onto moves, is refused or stays', () => {
+    const def = sample();
+    expect(moveOnto(def, 'steps[3]', { list: 'steps', index: 1 })).toBe('move');
+    // Already right after the source.
+    expect(moveOnto(def, 'steps[1]', { list: 'steps', index: 1 })).toBeUndefined();
+    // Into itself.
+    expect(moveOnto(def, 'steps[3]', { list: 'steps[3].repeat.steps', index: 1 })).toBeUndefined();
+    // A repeat may not go into finally; a branch without a wait, end or parallel may go into a lane.
+    expect(moveOnto(def, 'steps[3]', { list: 'finally', index: 1 })).toBe('refused');
+    expect(moveOnto(def, 'steps[1]', { list: 'steps[2].parallel.lanes[0].steps', index: 1 })).toBe('move');
+    expect(moveOnto(def, 'steps[9]', { list: 'steps', index: 0 })).toBeUndefined();
   });
 });
 

@@ -187,4 +187,92 @@ describe('Designer', () => {
     // The trigger says what it brings.
     expect(screen.getByRole('button', { name: /^Data from the trigger/ })).toHaveTextContent('event');
   });
+
+  describe('pop-ups on the canvas', () => {
+    const withData = () => {
+      const def = small();
+      def.steps[0]!.with = { prompt: 'Look', output: { summary: 'string' } };
+      return def;
+    };
+
+    it('keeps one open at a time and closes it when the empty canvas is clicked', async () => {
+      const user = userEvent.setup();
+      render(<Harness initial={withData()} />);
+      await user.click(await screen.findByRole('button', { name: /^Data from the trigger/ }));
+      expect(await screen.findByRole('dialog', { name: 'Data from the trigger' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /^Data from Agent \(look\)/ }));
+      expect(await screen.findByRole('dialog', { name: 'Data from Agent (look)' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Data from the trigger' })).toBeNull();
+      fireEvent.click(document.querySelector('.react-flow__pane')!);
+      expect(screen.queryByRole('dialog', { name: /^Data from/ })).toBeNull();
+    });
+
+    it('closes when a node is clicked, and forgets what was typed in it', async () => {
+      const user = userEvent.setup();
+      render(<Harness initial={withData()} />);
+      const pill = await screen.findByRole('button', { name: /^Data from Agent \(look\)/ });
+      await user.click(pill);
+      await user.type(await screen.findByRole('textbox', { name: 'Search fields' }), 'state');
+      await pick('Send a message tell');
+      expect(screen.queryByRole('dialog', { name: /^Data from/ })).toBeNull();
+      await user.click(pill);
+      expect(await screen.findByRole('textbox', { name: 'Search fields' })).toHaveValue('');
+    });
+
+    it('closes on Escape', async () => {
+      const user = userEvent.setup();
+      render(<Harness initial={withData()} />);
+      await user.click(await screen.findByRole('button', { name: /^Data from the trigger/ }));
+      await screen.findByRole('dialog', { name: 'Data from the trigger' });
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: /^Data from/ })).toBeNull();
+    });
+  });
+
+  describe('the tool set over the canvas', () => {
+    it('sits inside the flow with named buttons, in groups, and says what a step is added after', async () => {
+      render(<Harness initial={small()} />);
+      const flow = screen.getByLabelText('Flow');
+      const bar = within(flow).getByRole('toolbar', { name: 'Designer actions' });
+      expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Add a step', 'Add a trigger', 'Move up', 'Move down', 'Duplicate', 'Delete']);
+      expect(within(bar).getByRole('button', { name: 'Add a step' })).toHaveAttribute('aria-keyshortcuts', 'Insert');
+      expect(within(bar).getByRole('button', { name: 'Delete' })).toBeDisabled();
+      await pick('Agent look');
+      expect(within(bar).getByRole('button', { name: 'Add a step after this one' })).toBeEnabled();
+      expect(within(bar).getByRole('button', { name: 'Delete' })).toBeEnabled();
+    });
+
+    it('shows the name and shortcut in a tooltip', async () => {
+      const user = userEvent.setup();
+      render(<Harness initial={small()} />);
+      await pick('Agent look');
+      await user.hover(screen.getByRole('button', { name: 'Duplicate' }));
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('DuplicateCtrl+D');
+    });
+
+    it('does not change the selection when a button is used', async () => {
+      const user = userEvent.setup();
+      render(<Harness initial={small()} />);
+      await pick('Agent look');
+      await user.click(screen.getByRole('button', { name: 'Move down' }));
+      // Moving selects the step at its new place, and the pane never saw the click.
+      expect(screen.getByRole('textbox', { name: 'Id' })).toHaveValue('look');
+    });
+
+    it('is left out read-only unless a page adds its own tools', async () => {
+      const { rerender } = render(<Harness initial={small()} readOnly />);
+      await screen.findByRole('group', { name: 'Agent look' });
+      expect(screen.queryByRole('toolbar')).toBeNull();
+      rerender(<Harness initial={small()} readOnly tools={<button type="button">Test run</button>} />);
+      const bar = screen.getByRole('toolbar', { name: 'Designer actions' });
+      expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Test run']);
+    });
+
+    it('fills the row above the canvas with what the page gives it', async () => {
+      render(<Harness initial={small()} actions={<button type="button">Save it</button>} />);
+      expect(await screen.findByRole('button', { name: 'Save it' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+      expect(within(screen.getByRole('toolbar')).queryByRole('button', { name: 'Save it' })).toBeNull();
+    });
+  });
 });

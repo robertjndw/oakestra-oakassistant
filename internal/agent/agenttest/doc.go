@@ -26,7 +26,10 @@
 // the others with DemoAnswer. Any other finish tool, the generic agent
 // step's whose fields the workflow author chose, is finished at once with
 // a fixed value per required property (true, 1, the first enum value, an
-// empty list, or "Scripted answer for <name>").
+// empty list, or "Scripted answer for <name>"). A request whose system
+// prompt opens with AssistMarker (the workflow assistant's) gets
+// DemoAssistAnswer: a small valid workflow in a code fence with one
+// question.
 //
 // With Server.Decide set it also serves a decision model on /v1/systemone
 // and /v1/decisions, recording each request (DecideRequests) in a shape

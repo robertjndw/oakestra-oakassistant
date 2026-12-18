@@ -665,6 +665,40 @@ export interface Validation {
   yaml?: string;
 }
 
+export interface AssistMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** Oldest first, the last one the user's. The server keeps no conversation, so every turn carries all of it. */
+export interface AssistRequest {
+  messages: AssistMessage[];
+  /** The draft or the last proposal, which a follow-up changes. */
+  definition?: WorkflowDefinition;
+}
+
+export interface AssistQuestion {
+  topic?: string;
+  question: string;
+  /** What the assistant went with in its draft; leaving the question alone keeps it. */
+  assumption?: string;
+  options?: string[];
+  /** The trigger or step the question is about, such as `steps[1]`. */
+  path?: string;
+}
+
+export interface AssistReply {
+  message: string;
+  /** Missing when the assistant only asked. May still have problems after its last repair round. */
+  definition?: WorkflowDefinition;
+  yaml?: string;
+  questions: AssistQuestion[];
+  problems: Problem[];
+  warnings: string[];
+  attempts: number;
+  model: string;
+}
+
 export interface CatalogInput {
   name: string;
   type: string;

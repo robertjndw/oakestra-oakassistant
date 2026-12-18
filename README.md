@@ -541,6 +541,12 @@ the `review` and `review.post` steps share it: the model is told what its verdic
 Everything above is also in the admin API: `GET/POST /admin/v1/workflows`,
 `POST /workflows/validate` (checks a definition and saves nothing; it also returns the input as
 canonical `definition` JSON and as `yaml`, settings references kept, whenever it decoded),
+`POST /workflows/assist` (the workflow assistant, admin only: the model drafts a definition from
+the conversation in `messages`, optionally starting from `definition`, asks `questions` where
+something is unclear, and the server validates the draft and lets the model repair it, at most
+three model calls; it saves nothing, and the model sees the names of accounts, repositories and
+integrations but never their addresses or secrets; an endpoint's `feature_models` key `assistant`
+picks its model),
 `GET/PUT/DELETE /workflows/{id}`, `POST /workflows/{id}/enable` and `/disable`,
 `GET /workflows/{id}/versions`, `GET /workflows/{id}/export` (YAML), `POST /workflows/{id}/runs`,
 `GET /workflows/{id}/backfill`, `GET /workflows/{id}/outcomes`, `GET /runs`, `GET /runs/{id}`,

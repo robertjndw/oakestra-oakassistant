@@ -1,4 +1,5 @@
 import type { Match, RepositoryTrigger, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
+import type { FlowEdge, Slot } from './layout';
 import { definitionReads, rewriteDefinition, rewriteStep, stepReads } from './refs';
 
 // Every function here is pure: it returns a new definition that shares what it did not touch, and
@@ -252,6 +253,45 @@ export function moveStep(def: WorkflowDefinition, from: string, toList: string, 
   }
   const removed = removeStep(def, from);
   return removed && insertStep(removed, formatPath(dest), at, step);
+}
+
+/**
+ * The slot right after the node a key selects (a step path, `triggers[i]` or `if`): where the plus on its
+ * outgoing edge puts a step, read off the layout's edges so the gesture and the picture cannot disagree. A
+ * branch, parallel or repeat is left from its join, below everything inside it, so the slot follows the
+ * whole construct. Triggers and the condition reach the first step through edges without a slot (to the
+ * condition, or to the point several triggers meet in). An end step, which nothing may follow, has none.
+ */
+export function slotAfter(def: WorkflowDefinition, edges: readonly FlowEdge[], key: string): Slot | undefined {
+  let from: string;
+  if (key === 'if') from = 'condition';
+  else if (/^triggers\[\d+\]$/.test(key)) from = `trigger:${/\d+/.exec(key)![0]}`;
+  else {
+    const step = stepAt(def, key);
+    if (!step || step.end) return undefined;
+    from = step.repeat || step.branch || step.parallel ? `join:${key}` : `step:${key}`;
+  }
+  for (let hops = 0; hops < 3; hops++) {
+    const out = edges.filter((e) => e.source === from);
+    const slot = out.find((e) => e.data?.slot)?.data?.slot;
+    if (slot) return slot;
+    if (out.length !== 1) return undefined;
+    from = out[0]!.target;
+  }
+  return undefined;
+}
+
+/**
+ * What pulling a line onto the step at `path` does with the slot the line came from: moves the step there,
+ * is refused (lanes and finally hold only some kinds), or nothing, when the step is already there or the slot
+ * lies inside it.
+ */
+export function moveOnto(def: WorkflowDefinition, path: string, slot: Slot): 'move' | 'refused' | undefined {
+  const step = stepAt(def, path);
+  if (!step || slot.list === path || slot.list.startsWith(`${path}.`)) return undefined;
+  if (placementRefusal(step, slot.list)) return 'refused';
+  const next = moveStep(def, path, slot.list, slot.index);
+  return next && next !== def ? 'move' : undefined;
 }
 
 /** Every id in use: steps at any depth and triggers, so a new one never collides with either. */

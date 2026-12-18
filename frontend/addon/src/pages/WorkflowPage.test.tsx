@@ -300,7 +300,11 @@ describe('WorkflowPage runs', () => {
     const dialog = await screen.findByRole('dialog');
     // The workflow is fixed on its own page, the repository is the only one it runs on, and issues are the default for triage.
     expect(within(dialog).queryByLabelText('Workflow')).toBeNull();
-    await user.type(await within(dialog).findByLabelText('Number'), '7');
+    expect(within(dialog).queryByLabelText('Repository')).toBeNull();
+    expect(within(dialog).queryByText('It is a')).toBeNull();
+    expect(within(dialog).getByText('Runs on oakestra/oakestra.')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('radio', { name: 'Several open issues' })).toBeNull();
+    await user.type(await within(dialog).findByLabelText('Issue number'), '7');
     expect(within(dialog).getByRole('switch', { name: 'Dry run' })).toBeChecked();
     await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
     await waitFor(() => expect(calls('POST', '/v1/workflows/w2/runs')).toHaveLength(1));
@@ -311,9 +315,9 @@ describe('WorkflowPage runs', () => {
     const { user, calls } = renderWorkflow();
     await user.click(await screen.findByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
-    await user.type(await within(dialog).findByLabelText('Number'), 'abc');
+    await user.type(await within(dialog).findByLabelText('Issue number'), 'abc');
     await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
-    expect(await within(dialog).findByText(/Enter the number of the issue or pull request/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/Enter the issue's number, for example 42/)).toBeInTheDocument();
     expect(calls('POST', '/v1/workflows/w2/runs')).toHaveLength(0);
   });
 
@@ -325,7 +329,7 @@ describe('WorkflowPage runs', () => {
     });
     await user.click(await screen.findByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('radio', { name: 'Several open issues' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Run on several open issues instead' }));
     const list = await within(dialog).findByRole('list', { name: 'Open issues' });
     expect(within(dialog).getByText(/4 open issues/)).toHaveTextContent('4 open issues: 3 not handled, 1 handled.');
     // A handled issue is out of view until "All open" is chosen, and can never be picked.
@@ -349,7 +353,7 @@ describe('WorkflowPage runs', () => {
     });
     await user.click(await screen.findByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('radio', { name: 'Several open issues' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Run on several open issues instead' }));
     expect(await within(dialog).findByText('Could not read the open issues from GitHub')).toBeInTheDocument();
     fail = false;
     await user.click(within(dialog).getByRole('button', { name: 'Try again' }));

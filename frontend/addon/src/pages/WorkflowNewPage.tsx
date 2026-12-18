@@ -1,10 +1,12 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { Alert, AlertDescription, AlertTitle, Button, EmptyState, FieldDescription, FieldError, FieldLabel, OptionSelect, Page, SectionCard, Skeleton } from '@oakestra/ui';
-import { CircleAlertIcon, SaveIcon } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle, Button, EmptyState, FieldDescription, FieldError, FieldLabel, OptionSelect, Page, SectionCard, Skeleton, Tabs, TabsList, TabsTrigger } from '@oakestra/ui';
+import { CircleAlertIcon, SaveIcon, SparklesIcon } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { type Catalog, type Problem, useConnections, useCreateWorkflow, useIntegrations, useIsAdmin, useRepositories, useValidateWorkflow, useWorkflowCatalog, useWorkflows, useWorkflowTemplates, type Validation, type WorkflowDefinition } from '../api';
+import { AssistantView } from '../assistant/assistant-view';
+import { useAssistant } from '../assistant/use-assistant';
 import { BackendErrorAlert } from '../components/backend-error';
 import { BLANK_TEMPLATE } from '../components/new-workflow-dialog';
 import { ProblemList, problemsOf } from '../components/problem-list';
@@ -66,10 +68,12 @@ function NeedsCard({ base, definition, needs, missing, onChoose }: { base: Workf
 }
 
 /** The designer on a workflow that does not exist yet. The first save creates it and the page moves to it. */
-function Draft({ base, catalog, admin }: { base: WorkflowDefinition; catalog: Catalog; admin: boolean }) {
+function Draft({ base, catalog, admin, startInAssistant }: { base: WorkflowDefinition; catalog: Catalog; admin: boolean; startInAssistant: boolean }) {
   const path = useAddonPath();
   const navigate = useNavigate();
   const draft = useDraft(base, undefined);
+  const assistant = useAssistant();
+  const [view, setView] = useState<'designer' | 'assistant'>(admin && startInAssistant ? 'assistant' : 'designer');
   const check = useValidateWorkflow();
   const create = useCreateWorkflow();
   const connections = useConnections();
@@ -127,9 +131,6 @@ function Draft({ base, catalog, admin }: { base: WorkflowDefinition; catalog: Ca
             <Button variant="outline" asChild>
               <Link to={path('workflows')}>Cancel</Link>
             </Button>
-            <Button onClick={save} loading={create.isPending}>
-              <SaveIcon aria-hidden /> {off ? 'Save switched off' : 'Save'}
-            </Button>
           </>
         ) : null
       }
@@ -171,22 +172,53 @@ function Draft({ base, catalog, admin }: { base: WorkflowDefinition; catalog: Ca
         />
       ) : null}
       {create.error && problems.length === 0 ? <BackendErrorAlert title="Could not save the workflow" error={create.error} /> : null}
-      <Suspense fallback={<Skeleton className="oas:h-[42rem] oas:w-full" />}>
-        <Designer
-          definition={definition}
+      {admin ? (
+        <Tabs value={view} onValueChange={(v) => setView(v as 'designer' | 'assistant')} className="oas:items-end">
+          <TabsList aria-label="Editor view">
+            <TabsTrigger value="designer">Designer</TabsTrigger>
+            <TabsTrigger value="assistant">
+              <SparklesIcon aria-hidden /> Assistant
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      ) : null}
+      {view === 'assistant' ? (
+        <AssistantView
+          assistant={assistant}
+          draft={definition}
           catalog={catalog}
-          problems={problems}
-          readOnly={!admin || create.isPending}
-          canUndo={draft.canUndo}
-          canRedo={draft.canRedo}
-          onUndo={draft.undo}
-          onRedo={draft.redo}
-          onChange={(next, key) => {
+          onUse={(proposal) => {
             create.reset();
-            draft.setDefinition(next, key);
+            draft.setDefinition(proposal);
+            assistant.clearProposal();
+            setView('designer');
           }}
         />
-      </Suspense>
+      ) : (
+        <Suspense fallback={<Skeleton className="oas:h-[42rem] oas:w-full" />}>
+          <Designer
+            definition={definition}
+            catalog={catalog}
+            problems={problems}
+            readOnly={!admin || create.isPending}
+            actions={
+              admin ? (
+                <Button size="sm" onClick={save} loading={create.isPending}>
+                  <SaveIcon aria-hidden /> {off ? 'Save switched off' : 'Save'}
+                </Button>
+              ) : null
+            }
+            canUndo={draft.canUndo}
+            canRedo={draft.canRedo}
+            onUndo={draft.undo}
+            onRedo={draft.redo}
+            onChange={(next, key) => {
+              create.reset();
+              draft.setDefinition(next, key);
+            }}
+          />
+        </Suspense>
+      )}
       <ProblemList problems={[]} warnings={warnings} />
     </Page>
   );
@@ -196,6 +228,7 @@ function Draft({ base, catalog, admin }: { base: WorkflowDefinition; catalog: Ca
 export function NewWorkflowPage() {
   const [params] = useSearchParams();
   const id = params.get('template') ?? BLANK_TEMPLATE;
+  const startInAssistant = params.get('view') === 'assistant';
   const path = useAddonPath();
   const admin = useIsAdmin();
   const templates = useWorkflowTemplates();
@@ -237,5 +270,5 @@ export function NewWorkflowPage() {
       </Page>
     );
   }
-  return <Draft key={id} base={base.definition} catalog={catalog.data} admin={admin} />;
+  return <Draft key={id} base={base.definition} catalog={catalog.data} admin={admin} startInAssistant={startInAssistant} />;
 }

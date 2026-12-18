@@ -52,6 +52,8 @@ func Demo(o DemoOptions) func(Request, int) Turn {
 	return func(req Request, _ int) Turn {
 		names := req.ToolNames()
 		switch {
+		case isAssist(req):
+			return TextTurn(DemoAssistAnswer)
 		case len(names) == 0:
 			return TextTurn("ok")
 		case slices.Equal(names, []string{"ping"}):
@@ -311,4 +313,26 @@ func mustJSON(v any) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+// AssistMarker opens the workflow assistant's system prompt (assist.Marker;
+// a test of package assist keeps the two equal), which is how Demo tells an
+// assistant request from the others.
+const AssistMarker = "You write workflow definitions for OakAssistant"
+
+// DemoAssistAnswer is Demo's answer to the workflow assistant whatever was
+// asked: a small workflow that is valid with any accounts, repositories and
+// integrations (a form whose question a model answers without a
+// repository), wrapped in prose and a code fence as local models answer,
+// with one question.
+const DemoAssistAnswer = "Here is a first draft.\n```json\n" + `{"message": "I drafted a workflow that answers a question from a form.", ` +
+	`"definition": {"name": "Answer a question", "description": "Answers a question an admin types into a form.", ` +
+	`"triggers": [{"id": "ask", "event": "manual.started", "with": {"fields": {"question": {"type": "longtext", "label": "Question", "required": true}}}}], ` +
+	`"steps": [{"id": "answer", "uses": "agent", "with": {"workspace": "none", "prompt": "Answer this question in a few short paragraphs: {{ event.inputs.question }}", "output": {"answer": "string"}}}]}, ` +
+	`"questions": [{"topic": "Delivery", "question": "Where should the answer go?", "assumption": "Nowhere yet: the answer stays on the run.", "options": ["A chat integration", "A new issue"]}]}` +
+	"\n```"
+
+func isAssist(req Request) bool {
+	msgs := req.Decoded()
+	return len(msgs) > 0 && msgs[0].Role == "system" && strings.HasPrefix(msgs[0].Content, AssistMarker)
 }

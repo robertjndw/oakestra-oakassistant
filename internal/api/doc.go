@@ -89,6 +89,20 @@
 //	                                        not; definition (canonical JSON) and yaml (the export
 //	                                        encoding) are the input as written, settings
 //	                                        references included, and absent when it did not decode
+//	POST   /workflows/assist                admin; the workflow assistant (package assist), stores
+//	                                        nothing: {messages: [{role (user|assistant), content}]
+//	                                        (oldest first, the last the admin's; at most 20, 32 KiB
+//	                                        in all, none empty: else 400), definition?} -> 200
+//	                                        {message, definition?, yaml?, questions: [{topic,
+//	                                        question, assumption?, options?, path?}] (at most 5),
+//	                                        problems, warnings, attempts, model}; definition and
+//	                                        yaml as validate encodes them, left out when the model
+//	                                        only asked, problems empty when valid (an invalid draft
+//	                                        after the last repair is still a 200); 409
+//	                                        invalid_state without a chat model, 502 sentences when
+//	                                        the model fails or never answers in the asked form. The
+//	                                        model sees the names of accounts, repositories and
+//	                                        integrations, never addresses, config or secrets
 //	GET    /workflows/{id}                  {id, name, description, enabled, version,
 //	                                        definition (as written, settings included),
 //	                                        repositories (refs, the union over its

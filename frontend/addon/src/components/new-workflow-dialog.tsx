@@ -9,6 +9,12 @@ import { BackendErrorAlert } from './backend-error';
 /** What `workflows/new?template=` says for a workflow that starts empty. */
 export const BLANK_TEMPLATE = 'blank';
 
+/** Not a template: the choice to open a blank draft in the assistant. */
+export const ASSISTANT_CHOICE = 'assistant';
+
+/** Where a choice of the dialog leads, below the addon's `workflows/new`. */
+export const newWorkflowQuery = (choice: string) => (choice === ASSISTANT_CHOICE ? `template=${BLANK_TEMPLATE}&view=assistant` : `template=${encodeURIComponent(choice)}`);
+
 const OTHER = 'Other';
 // The domains people look for first; anything else follows alphabetically and "Other" is last.
 const CATEGORY_ORDER = ['Code', 'Issues', 'Messages and alerts'];
@@ -43,7 +49,7 @@ function Choice({ templates, catalog, onChoose, onCancel }: { templates: Workflo
   const [source, setSource] = useState<string>();
   const [tab, setTab] = useState<string>();
   const chosen = source ?? first ?? BLANK_TEMPLATE;
-  const chosenName = chosen === BLANK_TEMPLATE ? 'Blank workflow' : (templates.find((t) => t.id === chosen)?.name ?? chosen);
+  const chosenName = chosen === BLANK_TEMPLATE ? 'Blank workflow' : chosen === ASSISTANT_CHOICE ? 'Describe it to the assistant' : (templates.find((t) => t.id === chosen)?.name ?? chosen);
   const activeTab = tabs.some(([c]) => c === tab) ? tab : tabs[0]?.[0];
   const option = (id: string, name: string, description: string, starts?: string) => (
     <div key={id} className="oas:flex oas:items-start oas:gap-2 oas:rounded-lg oas:border oas:px-3 oas:py-2 oas:has-[[data-state=checked]]:border-primary">
@@ -71,9 +77,10 @@ function Choice({ templates, catalog, onChoose, onCancel }: { templates: Workflo
     >
       <DialogBody className="oas:flex oas:flex-col oas:gap-4">
         <FieldSet className="oas:gap-2">
-          <FieldLegend variant="label">Start empty</FieldLegend>
-          <RadioGroup value={chosen} onValueChange={setSource} aria-label="Start empty">
+          <FieldLegend variant="label">Start from scratch</FieldLegend>
+          <RadioGroup value={chosen} onValueChange={setSource} aria-label="Start from scratch">
             {option(BLANK_TEMPLATE, 'Blank workflow', 'No trigger and no steps: build it yourself in the designer.')}
+            {option(ASSISTANT_CHOICE, 'Describe it to the assistant', 'Say in plain words what it should do. You review the proposal before anything is saved.')}
           </RadioGroup>
         </FieldSet>
         {tabs.length > 0 ? (
@@ -141,7 +148,7 @@ export function NewWorkflowDialog({ open, onOpenChange, onChoose }: { open: bool
       <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>New workflow</DialogTitle>
-          <DialogDescription>Start from a template or from a blank one. It opens in the designer, and nothing is saved until you save it there.</DialogDescription>
+          <DialogDescription>Start from a template, a blank one or a description. It opens in the designer or the assistant, and nothing is saved until you save it there.</DialogDescription>
         </DialogHeader>
         <Body onChoose={onChoose} onCancel={() => onOpenChange(false)} />
       </DialogContent>

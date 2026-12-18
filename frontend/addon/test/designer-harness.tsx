@@ -1,7 +1,7 @@
 import { createFakeBackend, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { TooltipProvider } from '@oakestra/ui';
 import { fireEvent, screen } from '@testing-library/react';
-import { type ReactElement, useState } from 'react';
+import { type ReactElement, type ReactNode, useState } from 'react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { beforeAll, vi } from 'vitest';
 
@@ -29,12 +29,16 @@ export function Harness({
   problems = [],
   onChange,
   samples,
+  tools,
+  actions,
 }: {
   initial: WorkflowDefinition;
   readOnly?: boolean;
   problems?: Problem[];
   onChange?: (d: WorkflowDefinition) => void;
   samples?: Samples;
+  tools?: ReactNode;
+  actions?: ReactNode;
 }) {
   const [def, setDef] = useState(initial);
   const [past, setPast] = useState<WorkflowDefinition[]>([]);
@@ -46,6 +50,8 @@ export function Harness({
         catalog={catalogFixture()}
         problems={problems}
         samples={samples}
+        tools={tools}
+        actions={actions}
         readOnly={readOnly}
         canUndo={past.length > 0}
         canRedo={future.length > 0}

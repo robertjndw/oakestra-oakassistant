@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useState } from 'react';
 
 import type { Catalog, WorkflowDefinition } from '../api/types';
 import type { Samples } from './data';
@@ -16,6 +16,13 @@ export interface DesignerActions {
   describe: (slot: Slot) => string;
   /** Replaces the definition. Edits of one field pass the same key, so typing is one undo step. */
   change: (next: WorkflowDefinition, key?: string) => void;
+  /**
+   * Opens the pop-up with this key, or closes whichever is open when given nothing; with `from`, it
+   * closes only if that pop-up is still the open one. One at a time, so the canvas can close it on a
+   * click, a pan or a zoom. Left out where nothing owns the state (the run diagram); `usePopup` then
+   * keeps it in the pop-up itself.
+   */
+  popup?: (key: string | undefined, from?: string) => void;
 }
 
 export interface DesignerState {
@@ -23,6 +30,8 @@ export interface DesignerState {
   catalog: Catalog;
   problems: ProblemMap;
   selected?: string;
+  /** Key of the pop-up that is open on the canvas, if any. */
+  popup?: string;
   readOnly: boolean;
   actions: DesignerActions;
   /** Set where the canvas shows a run: each step then carries its state. */
@@ -39,6 +48,20 @@ export function useDesigner(): DesignerState {
   const value = useContext(Ctx);
   if (!value) throw new Error('useDesigner needs a DesignerProvider');
   return value;
+}
+
+/**
+ * Whether the pop-up with this key is open, how to open or close it, and whether another one is
+ * open instead (a closing pop-up must then not take the focus back, or the new one would see the
+ * focus leave and close at once).
+ */
+export function usePopup(key: string): [boolean, (open: boolean) => void, boolean] {
+  const { popup, actions } = useDesigner();
+  const [local, setLocal] = useState(false);
+  if (!actions.popup) return [local, setLocal, false];
+  const set = actions.popup;
+  // A pop-up that is being replaced reports its close after the next one opened, so closing only counts while this key is still the open one.
+  return [popup === key, (open) => (open ? set(key) : set(undefined, key)), popup !== undefined && popup !== key];
 }
 
 /** The MIME type a dragged step carries its path in. */

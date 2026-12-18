@@ -52,8 +52,9 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        # Listings may wait on the forge or Oakestra.
-        proxy_read_timeout 60s;
+        # Listings may wait on the forge or Oakestra, and a turn of the workflow assistant on a slow model:
+        # the server bounds a turn at five minutes, so the proxy must not give up first.
+        proxy_read_timeout 330s;
         add_header Cache-Control "no-store" always;
         add_header X-Content-Type-Options "nosniff" always;
     }

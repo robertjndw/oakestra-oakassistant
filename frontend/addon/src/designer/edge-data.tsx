@@ -3,7 +3,7 @@ import { ChevronRightIcon } from 'lucide-react';
 import { type SyntheticEvent, useState } from 'react';
 
 import { titleOf } from './catalog';
-import { useDesigner } from './context';
+import { useDesigner, usePopup } from './context';
 import { dataAt, type DataGroup, type DataNode, outputsOf, triggerData } from './data';
 import { DataTree } from './data-tree';
 import { DataGroups } from './inspector/data-groups';
@@ -65,9 +65,18 @@ async function copy(text: string): Promise<boolean> {
  */
 export function EdgeData({ from, slot }: { from: string; slot?: Slot }) {
   const { def, catalog, samples } = useDesigner();
-  const [open, setOpen] = useState(false);
+  const [open, setPopup, replaced] = usePopup(`edge:${from}:${slot ? `${slot.list}[${slot.index}]` : ''}`);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
+  // The canvas can close the pop-up without the Popover being told, so the text is cleared by the state, not by the event.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) {
+      setQuery('');
+      setStatus('');
+    }
+  }
   const step = from === 'triggers' || from === 'run' ? undefined : stepAt(def, from);
   let text: string;
   let title: string;
@@ -97,9 +106,7 @@ export function EdgeData({ from, slot }: { from: string; slot?: Slot }) {
     <Popover
       open={open}
       onOpenChange={(next) => {
-        setOpen(next);
-        setQuery('');
-        setStatus('');
+        setPopup(next);
       }}
     >
       <PopoverTrigger asChild>
@@ -114,7 +121,14 @@ export function EdgeData({ from, slot }: { from: string; slot?: Slot }) {
           {text}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="center" className="oas:w-96 oas:p-0" aria-label={`Data from ${title}`}>
+      <PopoverContent
+        align="center"
+        className="oas:w-96 oas:p-0"
+        aria-label={`Data from ${title}`}
+        onCloseAutoFocus={(e) => {
+          if (replaced) e.preventDefault();
+        }}
+      >
         {/* React events bubble out of the portal to the canvas, which must not see them. */}
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
         <div onClick={stop} onKeyDown={stop} onPointerDown={stop} onMouseDown={stop} onDoubleClick={stop} onWheel={stop} className="oas:flex oas:max-h-96 oas:flex-col">

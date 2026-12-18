@@ -14,14 +14,12 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  ToggleGroup,
-  ToggleGroupItem,
 } from '@oakestra/ui';
 import { useState } from 'react';
 
 import { type RunDetail, useRepositories, useWorkflows } from '../api';
 import { BulkRun } from './bulk-run';
-import { RunWorkflowForm } from './run-workflow-form';
+import { RunWorkflowForm, runTargets } from './run-workflow-form';
 
 type Scope = 'one' | 'many';
 
@@ -51,6 +49,11 @@ export function RunNowDialog({
   onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
   const [scope, setScope] = useState<Scope>('one');
+  const workflows = useWorkflows();
+  const fixed = workflowId ? workflows.data?.find((w) => w.id === workflowId) : undefined;
+  const kinds = fixed ? runTargets(fixed.definition).kinds : undefined;
+  // A batch lists open issues, so a workflow that can only be about pull requests has nothing to offer it.
+  const canBatch = workflowId ? !!kinds?.includes('issue') : true;
   // Every open starts with the simple case again.
   const close = () => {
     setScope('one');
@@ -66,56 +69,49 @@ export function RunNowDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {scope === 'one'
-              ? 'Start one run by hand on an issue or pull request.'
+              ? kinds?.length === 1
+                ? `Start one run by hand on ${kinds[0] === 'pull' ? 'a pull request' : 'an issue'}.`
+                : 'Start one run by hand on an issue or pull request.'
               : 'Pick open issues to run on in one batch, such as the ones opened before the repository was added.'}
           </DialogDescription>
         </DialogHeader>
-        <ScopeToggle scope={scope} onScopeChange={setScope} />
         {scope === 'one' ? (
-          <RunWorkflowForm
-            idPrefix="run-now"
-            workflowId={workflowId}
-            repositoryId={repositoryId}
-            onStarted={(run) => {
-              setScope('one');
-              onStarted(run);
-            }}
-            onCancel={close}
-          />
+          <>
+            <RunWorkflowForm
+              idPrefix="run-now"
+              autoFocusNumber
+              workflowId={workflowId}
+              repositoryId={repositoryId}
+              onStarted={(run) => {
+                setScope('one');
+                onStarted(run);
+              }}
+              onCancel={close}
+            />
+            {canBatch ? (
+              <Button type="button" variant="link" size="sm" className="oas:-mt-2 oas:self-start oas:px-0" onClick={() => setScope('many')}>
+                Run on several open issues instead
+              </Button>
+            ) : null}
+          </>
         ) : (
-          <ManyIssues
-            workflowId={workflowId}
-            repositoryId={repositoryId}
-            onCancel={close}
-            onViewRuns={(w, r) => {
-              setScope('one');
-              onViewRuns(w, r);
-            }}
-          />
+          <>
+            <Button type="button" variant="link" size="sm" className="oas:self-start oas:px-0" onClick={() => setScope('one')}>
+              Back to one run
+            </Button>
+            <ManyIssues
+              workflowId={workflowId}
+              repositoryId={repositoryId}
+              onCancel={close}
+              onViewRuns={(w, r) => {
+                setScope('one');
+                onViewRuns(w, r);
+              }}
+            />
+          </>
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function ScopeToggle({ scope, onScopeChange }: { scope: Scope; onScopeChange: (scope: Scope) => void }) {
-  return (
-    <ToggleGroup
-      type="single"
-      variant="outline"
-      size="sm"
-      aria-label="What to run on"
-      value={scope}
-      onValueChange={(next) => next && onScopeChange(next as Scope)}
-      className="oas:w-full oas:shrink-0"
-    >
-      <ToggleGroupItem value="one" className="oas:flex-1">
-        One issue or pull request
-      </ToggleGroupItem>
-      <ToggleGroupItem value="many" className="oas:flex-1">
-        Several open issues
-      </ToggleGroupItem>
-    </ToggleGroup>
   );
 }
 

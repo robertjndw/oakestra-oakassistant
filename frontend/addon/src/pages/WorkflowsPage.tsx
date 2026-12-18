@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { type Catalog, useIsAdmin, useRepositories, useSetWorkflowEnabled, useWorkflowCatalog, useWorkflows, type Workflow } from '../api';
-import { NewWorkflowDialog } from '../components/new-workflow-dialog';
+import { NewWorkflowDialog, newWorkflowQuery } from '../components/new-workflow-dialog';
 import { SetupBanner } from '../components/setup-banner';
 import { triggerTitle } from '../designer/catalog';
 import { repositoryOf } from '../designer/model';
@@ -115,7 +115,7 @@ export function WorkflowsPage() {
         onOpenChange={setCreating}
         onChoose={(template) => {
           setCreating(false);
-          void navigate(`${path('workflows', 'new')}?template=${encodeURIComponent(template)}`);
+          void navigate(`${path('workflows', 'new')}?${newWorkflowQuery(template)}`);
         }}
       />
     </Page>

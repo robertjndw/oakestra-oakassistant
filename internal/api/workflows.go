@@ -60,6 +60,10 @@ func (a *API) workflowRoutes(mux *http.ServeMux, write func(string, http.Handler
 	// Admin only although it stores nothing: it reads the forge's
 	// visibility of the repositories the definition names.
 	write("POST "+Prefix+"/workflows/validate", a.validateWorkflow)
+	// Admin only although it stores nothing: the model generates (which can
+	// cost money) and the draft's validation reads the forge. The literal
+	// segment wins over {id}, which has no POST route of its own anyway.
+	write("POST "+Prefix+"/workflows/assist", a.assistWorkflow)
 	mux.HandleFunc("GET "+Prefix+"/workflows/{id}", a.getWorkflow)
 	write("PUT "+Prefix+"/workflows/{id}", a.updateWorkflow)
 	write("DELETE "+Prefix+"/workflows/{id}", a.deleteWorkflow)

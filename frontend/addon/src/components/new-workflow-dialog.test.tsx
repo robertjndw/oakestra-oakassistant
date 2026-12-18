@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkflowTemplate } from '../api';
 import { catalogFixture } from '../../test/designer';
 import { workflowTemplates } from '../../test/fixtures';
-import { NewWorkflowDialog, templateTabs } from './new-workflow-dialog';
+import { NewWorkflowDialog, newWorkflowQuery, templateTabs } from './new-workflow-dialog';
 
 const withCategories = (categories: (string | undefined)[]): WorkflowTemplate[] => workflowTemplates().map((t, i) => ({ ...t, category: categories[i] }));
 
@@ -41,7 +41,7 @@ describe('NewWorkflowDialog', () => {
     expect(await within(dialog).findByRole('radio', { name: /^Blank workflow/ })).toBeInTheDocument();
     expect(within(dialog).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Code', 'Issues', 'Messages and alerts']);
     await user.click(within(dialog).getByRole('tab', { name: 'Issues' }));
-    await user.click(within(dialog).getAllByRole('radio')[1]!);
+    await user.click(within(dialog).getAllByRole('radio')[2]!);
     const chosen = within(dialog).getByText(/^Selected:/).textContent;
     await user.click(within(dialog).getByRole('tab', { name: 'Messages and alerts' }));
     expect(within(dialog).getByText(/^Selected:/).textContent).toBe(chosen);
@@ -50,5 +50,15 @@ describe('NewWorkflowDialog', () => {
     expect(within(dialog).getByText(/^Selected:/)).toHaveTextContent('Selected: Blank workflow');
     await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
     expect(onChoose).toHaveBeenCalledWith('blank');
+  });
+
+  it('offers to describe the workflow to the assistant, which opens a blank draft in it', async () => {
+    const { user, onChoose } = open(workflowTemplates());
+    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
+    await user.click(await within(dialog).findByRole('radio', { name: /^Describe it to the assistant/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    expect(onChoose).toHaveBeenCalledWith('assistant');
+    expect(newWorkflowQuery('assistant')).toBe('template=blank&view=assistant');
+    expect(newWorkflowQuery('triage')).toBe('template=triage');
   });
 });

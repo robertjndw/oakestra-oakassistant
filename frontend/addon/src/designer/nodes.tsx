@@ -1,6 +1,6 @@
-import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, type EdgeProps, type NodeProps, Position } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, type EdgeProps, type NodeProps, Position, useConnection } from '@xyflow/react';
 import { CircleAlertIcon, PlusIcon } from 'lucide-react';
-import type { DragEvent, ReactNode } from 'react';
+import { type DragEvent, type MouseEvent, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 
 import type { Condition, Trigger, WorkflowStep } from '../api/types';
 import { conditionWords, eventOf, isFilter, matchWords, titleOf, triggerTitle } from './catalog';
@@ -8,17 +8,46 @@ import { DRAG_TYPE, useDesigner } from './context';
 import { EdgeData } from './edge-data';
 import { NamedIcon } from './icons';
 import { type FlowData, type FlowEdge, type FlowNode, SIZE, type Slot } from './layout';
-import { repositoryOf, stepAt } from './model';
+import { moveOnto, repositoryOf, stepAt } from './model';
 import { StateMark } from './run-overlay';
 
 // Inline, because base.css sizes handles and the shell's styles must not be fought with !important.
 const HANDLE_STYLE = { width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0, background: 'transparent' } as const;
 
-function Handles() {
+/** Where a line pulled out of this node puts a step; set by the canvas only where one may follow and the flow can be edited. */
+const afterOf = (data: FlowData): Slot | undefined => data.after as Slot | undefined;
+
+/**
+ * The source handle stays the 1px point edges attach to, so the layout's precomputed handles still hold;
+ * the dot people grab is drawn around it by the canvas's styles. A press that does not move is a click,
+ * which React Flow leaves alone, so it opens the palette like the plus on the outgoing edge.
+ */
+function Handles({ after }: { after?: Slot }) {
+  const { actions } = useDesigner();
+  const down = useRef<{ x: number; y: number }>(undefined);
   return (
     <>
       <Handle type="target" position={Position.Top} isConnectable={false} style={HANDLE_STYLE} />
-      <Handle type="source" position={Position.Bottom} isConnectable={false} style={HANDLE_STYLE} />
+      {after ? (
+        <Handle
+          type="source"
+          position={Position.Bottom}
+          style={HANDLE_STYLE}
+          title={`Drag to add or move a step ${actions.describe(after)}`}
+          onPointerDown={(e: PointerEvent) => {
+            down.current = { x: e.clientX, y: e.clientY };
+          }}
+          onClick={(e: MouseEvent) => {
+            e.stopPropagation();
+            const from = down.current;
+            down.current = undefined;
+            if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 3) return;
+            actions.add(after);
+          }}
+        />
+      ) : (
+        <Handle type="source" position={Position.Bottom} isConnectable={false} style={HANDLE_STYLE} />
+      )}
     </>
   );
 }
@@ -100,7 +129,11 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
   const { def, catalog, problems, selected, readOnly, run } = useDesigner();
   const path = data.path ?? '';
   const step = stepAt(def, path);
+  // While a line is pulled out of a node, the card under the pointer shows whether letting go there moves it.
+  const pulling = useConnection((c) => (c.inProgress ? afterOf(c.fromNode.data as FlowData) : undefined));
+  const [over, setOver] = useState(false);
   if (!step) return null;
+  const target = over && pulling !== undefined && moveOnto(def, path, pulling) === 'move';
   const t = titleOf(catalog, step);
   const placed = problems.byNode.get(path);
   const draggable = !readOnly;
@@ -108,9 +141,9 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
   const subtitle = [step.id, detail].filter(Boolean).join(' · ');
   return (
     <>
-      <Handles />
+      <Handles after={afterOf(data)} />
       <Card
-        selected={selected === path}
+        selected={selected === path || target}
         problems={placed?.length}
         icon={t.icon}
         title={t.title}
@@ -121,6 +154,8 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
           </>
         }
         draggable={draggable}
+        onMouseEnter={() => setOver(true)}
+        onMouseLeave={() => setOver(false)}
         onDragStart={(e: DragEvent) => {
           e.dataTransfer.setData(DRAG_TYPE, path);
           e.dataTransfer.effectAllowed = 'move';
@@ -161,7 +196,7 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
     const line = missing ?? `${names.join(', ')} · ${events.join(', ')}`;
     return (
       <>
-        <Handles />
+        <Handles after={afterOf(data)} />
         <Card
           selected={selected === path}
           problems={problems.byNode.get(path)?.length}
@@ -178,7 +213,7 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
   const event = eventOf(catalog, trigger.event);
   return (
     <>
-      <Handles />
+      <Handles after={afterOf(data)} />
       <Card
         selected={selected === path}
         problems={problems.byNode.get(path)?.length}
@@ -196,11 +231,11 @@ function summary(c: Condition): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function ConditionNode() {
+export function ConditionNode({ data }: NodeProps<FlowNode>) {
   const { def, problems, selected } = useDesigner();
   return (
     <>
-      <Handles />
+      <Handles after={afterOf(data)} />
       <Card
         selected={selected === 'if'}
         problems={problems.byNode.get('if')?.length}
@@ -230,10 +265,10 @@ export function EndNode() {
   );
 }
 
-export function JoinNode() {
+export function JoinNode({ data }: NodeProps<FlowNode>) {
   return (
     <>
-      <Handles />
+      <Handles after={afterOf(data)} />
       <div className="oas:size-full oas:rounded-full oas:border oas:bg-muted" />
     </>
   );

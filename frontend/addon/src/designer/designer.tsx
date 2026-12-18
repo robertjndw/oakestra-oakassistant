@@ -1,6 +1,6 @@
 import { Button, ConfirmDialog, InlineCode } from '@oakestra/ui';
-import { ArrowDownIcon, ArrowUpIcon, CopyIcon, PlusIcon, Redo2Icon, Trash2Icon, Undo2Icon, ZapIcon } from 'lucide-react';
-import { type KeyboardEvent, useMemo, useState } from 'react';
+import { Redo2Icon, Undo2Icon } from 'lucide-react';
+import { type KeyboardEvent, type ReactNode, useMemo, useState } from 'react';
 
 import { useConnections } from '../api';
 import type { Catalog, Problem, Trigger, WorkflowDefinition } from '../api/types';
@@ -18,6 +18,7 @@ import { type Layout, layoutDefinition, type Slot } from './layout';
 import { childLists, duplicateStep, formatPath, insertStep, insertTrigger, listSteps, moveStep, parsePath, placementRefusal, removalImpact, removeStep, removeTrigger, repositoryOf, stepAt } from './model';
 import { Palette } from './palette';
 import { mapProblems, placeProblem } from './problems';
+import { Toolbar } from './toolbar';
 
 export interface DesignerProps {
   definition: WorkflowDefinition;
@@ -31,6 +32,10 @@ export interface DesignerProps {
   canRedo: boolean;
   /** Values of a recent run, shown next to the fields they fill. */
   samples?: Samples;
+  /** Buttons the page adds as the last group of the tool set over the canvas. */
+  tools?: ReactNode;
+  /** What the page puts at the right end of the row above the canvas, such as Save. */
+  actions?: ReactNode;
 }
 
 const isStepKey = (key: string | undefined): key is string => key !== undefined && /^(steps|finally)\[/.test(key);
@@ -60,12 +65,13 @@ function describeSlot(def: WorkflowDefinition, catalog: Catalog, slot: Slot): st
   return `after ${titleOf(catalog, before).title}${before.id ? ` ${before.id}` : ''}`;
 }
 
-export default function Designer({ definition: def, catalog, problems: list, readOnly, onChange, onUndo, onRedo, canUndo, canRedo, samples }: DesignerProps) {
+export default function Designer({ definition: def, catalog, problems: list, readOnly, onChange, onUndo, onRedo, canUndo, canRedo, samples, tools, actions: pageActions }: DesignerProps) {
   const [selected, select] = useState<string>();
   const labelsFrom = useFirstRepository(def);
   const [picker, setPicker] = useState<Slot>();
   const [removing, setRemoving] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [popup, setPopup] = useState<string>();
   const problems = useMemo(() => mapProblems(def, list), [def, list]);
   const layout: Layout = useMemo(() => layoutDefinition(def), [def]);
   const stepPath = isStepKey(selected) && stepAt(def, selected) ? selected : undefined;
@@ -115,6 +121,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
     },
     describe: (slot) => describeSlot(def, catalog, slot),
     change: onChange,
+    popup: (key, from) => setPopup((open) => (from !== undefined && open !== from ? open : key)),
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -148,44 +155,45 @@ export default function Designer({ definition: def, catalog, problems: list, rea
     }
   };
 
+  const toolbar = (
+    <Toolbar
+      tools={tools}
+      edit={
+        readOnly
+          ? undefined
+          : {
+              addLabel: `Add a step${stepPath ? ' after this one' : ''}`,
+              onAdd: addAfter,
+              onAddTrigger: () => setPicker({ list: 'triggers', index: def.triggers?.length ?? 0 }),
+              canMoveUp: neighbour(-1) !== undefined,
+              canMoveDown: neighbour(1) !== undefined,
+              onMove: move,
+              canDuplicate: stepPath !== undefined,
+              onDuplicate: duplicate,
+              canDelete: stepPath !== undefined || trigger !== undefined,
+              onDelete: removeSelected,
+            }
+      }
+    />
+  );
   const steps = picker && picker.list !== 'triggers' ? paletteEntries(def, catalog, picker.list) : [];
   const impact = removing ? removalImpact(def, removing) : [];
 
   return (
-    <DesignerProvider value={{ def, catalog, problems, selected, readOnly, actions, samples }}>
+    <DesignerProvider value={{ def, catalog, problems, selected, popup, readOnly, actions, samples }}>
       {/* The shortcuts belong to the whole designer, so the one handler sits on its container and skips typing in fields. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div role="region" aria-label="Workflow designer" tabIndex={-1} onKeyDown={onKeyDown} className="oas:flex oas:flex-col oas:gap-3 oas:outline-none">
-        <div role="toolbar" aria-label="Designer actions" className="oas:flex oas:flex-wrap oas:items-center oas:gap-1.5">
-          <Button type="button" variant="outline" size="sm" disabled={!canUndo} onClick={onUndo} aria-keyshortcuts="Control+Z Meta+Z">
-            <Undo2Icon aria-hidden /> Undo
-          </Button>
-          <Button type="button" variant="outline" size="sm" disabled={!canRedo} onClick={onRedo} aria-keyshortcuts="Control+Y Meta+Shift+Z">
-            <Redo2Icon aria-hidden /> Redo
-          </Button>
-          {readOnly ? null : (
-            <>
-              <span className="oas:mx-1 oas:h-5 oas:w-px oas:bg-border" aria-hidden />
-              <Button type="button" size="sm" onClick={addAfter} aria-keyshortcuts="Insert">
-                <PlusIcon aria-hidden /> Add a step{stepPath ? ' after this one' : ''}
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => setPicker({ list: 'triggers', index: def.triggers?.length ?? 0 })}>
-                <ZapIcon aria-hidden /> Add a trigger
-              </Button>
-              <Button type="button" variant="outline" size="sm" disabled={neighbour(-1) === undefined} onClick={() => move(-1)} aria-keyshortcuts="Alt+ArrowUp">
-                <ArrowUpIcon aria-hidden /> Move up
-              </Button>
-              <Button type="button" variant="outline" size="sm" disabled={neighbour(1) === undefined} onClick={() => move(1)} aria-keyshortcuts="Alt+ArrowDown">
-                <ArrowDownIcon aria-hidden /> Move down
-              </Button>
-              <Button type="button" variant="outline" size="sm" disabled={!stepPath} onClick={duplicate} aria-keyshortcuts="Control+D Meta+D">
-                <CopyIcon aria-hidden /> Duplicate
-              </Button>
-              <Button type="button" variant="outline" size="sm" disabled={!stepPath && trigger === undefined} onClick={removeSelected} aria-keyshortcuts="Delete">
-                <Trash2Icon aria-hidden /> Delete
-              </Button>
-            </>
-          )}
+        <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
+          <div role="group" aria-label="History" className="oas:flex oas:items-center oas:gap-1.5">
+            <Button type="button" variant="outline" size="sm" disabled={!canUndo} onClick={onUndo} aria-keyshortcuts="Control+Z Meta+Z">
+              <Undo2Icon aria-hidden /> Undo
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={!canRedo} onClick={onRedo} aria-keyshortcuts="Control+Y Meta+Shift+Z">
+              <Redo2Icon aria-hidden /> Redo
+            </Button>
+          </div>
+          {pageActions ? <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-2">{pageActions}</div> : null}
         </div>
         {notice ? (
           <p role="status" className="oas:rounded-md oas:border oas:border-destructive/40 oas:px-3 oas:py-2 oas:text-sm oas:text-destructive">
@@ -194,7 +202,7 @@ export default function Designer({ definition: def, catalog, problems: list, rea
         ) : null}
         <div className="oas:grid oas:gap-3 oas:lg:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="oas:h-[max(32rem,calc(100dvh-21rem))] oas:overflow-hidden oas:rounded-lg oas:border" aria-label="Flow">
-            <Canvas layout={layout} />
+            <Canvas layout={layout} tools={toolbar} />
           </div>
           <aside aria-label="Details" className="oas:max-h-[max(32rem,calc(100dvh-21rem))] oas:overflow-auto oas:rounded-lg oas:border oas:p-3">
             <h3 className="oas:mb-3 oas:text-sm oas:font-semibold">

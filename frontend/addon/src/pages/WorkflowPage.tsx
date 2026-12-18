@@ -249,7 +249,7 @@ export function WorkflowPage() {
               ) : null}
               {/* Hidden rather than unmounted, so an unsaved draft survives a look at another tab. */}
               <div hidden={tab !== DEFINITION}>
-                <DefinitionEditor workflow={found} admin={admin} visible={tab === DEFINITION} onDirty={setDirty} />
+                <DefinitionEditor workflow={found} admin={admin} visible={tab === DEFINITION} onDirty={setDirty} onRun={admin && (found.repository_ids.length > 0 || isItemLess(found)) ? () => setDialog('run') : undefined} />
               </div>
               {tab === VERSIONS ? <WorkflowVersions workflow={found} admin={admin} /> : null}
               {tab === RUNS ? <WorkflowRuns workflow={found} admin={admin} /> : null}

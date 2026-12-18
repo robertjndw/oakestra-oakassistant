@@ -35,6 +35,24 @@ export function defaultKind(definition: WorkflowDefinition): ItemKind {
   return 'issue';
 }
 
+const BOTH_KINDS: ItemKind[] = ['issue', 'pull'];
+
+/**
+ * The item kinds a manual run of the workflow can be about, from its repository events. A matcher's `on` wins, then the
+ * event's prefix; comments, assignments to a workflow and anything unknown fit either kind, since offering a kind the
+ * workflow cannot use is cheaper than hiding one it can.
+ */
+export function runTargets(definition: WorkflowDefinition): { kinds: ItemKind[] } {
+  const found = new Set<ItemKind>();
+  for (const { match } of repositoryEvents(definition)) {
+    if (match.on === 'issue' || match.on === 'pull') found.add(match.on);
+    else if (match.event?.startsWith('issue.')) found.add('issue');
+    else if (match.event?.startsWith('pull.')) found.add('pull');
+    else BOTH_KINDS.forEach((k) => found.add(k));
+  }
+  return { kinds: found.size === 0 ? BOTH_KINDS : BOTH_KINDS.filter((k) => found.has(k)) };
+}
+
 /** Starts one run of a workflow by hand on an issue or pull request. */
 export function RunWorkflowForm({
   idPrefix,
@@ -42,6 +60,7 @@ export function RunWorkflowForm({
   repositoryId,
   forceDryRun = false,
   submitLabel = 'Start run',
+  autoFocusNumber = false,
   onStarted,
   onCancel,
 }: {
@@ -53,6 +72,8 @@ export function RunWorkflowForm({
   /** The checklist's test run never posts, so it has no switch. */
   forceDryRun?: boolean;
   submitLabel?: string;
+  /** Puts the cursor in the number field; for a form that is the point of its dialog. */
+  autoFocusNumber?: boolean;
   onStarted: (run: RunDetail) => void;
   onCancel?: () => void;
 }) {
@@ -79,7 +100,14 @@ export function RunWorkflowForm({
   const current = workflows.data.find((w) => w.id === chosenWorkflow);
   const usableRepositories = repositories.data.filter((r) => r.enabled && (!current || current.repository_ids.includes(r.id)));
   const chosenRepository = repository || (usableRepositories.length === 1 ? (usableRepositories[0]?.id ?? '') : '');
-  const chosenKind = kind ?? (current ? defaultKind(current.definition) : 'issue');
+  const kinds = current ? runTargets(current.definition).kinds : BOTH_KINDS;
+  // With one possible kind the label and the kind sent come from the same place; defaultKind only preselects between two.
+  const kindFixed = kinds.length === 1;
+  const chosenKind: ItemKind = kindFixed ? (kinds[0] ?? 'issue') : kind ?? (current ? defaultKind(current.definition) : 'issue');
+  // On a workflow's own page the repository it runs on is no question when there is only one.
+  const silentRepository = workflowId && usableRepositories.length === 1 ? usableRepositories[0] : undefined;
+  const noun = kindFixed ? (chosenKind === 'pull' ? "pull request's" : "issue's") : 'number of the issue or pull request';
+  const numberLabel = kindFixed ? (chosenKind === 'pull' ? 'Pull request number' : 'Issue number') : 'Number';
 
   function fail(field: string, message: string) {
     setLocalError({ field, message });
@@ -93,7 +121,7 @@ export function RunWorkflowForm({
     if (!chosenWorkflow) return fail('workflow', 'Choose a workflow.');
     if (!chosenRepository) return fail('repository', 'Choose a repository.');
     if (!/^\d+$/.test(number.trim()) || !Number.isInteger(n) || n <= 0) {
-      return fail('number', 'Enter the number of the issue or pull request, for example 42. It is shown after the # in its title.');
+      return fail('number', `Enter the ${noun}${kindFixed ? ' number' : ''}, for example 42. It is shown after the # in its title.`);
     }
     start.mutate({ workflowId: chosenWorkflow, repository_id: chosenRepository, kind: chosenKind, number: n, dry_run: forceDryRun || dryRun }, { onSuccess: onStarted });
   }
@@ -102,6 +130,7 @@ export function RunWorkflowForm({
     <form onSubmit={submit} noValidate className="oas:space-y-4">
       <FieldGroup className="oas:gap-4">
         <BackendErrorAlert title="Could not start the run" error={formLevelError(start.error, 'repository_id', 'kind', 'number')} />
+        {silentRepository ? <p className="oas:text-sm oas:text-muted-foreground">Runs on {silentRepository.full_name}.</p> : null}
         {workflowId ? null : (
           <Field data-invalid={!!error('workflow')}>
             <FieldLabel htmlFor={id('workflow')}>Workflow</FieldLabel>
@@ -128,46 +157,54 @@ export function RunWorkflowForm({
             <FieldError>{error('workflow')}</FieldError>
           </Field>
         )}
-        <Field data-invalid={!!error('repository', 'repository_id')}>
-          <FieldLabel htmlFor={id('repository')}>Repository</FieldLabel>
-          <Select value={chosenRepository} onValueChange={setRepository}>
-            <SelectTrigger id={id('repository')} className="oas:w-full" aria-invalid={!!error('repository', 'repository_id')}>
-              <SelectValue placeholder="Choose a repository" />
-            </SelectTrigger>
-            <SelectContent>
-              {usableRepositories.map((r) => (
-                <SelectItem key={r.id} value={r.id}>
-                  {r.full_name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {usableRepositories.length === 0 ? <FieldDescription>{current ? 'This workflow runs on no repository that is switched on.' : 'No repository is switched on yet. Add one first.'}</FieldDescription> : null}
+        {silentRepository ? (
           <FieldError>{error('repository', 'repository_id')}</FieldError>
-        </Field>
-        <Field>
-          <FieldLabel id={id('kind-label')}>It is a</FieldLabel>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            aria-labelledby={id('kind-label')}
-            value={chosenKind}
-            // Radix reports '' when the active item is clicked again; a kind always stays set.
-            onValueChange={(next) => next && setKind(next as ItemKind)}
-            className="oas:w-fit"
-          >
-            <ToggleGroupItem value="issue" className="oas:px-4">
-              Issue
-            </ToggleGroupItem>
-            <ToggleGroupItem value="pull" className="oas:px-4">
-              Pull request
-            </ToggleGroupItem>
-          </ToggleGroup>
+        ) : (
+          <Field data-invalid={!!error('repository', 'repository_id')}>
+            <FieldLabel htmlFor={id('repository')}>Repository</FieldLabel>
+            <Select value={chosenRepository} onValueChange={setRepository}>
+              <SelectTrigger id={id('repository')} className="oas:w-full" aria-invalid={!!error('repository', 'repository_id')}>
+                <SelectValue placeholder="Choose a repository" />
+              </SelectTrigger>
+              <SelectContent>
+                {usableRepositories.map((r) => (
+                  <SelectItem key={r.id} value={r.id}>
+                    {r.full_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {usableRepositories.length === 0 ? <FieldDescription>{current ? 'This workflow runs on no repository that is switched on.' : 'No repository is switched on yet. Add one first.'}</FieldDescription> : null}
+            <FieldError>{error('repository', 'repository_id')}</FieldError>
+          </Field>
+        )}
+        {kindFixed ? (
           <FieldError>{errorFor(start.error, 'kind')}</FieldError>
-        </Field>
+        ) : (
+          <Field>
+            <FieldLabel id={id('kind-label')}>It is a</FieldLabel>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              aria-labelledby={id('kind-label')}
+              value={chosenKind}
+              // Radix reports '' when the active item is clicked again; a kind always stays set.
+              onValueChange={(next) => next && setKind(next as ItemKind)}
+              className="oas:w-fit"
+            >
+              <ToggleGroupItem value="issue" className="oas:px-4">
+                Issue
+              </ToggleGroupItem>
+              <ToggleGroupItem value="pull" className="oas:px-4">
+                Pull request
+              </ToggleGroupItem>
+            </ToggleGroup>
+            <FieldError>{errorFor(start.error, 'kind')}</FieldError>
+          </Field>
+        )}
         <Field data-invalid={!!error('number')}>
-          <FieldLabel htmlFor={id('number')}>Number</FieldLabel>
+          <FieldLabel htmlFor={id('number')}>{numberLabel}</FieldLabel>
           <Input
             id={id('number')}
             inputMode="numeric"
@@ -175,6 +212,9 @@ export function RunWorkflowForm({
             onChange={(e) => setNumber(e.target.value)}
             placeholder="42"
             autoComplete="off"
+            // The form is a dialog's whole point, so the cursor belongs in its one required field.
+            // eslint-disable-next-line jsx-a11y/no-autofocus
+            autoFocus={autoFocusNumber}
             aria-invalid={!!error('number')}
           />
           <FieldError>{error('number')}</FieldError>
@@ -194,7 +234,7 @@ export function RunWorkflowForm({
         )}
       </FieldGroup>
       <div className="oas:flex oas:gap-2">
-        <SubmitButton pending={start.isPending} pendingLabel="Starting...">
+        <SubmitButton pending={start.isPending} pendingLabel="Starting..." disabled={usableRepositories.length === 0}>
           {submitLabel}
         </SubmitButton>
         {onCancel ? (

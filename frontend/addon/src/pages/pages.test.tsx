@@ -497,7 +497,7 @@ describe('SetupPage', () => {
     const user = userEvent.setup();
     render(<SetupPage />, backend);
 
-    await user.type(await screen.findByLabelText('Number'), '42');
+    await user.type(await screen.findByLabelText('Pull request number'), '42');
     await user.click(screen.getByRole('button', { name: 'Run test' }));
 
     expect(await screen.findByText('Nothing was posted', {}, { timeout: 8000 })).toBeTruthy();

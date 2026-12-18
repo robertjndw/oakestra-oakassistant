@@ -10,6 +10,8 @@ import { useMemo, useState } from 'react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 
 import type {
+  AssistReply,
+  AssistRequest,
   BackfillInput,
   BackfillPlan,
   BackfillResult,
@@ -159,6 +161,7 @@ export function createClient(json: AddonClient) {
       post<WorkflowSaved>('/v1/workflows', body),
     validateWorkflow: (body: { definition?: WorkflowDefinition; yaml?: string }) =>
       post<Validation>('/v1/workflows/validate', body),
+    assistWorkflow: (body: AssistRequest) => post<AssistReply>('/v1/workflows/assist', body),
     saveWorkflow: (id: string, body: { definition?: WorkflowDefinition; yaml?: string; base_version: number; enabled?: boolean }) =>
       put<WorkflowSaved>(`/v1/workflows/${enc(id)}`, body),
     deleteWorkflow: (id: string) => del(`/v1/workflows/${enc(id)}`),
@@ -640,6 +643,15 @@ export const useValidateWorkflow = () => {
   const client = useClient();
   return useAddonMutation({
     mutationFn: (body: Parameters<Client['validateWorkflow']>[0]) => client.validateWorkflow(body),
+    errorMessage: false,
+  });
+};
+
+/** One turn of the assistant. It stores nothing, so there is nothing to refresh; the thread shows its own errors. */
+export const useAssistWorkflow = () => {
+  const client = useClient();
+  return useAddonMutation({
+    mutationFn: (body: AssistRequest) => client.assistWorkflow(body),
     errorMessage: false,
   });
 };

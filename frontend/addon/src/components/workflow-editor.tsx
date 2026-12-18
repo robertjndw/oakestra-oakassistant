@@ -1,5 +1,5 @@
 import { Alert, AlertDescription, AlertTitle, Button, Skeleton, Tabs, TabsList, TabsTrigger, Textarea } from '@oakestra/ui';
-import { CircleAlertIcon, CircleCheckIcon } from 'lucide-react';
+import { CircleAlertIcon, CircleCheckIcon, PlayIcon, SparklesIcon } from 'lucide-react';
 import { type ComponentProps, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -17,8 +17,11 @@ import {
   type WorkflowSaved,
 } from '../api';
 import type { WorkflowDefinition } from '../api/types';
+import { AssistantView } from '../assistant/assistant-view';
+import { useAssistant } from '../assistant/use-assistant';
 import { useDraft } from '../designer/draft';
 import { newestDoneRun, samplesOfRun } from '../designer/samples';
+import { Tool } from '../designer/toolbar';
 import { useBaseline } from '../workflows/baseline';
 import { BackendErrorAlert } from './backend-error';
 import { ProblemList, problemsOf } from './problem-list';
@@ -41,7 +44,7 @@ function SampledDesigner({ workflowId, ...props }: { workflowId: string } & Omit
 
 const isConflict = (error: unknown) => (error as { status?: number } | null)?.status === 409;
 
-type View = 'designer' | 'yaml';
+type View = 'designer' | 'yaml' | 'assistant';
 
 /** How long the designer waits after an edit before it asks the server what it thinks. */
 const CHECK_DELAY_MS = 700;
@@ -55,6 +58,7 @@ function EditorBody({
   onDirty,
   onLoadLatest,
   onSaved,
+  onRun,
   initialWarnings,
 }: {
   /** The version this text was read at; saving is only allowed on top of it. */
@@ -68,6 +72,8 @@ function EditorBody({
   onDirty: (dirty: boolean) => void;
   onLoadLatest: () => Promise<void>;
   onSaved: (saved: WorkflowSaved) => void;
+  /** Opens the page's Run now dialog. Left out where a run cannot be started. */
+  onRun?: () => void;
   initialWarnings: string[];
 }) {
   const exported = useWorkflowExport(workflow.id, workflow.version);
@@ -76,6 +82,8 @@ function EditorBody({
   const check = useValidateWorkflow();
   const save = useSaveWorkflow();
   const draft = useDraft(workflow.definition, exported.data);
+  // Held here, above the views, so the conversation outlives a switch to another one.
+  const assistant = useAssistant();
   // Counts every change of the draft, so an answer that was asked for an older draft can be told from a current one.
   const rev = useRef(0);
   const act = {
@@ -168,7 +176,7 @@ function EditorBody({
         setSwitching(false);
       }
     }
-    if (next === 'designer' && draft.source === 'yaml') {
+    if ((next === 'designer' || next === 'assistant') && draft.source === 'yaml') {
       setSwitching(true);
       try {
         const result = await validate.mutateAsync({ yaml: draft.yaml });
@@ -192,6 +200,56 @@ function EditorBody({
 
   const body = () => (view === 'yaml' ? { yaml: draft.yaml } : { definition: draft.definition });
 
+  // The same buttons sit above the canvas in the designer and under the text in the YAML view.
+  const size = view === 'designer' ? 'sm' : 'default';
+  const buttons = admin ? (
+    <>
+      <Button
+        variant="outline"
+        size={size}
+        loading={validate.isPending && !switching}
+        onClick={() => {
+          save.reset();
+          const asked = rev.current;
+          validate.mutate(body(), { onSuccess: (result) => asked === rev.current && setValidation(result) });
+        }}
+      >
+        Validate
+      </Button>
+      <Button
+        size={size}
+        disabled={!dirty}
+        loading={save.isPending}
+        onClick={() =>
+          save.mutate(
+            { id: workflow.id, ...(draft.source === 'yaml' ? { yaml: draft.yaml } : { definition: draft.definition }), base_version: workflow.version },
+            {
+              onSuccess: (saved) => {
+                act.discard();
+                setValidation(undefined);
+                onSaved(saved);
+              },
+            },
+          )
+        }
+      >
+        Save as a new version
+      </Button>
+      {dirty ? (
+        <Button
+          variant="ghost"
+          size={size}
+          onClick={() => {
+            act.discard();
+            stale();
+          }}
+        >
+          Discard my changes
+        </Button>
+      ) : null}
+    </>
+  ) : null;
+
   if (view === 'yaml' && exported.isPending) return <Skeleton className="oas:h-96 oas:w-full" />;
   if (exported.isError && view === 'yaml') return <BackendErrorAlert title="Could not load the definition" error={exported.error} />;
 
@@ -209,6 +267,11 @@ function EditorBody({
             <TabsTrigger value="yaml" disabled={switching}>
               YAML
             </TabsTrigger>
+            {admin ? (
+              <TabsTrigger value="assistant" disabled={switching}>
+                <SparklesIcon aria-hidden /> Assistant
+              </TabsTrigger>
+            ) : null}
           </TabsList>
         </Tabs>
       </div>
@@ -260,6 +323,24 @@ function EditorBody({
           />
           <ProblemList problems={problems} warnings={shownWarnings} />
         </>
+      ) : view === 'assistant' ? (
+        visible && catalog.data ? (
+          <AssistantView
+            assistant={assistant}
+            draft={draft.definition}
+            catalog={catalog.data}
+            onUse={(proposal) => {
+              act.setDefinition(proposal);
+              stale();
+              assistant.clearProposal();
+              onView('designer');
+            }}
+          />
+        ) : catalog.isError ? (
+          <BackendErrorAlert title="Could not load the list of blocks" error={catalog.error} />
+        ) : (
+          <Skeleton className="oas:h-[42rem] oas:w-full" />
+        )
       ) : visible ? (
         catalog.isError ? (
           <BackendErrorAlert title="Could not load the list of blocks" error={catalog.error} />
@@ -271,6 +352,21 @@ function EditorBody({
               catalog={catalog.data}
               problems={problems}
               readOnly={!admin || switching}
+              actions={buttons}
+              tools={
+                onRun ? (
+                  <Tool
+                    label="Test run"
+                    onClick={() => {
+                      // A run pins a saved version, so one started now would not show these edits.
+                      if (dirty) setNotice('Save your changes first: a run uses the saved version, not what is on the canvas.');
+                      else onRun();
+                    }}
+                  >
+                    <PlayIcon aria-hidden />
+                  </Tool>
+                ) : undefined
+              }
               canUndo={draft.canUndo}
               canRedo={draft.canRedo}
               onUndo={act.undo}
@@ -293,50 +389,7 @@ function EditorBody({
           <AlertDescription>The server accepts this definition{validation.warnings.length > 0 ? ', with the warnings above' : ''}. Nothing was saved yet.</AlertDescription>
         </Alert>
       ) : null}
-      {admin ? (
-        <div className="oas:flex oas:flex-wrap oas:gap-2">
-          <Button
-            variant="outline"
-            loading={validate.isPending && !switching}
-            onClick={() => {
-              save.reset();
-              const asked = rev.current;
-              validate.mutate(body(), { onSuccess: (result) => asked === rev.current && setValidation(result) });
-            }}
-          >
-            Validate
-          </Button>
-          <Button
-            disabled={!dirty}
-            loading={save.isPending}
-            onClick={() =>
-              save.mutate(
-                { id: workflow.id, ...(draft.source === 'yaml' ? { yaml: draft.yaml } : { definition: draft.definition }), base_version: workflow.version },
-                {
-                  onSuccess: (saved) => {
-                    act.discard();
-                    setValidation(undefined);
-                    onSaved(saved);
-                  },
-                },
-              )
-            }
-          >
-            Save as a new version
-          </Button>
-          {dirty ? (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                act.discard();
-                stale();
-              }}
-            >
-              Discard my changes
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      {admin && view === 'yaml' ? <div className="oas:flex oas:flex-wrap oas:gap-2">{buttons}</div> : null}
       <BackendErrorAlert title="Could not check the definition" error={validate.error} />
     </div>
   );
@@ -347,7 +400,7 @@ function EditorBody({
  * version as `base_version`, so a version someone else saved meanwhile is a conflict that keeps
  * this text, never a silent overwrite. A newer version does not replace text being edited.
  */
-export function DefinitionEditor({ workflow, admin, visible = true, onDirty }: { workflow: Workflow; admin: boolean; visible?: boolean; onDirty: (dirty: boolean) => void }) {
+export function DefinitionEditor({ workflow, admin, visible = true, onDirty, onRun }: { workflow: Workflow; admin: boolean; visible?: boolean; onDirty: (dirty: boolean) => void; onRun?: () => void }) {
   const [dirty, setDirty] = useState(false);
   const [view, setView] = useState<View>('designer');
   const [notes, setNotes] = useState<string[]>([]);
@@ -385,6 +438,7 @@ export function DefinitionEditor({ workflow, admin, visible = true, onDirty }: {
         view={view}
         onView={setView}
         onDirty={report}
+        onRun={onRun}
         initialWarnings={notes}
         onSaved={(saved) => {
           setNotes(saved.warnings);

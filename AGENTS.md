@@ -144,6 +144,10 @@ internal/engine       workflow runtime: workflows and versions (Save with server
                       start_workflow, the jobs.Owner "engine", Sink and PollObserver for the poller, the watcher
 internal/decider      the engine.Decider of a server: ask conditions to the decision model, else the language
                       model at temperature 0 with a strict {answer, reason}; neither answering is an error
+internal/assist       the workflow assistant: the model drafts a definition from an admin's words and asks where
+                      something is unclear; the system prompt (catalog, format rules, three templates, fenced names),
+                      a defensive parser of one JSON object, at most three calls per turn repairing what Validate
+                      refuses, questions the server adds for names that do not exist; stores nothing
 internal/runner       runner logic: decision model first, checkout without persisting the token, agent loop,
                       change collection for editing jobs, Harden
 internal/agent        agent loop, tools (read-only, run, edit), schema check, agenttest fake LLM
@@ -160,7 +164,7 @@ internal/api          admin API under /admin/v1 (admin listener only); platforms
                       max_concurrent_jobs_per_repo, default_poll_interval, runner_image, runner_image_overrides,
                       job_timeout, job_launch_timeout, job_max_steps, job_token_budget, job_memory_mb,
                       max_auto_jobs_per_repo, max_auto_jobs_per_author_hour, max_auto_runs_per_workflow); workflows
-                      (CRUD in JSON or YAML, versions, export, validate, enable/disable, runs on a
+                      (CRUD in JSON or YAML, versions, export, validate, assist, enable/disable, runs on a
                       number or from a trigger with inputs, trigger secrets, backfill,
                       outcomes; a save adds the repositories its triggers name; no attach routes),
                       workflow-templates, workflow-catalog (trigger nodes, events, steps), runs (list, get, retry,
@@ -170,7 +174,10 @@ frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Do
                       whose Repository node holds repositories and events; `src/designer/data.ts` is the one model
                       of what a step can read and gives out, typed like `workflow.Validate`, so change both
                       together; `test/catalog.json` is `blocks.MustCatalog()` as JSON, regenerate it when the
-                      catalog changes; new ones open on an unsaved draft at
+                      catalog changes; the buttons that change the canvas float in it (`toolbar.tsx`), and a line pulled out of a
+                      node's handle adds or moves a step into the slot after it (`slotAfter`: the stored form stays
+                      nested lists, never a free graph); `src/assistant` is the editor's third view, a chat over
+                      `POST /workflows/assist` whose proposal reaches the draft only through "Use this"; new ones open on an unsaved draft at
                       `workflows/new?template=<id>`. Runs is the only execution list (a job is the detail of a run's
                       step, `runs/:runId/jobs/:jobId`). Integrations has Accounts (`integrations/accounts/:id`) and
                       Services, and a repository's settings at `integrations/repositories/:id`; the old paths
@@ -199,11 +206,13 @@ run_events, run_targets, workflow_triggers; `00016_engine.sql`, `00018_runs_impo
 `00021_trigger_repositories.sql`, which adds `workflow_repositories.triggers`). The tables repo_features and fix_runs and the column runs.imported
 remain in the applied migrations, but nothing reads or writes them. The frontend lives in `frontend/addon`.
 
-Import direction: `cmd/oas-server -> api -> {jobs, engine, poller, auth} -> {forge, llm,
+Import direction: `cmd/oas-server -> api -> {jobs, engine, poller, auth, assist} -> {forge, llm,
 oakestra, store, httpx, config}`; `jobs -> {featurekit, jobapi, agent}` plus the lower layer (it runs containers for any owner);
 `engine -> {workflow, steps, triggers, jobs, jobapi, forge, store}` and never `llm` (the
 decider is handed in); `triggers -> workflow` only, `triggers/<name> -> {triggers, workflow}` only (never `engine`,
-`store`, `forge` or `jobs`: they ask the engine through `triggers.Host`), imported by `blocks`, `cmd` and tests; `decider -> {engine, llm, agent}`, imported only by `cmd` and tests; `steps -> {workflow, jobs, jobapi,
+`store`, `forge` or `jobs`: they ask the engine through `triggers.Host`), imported by `blocks`, `cmd` and tests; `decider -> {engine, llm, agent}`, imported only by `cmd` and tests; `assist -> {llm, workflow, agent}` only (never `engine`,
+`store`, `forge`, `jobs`, `steps` or `blocks`: the API hands it the catalog, the engine's Validate and the names),
+imported by `api` and tests; `steps -> {workflow, jobs, jobapi,
 forge}`, never `engine` (step types see the contract, not engine internals); the step types themselves live in
 `steps/<name>` and import `steps -> {workflow, featurekit, jobs, jobapi, forge, reviewfmt, safetext, issuekit,
 triageplan, enrichplan, fixplan}` but never `engine`, `integrations` or `forge/github`; each exports its
@@ -614,3 +623,10 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   bounded, at most 20 fields, never `decisions`), checked when posted, before Finalize and in Finalize; its
   output output is never rendered. An empty change set is no changes output and a note, so the steps that
   need it skip.
+- The workflow assistant (`POST /admin/v1/workflows/assist`, package `assist`) is admin only and stores nothing.
+  The model sees the names of accounts, repositories and integrations, never an address, a config or a secret;
+  the admin's messages are its instruction and the current draft and the names are fenced data. Its output is
+  only a draft: the server runs it through `workflow.Validate` and the engine's checks (`Engine.Validate`) before
+  it answers, and an admin who saves it goes through Save like hand-written text. Every call has a deadline (one
+  per call, one per turn, at most three calls); the key stays in the `llm` config and its failures are sentences
+  built from the error's kind, never an upstream body.

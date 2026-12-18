@@ -1,11 +1,11 @@
-import { Background, Controls, type EdgeTypes, type NodeTypes, type OnInit, type OnNodesChange, Position, ReactFlow } from '@xyflow/react';
+import { Background, ConnectionLineType, Controls, type EdgeTypes, type NodeTypes, type OnConnectEnd, type OnInit, type OnNodesChange, Position, ReactFlow } from '@xyflow/react';
 import baseCss from '@xyflow/react/dist/base.css?inline';
-import { useMemo, useRef } from 'react';
+import { type ReactNode, useMemo, useRef } from 'react';
 
 import { titleOf, triggerTitle } from './catalog';
 import { useDesigner } from './context';
 import type { Layout } from './layout';
-import { stepAt } from './model';
+import { moveOnto, slotAfter, stepAt } from './model';
 import { stateText } from './run-overlay';
 import { ConditionNode, EndNode, FrameNode, JoinNode, SectionNode, SlotEdge, SlotNode, StepNode, TriggerNode, TriggerSlotNode } from './nodes';
 
@@ -23,8 +23,31 @@ const THEME_CSS = `
   --xy-node-border: 1px solid var(--border);
   --xy-handle-background-color: var(--muted-foreground);
   --xy-attribution-background-color: transparent;
+  --xy-connectionline-stroke: var(--ring);
+  --xy-connectionline-stroke-width: 1.5;
 }
 .react-flow__edge-path { stroke-width: 1.5; }
+.react-flow__handle.source.connectable { z-index: 1; }
+.react-flow__handle.source.connectable::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  border: 1.5px solid var(--muted-foreground);
+  background: var(--background);
+  transition: width 120ms, height 120ms, border-color 120ms;
+}
+.react-flow__handle.source.connectable:hover::after,
+.react-flow__handle.source.connectingfrom::after {
+  width: 14px;
+  height: 14px;
+  border-color: var(--ring);
+}
 `;
 
 const START_NODES = 8;
@@ -52,8 +75,12 @@ const EDGE_TYPES: EdgeTypes = { smoothstep: SlotEdge };
 const keyOf = (node: { data: { kind: string; path?: string } }): string | undefined =>
   node.data.kind === 'condition' ? 'if' : node.data.kind === 'section' || node.data.kind === 'frame' ? undefined : node.data.path;
 
-export default function Canvas({ layout }: { layout: Layout }) {
-  const { def, catalog, selected, actions, run } = useDesigner();
+const STEP_KINDS = new Set(['step', 'repeat', 'branch', 'parallel']);
+
+/** `tools` is drawn over the canvas, top left, and is the floating tool set of an editor. */
+export default function Canvas({ layout, tools }: { layout: Layout; tools?: ReactNode }) {
+  const { def, catalog, selected, actions, run, readOnly } = useDesigner();
+  const editable = !readOnly && !run;
   const nodes = useMemo(() => {
     const triggerLabel = (path: string | undefined) => {
       const t = def.triggers?.[Number(/\[(\d+)\]/.exec(path ?? '')?.[1])];
@@ -69,15 +96,34 @@ export default function Canvas({ layout }: { layout: Layout }) {
         { type: 'target' as const, position: Position.Top, x: (n.width ?? 0) / 2, y: 0, width: 1, height: 1 },
         { type: 'source' as const, position: Position.Bottom, x: (n.width ?? 0) / 2, y: n.height ?? 0, width: 1, height: 1 },
       ];
-      return { ...n, handles, selected: key !== undefined && key === selected, ariaLabel, selectable: interactive, focusable: interactive, draggable: false, connectable: false, deletable: false };
+      // The slot right after the node, where a line pulled out of its handle puts a step; nodes without one show no handle.
+      const after = editable && key !== undefined ? slotAfter(def, layout.edges, key) : undefined;
+      return { ...n, data: { ...n.data, after }, handles, selected: key !== undefined && key === selected, ariaLabel, selectable: interactive, focusable: interactive, draggable: false, connectable: after !== undefined, deletable: false };
     });
-  }, [layout.nodes, def, catalog, selected, run]);
+  }, [layout.nodes, layout.edges, def, catalog, selected, run, editable]);
   const onNodesChange: OnNodesChange = (changes) => {
     for (const c of changes.getByType('select')) {
       if (!c.selected) continue;
       const node = layout.nodes.find((n) => n.id === c.id);
       if (node) actions.select(keyOf(node));
     }
+  };
+  // A line let go over the pane ends in a click on the pane, which must not clear what the release just did.
+  const connectedAt = useRef(0);
+  // Releasing is judged by where the pointer is, not by handles: a step's card is the target, and its only
+  // target handle is a point at its top. `to` is the pointer in flow coordinates, since no handle is a valid end.
+  const onConnectEnd: OnConnectEnd = (_event, state) => {
+    connectedAt.current = Date.now();
+    const source = layout.nodes.find((n) => n.id === state.fromNode?.id);
+    const key = source && keyOf(source);
+    const slot = key !== undefined && editable ? slotAfter(def, layout.edges, key) : undefined;
+    const point = state.to;
+    if (!slot || !point) return;
+    const hit = layout.nodes.find((n) => n.data.kind !== 'frame' && point.x >= n.position.x && point.x <= n.position.x + (n.width ?? 0) && point.y >= n.position.y && point.y <= n.position.y + (n.height ?? 0));
+    if (!hit) return actions.add(slot);
+    const path = hit.data.path;
+    if (!STEP_KINDS.has(hit.data.kind) || !path || path === key) return;
+    if (moveOnto(def, path, slot)) actions.drop(path, slot);
   };
   const box = useRef<HTMLDivElement>(null);
   // fitView gave no room above the first nodes, and a long flow fitted whole is unreadable. So the view starts at the
@@ -103,11 +149,20 @@ export default function Canvas({ layout }: { layout: Layout }) {
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         onNodesChange={onNodesChange}
-        onPaneClick={() => actions.select(undefined)}
+        onPaneClick={() => {
+          if (Date.now() - connectedAt.current < 300) return;
+          actions.popup?.(undefined);
+          actions.select(undefined);
+        }}
+        onNodeClick={() => actions.popup?.(undefined)}
+        onMoveStart={() => actions.popup?.(undefined)}
         nodesDraggable={false}
         elevateNodesOnSelect={false}
         elevateEdgesOnSelect={false}
-        nodesConnectable={false}
+        nodesConnectable={editable}
+        connectOnClick={false}
+        onConnectEnd={onConnectEnd}
+        connectionLineType={ConnectionLineType.SmoothStep}
         edgesFocusable={false}
         zoomOnDoubleClick={false}
         deleteKeyCode={null}
@@ -116,6 +171,7 @@ export default function Canvas({ layout }: { layout: Layout }) {
       >
         <Background />
         <Controls showInteractive={false} />
+        {tools}
       </ReactFlow>
     </div>
   );
