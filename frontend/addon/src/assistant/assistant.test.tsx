@@ -82,7 +82,10 @@ describe('the Assistant view of a workflow', () => {
     expect(await screen.findByText('Here is a draft.')).toBeInTheDocument();
     expect(screen.getByText('Proposed a workflow with 1 trigger and 1 step')).toBeInTheDocument();
     expect(screen.getByText('Written by local-model, 2 tries')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Proposal' })).toBeInTheDocument();
+    const bar = screen.getByRole('region', { name: 'Proposal' });
+    expect(bar).toHaveTextContent('Proposal: 1 trigger, 1 step');
+    expect(bar).toHaveTextContent('1 added, 1 changed, 1 removed');
+    expect(bar).toHaveTextContent('1 step removed: look');
     expect(asks()[0]).toEqual({ messages: [{ role: 'user', content: 'Tell the team about bugs' }], definition: base() });
   });
 
@@ -124,7 +127,9 @@ describe('the Assistant view of a workflow', () => {
     await ask(user, 'x');
     expect(await screen.findByRole('button', { name: 'Use it anyway' })).toBeInTheDocument();
     expect(screen.getByText('It still has 1 problem', { exact: false })).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Problems' })).toHaveTextContent('is empty');
+    expect(screen.getByRole('region', { name: 'Proposal' })).toHaveTextContent('1 problem');
+    expect(screen.getByRole('list', { name: 'Where the problems are' })).toHaveTextContent('is empty');
+    expect(await screen.findByRole('img', { name: '1 problem' })).toBeInTheDocument();
   });
 
   it('shows the error sentence and puts the text back after a failed turn', async () => {
@@ -145,7 +150,59 @@ describe('the Assistant view of a workflow', () => {
     answer.resolve(reply({ message: 'Too late.', definition: proposed() }));
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText('Too late.')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'The workflow as it is now' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Proposal' })).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
+  });
+
+  it('keeps the canvas in its place with the chat beside it, without the tool set, and shows the proposal marked', async () => {
+    const { user } = open(() => reply({ definition: proposed() }));
+    expect(await screen.findByRole('toolbar', { name: 'Designer actions' })).toBeInTheDocument();
+    const flow = screen.getByLabelText('Flow');
+    await user.click(await assistantTab());
+    expect(screen.getByLabelText('Flow')).toBe(flow);
+    const side = screen.getByRole('complementary', { name: 'Assistant' });
+    expect(within(side).getByRole('textbox', { name: 'Message to the assistant' })).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('toolbar', { name: 'Designer actions' })).not.toBeInTheDocument();
+    expect(within(flow).queryByRole('button', { name: /^Add a step/ })).not.toBeInTheDocument();
+    expect(within(flow).getByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
+    await ask(user, 'Tell the team');
+    expect(await within(flow).findByRole('group', { name: 'Send a message tell, added by the assistant' })).toBeInTheDocument();
+    expect(within(flow).getByRole('group', { name: 'Webhook trigger, changed by the assistant' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  });
+
+  it('keeps the marks on the Designer canvas after "Use this" until the draft is edited', async () => {
+    const { user } = open(() => reply({ definition: proposed() }));
+    await user.click(await assistantTab());
+    await ask(user, 'Tell the team');
+    await user.click(await screen.findByRole('button', { name: 'Use this' }));
+    const note = await screen.findByText('1 added, 1 changed, 1 removed by the assistant');
+    expect(note).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Send a message tell, added by the assistant' })).toBeInTheDocument();
+    expect(screen.getByRole('toolbar', { name: 'Designer actions' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Workflow designer' })).toHaveFocus());
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), '!');
+    expect(screen.queryByText(/by the assistant$/)).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Send a message tell' })).toBeInTheDocument();
+  });
+
+  it('puts the marks away with the dismiss button, and undo clears them too', async () => {
+    let n = 0;
+    const { user } = open(() => reply({ definition: ++n === 1 ? proposed() : { ...proposed(), steps: [...proposed().steps, { id: 'more', uses: 'agent' }] } }));
+    await user.click(await assistantTab());
+    await ask(user, 'Tell the team');
+    await user.click(await screen.findByRole('button', { name: 'Use this' }));
+    await user.click(await screen.findByRole('button', { name: "Hide the assistant's marks" }));
+    expect(screen.queryByText(/by the assistant$/)).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Send a message tell' })).toBeInTheDocument();
+
+    await user.click(await assistantTab());
+    await ask(user, 'Again');
+    await user.click(await screen.findByRole('button', { name: 'Use this' }));
+    expect(await screen.findByRole('button', { name: "Hide the assistant's marks" })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.queryByRole('button', { name: "Hide the assistant's marks" })).not.toBeInTheDocument();
   });
 
   it('keeps the conversation when switching to the Designer and back', async () => {

@@ -94,6 +94,14 @@ describe('NewWorkflowPage', () => {
     await waitFor(() => expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent(`/addons/${ADDON_ID}/workflows/w9?tab=definition`));
   });
 
+  it('puts every notice before the boxes, so none is ever below the fold', async () => {
+    open('triage');
+    const notice = await screen.findByTestId('saved-switched-off');
+    const details = await screen.findByRole('complementary', { name: 'Details' });
+    expect(notice.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.compareDocumentPosition(screen.getByRole('button', { name: 'Validate' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
   it('saves switched on once the Repository trigger names a repository', async () => {
     const { user, posts } = open('triage');
     await pick('Repository trigger');
@@ -156,6 +164,22 @@ describe('NewWorkflowPage', () => {
     const name = await screen.findByRole('textbox', { name: 'Name' });
     await user.type(name, 'x');
     expect(leave()).toBe(true);
+  });
+
+  it('has the same editor as a saved workflow: the views, Validate, and the YAML the server writes', async () => {
+    const { user, backend } = open('triage', { 'POST /v1/workflows/validate': () => ({ problems: [], warnings: [], yaml: 'name: Issue triage (2)\n' }) });
+    await screen.findByRole('group', { name: 'Repository trigger' });
+    expect(within(screen.getByRole('tablist', { name: 'Editor view' })).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['Designer', 'YAML', 'Assistant']);
+    for (const name of ['Undo', 'Redo', 'Validate', 'Save switched off', 'Discard changes']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'YAML' }));
+    expect(await screen.findByRole('textbox', { name: 'Workflow definition (YAML)' })).toHaveValue('name: Issue triage (2)\n');
+    const asked = backend.calls.filter((c) => c.method === 'POST' && c.path === '/v1/workflows/validate').at(-1);
+    expect(asked?.body).toEqual({ definition: { ...triageTemplate().definition, name: 'Issue triage (2)' } });
+    expect(screen.getByRole('complementary', { name: 'Check' })).toBeInTheDocument();
+    // Looking at the text is not an edit.
+    expect(screen.getByRole('button', { name: 'Discard changes' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Validate' }));
+    expect(await within(screen.getByRole('complementary', { name: 'Check' })).findByText(/No problems/)).toBeInTheDocument();
   });
 
   it('says so for a template the server does not have', async () => {

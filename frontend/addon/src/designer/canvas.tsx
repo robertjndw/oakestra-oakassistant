@@ -2,9 +2,10 @@ import { Background, ConnectionLineType, Controls, type EdgeTypes, type NodeType
 import baseCss from '@xyflow/react/dist/base.css?inline';
 import { type ReactNode, useMemo, useRef } from 'react';
 
-import { titleOf, triggerTitle } from './catalog';
+import { runsInContainer, titleOf, triggerTitle } from './catalog';
 import { useDesigner } from './context';
 import type { Layout } from './layout';
+import { triggerState } from './live';
 import { moveOnto, slotAfter, stepAt } from './model';
 import { stateText } from './run-overlay';
 import { ConditionNode, EndNode, FrameNode, JoinNode, SectionNode, SlotEdge, SlotNode, StepNode, TriggerNode, TriggerSlotNode } from './nodes';
@@ -79,17 +80,21 @@ const STEP_KINDS = new Set(['step', 'repeat', 'branch', 'parallel']);
 
 /** `tools` is drawn over the canvas, top left, and is the floating tool set of an editor. */
 export default function Canvas({ layout, tools }: { layout: Layout; tools?: ReactNode }) {
-  const { def, catalog, selected, actions, run, readOnly } = useDesigner();
+  const { def, catalog, selected, actions, run, readOnly, marks, live } = useDesigner();
   const editable = !readOnly && !run;
   const nodes = useMemo(() => {
     const triggerLabel = (path: string | undefined) => {
       const t = def.triggers?.[Number(/\[(\d+)\]/.exec(path ?? '')?.[1])];
-      return t ? `${triggerTitle(catalog, t)} trigger` : 'Trigger';
+      if (!t) return 'Trigger';
+      const state = triggerState(t, Number(/\[(\d+)\]/.exec(path ?? '')?.[1]), live);
+      return `${triggerTitle(catalog, t)} trigger${state ? `, ${state}` : ''}`;
     };
     return layout.nodes.map((n) => {
       const key = keyOf(n);
       const step = n.data.kind === 'step' || n.data.kind === 'repeat' || n.data.kind === 'branch' || n.data.kind === 'parallel' ? stepAt(def, n.data.path ?? '') : undefined;
-      const ariaLabel = step ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}${run ? `, ${stateText(run.rowOf(n.data.path ?? '')?.state)}` : ''}` : n.data.kind === 'trigger' ? triggerLabel(n.data.path) : n.data.kind === 'condition' ? 'Condition' : undefined;
+      const named = step ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}${runsInContainer(catalog, step) ? ', runs in a container' : ''}${run ? `, ${stateText(run.rowOf(n.data.path ?? '')?.state)}` : ''}` : n.data.kind === 'trigger' ? triggerLabel(n.data.path) : n.data.kind === 'condition' ? 'Condition' : undefined;
+      const mark = key !== undefined ? marks?.get(key) : undefined;
+      const ariaLabel = named && mark ? `${named}, ${mark} by the assistant` : named;
       const interactive = key !== undefined;
       // Handles are given up front so edges (and their plus buttons) exist before anything is measured.
       const handles = [
@@ -100,7 +105,7 @@ export default function Canvas({ layout, tools }: { layout: Layout; tools?: Reac
       const after = editable && key !== undefined ? slotAfter(def, layout.edges, key) : undefined;
       return { ...n, data: { ...n.data, after }, handles, selected: key !== undefined && key === selected, ariaLabel, selectable: interactive, focusable: interactive, draggable: false, connectable: after !== undefined, deletable: false };
     });
-  }, [layout.nodes, layout.edges, def, catalog, selected, run, editable]);
+  }, [layout.nodes, layout.edges, def, catalog, selected, run, editable, marks, live]);
   const onNodesChange: OnNodesChange = (changes) => {
     for (const c of changes.getByType('select')) {
       if (!c.selected) continue;

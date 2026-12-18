@@ -169,7 +169,7 @@ describe('manual trigger form fields', () => {
 describe('agent without a workspace', () => {
   it('hides what needs a repository and says why', async () => {
     render(<Harness initial={def({ triggers: [{ id: 'h', event: 'webhook.received' }], steps: [{ id: 'think', uses: 'agent', with: { workspace: 'none', prompt: 'x' } }] })} />);
-    await pick('Agent think');
+    await pick('Agent think, runs in a container');
     expect(await screen.findByText(/checks out no repository and has no tools or context/)).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: /^Tools/ })).toBeNull();
     expect(screen.queryByRole('textbox', { name: /^Repository/ })).toBeNull();

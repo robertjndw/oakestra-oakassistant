@@ -1,7 +1,7 @@
 import { createFakeBackend, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { TooltipProvider } from '@oakestra/ui';
+import { Button, TooltipProvider } from '@oakestra/ui';
 import { fireEvent, screen } from '@testing-library/react';
-import { type ReactElement, type ReactNode, useState } from 'react';
+import { type ComponentProps, type ReactElement, useState } from 'react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 import { beforeAll, vi } from 'vitest';
 
@@ -29,46 +29,56 @@ export function Harness({
   problems = [],
   onChange,
   samples,
-  tools,
-  actions,
+  marks,
+  marksNote,
+  live,
 }: {
   initial: WorkflowDefinition;
   readOnly?: boolean;
   problems?: Problem[];
   onChange?: (d: WorkflowDefinition) => void;
   samples?: Samples;
-  tools?: ReactNode;
-  actions?: ReactNode;
+  marks?: ComponentProps<typeof Designer>['marks'];
+  marksNote?: ComponentProps<typeof Designer>['marksNote'];
+  live?: ComponentProps<typeof Designer>['live'];
 }) {
   const [def, setDef] = useState(initial);
   const [past, setPast] = useState<WorkflowDefinition[]>([]);
   const [future, setFuture] = useState<WorkflowDefinition[]>([]);
+  const undo = () => {
+    const prev = past[past.length - 1];
+    if (!prev) return;
+    setFuture([def, ...future]);
+    setPast(past.slice(0, -1));
+    setDef(prev);
+  };
+  const redo = () => {
+    const next = future[0];
+    if (!next) return;
+    setPast([...past, def]);
+    setFuture(future.slice(1));
+    setDef(next);
+  };
+  // The editor around the designer owns these buttons; the harness stands in for it.
   return (
     <TooltipProvider>
+      <Button type="button" disabled={past.length === 0} onClick={undo}>
+        Undo
+      </Button>
+      <Button type="button" disabled={future.length === 0} onClick={redo}>
+        Redo
+      </Button>
       <Designer
         definition={def}
         catalog={catalogFixture()}
         problems={problems}
         samples={samples}
-        tools={tools}
-        actions={actions}
+        marks={marks}
+        marksNote={marksNote}
+        live={live}
         readOnly={readOnly}
-        canUndo={past.length > 0}
-        canRedo={future.length > 0}
-        onUndo={() => {
-          const prev = past[past.length - 1];
-          if (!prev) return;
-          setFuture([def, ...future]);
-          setPast(past.slice(0, -1));
-          setDef(prev);
-        }}
-        onRedo={() => {
-          const next = future[0];
-          if (!next) return;
-          setPast([...past, def]);
-          setFuture(future.slice(1));
-          setDef(next);
-        }}
+        onUndo={undo}
+        onRedo={redo}
         onChange={(next) => {
           setPast([...past, def]);
           setFuture([]);

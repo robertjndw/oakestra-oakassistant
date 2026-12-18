@@ -65,24 +65,24 @@ const rename = async (user: ReturnType<typeof userEvent.setup>, text: string) =>
 };
 const saveButton = () => screen.getByRole('button', { name: 'Save as a new version' });
 
-describe('the Definition tab', () => {
+describe('the Workflow tab', () => {
   it('opens in the designer, and switching views with nothing edited changes nothing', async () => {
     const { user, calls } = open();
-    expect(await screen.findByRole('group', { name: 'Agent look' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
     expect(await designerTab()).toHaveAttribute('aria-selected', 'true');
     await user.click(await yamlTab());
     expect(await screen.findByRole('textbox', { name: 'Workflow definition (YAML)' })).toHaveValue(YAML);
     await user.click(await designerTab());
-    expect(await screen.findByRole('group', { name: 'Agent look' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
     expect(saveButton()).toBeDisabled();
-    expect(screen.getByRole('tab', { name: 'Definition' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Workflow' })).toBeInTheDocument();
     expect(calls('POST', '/v1/workflows/validate')).toHaveLength(0);
   });
 
   it('saves what the designer holds as a definition, on top of the version it was loaded at', async () => {
     const { user, calls } = open({ 'PUT /v1/workflows/w2': () => json({ ...current(), version: 5, warnings: [] }), 'POST /v1/workflows/validate': () => ({ problems: [], warnings: [] }) });
     await rename(user, 'Renamed');
-    expect(screen.getByRole('tab', { name: /^Definition \(unsaved changes\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Workflow \(unsaved changes\)/ })).toBeInTheDocument();
     await user.click(saveButton());
     await waitFor(() => expect(calls('PUT', '/v1/workflows/w2')).toHaveLength(1));
     expect(calls('PUT', '/v1/workflows/w2')[0]?.body).toEqual({ definition: { ...base(), name: 'Renamed' }, base_version: 4 });
@@ -98,7 +98,7 @@ describe('the Definition tab', () => {
     const text = await screen.findByRole('textbox', { name: 'Workflow definition (YAML)' });
     expect(text).toHaveValue('name: Renamed\n');
     expect(calls('POST', '/v1/workflows/validate').at(-1)?.body).toEqual({ definition: { ...base(), name: 'Renamed' } });
-    expect(screen.getByRole('tab', { name: /^Definition \(unsaved changes\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Workflow \(unsaved changes\)/ })).toBeInTheDocument();
     await user.click(saveButton());
     await waitFor(() => expect(calls('PUT', '/v1/workflows/w2')).toHaveLength(1));
     expect(calls('PUT', '/v1/workflows/w2')[0]?.body).toEqual({ yaml: 'name: Renamed\n', base_version: 4 });
@@ -125,7 +125,7 @@ describe('the Definition tab', () => {
     await user.click(await yamlTab());
     await user.type(await screen.findByRole('textbox', { name: 'Workflow definition (YAML)' }), '# only a comment');
     await user.click(await designerTab());
-    await screen.findByRole('group', { name: 'Agent look' });
+    await screen.findByRole('group', { name: 'Agent look, runs in a container' });
     expect(saveButton()).toBeDisabled();
   });
 
@@ -173,7 +173,7 @@ describe('the Definition tab', () => {
 
   it('is read-only for someone who is not an administrator, and asks the server nothing', async () => {
     const { calls } = open({}, { admin: false });
-    expect(await screen.findByRole('group', { name: 'Agent look' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Add a step/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAttribute('readonly');
@@ -183,10 +183,50 @@ describe('the Definition tab', () => {
   it('survives a look at another tab with its draft, and mounts the canvas only while visible', async () => {
     const { user } = open();
     await rename(user, 'Kept');
-    await user.click(await screen.findByRole('tab', { name: /^Overview/ }));
-    expect(screen.queryByRole('group', { name: 'Agent look' })).toBeNull();
-    await user.click(await screen.findByRole('tab', { name: /^Definition/ }));
+    await user.click(await screen.findByRole('tab', { name: /^Runs/ }));
+    expect(screen.queryByRole('group', { name: 'Agent look, runs in a container' })).toBeNull();
+    await user.click(await screen.findByRole('tab', { name: /^Workflow/ }));
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Kept');
+  });
+});
+
+describe('the editor frame', () => {
+  const row = () => ['Undo', 'Redo', 'Validate', 'Save as a new version', 'Discard changes'].map((name) => screen.getByRole('button', { name }));
+
+  it('keeps the same row, tabs and boxes in every view, with the side panel named for what it shows', async () => {
+    const { user } = open({ 'POST /v1/workflows/validate': () => ({ problems: [], warnings: [] }) });
+    await screen.findByRole('group', { name: 'Agent look, runs in a container' });
+    const views: [string, string][] = [
+      ['Designer', 'Details'],
+      ['YAML', 'Check'],
+      ['Assistant', 'Assistant'],
+      ['Designer', 'Details'],
+    ];
+    for (const [tab, side] of views) {
+      await user.click(screen.getByRole('tab', { name: tab }));
+      expect(await screen.findByRole('complementary', { name: side })).toBeInTheDocument();
+      expect(within(screen.getByRole('tablist', { name: 'Editor view' })).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['Designer', 'YAML', 'Assistant']);
+      expect(row()).toHaveLength(5);
+    }
+    // Undo and Redo stay in the row, off where they do not apply.
+    await user.click(screen.getByRole('tab', { name: 'YAML' }));
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  });
+
+  it('shows what Validate found beside the text and not again under it', async () => {
+    const { user } = open({ 'POST /v1/workflows/validate': () => ({ problems: [], warnings: [] }) });
+    await user.click(await yamlTab());
+    const check = await screen.findByRole('complementary', { name: 'Check' });
+    expect(check).toHaveTextContent('Validate checks the text on the server without saving it.');
+    await user.click(screen.getByRole('button', { name: 'Validate' }));
+    expect(await within(check).findByText(/No problems\. Nothing was saved yet\./)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'No problems' })).toBeNull();
+  });
+
+  it('has no Test run on the canvas: the page header starts runs', async () => {
+    open();
+    expect(await screen.findByRole('toolbar', { name: 'Designer actions' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Test run/ })).toBeNull();
   });
 });
 

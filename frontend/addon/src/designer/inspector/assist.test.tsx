@@ -93,7 +93,7 @@ describe('the prompt', () => {
 
   it('comes first, shows the built-in prompt, says when it was changed and goes back', async () => {
     const { last, seen, user } = open(issues());
-    await pick('Triage issue sort');
+    await pick('Triage issue sort, runs in a container');
     const fields = screen.getAllByRole('textbox');
     const prompt = screen.getByRole('textbox', { name: /^Prompt/ });
     expect(fields[1]).toBe(prompt);
@@ -115,7 +115,7 @@ describe('the prompt', () => {
   it('keeps the rest under More options, which opens by itself on a problem', async () => {
     const def = issues();
     render(<Harness initial={def} problems={[{ path: 'steps[0].with.max_labels', message: 'Too many.' }]} />);
-    await pick('Triage issue sort');
+    await pick('Triage issue sort, runs in a container');
     const more = screen.getByText(/^More options \(\d+\)$/).closest('details')!;
     expect(more).toHaveAttribute('open');
     expect(within(more).getByText('Too many.')).toBeInTheDocument();
@@ -134,7 +134,7 @@ describe('settings in inputs', () => {
 
   it('edits a setting in the input that uses it', async () => {
     const { last, user } = open(withSettings());
-    await pick('Triage issue sort');
+    await pick('Triage issue sort, runs in a container');
     await choose(user, 'How deep', /thorough/i);
     expect(last().steps[0]!.with!.depth).toBe('{{ settings.depth }}');
     expect((last().settings as Record<string, { value: unknown }>).depth!.value).toBe('thorough');
@@ -145,7 +145,7 @@ describe('settings in inputs', () => {
     const def = withSettings();
     def.steps.push({ id: 'again', uses: 'triage', with: { depth: '{{ settings.depth }}' } });
     const { last, user } = open(def);
-    await pick('Triage issue sort');
+    await pick('Triage issue sort, runs in a container');
     expect(screen.getByText(/^Shared with Triage issue\./)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Use a separate value here' }));
     expect(last().steps[0]!.with!.depth).toBe('fast');

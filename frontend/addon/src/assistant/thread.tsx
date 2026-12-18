@@ -76,7 +76,7 @@ export function Thread({
   if (rounds.length === 0) {
     return (
       <div className="oas:flex oas:min-h-0 oas:flex-1 oas:flex-col oas:gap-3 oas:overflow-y-auto oas:p-3">
-        <p className="oas:text-sm oas:text-muted-foreground">Say what the workflow should do. The assistant writes it, asks where something is unclear, and shows it on the right. Try one of these.</p>
+        <p className="oas:text-sm oas:text-muted-foreground">Say what the workflow should do. The assistant writes it, asks where something is unclear, and shows it on the canvas. Try one of these.</p>
         <ul aria-label="Examples" className="oas:flex oas:flex-col oas:items-start oas:gap-1.5">
           {EXAMPLES.map((e) => (
             <li key={e}>

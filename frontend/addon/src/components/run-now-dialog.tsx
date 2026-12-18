@@ -14,6 +14,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
 } from '@oakestra/ui';
 import { useState } from 'react';
 
@@ -24,9 +25,10 @@ import { RunWorkflowForm, runTargets } from './run-workflow-form';
 type Scope = 'one' | 'many';
 
 /**
- * "Run now": one run of a workflow on an issue or pull request, or one batch on many open issues of a
- * repository. The batch is how a backlog from before the repository was added gets handled, since the
- * poller never reports those issues.
+ * "Run now": the open issues of a repository to pick from, one or many, which is also how a backlog from
+ * before the repository was added gets handled, since the poller never reports those issues. A run by
+ * number stays one link away for what that list cannot offer: a pull request, a closed issue, or an
+ * issue the workflow handled already.
  */
 export function RunNowDialog({
   open,
@@ -48,22 +50,26 @@ export function RunNowDialog({
   /** After a batch was started: show the runs of that workflow and repository. */
   onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
-  const [scope, setScope] = useState<Scope>('one');
+  const [chosen, setScope] = useState<Scope>();
   const workflows = useWorkflows();
   const fixed = workflowId ? workflows.data?.find((w) => w.id === workflowId) : undefined;
   const kinds = fixed ? runTargets(fixed.definition).kinds : undefined;
-  // A batch lists open issues, so a workflow that can only be about pull requests has nothing to offer it.
-  const canBatch = workflowId ? !!kinds?.includes('issue') : true;
-  // Every open starts with the simple case again.
+  // Which view opens depends on the workflow, so nothing is shown before it is known: a form that turns into a list would jump.
+  const loading = !!workflowId && !workflows.data && !workflows.isError;
+  // The list holds open issues, so a workflow that can only be about pull requests has nothing to offer it.
+  const canList = workflowId ? !!kinds?.includes('issue') : true;
+  const scope: Scope = canList ? (chosen ?? 'many') : 'one';
+  const byNumber = kinds?.length === 1 ? 'Run on an issue by its number instead' : 'Run on an issue or pull request by its number instead';
+  // Every open starts with the list again.
   const close = () => {
-    setScope('one');
+    setScope(undefined);
     onOpenChange(false);
   };
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent
-        size={scope === 'many' ? 'lg' : undefined}
-        className={scope === 'many' ? 'oas:flex oas:max-h-[min(46rem,calc(100dvh-2rem))] oas:flex-col' : undefined}
+        size={scope === 'many' || loading ? 'lg' : undefined}
+        className={scope === 'many' && !loading ? 'oas:flex oas:max-h-[min(46rem,calc(100dvh-2rem))] oas:flex-col' : undefined}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -72,10 +78,14 @@ export function RunNowDialog({
               ? kinds?.length === 1
                 ? `Start one run by hand on ${kinds[0] === 'pull' ? 'a pull request' : 'an issue'}.`
                 : 'Start one run by hand on an issue or pull request.'
-              : 'Pick open issues to run on in one batch, such as the ones opened before the repository was added.'}
+              : 'Pick the open issues to run on, one or many.'}
           </DialogDescription>
         </DialogHeader>
-        {scope === 'one' ? (
+        {loading ? (
+          <DialogBody aria-busy="true">
+            <Skeleton className="oas:h-40 oas:w-full" />
+          </DialogBody>
+        ) : scope === 'one' ? (
           <>
             <RunWorkflowForm
               idPrefix="run-now"
@@ -83,31 +93,31 @@ export function RunNowDialog({
               workflowId={workflowId}
               repositoryId={repositoryId}
               onStarted={(run) => {
-                setScope('one');
+                setScope(undefined);
                 onStarted(run);
               }}
               onCancel={close}
             />
-            {canBatch ? (
+            {canList ? (
               <Button type="button" variant="link" size="sm" className="oas:-mt-2 oas:self-start oas:px-0" onClick={() => setScope('many')}>
-                Run on several open issues instead
+                Back to the open issues
               </Button>
             ) : null}
           </>
         ) : (
           <>
-            <Button type="button" variant="link" size="sm" className="oas:self-start oas:px-0" onClick={() => setScope('one')}>
-              Back to one run
-            </Button>
             <ManyIssues
               workflowId={workflowId}
               repositoryId={repositoryId}
               onCancel={close}
               onViewRuns={(w, r) => {
-                setScope('one');
+                setScope(undefined);
                 onViewRuns(w, r);
               }}
             />
+            <Button type="button" variant="link" size="sm" className="oas:-mt-2 oas:self-start oas:px-0" onClick={() => setScope('one')}>
+              {byNumber}
+            </Button>
           </>
         )}
       </DialogContent>

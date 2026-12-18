@@ -46,14 +46,10 @@ export function Tool({ label, shortcut, keys, disabled, onClick, children }: { l
   );
 }
 
-/**
- * The buttons that change the canvas, floating over it next to the zoom controls. `edit` is left out
- * when the designer is read-only; `tools` is a group a page adds at the end.
- */
-export function Toolbar({ edit, tools }: { edit?: ToolbarEdit; tools?: ReactNode }) {
-  const groups: ReactNode[] = [];
-  if (edit) {
-    groups.push(
+/** The buttons that change the canvas, floating over it next to the zoom controls. Left out when the designer is read-only. */
+export function Toolbar({ edit }: { edit?: ToolbarEdit }) {
+  if (!edit) return null;
+  const groups: ReactNode[] = [
       <Fragment key="add">
         <Tool label={edit.addLabel} shortcut="Ins" keys="Insert" onClick={edit.onAdd}>
           <PlusIcon aria-hidden />
@@ -78,10 +74,7 @@ export function Toolbar({ edit, tools }: { edit?: ToolbarEdit; tools?: ReactNode
           <Trash2Icon aria-hidden />
         </Tool>
       </Fragment>,
-    );
-  }
-  if (tools) groups.push(<Fragment key="tools">{tools}</Fragment>);
-  if (groups.length === 0) return null;
+  ];
   return (
     <Panel position="top-left">
       <TooltipProvider delayDuration={300}>

@@ -1,8 +1,9 @@
 import { Alert, AlertDescription, Input, OptionSelect, Switch } from '@oakestra/ui';
+import { ContainerIcon, ServerIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import type { WorkflowStep } from '../../api/types';
-import { isFilter, stepType, titleOf } from '../catalog';
+import { isFilter, runsInContainer, stepType, titleOf } from '../catalog';
 import { useDesigner } from '../context';
 import { dataAt } from '../data';
 import { ID_PATTERN, renameStep, stepAt, stepKind, updateStep } from '../model';
@@ -82,6 +83,12 @@ export function StepInspector({ path }: { path: string }) {
   return (
     <div key={path} className="oas:flex oas:flex-col oas:gap-4">
       {type ? <p className="oas:text-sm oas:text-muted-foreground">{type.description}</p> : null}
+      {kind !== 'step' || type ? (
+        <p className="oas:-mt-2 oas:flex oas:items-center oas:gap-1.5 oas:text-xs oas:text-muted-foreground">
+          {runsInContainer(catalog, step) ? <ContainerIcon aria-hidden className="oas:size-3.5 oas:shrink-0" /> : <ServerIcon aria-hidden className="oas:size-3.5 oas:shrink-0" />}
+          {runsInContainer(catalog, step) ? 'Runs in its own container on Oakestra.' : 'Runs inside the server, as part of the run.'}
+        </p>
+      ) : null}
       {step.uses && !type ? (
         <Alert variant="warning">
           <AlertDescription>This server has no step type {step.uses}. It is kept as it is.</AlertDescription>

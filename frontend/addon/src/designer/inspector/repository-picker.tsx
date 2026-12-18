@@ -1,5 +1,5 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { Button, cn, Skeleton } from '@oakestra/ui';
+import { Badge, Button, cn, Skeleton } from '@oakestra/ui';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@oakestra/ui/command';
 import { CheckIcon, LockIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -86,21 +86,42 @@ export function RepositoryPicker({ value, onChange, readOnly, labelledBy }: { va
   const [search, setSearch] = useState('');
   const toggle = (ref: string) => onChange(value.includes(ref) ? value.filter((v) => v !== ref) : [...value, ref]);
 
+  // The repositories the server already knows, to link their settings and to show one that was paused.
+  const knownAs = (ref: string): Repository | undefined =>
+    repositories.data?.find((r) => {
+      const account = connections.data?.find((c) => c.id === r.connection_id);
+      return account !== undefined && refOf(account, r.full_name) === ref;
+    });
+
   const chosen =
     value.length === 0 ? (
       <p className="oas:text-sm oas:text-muted-foreground">No repository chosen yet.</p>
     ) : (
       <ul aria-label="Chosen repositories" className="oas:flex oas:flex-wrap oas:gap-1.5">
-        {value.map((ref) => (
-          <li key={ref} className="oas:flex oas:items-center oas:gap-1 oas:rounded-md oas:border oas:bg-muted/40 oas:py-0.5 oas:pr-0.5 oas:pl-2 oas:text-sm" title={ref}>
-            {repositoryName(ref)}
-            {readOnly ? null : (
-              <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${repositoryName(ref)}`} onClick={() => toggle(ref)}>
-                <XIcon aria-hidden />
-              </Button>
-            )}
-          </li>
-        ))}
+        {value.map((ref) => {
+          const known = knownAs(ref);
+          return (
+            <li key={ref} className={`oas:flex oas:items-center oas:gap-1 oas:rounded-md oas:border oas:bg-muted/40 oas:py-0.5 oas:pl-2 oas:text-sm ${readOnly ? 'oas:pr-2' : 'oas:pr-0.5'}`} title={ref}>
+              {known ? (
+                <Link to={path('integrations', 'repositories', known.id)} className="oas:underline-offset-2 oas:hover:underline">
+                  {repositoryName(ref)}
+                </Link>
+              ) : (
+                repositoryName(ref)
+              )}
+              {known && !known.enabled ? (
+                <Badge variant="outline" className="oas:h-5 oas:px-1.5 oas:text-xs oas:font-normal">
+                  Paused
+                </Badge>
+              ) : null}
+              {readOnly ? null : (
+                <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${repositoryName(ref)}`} onClick={() => toggle(ref)}>
+                  <XIcon aria-hidden />
+                </Button>
+              )}
+            </li>
+          );
+        })}
       </ul>
     );
 

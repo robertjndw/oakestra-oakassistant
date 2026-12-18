@@ -107,8 +107,8 @@ describe('WorkflowsPage', () => {
     const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
     expect(within(dialog).queryByLabelText('Name')).toBeNull();
     expect(within(dialog).queryByRole('checkbox')).toBeNull();
-    await user.click(await within(dialog).findByRole('radio', { name: /^Issue triage/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    await user.click(await within(dialog).findByRole('option', { name: /^Issue triage/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Open the designer' }));
     await waitFor(() => expect(screen.getByRole('status', { name: 'Location' }).textContent).toBe(`/addons/${ADDON_ID}/workflows/new`));
     expect(screen.getByLabelText('Query')).toHaveTextContent('?template=triage');
     expect(calls('POST', '/v1/workflows')).toHaveLength(0);
@@ -118,8 +118,8 @@ describe('WorkflowsPage', () => {
     const { user } = render({ 'GET /v1/workflows': () => [] });
     await user.click((await screen.findAllByRole('button', { name: /New workflow/ }))[0] as HTMLElement);
     const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
-    await user.click(await within(dialog).findByRole('radio', { name: /^Blank/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    await user.click(await within(dialog).findByRole('option', { name: /^Blank/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Open the designer' }));
     expect(await screen.findByLabelText('Query')).toHaveTextContent('?template=blank');
   });
 

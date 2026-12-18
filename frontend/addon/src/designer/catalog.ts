@@ -13,6 +13,11 @@ export function stepType(catalog: Catalog, step: WorkflowStep): CatalogStep | un
   return step.uses ? catalog.steps.find((s) => s.id === step.uses) : undefined;
 }
 
+/** True when the step starts a job container on Oakestra (an agent); control steps and actions run inside the server. */
+export function runsInContainer(catalog: Catalog, step: WorkflowStep): boolean {
+  return stepType(catalog, step)?.kind === 'agent';
+}
+
 /** True when every trigger comes from a source without an item, so steps that need one cannot work. */
 export function lacksItem(def: WorkflowDefinition, catalog: Catalog): boolean {
   const triggers = def.triggers ?? [];
@@ -99,10 +104,22 @@ export interface PaletteEntry {
   make: (def: WorkflowDefinition) => WorkflowStep;
   /** Why it cannot be added here; set entries are shown but not selectable. */
   disabled?: string;
+  /** Starts a job container on Oakestra when it runs, see `runsInContainer`. */
+  container?: boolean;
+  /** Does more on the forge than comment: labels, assignees, issues, commits, pull requests. */
+  changes?: boolean;
+  /** What it needs from the run, as words for the picker's details. */
+  needs?: string;
+  /** The names of what it gives out to later steps. */
+  outputs?: string[];
+  /** Its place among the suggestions for this list, lowest first; unset when it is not suggested. */
+  suggested?: number;
+  /** The step type a preset starts from, by its title. */
+  variantOf?: string;
 }
 
 export const FLOW_CONTROL = 'Flow control';
-const AGENT_BADGE = 'Agent';
+const AGENT_BADGE = 'AI';
 
 const CONTROLS: Omit<PaletteEntry, 'make'>[] = [
   { id: 'control:branch', title: 'If / else', keywords: ['branch', 'condition', 'switch'], description: 'Run the steps of the first case whose condition holds, else the else steps.', category: FLOW_CONTROL, icon: 'git-branch' },
@@ -167,6 +184,12 @@ function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): Palet
   const category = t.category ?? (t.kind === 'agent' ? 'Agents' : 'Actions');
   const disabled = t.needs === 'item' && noItem ? NO_ITEM_REASON : undefined;
   const badge = t.kind === 'agent' ? AGENT_BADGE : undefined;
+  const facts = {
+    container: t.kind === 'agent',
+    changes: t.changes === true,
+    needs: t.needs === 'item' ? 'an issue or pull request' : t.needs === 'repository' ? 'a repository' : undefined,
+    outputs: t.outputs?.map((o) => o.name),
+  };
   const withDefaults = () => Object.fromEntries(t.inputs.filter((i) => i.required && i.default !== undefined).map((i) => [i.name, structuredClone(i.default as Json)]));
   const plain: PaletteEntry = {
     id: `step:${t.id}`,
@@ -176,6 +199,7 @@ function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): Palet
     icon: t.icon,
     badge,
     disabled,
+    ...facts,
     make: (d) => {
       const step: WorkflowStep = { id: uniqueId(d, t.id.replaceAll('.', '_')), uses: t.id };
       const defaults = withDefaults();
@@ -192,11 +216,33 @@ function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): Palet
       icon: p.icon ?? t.icon,
       badge,
       disabled: disabled ?? presetReason(p, noItem, issueOnly),
+      ...facts,
+      // A preset fixes the output fields, so the step type's dynamic output names would mislead.
+      outputs: p.with.output && typeof p.with.output === 'object' && !Array.isArray(p.with.output) ? Object.keys(p.with.output) : facts.outputs,
+      variantOf: t.title ?? t.id,
       make: (d) => ({ id: uniqueId(d, p.id.replaceAll('.', '_')), uses: t.id, with: { ...withDefaults(), ...structuredClone<Record<string, Json>>(p.with) } }),
     }),
   );
   return [plain, ...presets];
 }
+
+/**
+ * The few entries most workflows reach for next, by what the trigger brings: the step types made for
+ * that item first, then the plain Agent and If / else, which fit anywhere.
+ */
+function suggestions(noItem: boolean, item: 'issue' | 'pull' | 'item'): string[] {
+  const fitting = noItem
+    ? ['step:http.request', 'step:notify.send', 'step:forge.create_issue']
+    : item === 'issue'
+      ? ['step:triage', 'step:forge.comment', 'step:forge.add_labels']
+      : item === 'pull'
+        ? ['step:review', 'step:review.post', 'step:forge.comment']
+        : ['step:forge.comment', 'step:forge.add_labels'];
+  return [...fitting, 'step:agent', 'control:branch'];
+}
+
+/** At most this many suggestions, so the group stays a shortcut rather than a second catalog. */
+const MAX_SUGGESTED = 6;
 
 /** What can be added to the list at `listPath`, with the reason for each that cannot. */
 export function paletteEntries(def: WorkflowDefinition, catalog: Catalog, listPath: string): PaletteEntry[] {
@@ -230,15 +276,27 @@ export function paletteEntries(def: WorkflowDefinition, catalog: Catalog, listPa
   // What no group names would be reachable only through "All": it gets a tab of its own.
   const stray = placed.filter((e) => e.tabs.length === 0);
   for (const e of stray) e.tabs = [{ id: 'other', title: 'Other', rank: groups.length }];
+  const offered = suggestions(noItem, noItem ? 'item' : itemTypeOf(def, catalog)).filter((id) => placed.some((e) => e.id === id && !e.disabled));
+  offered.slice(0, MAX_SUGGESTED).forEach((id, rank) => {
+    const entry = placed.find((e) => e.id === id);
+    if (entry) entry.suggested = rank;
+  });
   return placed;
 }
 
-/** The entries by category. Categories with nothing to add here come last, so they do not bury the usable ones. */
-export function groupByCategory<T extends { category: string; disabled?: string }>(entries: readonly T[]): [string, T[]][] {
+/**
+ * The entries by category, in the order of the tabs that list them (an agent of another category
+ * counts under that category's tab, not AI), with what cannot be added here last in each. Categories
+ * with nothing to add here come last, so they do not bury the usable ones.
+ */
+export function groupByCategory<T extends { category: string; disabled?: string; tabs?: PaletteTab[] }>(entries: readonly T[]): [string, T[]][] {
   const groups = new Map<string, T[]>();
   for (const e of entries) groups.set(e.category, [...(groups.get(e.category) ?? []), e]);
   const unusable = (list: T[]) => Number(list.every((e) => e.disabled));
-  return [...groups].sort(([, a], [, b]) => unusable(a) - unusable(b));
+  const rank = (list: T[]) => Math.min(...list.map((e) => Math.max(-1, ...(e.tabs ?? []).map((t) => t.rank))));
+  return [...groups]
+    .map(([category, list]): [string, T[]] => [category, [...list.filter((e) => !e.disabled), ...list.filter((e) => e.disabled)]])
+    .sort(([, a], [, b]) => unusable(a) - unusable(b) || rank(a) - rank(b));
 }
 
 export function matches(entry: { title: string; description: string; category: string; keywords?: string[] }, query: string): boolean {

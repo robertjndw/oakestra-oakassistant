@@ -1,14 +1,18 @@
+import { Panel } from '@xyflow/react';
 import { Button, ConfirmDialog, InlineCode } from '@oakestra/ui';
-import { Redo2Icon, Undo2Icon } from 'lucide-react';
+import { XIcon } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useMemo, useState } from 'react';
 
 import { useConnections } from '../api';
-import type { Catalog, Problem, Trigger, WorkflowDefinition } from '../api/types';
+import type { Catalog, Problem, Trigger, TriggerInfo, WorkflowDefinition } from '../api/types';
+import type { Mark } from '../assistant/changes';
+import { FrameGrid } from '../components/editor-frame';
 import { LabelsRepository } from '../components/label-picker';
 import Canvas from './canvas';
 import { paletteEntries, titleOf, triggerEntries, triggerTitle } from './catalog';
 import { DesignerProvider, type DesignerActions } from './context';
 import type { Samples } from './data';
+import type { LiveState } from './live';
 import { StepInspector } from './inspector/step-form';
 import { RepositoryTriggerInspector } from './inspector/repository-trigger-form';
 import { TriggerInspector } from './inspector/trigger-form';
@@ -26,16 +30,24 @@ export interface DesignerProps {
   problems: readonly Problem[];
   readOnly: boolean;
   onChange: (next: WorkflowDefinition, key?: string) => void;
+  /** For the keyboard shortcuts; the buttons belong to the editor around the designer. */
   onUndo: () => void;
   onRedo: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
   /** Values of a recent run, shown next to the fields they fill. */
   samples?: Samples;
-  /** Buttons the page adds as the last group of the tool set over the canvas. */
-  tools?: ReactNode;
-  /** What the page puts at the right end of the row above the canvas, such as Save. */
-  actions?: ReactNode;
+  /**
+   * Shows the canvas only, with this panel in place of the details: nothing on the canvas edits, and
+   * the selection is the panel's. The designer stays mounted, so the view does not move.
+   */
+  review?: { label: string; panel: ReactNode; selected?: string; onSelect: (key: string | undefined) => void };
+  /** Nodes the assistant added or changed. */
+  marks?: ReadonlyMap<string, Mark>;
+  /** A line over the canvas about the marks, which the person can put away. */
+  marksNote?: { text: string; onDismiss: () => void };
+  /** The saved workflow's state, for the editor of a saved workflow only. */
+  live?: LiveState;
+  /** What a selected trigger the server knows shows beside its form. */
+  triggerExtra?: (info: TriggerInfo, trigger: Trigger) => ReactNode;
 }
 
 const isStepKey = (key: string | undefined): key is string => key !== undefined && /^(steps|finally)\[/.test(key);
@@ -65,8 +77,11 @@ function describeSlot(def: WorkflowDefinition, catalog: Catalog, slot: Slot): st
   return `after ${titleOf(catalog, before).title}${before.id ? ` ${before.id}` : ''}`;
 }
 
-export default function Designer({ definition: def, catalog, problems: list, readOnly, onChange, onUndo, onRedo, canUndo, canRedo, samples, tools, actions: pageActions }: DesignerProps) {
-  const [selected, select] = useState<string>();
+export default function Designer({ definition: def, catalog, problems: list, readOnly: locked, onChange, onUndo, onRedo, samples, review, marks, marksNote, live, triggerExtra }: DesignerProps) {
+  const [own, setOwn] = useState<string>();
+  const selected = review ? review.selected : own;
+  const select = review ? review.onSelect : setOwn;
+  const readOnly = locked || review !== undefined;
   const labelsFrom = useFirstRepository(def);
   const [picker, setPicker] = useState<Slot>();
   const [removing, setRemoving] = useState<string>();
@@ -157,7 +172,6 @@ export default function Designer({ definition: def, catalog, problems: list, rea
 
   const toolbar = (
     <Toolbar
-      tools={tools}
       edit={
         readOnly
           ? undefined
@@ -179,50 +193,33 @@ export default function Designer({ definition: def, catalog, problems: list, rea
   const steps = picker && picker.list !== 'triggers' ? paletteEntries(def, catalog, picker.list) : [];
   const impact = removing ? removalImpact(def, removing) : [];
 
+  const note = marksNote && !review ? <MarksNote {...marksNote} /> : null;
+  const details = (
+    <div className="oas:min-h-0 oas:flex-1 oas:overflow-auto oas:p-3">
+      <h3 className="oas:mb-3 oas:text-sm oas:font-semibold">
+        {stepPath ? titleOf(catalog, stepAt(def, stepPath)!).title : selectedTrigger ? `${triggerTitle(catalog, selectedTrigger)} trigger` : conditionShown ? 'Only when' : 'Workflow'}
+      </h3>
+      <LabelsRepository value={readOnly ? undefined : labelsFrom}>
+      {stepPath ? (
+        <StepInspector key={stepPath} path={stepPath} />
+      ) : trigger !== undefined && selectedTrigger ? (
+        repositoryOf(selectedTrigger) ? <RepositoryTriggerInspector key={trigger} index={trigger} /> : <TriggerInspector key={trigger} index={trigger} />
+      ) : conditionShown ? (
+        <ConditionPanel />
+      ) : (
+        <WorkflowPanel />
+      )}
+      </LabelsRepository>
+    </div>
+  );
+
   return (
-    <DesignerProvider value={{ def, catalog, problems, selected, popup, readOnly, actions, samples }}>
+    <DesignerProvider value={{ def, catalog, problems, selected, popup, readOnly, actions, samples, marks, live, triggerExtra }}>
       {/* The shortcuts belong to the whole designer, so the one handler sits on its container and skips typing in fields. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-      <div role="region" aria-label="Workflow designer" tabIndex={-1} onKeyDown={onKeyDown} className="oas:flex oas:flex-col oas:gap-3 oas:outline-none">
-        <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
-          <div role="group" aria-label="History" className="oas:flex oas:items-center oas:gap-1.5">
-            <Button type="button" variant="outline" size="sm" disabled={!canUndo} onClick={onUndo} aria-keyshortcuts="Control+Z Meta+Z">
-              <Undo2Icon aria-hidden /> Undo
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled={!canRedo} onClick={onRedo} aria-keyshortcuts="Control+Y Meta+Shift+Z">
-              <Redo2Icon aria-hidden /> Redo
-            </Button>
-          </div>
-          {pageActions ? <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-2">{pageActions}</div> : null}
-        </div>
-        {notice ? (
-          <p role="status" className="oas:rounded-md oas:border oas:border-destructive/40 oas:px-3 oas:py-2 oas:text-sm oas:text-destructive">
-            {notice}
-          </p>
-        ) : null}
-        <div className="oas:grid oas:gap-3 oas:lg:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="oas:h-[max(32rem,calc(100dvh-21rem))] oas:overflow-hidden oas:rounded-lg oas:border" aria-label="Flow">
-            <Canvas layout={layout} tools={toolbar} />
-          </div>
-          <aside aria-label="Details" className="oas:max-h-[max(32rem,calc(100dvh-21rem))] oas:overflow-auto oas:rounded-lg oas:border oas:p-3">
-            <h3 className="oas:mb-3 oas:text-sm oas:font-semibold">
-              {stepPath ? titleOf(catalog, stepAt(def, stepPath)!).title : selectedTrigger ? `${triggerTitle(catalog, selectedTrigger)} trigger` : conditionShown ? 'Only when' : 'Workflow'}
-            </h3>
-            <LabelsRepository value={readOnly ? undefined : labelsFrom}>
-            {stepPath ? (
-              <StepInspector key={stepPath} path={stepPath} />
-            ) : trigger !== undefined && selectedTrigger ? (
-              repositoryOf(selectedTrigger) ? <RepositoryTriggerInspector key={trigger} index={trigger} /> : <TriggerInspector key={trigger} index={trigger} />
-            ) : conditionShown ? (
-              <ConditionPanel />
-            ) : (
-              <WorkflowPanel />
-            )}
-            </LabelsRepository>
-          </aside>
-        </div>
+      <div role="region" aria-label="Workflow designer" tabIndex={-1} onKeyDown={onKeyDown} className="oas:flex oas:min-h-0 oas:flex-1 oas:flex-col oas:gap-3 oas:outline-none">
         {list.length > 0 ? (
-          <ul aria-label="Where the problems are" className="oas:flex oas:flex-col oas:gap-1 oas:text-sm">
+          <ul aria-label="Where the problems are" className="oas:flex oas:max-h-[min(10rem,20dvh)] oas:shrink-0 oas:flex-col oas:gap-1 oas:overflow-auto oas:text-sm">
             {list.map((p, i) => (
               <li key={`${p.path}-${i}`}>
                 <button type="button" className="oas:text-left oas:hover:underline" onClick={() => select(placeProblem(def, p).key || undefined)}>
@@ -232,6 +229,29 @@ export default function Designer({ definition: def, catalog, problems: list, rea
             ))}
           </ul>
         ) : null}
+        <FrameGrid
+          mainLabel="Flow"
+          main={
+            <Canvas
+              layout={layout}
+              tools={
+                <>
+                  {toolbar}
+                  {note}
+                  {notice ? (
+                    <Panel position="bottom-center">
+                      <p role="status" className="nodrag nopan oas:rounded-md oas:border oas:border-destructive/40 oas:bg-background oas:px-3 oas:py-2 oas:text-sm oas:text-destructive oas:shadow-xs">
+                        {notice}
+                      </p>
+                    </Panel>
+                  ) : null}
+                </>
+              }
+            />
+          }
+          sideLabel={review ? review.label : 'Details'}
+          side={review ? review.panel : details}
+        />
       </div>
       <Palette
         open={picker !== undefined && picker.list !== 'triggers'}
@@ -270,6 +290,27 @@ export default function Designer({ definition: def, catalog, problems: list, rea
         }}
       />
     </DesignerProvider>
+  );
+}
+
+/**
+ * Floats in the top right corner, which the start view leaves empty since it centres the flow, and stays
+ * until it is put away or the draft is edited.
+ */
+function MarksNote({ text, onDismiss }: { text: string; onDismiss: () => void }) {
+  return (
+    <Panel position="top-right">
+      <div role="status" className="nodrag nopan oas:flex oas:items-center oas:gap-2 oas:rounded-full oas:border oas:bg-background oas:py-0.5 oas:pr-0.5 oas:pl-3 oas:text-xs oas:text-muted-foreground oas:shadow-xs">
+        <span aria-hidden className="oas:flex oas:items-center oas:gap-1">
+          <span className="oas:size-2.5 oas:rounded-[3px] oas:border-2 oas:border-primary" />
+          <span className="oas:size-2.5 oas:rounded-[3px] oas:border-2 oas:border-dashed oas:border-primary" />
+        </span>
+        <span>{text}</span>
+        <Button type="button" variant="ghost" size="icon-xs" aria-label="Hide the assistant's marks" className="oas:rounded-full" onClick={onDismiss}>
+          <XIcon aria-hidden />
+        </Button>
+      </div>
+    </Panel>
   );
 }
 

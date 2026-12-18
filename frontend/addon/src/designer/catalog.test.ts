@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { catalogFixture, sample } from '../../test/designer';
 import type { WorkflowDefinition } from '../api/types';
-import { groupByCategory, lacksItem, matches, matchWords, paletteEntries, paletteGroups, repositoryEventGroups, isFilter, titleOf } from './catalog';
+import { groupByCategory, lacksItem, matches, matchWords, paletteEntries, paletteGroups, repositoryEventGroups, isFilter, runsInContainer, titleOf } from './catalog';
 import { emptyHistory, record, redo, undo } from './history';
 import { dataAt } from './data';
 
@@ -129,6 +129,59 @@ describe('groupByCategory', () => {
     ]);
     expect(groups.map(([name]) => name)).toEqual(['Forge', 'Outside', 'Review']);
   });
+
+  it('puts what cannot be added last within its category, and orders categories by their tab', () => {
+    const tab = (rank: number) => ({ id: String(rank), title: String(rank), rank });
+    const groups = groupByCategory([
+      { id: 'a', category: 'Messages', tabs: [tab(3)] },
+      { id: 'b', category: 'Issues', disabled: 'no', tabs: [tab(0), tab(2)] },
+      { id: 'c', category: 'Issues', tabs: [tab(0), tab(2)] },
+      { id: 'd', category: 'AI', tabs: [tab(0)] },
+    ]);
+    expect(groups.map(([name, list]) => [name, list.map((e) => e.id)])).toEqual([
+      ['AI', ['d']],
+      ['Issues', ['c', 'b']],
+      ['Messages', ['a']],
+    ]);
+  });
+});
+
+describe('runsInContainer', () => {
+  const catalog = catalogFixture();
+
+  it('is true only for steps whose step type is an agent', () => {
+    expect(runsInContainer(catalog, { id: 'a', uses: 'agent' })).toBe(true);
+    expect(runsInContainer(catalog, { id: 't', uses: 'triage' })).toBe(true);
+    expect(runsInContainer(catalog, { id: 'c', uses: 'forge.comment' })).toBe(false);
+    expect(runsInContainer(catalog, { id: 'b', branch: { cases: [] } })).toBe(false);
+    expect(runsInContainer(catalog, { id: 'u', uses: 'made.up' })).toBe(false);
+  });
+});
+
+describe('suggested entries', () => {
+  const catalog = catalogFixture();
+  const suggested = (d: WorkflowDefinition, list = 'steps') =>
+    paletteEntries(d, catalog, list)
+      .filter((e) => e.suggested !== undefined)
+      .sort((a, b) => a.suggested! - b.suggested!)
+      .map((e) => e.id);
+  const repo = (event: string) => def({ triggers: [{ repository: { repositories: [], events: [{ event }] } }] });
+
+  it('follows the item the trigger brings, then the plain Agent and If / else', () => {
+    expect(suggested(repo('issue.opened'))).toEqual(['step:triage', 'step:forge.comment', 'step:forge.add_labels', 'step:agent', 'control:branch']);
+    expect(suggested(repo('pull.opened'))).toEqual(['step:review', 'step:review.post', 'step:forge.comment', 'step:agent', 'control:branch']);
+    expect(suggested(def({ triggers: [{ event: 'webhook.received' }] }))).toEqual(['step:http.request', 'step:notify.send', 'step:forge.create_issue', 'step:agent', 'control:branch']);
+  });
+
+  it('carries what the picker shows about each step type', () => {
+    const entries = paletteEntries(repo('issue.opened'), catalog, 'steps');
+    expect(entries.find((e) => e.id === 'step:triage')).toMatchObject({ container: true, changes: false, needs: 'an issue or pull request', badge: 'AI' });
+    expect(entries.find((e) => e.id === 'step:forge.add_labels')).toMatchObject({ container: false, changes: true, outputs: ['added'] });
+    expect(entries.find((e) => e.id === 'control:wait')?.container).toBeUndefined();
+    const preset = entries.find((e) => e.id.startsWith('preset:agent:'))!;
+    expect(preset.variantOf).toBe('Agent');
+    expect(preset.outputs).toEqual(Object.keys(catalog.steps.find((s) => s.id === 'agent')!.presets!.find((p) => `preset:agent:${p.id}` === preset.id)!.with.output as object));
+  });
 });
 
 describe('step picker entries', () => {
@@ -152,7 +205,7 @@ describe('step picker entries', () => {
     const ids = entries.map((e) => e.id);
     expect(ids.indexOf('preset:agent:summarize')).toBe(ids.indexOf('step:agent') + 1);
     const preset = entries.find((e) => e.id === 'preset:agent:summarize')!;
-    expect(preset).toMatchObject({ title: 'Summarize', category: 'AI', icon: 'sparkles', badge: 'Agent' });
+    expect(preset).toMatchObject({ title: 'Summarize', category: 'AI', icon: 'sparkles', badge: 'AI' });
     const made = preset.make(d);
     expect(made).toMatchObject({ id: 'summarize', uses: 'agent', with: { prompt: 'Summarize {{ event.name }}' } });
     (made.with!.output as Record<string, string>).summary = 'text';

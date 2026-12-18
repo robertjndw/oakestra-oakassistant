@@ -9,6 +9,7 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
+import { pick, stubFlowDom } from '../../test/designer-harness';
 import { adminMe, connection, endpoint, githubPlatform, run, runDetail, runStep, setupFixture, workflow } from '../../test/fixtures';
 import type { Workflow, WorkflowDefinition } from '../api';
 import { RunPage } from './RunPage';
@@ -74,32 +75,80 @@ function renderPage(routes: FakeRoutes = {}) {
   return { ...host, backend, queryClient, calls, user: userEvent.setup() };
 }
 
+stubFlowDom();
+
 afterEach(() => vi.restoreAllMocks());
 
-describe('Triggers card', () => {
-  it('shows the webhook address, says every call is refused while no secret is set, and gives a curl example', async () => {
+/** Selects a trigger on the canvas and returns the side panel that then shows its facts. */
+async function select(name: string) {
+  await pick(name);
+  return screen.findByRole('complementary', { name: 'Details' });
+}
+
+describe('Triggers of a workflow without an item', () => {
+  it('shows the webhook address in the inspector, says every call is refused while no secret is set, and gives a curl example', async () => {
     renderPage();
-    const card = await screen.findByRole('region', { name: 'Triggers' });
-    expect(within(card).getByText(`POST ${SECRET_URL}`)).toBeInTheDocument();
-    // The event is named by its title from the catalog, not by its dotted name.
-    expect(within(card).getByText('Webhook')).toBeInTheDocument();
-    expect(within(card).getByText('No secret is set, so every call is refused')).toBeInTheDocument();
-    expect(within(card).getByLabelText('curl example')).toHaveTextContent(`curl -X POST '${SECRET_URL}'`);
-    expect(within(card).getByLabelText('curl example')).toHaveTextContent('YOUR_SECRET');
-    expect(within(card).getByRole('button', { name: 'Copy address' })).toBeInTheDocument();
+    const panel = await select('Webhook trigger');
+    expect(within(panel).getByRole('heading', { name: 'Webhook trigger' })).toBeInTheDocument();
+    expect(within(panel).getByText(`POST ${SECRET_URL}`)).toBeInTheDocument();
+    expect(within(panel).getByText('No secret is set, so every call is refused')).toBeInTheDocument();
+    expect(within(panel).getByLabelText('curl example')).toHaveTextContent(`curl -X POST '${SECRET_URL}'`);
+    expect(within(panel).getByLabelText('curl example')).toHaveTextContent('YOUR_SECRET');
+    expect(within(panel).getByRole('button', { name: 'Copy address' })).toBeInTheDocument();
+  });
+
+  it('shows the missing secret on the node without selecting it, and no Active', async () => {
+    renderPage();
+    const node = await screen.findByRole('group', { name: 'Webhook trigger' });
+    expect(node).toHaveTextContent('No secret set');
+    expect(node).not.toHaveTextContent('Active');
+  });
+
+  it('shows a webhook with a secret as active', async () => {
+    renderPage({ 'GET /v1/workflows/w9': () => itemless({ triggers: [{ key: 'alerts', event: 'webhook.received', url: SECRET_URL, has_secret: true, needs_secret: true }] }) });
+    const node = await screen.findByRole('group', { name: 'Webhook trigger, active' });
+    expect(node).toHaveTextContent('Active');
+    expect(node).not.toHaveTextContent('No secret set');
+  });
+
+  it('shows every trigger as off while the workflow is switched off', async () => {
+    renderPage({ 'GET /v1/workflows/w9': () => itemless({ enabled: false }) });
+    expect(await screen.findByRole('group', { name: 'Schedule trigger, off' })).toHaveTextContent('Off');
+    expect(screen.getByRole('group', { name: 'Started by hand trigger, off' })).toBeInTheDocument();
   });
 
   it('shows the next run of a schedule in its zone and what went wrong last, and has no repositories card', async () => {
     renderPage();
-    const card = await screen.findByRole('region', { name: 'Triggers' });
-    expect(within(card).getByText(/Next run/)).toHaveTextContent('(Europe/Berlin)');
-    expect(within(card).getByText('The agent was unreachable.')).toBeInTheDocument();
-    expect(within(card).getByText(/Last fired/)).toBeInTheDocument();
+    const panel = await select('Schedule trigger, active');
+    expect(within(panel).getByText(/Next run/)).toHaveTextContent('(Europe/Berlin)');
+    expect(within(panel).getByText('The agent was unreachable.')).toBeInTheDocument();
+    expect(within(panel).getByText(/Last fired/)).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Repositories' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Triggers' })).toBeNull();
+  });
+
+  it('asks the person who wants to start a manual trigger by hand to use Run now', async () => {
+    renderPage();
+    const panel = await select('Started by hand trigger, active');
+    expect(within(panel).getByText('Started by hand with Run now.')).toBeInTheDocument();
+    expect(within(panel).getByText('Never fired.')).toBeInTheDocument();
+  });
+
+  it('says to save first for a trigger the server does not know yet, and tells it from the saved one again when the id is put back', async () => {
+    const { user } = renderPage();
+    const panel = await select('Webhook trigger');
+    expect(within(panel).queryByText(/Save the workflow to get this webhook/)).toBeNull();
+    const id = within(panel).getByRole('textbox', { name: /^Id/ });
+    await user.type(id, '2');
+    expect(await within(panel).findByText(/Save the workflow to get this webhook.s address and set its secret\./)).toBeInTheDocument();
+    expect(within(panel).queryByText(/^POST /)).toBeNull();
+    await user.type(id, '{Backspace}');
+    expect(await within(panel).findByText(`POST ${SECRET_URL}`)).toBeInTheDocument();
   });
 
   it('generates a secret of at least 32 bytes, sends it once, shows it once, and keeps it out of every cache and the URL', async () => {
     const { user, backend, queryClient, calls } = renderPage({ 'PUT /v1/workflows/w9/triggers/alerts/secret': () => json({ ok: true }) });
+    await select('Webhook trigger');
     await user.click(await screen.findByRole('button', { name: 'Generate secret' }));
     const shown = await screen.findByTestId('revealed-secret');
     const sent = calls('PUT', '/v1/workflows/w9/triggers/alerts/secret').map((c) => (c.body as { secret: string }).secret);
@@ -120,11 +169,15 @@ describe('Triggers card', () => {
   });
 
   it('asks before replacing a secret that is set, and encodes a key with a hash in the path', async () => {
-    const w = itemless({ triggers: [{ key: 'webhook.received#0', event: 'webhook.received', url: SECRET_URL, has_secret: true, needs_secret: true }] });
+    // No id on the trigger, so the server names it by its event and place.
+    const own = definition();
+    own.triggers = [{ event: 'webhook.received' }];
+    const w = itemless({ definition: own, triggers: [{ key: 'webhook.received#0', event: 'webhook.received', url: SECRET_URL, has_secret: true, needs_secret: true }] });
     const { user, backend } = renderPage({
       'GET /v1/workflows/w9': () => w,
       'PUT /v1/workflows/w9/triggers/webhook.received%230/secret': () => json({ ok: true }),
     });
+    await select('Webhook trigger, active');
     await user.click(await screen.findByRole('button', { name: 'Generate a new secret' }));
     expect(await screen.findByText(/refused from now on/)).toBeInTheDocument();
     const puts = () => backend.calls.filter((c) => c.method === 'PUT');
@@ -138,6 +191,7 @@ describe('Triggers card', () => {
     const { user, backend } = renderPage({
       'PUT /v1/workflows/w9/triggers/alerts/secret': () => json({ error: { code: 'invalid', message: 'secret: Use at least 32 characters.', details: { field: 'secret' } } }, { status: 422 }),
     });
+    await select('Webhook trigger');
     await user.click(await screen.findByRole('button', { name: 'Set your own' }));
     await user.type(screen.getByLabelText('Your secret'), 'short-secret-value');
     await user.click(screen.getByRole('button', { name: 'Set secret' }));

@@ -1,8 +1,10 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, type ReactNode, useContext, useState } from 'react';
 
-import type { Catalog, WorkflowDefinition } from '../api/types';
+import type { Catalog, Trigger, TriggerInfo, WorkflowDefinition } from '../api/types';
+import type { Mark } from '../assistant/changes';
 import type { Samples } from './data';
 import type { Slot } from './layout';
+import type { LiveState } from './live';
 import type { ProblemMap } from './problems';
 import type { RunOverlay } from './run-overlay';
 
@@ -38,6 +40,12 @@ export interface DesignerState {
   run?: RunOverlay;
   /** Values of a recent run, shown next to the fields they belong to. */
   samples?: Samples;
+  /** Nodes the assistant added or changed, by the key a node selects. */
+  marks?: ReadonlyMap<string, Mark>;
+  /** Set only by the editor of a saved workflow: the triggers then say whether they are live. */
+  live?: LiveState;
+  /** What a selected trigger shows beside its form, for a trigger the server knows; the page fills it so the designer imports no page. */
+  triggerExtra?: (info: TriggerInfo, trigger: Trigger) => ReactNode;
 }
 
 const Ctx = createContext<DesignerState | undefined>(undefined);

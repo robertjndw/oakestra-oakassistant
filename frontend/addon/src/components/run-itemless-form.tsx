@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 import { fieldProblemsOf, type FieldProblem, type Json, type RunDetail, useStartItemLessRun, type Workflow } from '../api';
 import { BackendErrorAlert } from './backend-error';
-import { definitionTrigger } from './triggers-card';
+import { definitionTrigger } from './trigger-facts';
 
 interface FormField {
   name: string;

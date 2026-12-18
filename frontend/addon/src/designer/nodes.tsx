@@ -1,15 +1,25 @@
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, type EdgeProps, type NodeProps, Position, useConnection } from '@xyflow/react';
-import { CircleAlertIcon, PlusIcon } from 'lucide-react';
+import { StatusDot } from '@oakestra/ui';
+import { CircleAlertIcon, ContainerIcon, PlusIcon } from 'lucide-react';
 import { type DragEvent, type MouseEvent, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 
 import type { Condition, Trigger, WorkflowStep } from '../api/types';
-import { conditionWords, eventOf, isFilter, matchWords, titleOf, triggerTitle } from './catalog';
+import type { Mark } from '../assistant/changes';
+import { conditionWords, eventOf, isFilter, matchWords, runsInContainer, titleOf, triggerTitle } from './catalog';
 import { DRAG_TYPE, useDesigner } from './context';
 import { EdgeData } from './edge-data';
 import { NamedIcon } from './icons';
 import { type FlowData, type FlowEdge, type FlowNode, SIZE, type Slot } from './layout';
+import { lacksSecret, savedTrigger, triggerState } from './live';
 import { moveOnto, repositoryOf, stepAt } from './model';
 import { StateMark } from './run-overlay';
+
+// An outline outside the border, so it shows beside the selection ring and the problem border; solid for
+// added, dashed for changed, and the tag says it in words.
+const MARK_STYLE: Record<Mark, string> = {
+  added: 'oas:outline-2 oas:outline-offset-4 oas:outline-primary',
+  changed: 'oas:outline-2 oas:outline-offset-4 oas:outline-dashed oas:outline-primary',
+};
 
 // Inline, because base.css sizes handles and the shell's styles must not be fought with !important.
 const HANDLE_STYLE = { width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0, background: 'transparent' } as const;
@@ -62,11 +72,14 @@ function Card({
   subtitleTitle,
   subtitleTone,
   aside,
+  mark,
   className = '',
   ...rest
 }: {
   selected: boolean;
   problems?: number;
+  /** What the assistant did to this node, if anything. */
+  mark?: Mark;
   icon?: string;
   title: string;
   subtitle?: ReactNode;
@@ -81,8 +94,13 @@ function Card({
       {...rest}
       className={`${className} oas:relative oas:grid oas:h-full oas:w-full oas:grid-rows-[2rem_1.25rem] oas:content-center oas:rounded-lg oas:border oas:bg-card oas:text-card-foreground oas:shadow-xs ${
         selected ? 'oas:ring-2 oas:ring-ring' : ''
-      } ${problems ? 'oas:border-destructive' : ''}`}
+      } ${problems ? 'oas:border-destructive' : ''} ${mark ? MARK_STYLE[mark] : ''}`}
     >
+      {mark ? (
+        <span aria-hidden className="oas:absolute oas:-top-2.5 oas:left-3 oas:rounded-sm oas:bg-primary oas:px-1 oas:text-xs oas:leading-4 oas:font-medium oas:text-primary-foreground">
+          {mark === 'added' ? 'New' : 'Changed'}
+        </span>
+      ) : null}
       <div className={`oas:flex oas:min-w-0 oas:items-end oas:gap-2 oas:px-3`}>
         <span className="oas:flex oas:size-6 oas:shrink-0 oas:items-center oas:justify-center oas:rounded-md oas:bg-muted oas:text-muted-foreground">
           <NamedIcon name={icon} className="oas:size-3.5" />
@@ -107,6 +125,8 @@ function Card({
   );
 }
 
+export const CONTAINER_TEXT = 'Runs in its own container on Oakestra';
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** One line on what a control step does, for the card's subtitle. */
@@ -126,7 +146,7 @@ function detailOf(step: WorkflowStep, fallback?: string): string | undefined {
 }
 
 export function StepNode({ data }: NodeProps<FlowNode>) {
-  const { def, catalog, problems, selected, readOnly, run } = useDesigner();
+  const { def, catalog, problems, selected, readOnly, run, marks } = useDesigner();
   const path = data.path ?? '';
   const step = stepAt(def, path);
   // While a line is pulled out of a node, the card under the pointer shows whether letting go there moves it.
@@ -145,11 +165,17 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
       <Card
         selected={selected === path || target}
         problems={placed?.length}
+        mark={marks?.get(path)}
         icon={t.icon}
         title={t.title}
         subtitle={subtitle}
         aside={
           <>
+            {runsInContainer(catalog, step) ? (
+              <ContainerIcon role="img" aria-label={CONTAINER_TEXT} className="oas:size-3.5 oas:shrink-0 oas:text-muted-foreground">
+                <title>{CONTAINER_TEXT}</title>
+              </ContainerIcon>
+            ) : null}
             {run ? <StateMark state={run.rowOf(path)?.state} extra={step.repeat && run.roundsOf(path) > 0 ? `${run.roundsOf(path)}x` : undefined} /> : null}
           </>
         }
@@ -182,13 +208,27 @@ function triggerDetail(trigger: Trigger, description: string | undefined): strin
   return trigger.id ?? description;
 }
 
+/** Whether the saved workflow's trigger is live: a dot and a word, so it reads without colour. */
+function LiveTag({ state }: { state: 'active' | 'off' | undefined }) {
+  if (!state) return null;
+  const active = state === 'active';
+  return (
+    <span className={`oas:flex oas:items-center oas:gap-1 oas:text-xs oas:font-medium ${active ? 'oas:text-success' : 'oas:text-muted-foreground'}`}>
+      <StatusDot tone={active ? 'success' : 'neutral'} size="sm" />
+      {active ? 'Active' : 'Off'}
+    </span>
+  );
+}
+
 export function TriggerNode({ data }: NodeProps<FlowNode>) {
-  const { def, catalog, problems, selected } = useDesigner();
+  const { def, catalog, problems, selected, marks, live } = useDesigner();
   const path = data.path ?? '';
   const trigger = def.triggers?.[Number(/\[(\d+)\]/.exec(path)?.[1])];
   if (!trigger) return null;
   const repository = repositoryOf(trigger);
   const title = triggerTitle(catalog, trigger);
+  const index = Number(/\[(\d+)\]/.exec(path)?.[1]);
+  const state = triggerState(trigger, index, live);
   if (repository) {
     const names = repository.repositories.map(repositoryName);
     const events = repository.events.map((m) => matchWords(catalog, m));
@@ -200,27 +240,36 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
         <Card
           selected={selected === path}
           problems={problems.byNode.get(path)?.length}
+          mark={marks?.get(path)}
           icon="folder-git-2"
           title="Repository"
           subtitle={line}
           subtitleTitle={[names.join(', '), events.join(', ')].filter(Boolean).join('\n') || line}
           subtitleTone={missing ? 'destructive' : 'muted'}
-          aside={names.length > 1 ? <span className="oas:text-xs oas:text-muted-foreground">{plural(names.length, 'repository', 'repositories')}</span> : undefined}
+          aside={
+            <>
+              {names.length > 1 ? <span className="oas:text-xs oas:text-muted-foreground">{plural(names.length, 'repository', 'repositories')}</span> : null}
+              <LiveTag state={state} />
+            </>
+          }
         />
       </>
     );
   }
   const event = eventOf(catalog, trigger.event);
+  const noSecret = lacksSecret(savedTrigger(live, trigger, index));
   return (
     <>
       <Handles after={afterOf(data)} />
       <Card
         selected={selected === path}
         problems={problems.byNode.get(path)?.length}
+        mark={marks?.get(path)}
         icon={event?.icon ?? 'zap'}
         title={title}
-        subtitle={event ? triggerDetail(trigger, event.description) : 'Unknown trigger'}
-        subtitleTone={event ? 'muted' : 'destructive'}
+        subtitle={noSecret ? 'No secret set' : event ? triggerDetail(trigger, event.description) : 'Unknown trigger'}
+        subtitleTone={noSecret || !event ? 'destructive' : 'muted'}
+        aside={<LiveTag state={state} />}
       />
     </>
   );
@@ -232,13 +281,14 @@ function summary(c: Condition): string {
 }
 
 export function ConditionNode({ data }: NodeProps<FlowNode>) {
-  const { def, problems, selected } = useDesigner();
+  const { def, problems, selected, marks } = useDesigner();
   return (
     <>
       <Handles after={afterOf(data)} />
       <Card
         selected={selected === 'if'}
         problems={problems.byNode.get('if')?.length}
+        mark={marks?.get('if')}
         icon="filter"
         title="Only when"
         subtitle={def.if ? summary(def.if) : ''}
@@ -332,12 +382,16 @@ export function TriggerSlotNode({ data }: NodeProps<FlowNode>) {
     <button
       type="button"
       disabled={readOnly}
-      aria-label="Add a trigger"
+      aria-label={readOnly ? 'No trigger' : 'Add a trigger'}
       onClick={() => actions.add(slot)}
       className="nodrag nopan oas:pointer-events-auto oas:flex oas:size-full oas:items-center oas:justify-center oas:gap-1 oas:rounded-lg oas:border oas:border-dashed oas:text-sm oas:text-muted-foreground oas:enabled:hover:bg-accent"
     >
       <Handle type="source" position={Position.Bottom} isConnectable={false} style={HANDLE_STYLE} />
-      <PlusIcon className="oas:size-4" aria-hidden /> Add a trigger
+      {readOnly ? 'No trigger' : (
+        <>
+          <PlusIcon className="oas:size-4" aria-hidden /> Add a trigger
+        </>
+      )}
     </button>
   );
 }

@@ -176,8 +176,12 @@ frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Do
                       together; `test/catalog.json` is `blocks.MustCatalog()` as JSON, regenerate it when the
                       catalog changes; the buttons that change the canvas float in it (`toolbar.tsx`), and a line pulled out of a
                       node's handle adds or moves a step into the slot after it (`slotAfter`: the stored form stays
-                      nested lists, never a free graph); `src/assistant` is the editor's third view, a chat over
-                      `POST /workflows/assist` whose proposal reaches the draft only through "Use this"; new ones open on an unsaved draft at
+                      nested lists, never a free graph); one editor frame (`src/components/workflow-editor.tsx`: Designer, YAML, Assistant; Validate and Save
+                      in its top row) serves saved and new workflows alike; `src/assistant` is the chat that takes the
+                      inspector's place over `POST /workflows/assist`, its proposal shown on the same canvas with what
+                      it touched outlined and reaching the draft only through "Use this"; a workflow's page has no
+                      overview: the switch is in its header and a trigger's live facts (`src/designer/live.ts`, webhook
+                      address and secret) are on its node and in its inspector; new ones open on an unsaved draft at
                       `workflows/new?template=<id>`. Runs is the only execution list (a job is the detail of a run's
                       step, `runs/:runId/jobs/:jobId`). Integrations has Accounts (`integrations/accounts/:id`) and
                       Services, and a repository's settings at `integrations/repositories/:id`; the old paths

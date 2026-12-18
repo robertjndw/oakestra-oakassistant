@@ -327,11 +327,11 @@ describe('RunPage diagram', () => {
     // The timeline reads the pinned version too, for the names of branch cases; the diagram shares the query.
     expect(calls('GET', '/v1/workflows/w1/versions/3')).toHaveLength(1);
     await user.click(screen.getByRole('tab', { name: 'Diagram' }));
-    expect(await screen.findByRole('group', { name: 'Agent plan, Done' })).toHaveTextContent('Done');
+    expect(await screen.findByRole('group', { name: 'Agent plan, runs in a container, Done' })).toHaveTextContent('Done');
     // The last round of the repeat is shown first.
-    expect(screen.getByRole('group', { name: 'Agent attempt, Failed' })).toHaveTextContent('Failed');
-    expect(screen.getByRole('group', { name: 'Agent other, Running' })).toHaveTextContent('Running');
-    expect(screen.getByRole('group', { name: 'Agent inside, Not reached' })).toHaveTextContent('Not reached');
+    expect(screen.getByRole('group', { name: 'Agent attempt, runs in a container, Failed' })).toHaveTextContent('Failed');
+    expect(screen.getByRole('group', { name: 'Agent other, runs in a container, Running' })).toHaveTextContent('Running');
+    expect(screen.getByRole('group', { name: 'Agent inside, runs in a container, Not reached' })).toHaveTextContent('Not reached');
     expect(screen.getByRole('group', { name: 'Repeat loop, Done' })).toHaveTextContent('2x');
     expect(calls('GET', '/v1/workflows/w1/versions/3')).toHaveLength(1);
   });
@@ -339,12 +339,12 @@ describe('RunPage diagram', () => {
   it('looks at another round of a repeat and shows the details of the selected step', async () => {
     const { user } = open();
     await user.click(await screen.findByRole('tab', { name: 'Diagram' }));
-    const failed = await screen.findByRole('group', { name: 'Agent attempt, Failed' });
+    const failed = await screen.findByRole('group', { name: 'Agent attempt, runs in a container, Failed' });
     fireEvent.click(failed);
     expect(await screen.findByText('The model gave up.')).toBeInTheDocument();
     await user.click(screen.getByRole('combobox', { name: 'Round of loop' }));
     await user.click(await screen.findByRole('option', { name: 'Round 1 of 2' }));
-    expect(await screen.findByRole('group', { name: 'Agent attempt, Done' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Agent attempt, runs in a container, Done' })).toBeInTheDocument();
     expect(await screen.findByText('The first round went fine.')).toBeInTheDocument();
   });
 

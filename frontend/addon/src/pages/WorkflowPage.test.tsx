@@ -8,6 +8,7 @@ import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
+import { pick, stubFlowDom } from '../../test/designer-harness';
 import {
   adminMe,
   backfillPlan,
@@ -30,6 +31,8 @@ import { WorkflowPage } from './WorkflowPage';
 function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
   return <NavLink to={href} {...props} />;
 }
+
+stubFlowDom();
 
 const triage = () => workflow({ id: 'w2', name: 'Issue triage', version: 4, definition: templateDefinition('triage') });
 
@@ -73,13 +76,20 @@ function renderWorkflow(routes: FakeRoutes = {}, { tab, admin = true, id = 'w2' 
 }
 
 const section = (name: string) => screen.findByRole('region', { name });
-describe('WorkflowPage overview', () => {
-  it('names the workflow and has Overview, Definition, Versions and Runs', async () => {
+describe('WorkflowPage header', () => {
+  it('names the workflow and has the editor first, then Runs and Versions', async () => {
     renderWorkflow();
     expect(await screen.findByRole('heading', { level: 1, name: 'Issue triage' })).toBeInTheDocument();
     const list = screen.getByRole('tablist', { name: 'Workflow sections' });
-    expect(within(list).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Definition', 'Versions', 'Runs']);
+    expect(within(list).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Workflow', 'Runs', 'Versions']);
+    expect(within(list).getByRole('tab', { name: 'Workflow', selected: true })).toBeInTheDocument();
     expect(screen.getByText('Version 4')).toBeInTheDocument();
+  });
+
+  it('lands an old overview link on the editor instead of an empty page', async () => {
+    renderWorkflow({}, { tab: 'overview' });
+    expect(await screen.findByRole('tab', { name: 'Workflow', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Workflow designer' })).toBeInTheDocument();
   });
 
   it('says whether the workflow changes things or only comments, from its steps', async () => {
@@ -107,34 +117,66 @@ describe('WorkflowPage overview', () => {
     expect(screen.getByRole('link', { name: 'Back to workflows' })).toHaveAttribute('href', `/addons/${ADDON_ID}/workflows`);
   });
 
-  it('switches the workflow off and says that this only stops new runs', async () => {
+  it('switches the workflow off from the header and explains what that does', async () => {
     const { user, calls } = renderWorkflow({ 'POST /v1/workflows/w2/disable': () => workflow({ id: 'w2', enabled: false }) });
-    expect(await screen.findByText(/Switching a workflow off only stops new runs/)).toBeInTheDocument();
-    await user.click(screen.getByRole('switch'));
+    const toggle = await screen.findByRole('switch', { name: 'Workflow switched on' });
+    expect(toggle).toBeChecked();
+    expect(screen.getByText('On')).toBeInTheDocument();
+    await user.hover(toggle);
+    expect((await screen.findAllByText(/Switching it off only stops new runs/)).length).toBeGreaterThan(0);
+    await user.click(toggle);
     await waitFor(() => expect(calls('POST', '/v1/workflows/w2/disable')).toHaveLength(1));
   });
 
-  it('lists where it listens read-only and points to its Repository trigger', async () => {
-    const { user, calls } = renderWorkflow();
-    const card = await section('Repositories');
-    expect(within(card).getByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r1`);
-    expect(within(card).queryByRole('button', { name: /Attach|Detach/ })).toBeNull();
-    await user.click(within(card).getByRole('button', { name: /Open the trigger/ }));
-    expect(await screen.findByRole('tab', { name: /^Definition/, selected: true })).toBeInTheDocument();
-    expect(calls('POST', '/v1/workflows/w2/repositories/r2')).toHaveLength(0);
+  it('says on the Repository trigger whether the workflow is live', async () => {
+    const live = workflow({ id: 'w2', name: 'Issue triage', version: 4 });
+    renderWorkflow({ 'GET /v1/workflows/w2': () => live });
+    expect(await screen.findByRole('group', { name: 'Repository trigger, active' })).toHaveTextContent('Active');
+  });
+
+  it('says on the Repository trigger that the workflow is off, and never active', async () => {
+    const off = workflow({ id: 'w2', name: 'Issue triage', version: 4, enabled: false });
+    renderWorkflow({ 'GET /v1/workflows/w2': () => off });
+    const node = await screen.findByRole('group', { name: 'Repository trigger, off' });
+    expect(node).toHaveTextContent('Off');
+    expect(node).not.toHaveTextContent('Active');
+    expect(screen.getByRole('switch', { name: 'Workflow switched on' })).not.toBeChecked();
+  });
+
+  it('lists the chosen repositories in the Repository trigger, linked, and marks a paused one', async () => {
+    const own = workflow({
+      id: 'w2',
+      name: 'Issue triage',
+      version: 4,
+      definition: { ...templateDefinition('triage'), triggers: [{ repository: { repositories: ['GitHub App:oakestra/oakestra', 'GitHub App:oakestra/docs'], events: [{ event: 'issue.opened' }] } }] },
+      repositories: ['GitHub App:oakestra/oakestra', 'GitHub App:oakestra/docs'],
+      repository_ids: ['r1', 'r2'],
+    });
+    renderWorkflow({
+      'GET /v1/workflows/w2': () => own,
+      'GET /v1/repositories': () => [repository(), repository({ id: 'r2', full_name: 'oakestra/docs', enabled: false })],
+    });
+    await pick('Repository trigger, active');
+    const chosen = await screen.findByRole('list', { name: 'Chosen repositories' });
+    expect(within(chosen).getByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r1`);
+    expect(within(chosen).getByRole('link', { name: 'oakestra/docs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r2`);
+    expect(within(chosen).getAllByText('Paused')).toHaveLength(1);
   });
 
   it('says what is missing to switch on a workflow whose Repository trigger names no repository', async () => {
     const definition: WorkflowDefinition = { name: 'Draft', triggers: [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }], steps: [{ id: 'a', uses: 'agent' }] };
     renderWorkflow({ 'GET /v1/workflows/w5': () => workflow({ id: 'w5', name: 'Draft', enabled: false, definition, repositories: [], repository_ids: [] }) }, { id: 'w5' });
     expect(await screen.findByTestId('workflow-missing')).toHaveTextContent('choose at least one repository');
-    expect(screen.getByRole('switch')).toBeDisabled();
-    expect(within(await section('Repositories')).getByText('No repository chosen')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Workflow switched on' })).toBeDisabled();
+    const node = await screen.findByRole('group', { name: 'Repository trigger, off' });
+    expect(node).toHaveTextContent('Choose a repository');
+    expect(node).not.toHaveTextContent('Active');
   });
 
   it('asks before deleting and says that live runs are cancelled', async () => {
     const { user, calls } = renderWorkflow({ 'DELETE /v1/workflows/w2': () => new Response(null, { status: 204 }) });
-    await user.click(await screen.findByRole('button', { name: /Delete/ }));
+    // The designer's own toolbar has a Delete too, so the header's is the one outside it.
+    await user.click((await screen.findAllByRole('button', { name: 'Delete' })).find((b) => !b.closest('[role="region"]'))!);
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText(/Runs in progress are cancelled/)).toBeInTheDocument();
     expect(within(dialog).getByText(/only stops new runs/)).toBeInTheDocument();
@@ -146,17 +188,17 @@ describe('WorkflowPage overview', () => {
   it('shows no write controls to someone who is not an administrator', async () => {
     renderWorkflow({}, { admin: false });
     expect(await screen.findByRole('heading', { level: 1, name: 'Issue triage' })).toBeInTheDocument();
-    expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Workflow switched on' })).toBeNull();
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Run now/ })).toBeNull();
-    expect(screen.getByText('oakestra/oakestra')).toBeInTheDocument();
   });
 });
 
 describe('WorkflowPage definition', () => {
   const editor = async (routes: FakeRoutes = {}) => {
     const host = renderWorkflow(routes, { tab: 'definition' });
-    // The Definition tab opens in the designer; these tests are about the text.
+    // The editor opens in the designer; these tests are about the text.
     await host.user.click(await screen.findByRole('tab', { name: 'YAML' }));
     const text = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Workflow definition (YAML)' });
     await waitFor(() => expect(text.value).toBe(YAML));
@@ -230,10 +272,10 @@ describe('WorkflowPage definition', () => {
   it('marks the tab while there is unsaved text, and Discard puts the export back', async () => {
     const { user, text } = await editor();
     await user.type(text, 'x');
-    expect(screen.getByRole('tab', { name: /^Definition \(unsaved changes\)/ })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Discard my changes' }));
+    expect(screen.getByRole('tab', { name: /^Workflow \(unsaved changes\)/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(text.value).toBe(YAML);
-    expect(screen.getByRole('tab', { name: 'Definition' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Workflow' })).toBeInTheDocument();
   });
 
   it('shows the text read-only to someone who is not an administrator', async () => {
@@ -298,6 +340,7 @@ describe('WorkflowPage runs', () => {
     });
     await user.click(await screen.findByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('button', { name: 'Run on an issue by its number instead' }));
     // The workflow is fixed on its own page, the repository is the only one it runs on, and issues are the default for triage.
     expect(within(dialog).queryByLabelText('Workflow')).toBeNull();
     expect(within(dialog).queryByLabelText('Repository')).toBeNull();
@@ -315,13 +358,23 @@ describe('WorkflowPage runs', () => {
     const { user, calls } = renderWorkflow();
     await user.click(await screen.findByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('button', { name: 'Run on an issue by its number instead' }));
     await user.type(await within(dialog).findByLabelText('Issue number'), 'abc');
     await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
     expect(await within(dialog).findByText(/Enter the issue's number, for example 42/)).toBeInTheDocument();
     expect(calls('POST', '/v1/workflows/w2/runs')).toHaveLength(0);
   });
 
-  it('runs on several open issues and then points to the runs', async () => {
+  it('asks for a number right away when the workflow is only about pull requests, since the list holds issues', async () => {
+    const review = () => workflow({ id: 'w2', name: 'Review', version: 4, definition: templateDefinition('review') });
+    const { user } = renderWorkflow({ 'GET /v1/workflows': () => [review()], 'GET /v1/workflows/w2': review });
+    await user.click(await screen.findByRole('button', { name: /Run now/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByLabelText('Pull request number')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Back to the open issues' })).toBeNull();
+  });
+
+  it('opens on the open issues, runs on the picked ones and then points to the runs', async () => {
     const { user, calls } = renderWorkflow({
       [PLAN]: () => backfillPlan({ workflow_id: 'w2' }),
       'GET /v1/settings': () => ({ max_concurrent_jobs: '4' }),
@@ -329,7 +382,6 @@ describe('WorkflowPage runs', () => {
     });
     await user.click(await screen.findByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Run on several open issues instead' }));
     const list = await within(dialog).findByRole('list', { name: 'Open issues' });
     expect(within(dialog).getByText(/4 open issues/)).toHaveTextContent('4 open issues: 3 not handled, 1 handled.');
     // A handled issue is out of view until "All open" is chosen, and can never be picked.
@@ -353,7 +405,6 @@ describe('WorkflowPage runs', () => {
     });
     await user.click(await screen.findByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Run on several open issues instead' }));
     expect(await within(dialog).findByText('Could not read the open issues from GitHub')).toBeInTheDocument();
     fail = false;
     await user.click(within(dialog).getByRole('button', { name: 'Try again' }));

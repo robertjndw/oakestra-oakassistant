@@ -35,7 +35,7 @@ const choose = async (user: ReturnType<typeof userEvent.setup>, name: string, op
 describe('forms from the catalog', () => {
   it('edits text, and leaves the key out when an optional input is cleared', async () => {
     const { last, user } = open();
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     const prompt = screen.getByRole('textbox', { name: /^Prompt/ });
     expect(prompt).toHaveValue('Look');
     await user.type(prompt, ' well');
@@ -49,7 +49,7 @@ describe('forms from the catalog', () => {
 
   it('picks from an enum and goes back to the default with the empty choice', async () => {
     const { last, user } = open();
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     await choose(user, 'Workspace', 'none');
     expect(last().steps[0]!.with!.workspace).toBe('none');
     await choose(user, 'Workspace', /^Default/);
@@ -58,7 +58,7 @@ describe('forms from the catalog', () => {
 
   it('keeps numbers numeric, within the catalog bounds', async () => {
     const { last, user } = open();
-    await pick('Triage issue sort');
+    await pick('Triage issue sort, runs in a container');
     const n = screen.getByRole('spinbutton', { name: /Max labels/ });
     expect(n).toHaveAttribute('min', '0');
     expect(n).toHaveAttribute('max', '10');
@@ -91,7 +91,7 @@ describe('forms from the catalog', () => {
 
   it('picks labels for the inputs that take them, one or several, instead of asking for text', async () => {
     const { last, user } = open();
-    await pick('Triage issue sort');
+    await pick('Triage issue sort, runs in a container');
     const several = screen.getByRole('group', { name: 'Label allowlist' });
     expect(within(several).getByText('a')).toBeInTheDocument();
     expect(within(several).getByRole('button', { name: 'Add or remove' })).toBeInTheDocument();
@@ -105,14 +105,14 @@ describe('forms from the catalog', () => {
 
   it('edits a map and the fields of the agent result, keeping their order', async () => {
     const { last, user } = open();
-    await pick('Triage issue sort');
+    await pick('Triage issue sort, runs in a container');
     const env = screen.getByRole('group', { name: 'Label instructions' });
     await user.click(within(env).getByRole('button', { name: 'Add' }));
     expect(Object.keys(last().steps[2]!.with!.label_instructions as object)).toEqual(['A', 'field_2']);
     await user.type(within(env).getByRole('textbox', { name: 'Label instructions value 1' }), '2');
     expect(last().steps[2]!.with!.label_instructions).toMatchObject({ A: '12' });
 
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     const output = screen.getByRole('group', { name: 'Output' });
     await user.click(within(output).getByRole('button', { name: 'Add' }));
     await choose(user, 'Output type 2', 'integer');
@@ -127,7 +127,7 @@ describe('forms from the catalog', () => {
     def.steps[3]!.with = { only_if_unassigned: '{{ event.body.w }}' };
     def.steps[0]!.with = { prompt: 'x', workspace: '{{ event.body.ws }}' };
     const { last, user } = open(def);
-    await pick('Triage issue sort');
+    await pick('Triage issue sort, runs in a container');
     expect(screen.queryByRole('spinbutton', { name: /Max labels/ })).toBeNull();
     const n = screen.getByRole('textbox', { name: /Max labels/ });
     expect(n).toHaveValue('{{ steps.tell.n }}');
@@ -137,8 +137,8 @@ describe('forms from the catalog', () => {
     expect(screen.getByRole('textbox', { name: /^Needs info label/ })).toHaveValue('{{ event.body.l }}');
     await pick('Assign who');
     expect(screen.getByRole('textbox', { name: /^Only if unassigned/ })).toHaveValue('{{ event.body.w }}');
-    await pick('Triage issue sort');
-    await pick('Agent look');
+    await pick('Triage issue sort, runs in a container');
+    await pick('Agent look, runs in a container');
     expect(screen.getByRole('textbox', { name: /^Workspace/ })).toHaveValue('{{ event.body.ws }}');
   });
 
@@ -146,7 +146,7 @@ describe('forms from the catalog', () => {
     const def = base();
     def.steps[0]!.with = { prompt: 'x', tools: { odd: true }, extra_input: [1, 2] };
     const { seen } = open(def);
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     expect(screen.getByRole('group', { name: 'Tools' })).toHaveTextContent('"odd": true');
     expect(screen.getByRole('group', { name: 'extra_input' })).toHaveTextContent('The step type does not list this input');
     expect(seen).toHaveLength(0);
@@ -167,7 +167,7 @@ describe('value picker', () => {
     await user.click(within(list).getByRole('button', { name: 'Insert steps.look.output.urgent' }));
     expect(last().steps[1]!.with!.text).toMatch(/\{\{ steps\.look\.output\.urgent \}\}/);
 
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     expect(screen.queryByRole('button', { name: 'Insert a value into Repository' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Insert a value into Prompt' })).toBeInTheDocument();
   });
@@ -185,7 +185,7 @@ describe('value picker', () => {
 describe('ids', () => {
   it('renames a step and the references to it on Enter, and says why an id is refused', async () => {
     const { last, user } = open();
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     const id = screen.getByRole('textbox', { name: 'Id' });
     await user.clear(id);
     await user.type(id, 'scan');
@@ -207,7 +207,7 @@ describe('ids', () => {
 
   it('commits on blur and restores the old id on Escape', async () => {
     const { last, user } = open();
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     const id = screen.getByRole('textbox', { name: 'Id' });
     await user.clear(id);
     await user.type(id, 'other');
@@ -224,7 +224,7 @@ describe('ids', () => {
     const def = base();
     def.steps[1]!.with = { text: 'Found {{ steps.look.summary }}' };
     const { last, user } = open(def);
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     const id = screen.getByRole('textbox', { name: 'Id' });
     await user.clear(id);
     await user.type(id, 'x{Enter}');
@@ -235,7 +235,7 @@ describe('ids', () => {
 describe('conditions', () => {
   it('builds a check from the tree, a group and a negation, and takes them apart', async () => {
     const { last, user } = open();
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     await user.click(screen.getByRole('button', { name: 'Add run only if' }));
     expect(last().steps[0]!.if).toEqual({ field: '', is: '' });
     // A new check opens the field list by itself.
@@ -272,7 +272,7 @@ describe('conditions', () => {
 
   it('offers a question for the model only in the workflow own condition', async () => {
     const { last, user } = open();
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     await user.click(screen.getByRole('button', { name: 'Add run only if' }));
     await user.keyboard('{Escape}');
     expect(screen.getByRole('button', { name: 'Condition' })).toBeInTheDocument();
@@ -292,7 +292,7 @@ describe('conditions', () => {
     const def = base();
     def.steps[0]!.if = { field: 'a', is: 1, exists: true };
     const { seen } = open(def);
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     expect(screen.getByRole('group', { name: 'Condition' })).toHaveTextContent('"exists": true');
     expect(seen).toHaveLength(0);
   });

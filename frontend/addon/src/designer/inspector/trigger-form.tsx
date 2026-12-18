@@ -4,6 +4,7 @@ import { Trash2Icon } from 'lucide-react';
 import type { Json, Trigger } from '../../api/types';
 import { eventOf, ITEMLESS_SOURCES } from '../catalog';
 import { useDesigner } from '../context';
+import { savedTrigger } from '../live';
 import { removeTrigger, updateTrigger } from '../model';
 import { fieldProblem } from '../problems';
 import { settingsData } from './cases-editor';
@@ -23,10 +24,11 @@ export function withKey<T extends Record<string, unknown>>(m: T, key: string, va
 /** An event trigger: a webhook, a schedule or a form. Events with an item live inside a Repository trigger. */
 
 export function TriggerInspector({ index }: { index: number }) {
-  const { def, catalog, readOnly, actions, problems } = useDesigner();
+  const { def, catalog, readOnly, actions, problems, live, triggerExtra } = useDesigner();
   const trigger = def.triggers?.[index];
   if (!trigger) return null;
   const key = `triggers[${index}]`;
+  const saved = savedTrigger(live, trigger, index);
   const placed = problems.byNode.get(key);
   const event = eventOf(catalog, trigger.event);
   const set = (fn: (m: Trigger) => Trigger, edit?: string) => {
@@ -52,12 +54,9 @@ export function TriggerInspector({ index }: { index: number }) {
             <AlertDescription>{p.message}</AlertDescription>
           </Alert>
         ))}
-      {event?.source === 'webhook' ? (
-        <Alert variant="info">
-          <AlertDescription>
-            A webhook has an address and a secret. Once this is saved they are shown on the workflow&apos;s Overview, where the secret is set. Until it is set, every call is refused.
-          </AlertDescription>
-        </Alert>
+      {saved && triggerExtra ? triggerExtra(saved, trigger) : null}
+      {event?.source === 'webhook' && !saved ? (
+        <p className="oas:text-sm oas:text-muted-foreground">Save the workflow to get this webhook&apos;s address and set its secret.</p>
       ) : null}
       {event?.source === 'schedule' ? (
         <ScheduleForm

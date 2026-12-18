@@ -23,7 +23,7 @@ const ids = (d: WorkflowDefinition) => listSteps(d).map((e) => e.step.id);
 describe('Designer', () => {
   it('draws the triggers, the steps and a plus on every gap', async () => {
     render(<Harness initial={small()} />);
-    expect(await screen.findByRole('group', { name: 'Agent look' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Send a message tell' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add a step at the start of the flow' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add a step after Agent look' })).toBeInTheDocument();
@@ -50,8 +50,7 @@ describe('Designer', () => {
     render(<Harness initial={small()} />);
     await user.click(await screen.findByRole('button', { name: 'Add a step after Agent look' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a step' });
-    expect(within(dialog).queryByRole('button', { name: /Comment/ })).toBeNull();
-    await user.click(within(dialog).getByRole('switch', { name: /Only steps that fit/ }));
+    await user.click(within(dialog).getByRole('tab', { name: 'All' }));
     const comment = within(dialog).getByRole('button', { name: /Comment/ });
     expect(comment).toBeDisabled();
     expect(comment).toHaveAccessibleDescription(/Needs an issue or pull request/);
@@ -60,13 +59,13 @@ describe('Designer', () => {
     // A search narrows the list; categories group it.
     expect(within(dialog).getByRole('region', { name: 'Flow control' })).toBeInTheDocument();
     await user.type(within(dialog).getByRole('textbox', { name: 'Search' }), 'zzz');
-    expect(within(dialog).getByText('Nothing matches.')).toBeInTheDocument();
+    expect(within(dialog).getByText('No step matches "zzz".')).toBeInTheDocument();
   });
 
   it('shows the condition alone when its card is selected, and the workflow again once it is removed', async () => {
     const user = userEvent.setup();
     render(<Harness initial={sample()} />);
-    await screen.findByRole('group', { name: 'Agent look' });
+    await screen.findByRole('group', { name: 'Agent look, runs in a container' });
     document.querySelector<HTMLElement>('[data-id="condition"]')!.focus();
     await user.keyboard('{Enter}');
     const details = screen.getByRole('complementary', { name: 'Details' });
@@ -83,9 +82,8 @@ describe('Designer', () => {
     render(<Harness initial={def} />);
     await user.click(await screen.findByRole('button', { name: 'Add a step after Agent lane_a' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a step' });
+    await user.click(within(dialog).getByRole('tab', { name: 'All' }));
     expect(within(dialog).getByRole('button', { name: /Comment/ })).toBeEnabled();
-    expect(within(dialog).queryByRole('button', { name: /Wait/ })).toBeNull();
-    await user.click(within(dialog).getByRole('switch', { name: /Only steps that fit/ }));
     expect(within(dialog).getByRole('button', { name: /Wait/ })).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: /End the run/ })).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: /Run in parallel/ })).toBeDisabled();
@@ -96,7 +94,7 @@ describe('Designer', () => {
     const user = userEvent.setup();
     const seen: WorkflowDefinition[] = [];
     render(<Harness initial={small()} onChange={(d) => seen.push(d)} />);
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     expect(screen.getByRole('textbox', { name: 'Id' })).toHaveValue('look');
     await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
     expect(ids(seen[0]!)).toEqual(['tell', 'look']);
@@ -122,7 +120,7 @@ describe('Designer', () => {
     const user = userEvent.setup();
     const seen: WorkflowDefinition[] = [];
     render(<Harness initial={small()} onChange={(d) => seen.push(d)} />);
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('look is read by steps[1]');
@@ -134,12 +132,12 @@ describe('Designer', () => {
   it('is read-only for someone who may not edit: no plus, no toolbar actions, locked fields', async () => {
     const user = userEvent.setup();
     render(<Harness initial={small()} readOnly />);
-    await pick('Agent look');
+    await pick('Agent look, runs in a container');
     expect(screen.queryByRole('button', { name: /^Add a step/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Id' })).toHaveAttribute('readonly');
     await user.keyboard('{Delete}');
-    expect(screen.getByRole('group', { name: 'Agent look' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Agent look, runs in a container' })).toBeInTheDocument();
   });
 
   it('adds a trigger from the events of the catalog', async () => {
@@ -164,8 +162,8 @@ describe('Designer', () => {
       ],
     };
     render(<Harness initial={def} onChange={(d) => seen.push(d)} />);
-    await screen.findByRole('group', { name: 'Agent look' });
-    await pick('Agent look');
+    await screen.findByRole('group', { name: 'Agent look, runs in a container' });
+    await pick('Agent look, runs in a container');
     expect(screen.getByRole('button', { name: 'Move up' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Move down' }));
     expect(ids(seen[0]!)).toEqual(['more', 'look', 'tell']);
@@ -237,7 +235,7 @@ describe('Designer', () => {
       expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Add a step', 'Add a trigger', 'Move up', 'Move down', 'Duplicate', 'Delete']);
       expect(within(bar).getByRole('button', { name: 'Add a step' })).toHaveAttribute('aria-keyshortcuts', 'Insert');
       expect(within(bar).getByRole('button', { name: 'Delete' })).toBeDisabled();
-      await pick('Agent look');
+      await pick('Agent look, runs in a container');
       expect(within(bar).getByRole('button', { name: 'Add a step after this one' })).toBeEnabled();
       expect(within(bar).getByRole('button', { name: 'Delete' })).toBeEnabled();
     });
@@ -245,7 +243,7 @@ describe('Designer', () => {
     it('shows the name and shortcut in a tooltip', async () => {
       const user = userEvent.setup();
       render(<Harness initial={small()} />);
-      await pick('Agent look');
+      await pick('Agent look, runs in a container');
       await user.hover(screen.getByRole('button', { name: 'Duplicate' }));
       expect(await screen.findByRole('tooltip')).toHaveTextContent('DuplicateCtrl+D');
     });
@@ -253,26 +251,91 @@ describe('Designer', () => {
     it('does not change the selection when a button is used', async () => {
       const user = userEvent.setup();
       render(<Harness initial={small()} />);
-      await pick('Agent look');
+      await pick('Agent look, runs in a container');
       await user.click(screen.getByRole('button', { name: 'Move down' }));
       // Moving selects the step at its new place, and the pane never saw the click.
       expect(screen.getByRole('textbox', { name: 'Id' })).toHaveValue('look');
     });
 
-    it('is left out read-only unless a page adds its own tools', async () => {
+    it('is left out read-only, and offers nothing to run', async () => {
       const { rerender } = render(<Harness initial={small()} readOnly />);
-      await screen.findByRole('group', { name: 'Agent look' });
+      await screen.findByRole('group', { name: 'Agent look, runs in a container' });
       expect(screen.queryByRole('toolbar')).toBeNull();
-      rerender(<Harness initial={small()} readOnly tools={<button type="button">Test run</button>} />);
+      rerender(<Harness initial={small()} />);
       const bar = screen.getByRole('toolbar', { name: 'Designer actions' });
-      expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Test run']);
+      expect(within(bar).queryByRole('button', { name: /run/i })).toBeNull();
+    });
+  });
+
+  describe('where a step runs', () => {
+    const CONTAINER = 'Runs in its own container on Oakestra';
+
+    it('marks an agent step with a container icon and leaves an action without one', async () => {
+      render(<Harness initial={small()} />);
+      const agent = await screen.findByRole('group', { name: 'Agent look, runs in a container' });
+      expect(within(agent).getByRole('img', { name: CONTAINER })).toBeInTheDocument();
+      expect(within(screen.getByRole('group', { name: 'Send a message tell' })).queryByRole('img', { name: CONTAINER })).toBeNull();
     });
 
-    it('fills the row above the canvas with what the page gives it', async () => {
-      render(<Harness initial={small()} actions={<button type="button">Save it</button>} />);
-      expect(await screen.findByRole('button', { name: 'Save it' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
-      expect(within(screen.getByRole('toolbar')).queryByRole('button', { name: 'Save it' })).toBeNull();
+    it('says in the inspector where the selected step runs', async () => {
+      render(<Harness initial={small()} />);
+      await pick('Agent look, runs in a container');
+      const details = screen.getByRole('complementary', { name: 'Details' });
+      expect(within(details).getByText(`${CONTAINER}.`)).toBeInTheDocument();
+      await pick('Send a message tell');
+      expect(within(details).getByText('Runs inside the server, as part of the run.')).toBeInTheDocument();
+      expect(within(details).queryByText(`${CONTAINER}.`)).toBeNull();
+    });
+  });
+
+  describe('a trigger of the saved workflow', () => {
+    const hook = { key: 'hook', event: 'webhook.received', has_secret: true, needs_secret: true };
+
+    it('says nothing about being live where no saved workflow is given, and asks to save a webhook first', async () => {
+      render(<Harness initial={small()} />);
+      const node = await screen.findByRole('group', { name: 'Webhook trigger' });
+      expect(node).not.toHaveTextContent(/Active|Off/);
+      await pick('Webhook trigger');
+      expect(within(screen.getByRole('complementary', { name: 'Details' })).getByText(/Save the workflow to get this webhook.s address and set its secret\./)).toBeInTheDocument();
+    });
+
+    it('says active in the node and in its name, and off while the workflow is switched off', async () => {
+      const { rerender } = render(<Harness initial={small()} live={{ enabled: true, triggers: [hook] }} />);
+      expect(await screen.findByRole('group', { name: 'Webhook trigger, active' })).toHaveTextContent('Active');
+      rerender(<Harness initial={small()} live={{ enabled: false, triggers: [hook] }} />);
+      expect(await screen.findByRole('group', { name: 'Webhook trigger, off' })).toHaveTextContent('Off');
+    });
+
+    it('keeps a webhook without a secret out of Active and says so on the node', async () => {
+      render(<Harness initial={small()} live={{ enabled: true, triggers: [{ ...hook, has_secret: false }] }} />);
+      const node = await screen.findByRole('group', { name: 'Webhook trigger' });
+      expect(node).toHaveTextContent('No secret set');
+      expect(node).not.toHaveTextContent('Active');
+    });
+  });
+
+  describe('what the assistant touched', () => {
+    it('outlines added and changed nodes and says so in their names, beside the selection', async () => {
+      const marks = new Map([
+        ['steps[0]', 'added' as const],
+        ['triggers[0]', 'changed' as const],
+      ]);
+      render(<Harness initial={small()} marks={marks} />);
+      expect(await screen.findByRole('group', { name: 'Agent look, runs in a container, added by the assistant' })).toBeInTheDocument();
+      expect(screen.getByRole('group', { name: 'Webhook trigger, changed by the assistant' })).toBeInTheDocument();
+      expect(screen.getByRole('group', { name: 'Send a message tell' })).toBeInTheDocument();
+      await pick('Agent look, runs in a container, added by the assistant');
+      expect(screen.getByRole('textbox', { name: 'Id' })).toHaveValue('look');
+    });
+
+    it('puts a note over the canvas that can be dismissed', async () => {
+      const user = userEvent.setup();
+      let dismissed = 0;
+      render(<Harness initial={small()} marks={new Map([['steps[0]', 'changed' as const]])} marksNote={{ text: '1 changed by the assistant', onDismiss: () => dismissed++ }} />);
+      const note = await within(screen.getByLabelText('Flow')).findByRole('status');
+      expect(note).toHaveTextContent('1 changed by the assistant');
+      await user.click(within(note).getByRole('button', { name: "Hide the assistant's marks" }));
+      expect(dismissed).toBe(1);
     });
   });
 });

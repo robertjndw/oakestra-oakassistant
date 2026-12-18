@@ -1,22 +1,23 @@
-import { Alert, AlertDescription, AlertTitle, Button, ConfirmDialog, CopyButton, Field, FieldError, FieldLabel, InlineCode, Input, SectionCard, StatusBadge } from '@oakestra/ui';
+import { Alert, AlertDescription, AlertTitle, Button, ConfirmDialog, CopyButton, Field, FieldError, FieldLabel, InlineCode, Input, StatusBadge } from '@oakestra/ui';
 import { CircleAlertIcon, KeyRoundIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { type TriggerInfo, useSetTriggerSecret, useWorkflowCatalog, type Workflow } from '../api';
+import { type TriggerInfo, useSetTriggerSecret, type Workflow } from '../api';
 import { errorFor, formatRelative, formatTime } from '../lib';
+import { triggerKey } from '../designer/live';
 import { curlExample, formatInZone, generateSecret } from '../workflows/secret';
 import { BackendErrorAlert } from './backend-error';
 
 /** The trigger of the definition that a server-side key names: its id, else its event and place. */
 export function definitionTrigger(workflow: Workflow, key: string) {
-  return workflow.definition.triggers.find((t, i) => (t.id || `${t.event}#${i}`) === key);
+  return workflow.definition.triggers.find((t, i) => triggerKey(t, i) === key);
 }
 
 const NO_URL = "The server does not know the address it is reachable at. Set OAS_WEBHOOK_URL (or OAS_PUBLIC_URL) and the address shows here; the path is /hooks/<address>.";
 
 /**
  * The secret, once. It lives in this component's state only: it is never put in a query, a mutation,
- * the URL or storage, and is gone when the card closes it or the page is left.
+ * the URL or storage, and is gone when the panel closes it or the page is left.
  */
 function Revealed({ secret, onDone }: { secret: string; onDone: () => void }) {
   return (
@@ -174,35 +175,22 @@ function Schedule({ workflow, trigger }: { workflow: Workflow; trigger: TriggerI
   );
 }
 
-/** What a workflow without an item is started by: each trigger with its address, secret or next due time, and how it last went. */
-export function TriggersCard({ workflow, admin }: { workflow: Workflow; admin: boolean }) {
-  const triggers = workflow.triggers ?? [];
-  const catalog = useWorkflowCatalog();
-  const titleOf = (event: string) => catalog.data?.events.find((e) => e.name === event)?.title ?? event;
-  if (triggers.length === 0) return null;
+/** What the server knows of one trigger of a saved workflow without an item: its address, secret or next due time, and how it last went. */
+export function TriggerFacts({ workflow, trigger, admin }: { workflow: Workflow; trigger: TriggerInfo; admin: boolean }) {
+  const t = trigger;
   return (
-    <SectionCard title="Triggers" description="What starts this workflow: a call to its address, a due time or a form.">
-      <ul aria-label="Triggers" className="oas:divide-y">
-        {triggers.map((t) => (
-          <li key={t.key} className="oas:space-y-3 oas:py-3 oas:first:pt-0 oas:last:pb-0">
-            <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-2">
-              <span className="oas:text-sm oas:font-medium">{titleOf(t.event)}</span>
-              <InlineCode>{t.key}</InlineCode>
-            </div>
-            {t.event === 'webhook.received' ? <Webhook workflow={workflow} trigger={t} admin={admin} /> : null}
-            {t.event === 'schedule.due' ? <Schedule workflow={workflow} trigger={t} /> : null}
-            {t.event === 'manual.started' ? <p className="oas:text-sm oas:text-muted-foreground">Started by hand with Run now.</p> : null}
-            <p className="oas:text-sm oas:text-muted-foreground">{t.last_fired_at === undefined ? 'Never fired.' : `Last fired ${formatRelative(t.last_fired_at)}.`}</p>
-            {t.last_error ? (
-              <Alert variant="destructive">
-                <CircleAlertIcon aria-hidden />
-                <AlertTitle>The last attempt failed</AlertTitle>
-                <AlertDescription>{t.last_error}</AlertDescription>
-              </Alert>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </SectionCard>
+    <div className="oas:space-y-3" aria-label="Live facts of this trigger" role="group">
+      {t.event === 'webhook.received' ? <Webhook workflow={workflow} trigger={t} admin={admin} /> : null}
+      {t.event === 'schedule.due' ? <Schedule workflow={workflow} trigger={t} /> : null}
+      {t.event === 'manual.started' ? <p className="oas:text-sm oas:text-muted-foreground">Started by hand with Run now.</p> : null}
+      <p className="oas:text-sm oas:text-muted-foreground">{t.last_fired_at === undefined ? 'Never fired.' : `Last fired ${formatRelative(t.last_fired_at)}.`}</p>
+      {t.last_error ? (
+        <Alert variant="destructive">
+          <CircleAlertIcon aria-hidden />
+          <AlertTitle>The last attempt failed</AlertTitle>
+          <AlertDescription>{t.last_error}</AlertDescription>
+        </Alert>
+      ) : null}
+    </div>
   );
 }
