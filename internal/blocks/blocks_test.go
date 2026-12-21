@@ -132,7 +132,7 @@ func TestCatalogOrder(t *testing.T) {
 	for _, st := range MustCatalog().Steps {
 		ids = append(ids, st.ID)
 	}
-	want := []string{"agent.run", "http.request", "notify.send", "workflow.start", "workflow.call", "forge.list_items", "forge.comment", "forge.add_labels", "forge.assign",
+	want := []string{"agent.run", "decide.ask", "http.request", "notify.send", "workflow.start", "workflow.call", "forge.list_items", "forge.comment", "forge.add_labels", "forge.assign",
 		"forge.unassign_assistant", "forge.set_issue_type", "forge.open_issue", "forge.open_pull", "review.run", "review.post", "triage.run",
 		"triage.post", "enrich.run", "fix.plan", "fix.post_plan", "fix.implement", "fix.answer_feedback", "fix.push_and_reply", "fix.hand_over", "fix.post_status"}
 	if !slices.Equal(ids, want) {
@@ -329,4 +329,51 @@ func knownIcons(t *testing.T) map[string]bool {
 		t.Fatalf("found %d icons in icons.tsx", len(out))
 	}
 	return out
+}
+
+// TestDecideFeedsLaterSteps pins that decide.ask's outputs work where an
+// author needs them: a step's if, a branch case, and its about input taking
+// another step's text, with and without an item.
+func TestDecideFeedsLaterSteps(t *testing.T) {
+	docs := map[string]string{
+		"after merge": `name: Docs if needed
+triggers: [{repository: {repositories: [github:o/r], events: [{event: pull.closed}]}}]
+steps:
+  - id: check
+    uses: decide.ask
+    with: {question: "Does this change need a documentation update?", context: [item, item.diff], threshold: 0.8}
+  - id: write
+    if: {field: steps.check.yes, is: true}
+    uses: agent.run
+    with: {tools: edit, context: [item, item.diff], prompt: "Update the docs. Why: {{ steps.check.reason }}", output: {title: string}}
+`,
+		"choice without an item": `name: Sort
+triggers: [{id: weekly, event: schedule.due, with: {cron: 0 8 * * 1, timezone: UTC}}]
+steps:
+  - id: list
+    uses: forge.list_items
+    with: {repository: github:o/r}
+  - id: kind
+    uses: decide.ask
+    with: {question: "What do these issues mostly need?", kind: choice, choices: [Nothing, Triage], about: "{{ steps.list.items }}"}
+  - id: route
+    branch:
+      cases:
+        - name: triage
+          if: {field: steps.kind.choice, is: Triage}
+          steps:
+            - {uses: agent.run, with: {workspace: none, prompt: "Summarize {{ steps.list.items }}"}}
+`,
+	}
+	for name, doc := range docs {
+		t.Run(name, func(t *testing.T) {
+			d, err := workflow.DecodeYAML([]byte(doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ps := workflow.Validate(d, MustCatalog()); len(ps) > 0 {
+				t.Errorf("problems: %v", ps)
+			}
+		})
+	}
 }

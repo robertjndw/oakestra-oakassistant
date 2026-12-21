@@ -29,7 +29,22 @@
   },
   "steps": [
     {
+      "id": "needs_docs",
+      "uses": "decide.ask",
+      "with": {
+        "context": [
+          "item",
+          "item.diff"
+        ],
+        "question": "Does this merged pull request change behaviour, configuration, APIs, commands or anything else that the README or the documentation describes, so that the documentation needs an update?"
+      }
+    },
+    {
       "id": "write",
+      "if": {
+        "field": "steps.needs_docs.yes",
+        "is": true
+      },
       "uses": "agent.run",
       "with": {
         "context": [

@@ -84,6 +84,7 @@ func (e *Engine) env(ctx context.Context, st *state, s *workflow.Step, row *step
 	}
 	return steps.Env{
 		Integrations: integ,
+		Decider:      e.o.Decider,
 		Run: steps.Run{ID: runID, WorkflowID: st.run.WorkflowID, WorkflowName: st.name, Version: st.run.Version,
 			DryRun: st.run.DryRun, Automatic: st.run.Automatic, Author: st.run.Author, ParentRunID: st.run.ParentRunID,
 			AllowPrivateToPublic: st.def.AllowPrivateToPublic, ItemLess: st.run.ItemLess},

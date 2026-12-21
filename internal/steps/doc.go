@@ -99,6 +99,14 @@
 // outputs and wrote for real, which is what an OutcomeChecker of a step
 // that only decides (triage, whose comment triage.post writes) looks at.
 //
+// Env.Decider is how a step puts one fixed question about untrusted text to
+// the decision model (decide.ask): the Decider contract takes a Question
+// (the author's text, a yes_no or choice kind, the subject as plain text)
+// and returns an Answer with its source; the server's decider fences the
+// subject and falls back to the language model, and nil means no model is
+// set up. A step that only asks writes nothing, so it keeps no claim and a
+// dry run gets the decider too.
+//
 // workflow.start and workflow.call are the step types without an
 // implementation here: they start runs, which only the engine may, so the
 // engine implements them and their entries (StartWorkflowBlock,

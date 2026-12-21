@@ -64,7 +64,11 @@ type Env struct {
 	// Integrations reaches the outside services admins set up; in a dry run
 	// it only looks them up.
 	Integrations Integrations
-	Now          func() time.Time
+	// Decider answers a fixed question about untrusted text (decide.ask);
+	// nil when the server has none. It writes nothing, so a dry run gets
+	// it too.
+	Decider Decider
+	Now     func() time.Time
 }
 
 // Provenance tells an action where an input's text came from, judged by

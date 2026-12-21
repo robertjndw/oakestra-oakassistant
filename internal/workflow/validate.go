@@ -1240,6 +1240,15 @@ func schemaType(v any) vtype {
 func (v *validator) with(si *stepInfo, path string, sc scope) {
 	st, s := si.typ, si.step
 	v.inputs(st.ID, st.Inputs, s.With, path, sc)
+	if st.ID != "agent.run" && hasAgentContext(st) {
+		// Other step types that fetch the item for a model (decide.ask) get
+		// the agent's rules, keyed off the input and not the step id.
+		if v.itemLess && nonEmptyList(s.With["context"]) {
+			v.ps.add(path+".with.context", "Runs of this workflow have no item, so there is no context to fetch; leave context out "+
+				"and place what the question needs under about with templates such as {{ event.body }}.")
+		}
+		v.contextEntries(si, path)
+	}
 	switch st.ID {
 	case "agent.run":
 		v.agent(si, path)
@@ -1579,6 +1588,23 @@ func validBranchPrefix(p string) bool {
 // each context entry is fetched once.
 func (v *validator) agent(si *stepInfo, path string) {
 	v.agentWorkspace(si, path)
+	v.contextEntries(si, path)
+}
+
+// hasAgentContext tells a step type with the agent's context input: the
+// input of that name whose values are AgentContext.
+func hasAgentContext(st *StepType) bool {
+	for _, in := range st.Inputs {
+		if in.Name == "context" && slices.Equal(in.Enum, AgentContext) {
+			return true
+		}
+	}
+	return false
+}
+
+// contextEntries checks the entries of a context input: each is fetched
+// once, and the diff only exists on pull requests.
+func (v *validator) contextEntries(si *stepInfo, path string) {
 	list, _ := si.step.With["context"].([]any)
 	seen := map[string]bool{}
 	for i, x := range list {

@@ -547,6 +547,106 @@
       ]
     },
     {
+      "id": "decide.ask",
+      "kind": "action",
+      "title": "Decide",
+      "category": "AI",
+      "icon": "scale",
+      "description": "Asks the decision model one fixed question and hands on its answer, so later steps can branch on it or check it in an if. Without a decision model the language model answers at temperature 0. It writes nothing. The question is the only instruction; what it looks at is shown to the model as untrusted data. The reason is model text.",
+      "inputs": [
+        {
+          "name": "question",
+          "type": "string",
+          "description": "The question, such as \"Does this change need an update of the user documentation?\". It is the only text the model reads as its instruction.",
+          "required": true,
+          "literal": true,
+          "max_length": 500
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "yes_no (the default) answers yes or no; choice picks one of choices.",
+          "default": "yes_no",
+          "literal": true,
+          "enum": [
+            "yes_no",
+            "choice"
+          ]
+        },
+        {
+          "name": "choices",
+          "type": "list\u003cstring\u003e",
+          "description": "The answers a choice question may take, 2 to 10, one line each; only with kind choice.",
+          "literal": true,
+          "max_length": 60,
+          "max_items": 10
+        },
+        {
+          "name": "threshold",
+          "type": "number",
+          "description": "The probability of yes the answer needs to be yes, above 0 and at most 1; only with kind yes_no. A language model answers yes or no without a probability.",
+          "default": 0.7,
+          "literal": true,
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "context",
+          "type": "list\u003cstring\u003e",
+          "description": "What the server fetches about the run's item for the question: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Nothing is fetched unless it is named here. Each is capped; runs without an item have none.",
+          "default": [],
+          "literal": true,
+          "enum": [
+            "item",
+            "item.diff",
+            "item.comments"
+          ],
+          "max_items": 3
+        },
+        {
+          "name": "about",
+          "type": "data",
+          "description": "Further values the question is about, usually placed with templates such as {{ steps.list.items }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. All of it is untrusted data, at most 16 KiB of it reaches the model. In a run without an item, the run's event is used when this is left out."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "yes",
+          "type": "boolean",
+          "description": "Whether the answer is yes; only with kind yes_no."
+        },
+        {
+          "name": "choice",
+          "type": "string",
+          "description": "The chosen answer, spelled as in choices; only with kind choice."
+        },
+        {
+          "name": "probability",
+          "type": "number",
+          "description": "The decision model's probability of yes, or of the chosen answer. The language model gives 1 for what it answered and 0 for no."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why, in the model's words: model text, never rendered. Empty when the model gave none (the decision model gives no reason)."
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "The name of the model that answered."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "decision_model or language_model: which of the two answered.",
+          "enum": [
+            "decision_model",
+            "language_model"
+          ]
+        }
+      ]
+    },
+    {
       "id": "http.request",
       "kind": "action",
       "title": "HTTP request",

@@ -82,7 +82,8 @@ type Options struct {
 	// Steps holds the step implementations; its catalog is what
 	// definitions are validated against.
 	Steps *steps.Registry
-	// Decider answers ask conditions; nil fails runs that need an answer.
+	// Decider answers ask conditions and, through steps.Env.Decider, the
+	// decide.ask step; nil fails runs that need an answer.
 	Decider Decider
 	// Trigger starts comment commands; forge.DefaultTrigger when empty.
 	Trigger string

@@ -18,6 +18,7 @@ const hookTrigger = "[{id: alerts, event: webhook.received}]"
 func TestItemLessAccepted(t *testing.T) {
 	c := blocks.MustCatalog()
 	for name, src := range map[string]string{
+		"decide about the event": itemLessDoc(hookTrigger, "  - {id: d, uses: decide.ask, with: {question: 'Is it urgent?', about: '{{ event.body }}'}}\n"),
 		"webhook to agent without workspace": itemLessDoc(hookTrigger,
 			"  - {id: a, uses: agent.run, with: {workspace: none, prompt: 'Summarize {{ event.body }} from {{ event.delivery }}', output: {summary: string}}}\n"),
 		"schedule to agent in a named repository": itemLessDoc("[{event: schedule.due, with: {cron: '0 6 * * 1', timezone: Europe/Berlin}}]",
@@ -83,6 +84,8 @@ func TestItemLessRefused(t *testing.T) {
 			"triggers[0].with.fields.n.type", "type is one of"},
 		{"unknown form field", itemLessDoc("[{event: manual.started, with: {fields: {n: {type: text}}}}]",
 			"  - {uses: agent.run, with: {workspace: none, prompt: '{{ event.inputs.m }}'}}\n"), "steps[0].with.prompt", ""},
+		{"decide context", itemLessDoc(hookTrigger, "  - {uses: decide.ask, with: {question: 'Is it ok?', context: [item]}}\n"),
+			"steps[0].with.context", "no context to fetch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wantProblem(t, problemsWith(t, c, tc.src), tc.path, tc.msg)

@@ -244,7 +244,8 @@
 // as soon as the result is known (Evaluate with the caller's AskFunc).
 // ask is only allowed in the workflow's if, at most 5 per workflow, with
 // its question written out: the engine asks once per run and keeps the
-// answer.
+// answer. To ask in the middle of a run, use the decide.ask step and check
+// its yes or choice output in a later step's if or a branch.
 //
 // # Validation
 //

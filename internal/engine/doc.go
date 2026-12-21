@@ -322,7 +322,10 @@
 // CallTimeout fails the run like any decision error. The Decider is
 // package decider in a server (cmd hands it in, so the engine never
 // imports llm): the decision model first, the language model when there
-// is none or it fails. A question about a pull request carries its changed
+// is none or it fails. Decider, Question and Answer are the steps types:
+// the engine asks yes_no questions, and every step's Env.Decider is the
+// same decider (also in dry runs, since deciding writes nothing), which the
+// decide.ask step asks mid-run. A question about a pull request carries its changed
 // paths, read from the forge when the question is asked (trouble reading
 // them backs the run off); the item text is capped at 32 KiB. The stored
 // answer names the model that gave it (Decision.Source, Model, Fallback),

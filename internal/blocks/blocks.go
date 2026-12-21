@@ -5,6 +5,7 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	agentstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/agent"
+	"github.com/robertjndw/oakestra-oakassistant/internal/steps/decide"
 	enrichstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/enrich"
 	fixstep "github.com/robertjndw/oakestra-oakassistant/internal/steps/fix"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps/forgeact"
@@ -27,6 +28,7 @@ import (
 func Steps() []steps.Block {
 	return []steps.Block{
 		agentstep.Block(),
+		decide.Block(),
 		httpreq.Block(),
 		notify.Block(),
 		steps.StartWorkflowBlock(),

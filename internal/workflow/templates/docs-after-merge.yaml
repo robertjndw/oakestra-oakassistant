@@ -1,8 +1,10 @@
-# Docs after merge: when a pull request is merged, an editing agent reads
-# what changed and updates the documentation that describes it, then
-# proposes the update as a draft pull request on a branch of its own
-# (oakassistant/run-...). It never merges, never writes the default branch,
-# and opens nothing when it changed nothing.
+# Docs after merge: when a pull request is merged, the decision model first
+# answers one cheap question (does the change alter what the documentation
+# describes?), and only a yes starts the editing agent, so merges that need
+# no docs never start a container. The agent reads what changed and updates
+# the documentation, then proposes the update as a draft pull request on a
+# branch of its own (oakassistant/run-...). It never merges, never writes the
+# default branch, and opens nothing when it changed nothing.
 #
 # Pull requests the assistant opened itself do not start it, so its own
 # documentation pull requests never trigger another one. A pull request
@@ -24,8 +26,16 @@ if:
     - field: item.by_assistant
       is: false
 steps:
+  - id: needs_docs
+    uses: decide.ask
+    with:
+      question: Does this merged pull request change behaviour, configuration, APIs, commands or anything else that the README or the documentation describes, so that the documentation needs an update?
+      context: [item, item.diff]
   - id: write
     uses: agent.run
+    if:
+      field: steps.needs_docs.yes
+      is: true
     with:
       tools: edit
       context: [item, item.diff]

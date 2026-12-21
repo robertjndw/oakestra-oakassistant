@@ -8,47 +8,28 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
-// Decider answers the questions of a workflow's if (ask). Package decider
-// implements it against the decision model and the language model; the
-// engine only needs the answer and stores it before acting on it. An error
-// means no model answered: the run fails visibly and can be retried.
-type Decider interface {
-	Decide(ctx context.Context, q Question) (Answer, error)
-}
+// Decider is the steps one, so one decider (package decider in a server)
+// answers both a workflow's ask conditions and the decide.ask step, which
+// reaches it through steps.Env.Decider. The engine asks yes_no questions
+// only, stores the answer before acting on it, and never imports llm. An
+// error means no model answered: the run fails visibly and can be retried.
+type Decider = steps.Decider
 
 // Question is one ask of a workflow's if, with the item it is about.
-type Question struct {
-	Text      string
-	Threshold float64
-	// Subject is the item as untrusted text (title, body, author, labels,
-	// changed paths), capped at maxSubjectBytes; the decider fences it.
-	Subject string
-	RunID   string
-}
+type Question = steps.Question
 
-// Answer is a model's answer: Yes when the probability of yes reaches the
-// threshold. A language model gives no probability, only yes (1) or no (0)
-// and its reason.
-type Answer struct {
-	Yes         bool
-	Probability float64
-	Reason      string
-	// Source is SourceDecisionModel or SourceLanguageModel, Model the
-	// model's name. Fallback is true when the decision model was asked
-	// first and did not answer.
-	Source   string
-	Model    string
-	Fallback bool
-}
+// Answer is a model's answer to a Question.
+type Answer = steps.Answer
 
 // Sources of an Answer.
 const (
-	SourceDecisionModel = "decision_model"
-	SourceLanguageModel = "language_model"
+	SourceDecisionModel = steps.SourceDecisionModel
+	SourceLanguageModel = steps.SourceLanguageModel
 )
 
 const maxSubjectBytes = 32 << 10
@@ -97,7 +78,7 @@ func (e *Engine) decideCondition(ctx context.Context, st *state) error {
 		e.at("decide")
 		cctx, cancel := e.callCtx(ctx)
 		defer cancel()
-		a, err := e.o.Decider.Decide(cctx, Question{Text: q, Threshold: threshold, Subject: *subject, RunID: st.run.ID})
+		a, err := e.o.Decider.Decide(cctx, Question{Text: q, Kind: steps.QuestionYesNo, Threshold: threshold, Subject: *subject, RunID: st.run.ID})
 		if err != nil && ctx.Err() != nil {
 			// A shutdown says nothing about the model: ask again after the
 			// restart. A call past its deadline fails the run like any other

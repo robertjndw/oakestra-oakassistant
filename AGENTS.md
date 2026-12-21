@@ -120,6 +120,9 @@ internal/steps/fix     the fix step types: fix.plan, fix.implement, fix.answer_f
                       fix.push_and_reply, fix.hand_over, fix.post_status (actions; its run_ended status works from
                       run.* alone) for the templates plan-fix, fix-with-approval and fix-now; a fix's state is kept in
                       run rows, claims and the plan comment
+internal/steps/decide  decide.ask (action): one fixed question to the decision model through Env.Decider, about what its
+                      context input fetches of the item and its about input; outputs yes or choice, probability, reason
+                      (model text), model, source; writes nothing, so no claim
 internal/steps/httpreq  http.request (action): one call to an HTTP integration, never resent when it may have gone out
 internal/steps/notify  notify.send (action): one message to a chat integration, never sent twice
 internal/steps/agent  the generic step type agent.run: a task the workflow's author wrote, over a checkout of the
@@ -146,7 +149,7 @@ internal/engine       workflow runtime: workflows and versions (Save with server
                       trigger matching, durable runs, waits, delays, dashboard answers (Answer), repeats, decisions
                       (Decider), dry runs, workflow.start and workflow.call, the jobs.Owner "engine", Sink and
                       PollObserver for the poller, the watcher
-internal/decider      the engine.Decider of a server: ask conditions to the decision model, else the language
+internal/decider      the steps.Decider of a server (the engine's too, its ask conditions): the decision model, else the language
                       model at temperature 0 with a strict {answer, reason}; neither answering is an error
 internal/assist       the workflow assistant: the model drafts a definition from an admin's words and asks where
                       something is unclear; the system prompt (catalog, format rules, three templates, fenced names),
@@ -222,7 +225,7 @@ Import direction: `cmd/oas-server -> api -> {jobs, engine, poller, auth, assist,
 oakestra, store, httpx, config}`; `jobs -> {kit, jobapi, agent}` plus the lower layer (it runs containers for any owner);
 `engine -> {workflow, steps, triggers, jobs, jobapi, forge, store}` and never `llm` (the
 decider is handed in); `triggers -> workflow` only, `triggers/<name> -> {triggers, workflow}` only (never `engine`,
-`store`, `forge` or `jobs`: they ask the engine through `triggers.Host`), imported by `blocks`, `cmd` and tests; `decider -> {engine, llm, agent}`, imported only by `cmd` and tests; `assist -> {llm, workflow, agent}` only (never `engine`,
+`store`, `forge` or `jobs`: they ask the engine through `triggers.Host`), imported by `blocks`, `cmd` and tests; `decider -> {steps, llm, agent}`, imported only by `cmd` and tests; `assist -> {llm, workflow, agent}` only (never `engine`,
 `store`, `forge`, `jobs`, `steps` or `blocks`: the API hands it the catalog, the engine's Validate and the names),
 imported by `api` and tests; `steps -> {workflow, jobs, jobapi,
 forge}`, never `engine` (step types see the contract, not engine internals); the step types themselves live in
@@ -320,11 +323,15 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   questions (at most 64) and returns only the parsed answers. A job's decision calls happen only in the
   runner and only through that proxy; a job without a decision model, or one whose decision
   model fails, runs the language model as if there were none. The only other decision calls are the
-  workflows' ask conditions, made in the server by `decider` (never by a step or the runner): the
-  question is the author's text, the item (title, author, labels, changed paths, body, at most 32 KiB) is
-  fenced, the decision model answers first and the language model at temperature 0 when it cannot, the
+  workflows' ask conditions and the `decide.ask` step, made in the server by `decider` (the step through
+  `steps.Env.Decider`, never the runner): the
+  question is the author's text (for `decide.ask` a literal input and the only instruction), the item (title, author,
+  labels, changed paths, body; for `decide.ask` what its `context` names, and its `about`, at most 16 KiB of it) is
+  fenced and capped at 32 KiB in all, the decision model answers first and the language model at temperature 0 when it cannot, the
   answer and the model that gave it are stored before anything acts on it, and neither answering fails
-  the run visibly. Keys stay in the `llm` configs; errors carry a status or a redacted message.
+  the run visibly. `decide.ask` writes nothing, so it keeps no claim (asking again after a crash costs a model call),
+  decides in dry runs too, takes a choice answer only from the author's list, and its `reason` output is model text,
+  not `Rendered`. Keys stay in the `llm` configs; errors carry a status or a redacted message.
 - Only the runner writes a result's `decisions` block: the agent's finish tool never offers it
   (`kit.AgentSchema`) and the runner strips it from the agent's result.
 - The runner never writes the clone token to disk or `.git/config` (git gets it through
@@ -562,7 +569,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   credential (Bearer or `X-Hub-Signature-256`) is compared in constant time; unknown, disabled, deleted and
   secret-less addresses answer the same 404; no credential or raw header is stored. The public id is random and
   says nothing about the workflow.
-- `data` (a webhook's body) is assignable only to text, number, boolean and data inputs (http.request's body, workflow.call's inputs, whose values the target's form then types: never a choice) and prompt values, never to a
+- `data` (a webhook's body) is assignable only to text, number, boolean and data inputs (http.request's body, decide.ask's about, workflow.call's inputs, whose values the target's form then types: never a choice) and prompt values, never to a
   login, label, branch, repository, issue, pull, command or an input with an enum or format, not even inside
   templated text; a runtime shape that does not fit fails the step with a sentence (`workflow.MismatchError`). It is
   fenced for agents, goes through `SafeText` in comments and is fenced and capped for ask conditions.

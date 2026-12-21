@@ -436,7 +436,7 @@ Repository trigger that names no repository, like the ones above:
 | `issue-assistant` (Issue assistant) | an issue is opened, `/oak ask` | One new comment that answers the issue from the issue and the code. |
 | `pull-summary` (Pull request summary) | a pull request is opened or a draft is marked ready | One comment (marker `summary`), edited in place on later runs: what the change does and what a reviewer should look at. Drafts and the assistant's own pull requests are skipped. |
 | `pull-labeler` (Pull request labeler) | a pull request is opened | An agent picks labels from what the pull request changes and `forge.add_labels` adds them. Only labels the repository already lists are added, and none is ever removed. |
-| `docs-after-merge` (Docs after merge) | a pull request is merged | An editing agent updates the documentation for what was merged and `forge.open_pull` proposes it as a draft pull request. Pull requests the assistant opened do not start it. |
+| `docs-after-merge` (Docs after merge) | a pull request is merged | `decide.ask` first asks the decision model whether the change needs a documentation update; only on a yes does an editing agent update the documentation for what was merged and `forge.open_pull` proposes it as a draft pull request. Pull requests the assistant opened do not start it. |
 | `needs-info-reminder` (Needs-info reminder) | an issue is updated and carries the `needs_info_label` setting | The run waits `days` days for a comment (or the issue closing); on a timeout, `forge.comment` posts one reminder. The run sees the issue as it was when it started, so removing the label does not stop it. |
 
 Eleven templates show what workflows without an item can do. Like the others they are saved
@@ -1695,6 +1695,26 @@ for the private-to-public checks.
 | `excerpts` | `boolean` | `false` | Add the start of each item's description, one short line. |
 
 Outputs: `items` (string); `count` (integer); `truncated` (boolean).
+
+##### `decide.ask`
+
+Asks the decision model one fixed question (category AI) and hands on the answer, so a later step can
+check it in an `if` or a `branch`; the top-level `ask` condition can only start or skip a whole run.
+Without a decision model the language model answers at temperature 0. The step writes nothing and
+decides in dry runs too. The question is the only instruction; what it looks at is fenced as untrusted data.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `question` | `string` |  | The question. Required. Written out. At most 500 characters. |
+| `kind` | `string` | `"yes_no"` | yes_no answers yes or no; choice picks one of `choices`. Written out. One of `yes_no`, `choice`. |
+| `choices` | `list<string>` |  | The answers of a choice question, 2 to 10, one line each of at most 60 characters. Written out. |
+| `threshold` | `number` | `0.7` | The probability of yes the answer needs, above 0 and at most 1; yes_no only. Written out. |
+| `context` | `list<string>` | `[]` | What the server fetches about the run's item: `item`, `item.diff`, `item.comments`. Nothing unless named. Each is capped. Written out. |
+| `about` | `data` |  | Further values the question is about, usually placed with templates; at most 16 KiB of it reaches the model. Untrusted data. |
+
+Outputs: `yes` (boolean, yes_no only); `choice` (string, choice only, spelled as in `choices`);
+`probability` (number); `reason` (string, model text, never rendered, empty when the model gave none); `model` (string);
+`source` (string: `decision_model` or `language_model`). A question needs `context` or `about`.
 
 ##### `http.request`
 
