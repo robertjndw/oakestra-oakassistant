@@ -23,6 +23,7 @@ import {
   renameStep,
   slotAfter,
   stepAt,
+  stepKind,
   stepsBefore,
   uniqueId,
   updateStep,
@@ -273,6 +274,43 @@ describe('uniqueId and duplicateStep', () => {
     expect(copy.ui).toEqual({ tone: 'alert' });
     expect(duplicateStep(definition, 'steps[1]')!.definition.steps[2]!.id).toBe('route_copy_2');
     expect(duplicateStep(sample(), 'steps[1].branch.else[0]')!.path).toBe('steps[1].branch.else[1]');
+  });
+});
+
+describe('delays and waits answered on the run page', () => {
+  const def = (): WorkflowDefinition => ({
+    name: 'Pause',
+    triggers: [{ event: 'manual.started' }],
+    steps: [
+      { id: 'draft', uses: 'agent.run', with: { prompt: 'Write it' } },
+      {
+        id: 'ask',
+        wait: { for: { approved: [{ event: 'dashboard.answered' }], rejected: [{ event: 'dashboard.answered' }] }, timeout: '2d', on_timeout: 'continue', message: 'Post {{ steps.draft.output.title }}?' },
+      },
+      { id: 'cool_down', delay: '{{ settings.hours }}h' },
+    ],
+  });
+
+  it('tells a delay from the other kinds, also while its text is empty', () => {
+    expect(stepKind({ id: 'p', delay: '2h' })).toBe('delay');
+    expect(stepKind({ id: 'p', delay: '' })).toBe('delay');
+    expect(stepKind(def().steps[1]!)).toBe('wait');
+  });
+
+  it('keeps a delay and a wait message as written through insert, duplicate and move', () => {
+    const inserted = insertStep(def(), 'steps', 0, { id: 'first', delay: '30m' })!;
+    expect(inserted.steps[0]).toEqual({ id: 'first', delay: '30m' });
+    const { definition } = duplicateStep(def(), 'steps[2]')!;
+    expect(definition.steps[3]).toEqual({ id: 'cool_down_copy', delay: '{{ settings.hours }}h' });
+    const moved = moveStep(def(), 'steps[2]', 'steps', 0)!;
+    expect(moved.steps[0]).toEqual({ id: 'cool_down', delay: '{{ settings.hours }}h' });
+    expect(moved.steps[2]!.wait).toEqual(def().steps[1]!.wait);
+  });
+
+  it('rewrites a step a wait message reads when that step is renamed', () => {
+    const renamed = renameStep(def(), 'steps[0]', 'writer')!;
+    expect(renamed.steps[1]!.wait!.message).toBe('Post {{ steps.writer.output.title }}?');
+    expect(referencesTo(def(), 'draft')).toEqual(['steps[1]']);
   });
 });
 

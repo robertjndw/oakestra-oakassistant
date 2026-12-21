@@ -46,6 +46,7 @@ type newRow struct {
 	outputs  map[string]any
 	inputs   string
 	err      string
+	note     string
 	jobKey   bool
 	deadline time.Time
 }
@@ -80,11 +81,11 @@ func insertRowTx(ctx context.Context, tx *sql.Tx, now time.Time, runID string, f
 		r.outputs = map[string]any{}
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO run_steps (id, run_id, path, iteration, step_id, kind, uses, state, outcome,
-		outputs, inputs, error, job_key, deadline, started_at, finished_at, updated_at)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE `+runGuard(finally)+`
+		outputs, inputs, error, note, job_key, deadline, started_at, finished_at, updated_at)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE `+runGuard(finally)+`
 		ON CONFLICT (run_id, path, iteration) DO NOTHING`,
 		id, runID, r.path, r.iter, r.step.ID, r.kind, r.step.Uses, r.state, r.outcome, mustJSON(r.outputs), r.inputs,
-		r.err, key, optMillis(r.deadline), store.Millis(now), finished, store.Millis(now), runID)
+		r.err, clipText(r.note, maxStepNote), key, optMillis(r.deadline), store.Millis(now), finished, store.Millis(now), runID)
 	if err != nil {
 		return "", err
 	}
@@ -146,9 +147,12 @@ func boundedJSON(v any, limit int) string {
 // runAction runs an action step's Run and settles its row.
 func (e *Engine) runAction(ctx context.Context, st *state, s *workflow.Step, row *stepRow, data map[string]any, loop *loopCtx, finally bool) error {
 	var impl steps.ActionStep
-	if s.Uses == startWorkflowStep {
+	switch s.Uses {
+	case startWorkflowStep:
 		impl = startWorkflow{e: e, st: st}
-	} else {
+	case callWorkflowStep:
+		impl = callWorkflow{e: e, st: st, s: s}
+	default:
 		a, ok := e.o.Steps.Action(s.Uses)
 		if !ok {
 			return e.failRow(ctx, st, s, row, fmt.Sprintf("The step type %s is not available on this server.", s.Uses), finally)
@@ -552,8 +556,16 @@ func (e *Engine) retryRow(ctx context.Context, st *state, s *workflow.Step, row 
 // openWait opens a wait. A command kept for it (early) is taken at once,
 // oldest first, in the same transaction; otherwise the run parks until an
 // event or the timeout.
-func (e *Engine) openWait(ctx context.Context, st *state, s *workflow.Step, p, iter string) error {
+//
+// message is the wait's rendered message, kept in the row's inputs, where
+// the run's page reads it: rendering it again later could show other text
+// than the person was asked about when the wait opened.
+func (e *Engine) openWait(ctx context.Context, st *state, s *workflow.Step, p, iter, message string) error {
 	deadline := e.now().Add(time.Duration(s.Wait.Timeout))
+	inputs := ""
+	if message != "" {
+		inputs = mustJSON(map[string]any{"message": message})
+	}
 	return e.tx(ctx, "open-wait", func(tx *sql.Tx) error {
 		// The kept commands are read in the transaction that opens the wait:
 		// one kept after it commits fails keepEarly's guard (the run moved)
@@ -563,7 +575,7 @@ func (e *Engine) openWait(ctx context.Context, st *state, s *workflow.Step, p, i
 			return err
 		}
 		id, err := insertRowTx(ctx, tx, e.now(), st.run.ID, false, newRow{step: s, path: p, iter: iter, kind: kindWait,
-			state: StateWaiting, deadline: deadline})
+			state: StateWaiting, deadline: deadline, inputs: inputs})
 		if err != nil || id == "" {
 			return err
 		}
@@ -629,6 +641,43 @@ func (e *Engine) dryRunWait(ctx context.Context, st *state, s *workflow.Step) er
 	note := fmt.Sprintf("This dry run ends at the wait %s. A real run would wait up to %s for: %s.", s.ID,
 		time.Duration(s.Wait.Timeout).String(), strings.Join(parts, "; "))
 	return e.endRun(ctx, st, []string{StateRunning}, ending{state: StateDone, outcome: "dry_run", reason: note, step: s.ID, note: note})
+}
+
+// openDelay writes a delay's row with its deadline. The run stays running
+// and parks until then (the walker blocks on the row), so the pause costs
+// no worker and survives a restart: the deadline is the row's, never
+// memory's.
+func (e *Engine) openDelay(ctx context.Context, st *state, s *workflow.Step, p, iter string) error {
+	_, err := e.insertRow(ctx, st, false, newRow{step: s, path: p, iter: iter, kind: kindDelay, state: StateWaiting,
+		deadline: e.now().Add(time.Duration(s.Delay.Duration))})
+	return err
+}
+
+// finishDelay ends a delay whose deadline passed, only while the run is
+// running and the row still waits, so a cancel committed meanwhile wins.
+func (e *Engine) finishDelay(ctx context.Context, st *state, row *stepRow) error {
+	now := store.Millis(e.now())
+	return e.tx(ctx, "finish-delay", func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE run_steps SET state = 'done', outcome = ?, finished_at = ?, updated_at = ?
+			WHERE id = ? AND state = 'waiting' AND `+runGuard(false), workflow.OutcomeElapsed, now, now, row.ID, st.run.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errLost
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE runs SET `+bumpRun+` WHERE id = ?`, now, st.run.ID)
+		return err
+	})
+}
+
+// dryRunDelay passes a delay at once in a dry run, with a note: nothing is
+// waited for, and the steps after it still show what they would do.
+func (e *Engine) dryRunDelay(ctx context.Context, st *state, s *workflow.Step, p, iter string) error {
+	note := fmt.Sprintf("Dry run: a real run would pause here for %s.", s.Delay.Duration.String())
+	_, err := e.insertRow(ctx, st, false, newRow{step: s, path: p, iter: iter, kind: kindDelay, state: StateDone,
+		outcome: workflow.OutcomeElapsed, note: note})
+	return err
 }
 
 // SkipArm is why a step of a branch arm that was not taken is skipped.
@@ -796,7 +845,7 @@ func clipText(s string, n int) string {
 }
 
 func (e *Engine) impl(uses string) any {
-	if uses == startWorkflowStep {
+	if steps.EngineImplemented(uses) {
 		return nil
 	}
 	i, _ := e.o.Steps.Impl(uses)

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -23,6 +26,7 @@ func (a *API) runRoutes(mux *http.ServeMux, write func(string, http.HandlerFunc)
 	mux.HandleFunc("GET "+Prefix+"/runs/{id}", a.getRun)
 	write("POST "+Prefix+"/runs/{id}/retry", a.retryRun)
 	write("POST "+Prefix+"/runs/{id}/cancel", a.cancelRun)
+	write("POST "+Prefix+"/runs/{id}/answer", a.answerRun)
 }
 
 type runItemJSON struct {
@@ -67,7 +71,8 @@ type runJSON struct {
 }
 
 // runStepJSON is one step row. waits_for is set on an open wait: its cases
-// as the pinned version defines them; deadline is when it times out.
+// as the pinned version defines them; deadline is when it times out, or
+// when a delay that still pauses passes.
 type runStepJSON struct {
 	ID        string          `json:"id"`
 	Path      string          `json:"path"`
@@ -133,10 +138,16 @@ func (a *API) stepUsages(ctx context.Context, rows []engine.RunStep) (map[string
 	return out, nil
 }
 
+// waitJSON is an open wait. answers are the cases the dashboard answers
+// (POST /runs/{id}/answer), message what the run's page shows above them,
+// as rendered when the wait opened: plain text that may carry what a model
+// or a webhook wrote.
 type waitJSON struct {
 	Cases     workflow.Cases `json:"cases"`
 	Timeout   string         `json:"timeout"`
 	OnTimeout string         `json:"on_timeout"`
+	Message   string         `json:"message,omitempty"`
+	Answers   []string       `json:"answers,omitempty"`
 }
 
 type runDetailJSON struct {
@@ -293,10 +304,18 @@ func (a *API) writeRun(w http.ResponseWriter, r *http.Request, en Engine, status
 		if len(s.Inputs) > 0 && string(s.Inputs) != "{}" {
 			sj.Inputs = s.Inputs
 		}
+		if s.Kind == "delay" && s.State == engine.StateWaiting {
+			sj.Deadline = optMillis(s.Deadline)
+		}
 		if s.Kind == "wait" && s.State == engine.StateWaiting {
 			sj.Deadline = optMillis(s.Deadline)
 			if st := def.StepAt(s.Path); st != nil && st.Wait != nil {
-				sj.WaitsFor = &waitJSON{Cases: st.Wait.For, Timeout: st.Wait.Timeout.String(), OnTimeout: st.Wait.OnTimeout}
+				var in struct {
+					Message string `json:"message"`
+				}
+				_ = json.Unmarshal(s.Inputs, &in)
+				sj.WaitsFor = &waitJSON{Cases: st.Wait.For, Timeout: st.Wait.Timeout.String(), OnTimeout: st.Wait.OnTimeout,
+					Message: in.Message, Answers: st.Wait.DashboardCases()}
 			}
 		}
 		out.Steps = append(out.Steps, sj)
@@ -323,6 +342,52 @@ func (a *API) cancelRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run, err := en.Cancel(r.Context(), r.PathValue("id"), userName(r))
+	if err != nil {
+		httpx.WriteError(w, r, runError(err))
+		return
+	}
+	a.writeRun(w, r, en, http.StatusOK, run)
+}
+
+// answerBody answers a dashboard case of a run's open wait: step is the
+// wait's id, case one of its cases on dashboard.answered, note an optional
+// sentence for the steps after it (event.note).
+type answerBody struct {
+	Step string `json:"step"`
+	Case string `json:"case"`
+	Note string `json:"note"`
+}
+
+func (a *API) answerRun(w http.ResponseWriter, r *http.Request) {
+	en, ok := a.engine(w, r)
+	if !ok {
+		return
+	}
+	var b answerBody
+	if err := httpx.ReadJSON(r, &b); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	switch {
+	case b.Step == "":
+		httpx.WriteError(w, r, fieldError("step", "is required: the id of the wait to answer"))
+		return
+	case b.Case == "":
+		httpx.WriteError(w, r, fieldError("case", "is required: the case of the wait to answer with"))
+		return
+	case utf8.RuneCountInString(b.Note) > engine.MaxAnswerNote:
+		httpx.WriteError(w, r, fieldError("note", "may be at most %d characters", engine.MaxAnswerNote))
+		return
+	case strings.ContainsFunc(b.Note, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\t' && c != '\r' }):
+		httpx.WriteError(w, r, fieldError("note", "may not hold control characters"))
+		return
+	}
+	run, err := en.Answer(r.Context(), engine.AnswerRequest{RunID: r.PathValue("id"), Step: b.Step, Case: b.Case, Note: b.Note,
+		By: userName(r)})
+	if ae, ok := errors.AsType[*engine.AnswerError](err); ok {
+		httpx.WriteError(w, r, httpx.Unprocessable("%s", ae.Msg))
+		return
+	}
 	if err != nil {
 		httpx.WriteError(w, r, runError(err))
 		return

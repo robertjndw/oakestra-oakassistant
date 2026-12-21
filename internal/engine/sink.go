@@ -666,6 +666,14 @@ func describeEvent(in *incoming) string {
 // running again, all in one transaction. seen are feedback items the event
 // counts, recorded with it so each counts once.
 func (e *Engine) consumeWait(ctx context.Context, st *state, row *stepRow, outcome string, rec map[string]any, triggerID string, seen []string) (bool, error) {
+	return e.consumeWaitBefore(ctx, st, row, outcome, rec, triggerID, seen, false)
+}
+
+// consumeWaitBefore is consumeWait; with beforeDeadline the wait must not
+// have reached its deadline either, which a dashboard answer needs: a
+// person answers what they see, and a timeout the tick has not written yet
+// has still happened.
+func (e *Engine) consumeWaitBefore(ctx context.Context, st *state, row *stepRow, outcome string, rec map[string]any, triggerID string, seen []string, beforeDeadline bool) (bool, error) {
 	now := e.now()
 	var taken bool
 	err := e.tx(ctx, "consume-wait", func(tx *sql.Tx) error {
@@ -674,7 +682,8 @@ func (e *Engine) consumeWait(ctx context.Context, st *state, row *stepRow, outco
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE run_steps SET state = 'done', outcome = ?, event = ?, finished_at = ?, updated_at = ?
-			WHERE id = ? AND state = 'waiting'`, outcome, mustJSON(rec), store.Millis(now), store.Millis(now), row.ID)
+			WHERE id = ? AND state = 'waiting' AND (? = 0 OR deadline > ?)`, outcome, mustJSON(rec), store.Millis(now), store.Millis(now),
+			row.ID, beforeDeadline, store.Millis(now))
 		if err != nil {
 			return err
 		}

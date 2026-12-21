@@ -37,6 +37,7 @@ export interface Title {
 
 const CONTROL_TITLES: Record<string, Title> = {
   wait: { title: 'Wait', icon: 'hourglass', subtitle: 'Waits for an event or a timeout' },
+  delay: { title: 'Delay', icon: 'alarm-clock', subtitle: 'Pauses the run for a while' },
   repeat: { title: 'Repeat', icon: 'repeat' },
   branch: { title: 'If / else', icon: 'git-branch', subtitle: 'Runs the steps of the first case that holds' },
   parallel: { title: 'Parallel', icon: 'git-fork', subtitle: 'Lanes that run together' },
@@ -55,7 +56,8 @@ export function isFilter(step: WorkflowStep): boolean {
     !step.repeat &&
     !step.branch &&
     !step.parallel &&
-    !step.wait
+    !step.wait &&
+    step.delay === undefined
   );
 }
 
@@ -133,17 +135,24 @@ const AGENT_BADGE = 'AI';
 const CONTROLS: Omit<PaletteEntry, 'make'>[] = [
   { id: 'control:branch', title: 'If / else', keywords: ['branch', 'condition', 'switch'], description: 'Run the steps of the first case whose condition holds, else the else steps.', category: FLOW_CONTROL, icon: 'git-branch' },
   { id: 'control:filter', title: 'Filter', keywords: ['stop', 'only if', 'condition'], description: 'Continue only when a condition holds; otherwise end the run as filtered.', category: FLOW_CONTROL, icon: 'filter' },
-  { id: 'control:wait', title: 'Wait', description: 'Pause the run until an event or a timeout.', category: FLOW_CONTROL, icon: 'hourglass' },
+  { id: 'control:wait', title: 'Wait', keywords: ['approve', 'button', 'answer'], description: 'Pause the run until an event, an answer on the run\'s page or a timeout.', category: FLOW_CONTROL, icon: 'hourglass' },
+  { id: 'control:delay', title: 'Delay', keywords: ['pause', 'sleep', 'cool down', 'later'], description: 'Pause the run for a fixed time, then go on.', category: FLOW_CONTROL, icon: 'alarm-clock' },
   { id: 'control:repeat', title: 'Repeat', keywords: ['loop'], description: 'Run steps again until a condition holds or a maximum is reached.', category: FLOW_CONTROL, icon: 'repeat' },
   { id: 'control:parallel', title: 'Parallel', keywords: ['run in parallel', 'lanes', 'fork'], description: 'Run lanes of steps side by side and continue when all finish.', category: FLOW_CONTROL, icon: 'git-fork' },
   { id: 'control:end', title: 'End the run', keywords: ['stop', 'finish'], description: 'Stop here with a state, an outcome and a reason.', category: FLOW_CONTROL, icon: 'square' },
 ];
 
-function makeControl(kind: string, def: WorkflowDefinition): WorkflowStep {
+/** The event of a button on a run's page, which a wait answers in any run, with or without an item. */
+export const DASHBOARD_EVENT = 'dashboard.answered';
+
+function makeControl(kind: string, def: WorkflowDefinition, buttons = false): WorkflowStep {
   const id = uniqueId(def, kind);
   switch (kind) {
     case 'wait':
-      return { id, wait: { for: { continued: [{ command: 'continue' }] }, timeout: '7d' } };
+      // A run without an item sees no command on its own, but a button on its page always works.
+      return { id, wait: { for: { continued: [buttons ? { event: DASHBOARD_EVENT } : { command: 'continue' }] }, timeout: '7d' } };
+    case 'delay':
+      return { id, delay: '1h' };
     case 'repeat':
       return { id, repeat: { max: 3, steps: [] } };
     case 'branch':
@@ -243,10 +252,11 @@ const MAX_SUGGESTED = 6;
 /** What can be added to the list at `listPath`, with the reason for each that cannot. */
 export function paletteEntries(def: WorkflowDefinition, catalog: Catalog, listPath: string): PaletteEntry[] {
   const noItem = lacksItem(def, catalog);
+  const buttons = noItem && catalog.events.some((e) => e.name === DASHBOARD_EVENT);
   const controls = CONTROLS.map((c): PaletteEntry => {
     const kind = c.id.slice('control:'.length);
     // The same rule a drop is judged by, so the picker and the canvas give one reason.
-    return { ...c, make: (d) => makeControl(kind, d), disabled: placementRefusal(makeControl(kind, def), listPath) };
+    return { ...c, make: (d) => makeControl(kind, d, buttons), disabled: placementRefusal(makeControl(kind, def), listPath) };
   });
   const steps = catalog.steps.flatMap((t) => stepEntries(t, noItem, !noItem && itemTypeOf(def, catalog) === 'issue'));
   const groups = paletteGroups(catalog);

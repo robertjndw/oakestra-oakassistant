@@ -30,16 +30,21 @@ describe('catalog helpers', () => {
     expect(entries.find((e) => e.id === 'control:parallel')!.make(d).parallel!.lanes).toHaveLength(2);
     expect(entries.find((e) => e.id === 'control:repeat')!.make(d).repeat).toMatchObject({ max: 3, steps: [] });
     expect(entries.find((e) => e.id === 'control:wait')!.make(d).wait!.timeout).toBe('7d');
+    // Without an item a wait sees no command, so a new one waits for a button on the run's page.
+    expect(entries.find((e) => e.id === 'control:wait')!.make(d).wait!.for).toEqual({ continued: [{ event: 'dashboard.answered' }] });
+    const repo = def({ triggers: [{ repository: { repositories: [], events: [{ event: 'issue.opened' }] } }] });
+    expect(paletteEntries(repo, catalog, 'steps').find((e) => e.id === 'control:wait')!.make(repo).wait!.for).toEqual({ continued: [{ command: 'continue' }] });
     expect(entries.find((e) => e.id === 'control:end')!.make(d).end).toEqual({ state: 'done' });
+    expect(entries.find((e) => e.id === 'control:delay')!.make(d)).toEqual({ id: 'delay', delay: '1h' });
     // The id of a new step is free in the definition.
     expect(entries.find((e) => e.id === 'step:agent.run')!.make(d).id).toBe('agent');
     expect(entries.find((e) => e.id === 'step:agent.run')!.make(def({ steps: [{ id: 'agent', uses: 'agent.run' }] })).id).toBe('agent_2');
   });
 
-  it('offers no wait, end or parallel inside a lane', () => {
+  it('offers no wait, delay, end or parallel inside a lane', () => {
     const entries = paletteEntries(sample(), catalog, 'steps[2].parallel.lanes[0].steps');
     const blocked = entries.filter((e) => e.disabled && e.id.startsWith('control:')).map((e) => e.id);
-    expect(blocked).toEqual(['control:filter', 'control:wait', 'control:parallel', 'control:end']);
+    expect(blocked).toEqual(['control:filter', 'control:wait', 'control:delay', 'control:parallel', 'control:end']);
   });
 
   it('lists what a template may read, with types: the event, the item, earlier steps, loop.previous', () => {
@@ -192,7 +197,7 @@ describe('step picker entries', () => {
     expect(filter.make(d)).toMatchObject({ id: 'filter', if: { not: { field: expect.any(String) } }, end: { state: 'done', outcome: 'filtered' } });
     expect(paletteEntries(d, withExtras(), 'finally').find((e) => e.id === 'control:filter')!.disabled).toBeTruthy();
     expect(entries.find((e) => e.id === 'control:branch')).toMatchObject({ title: 'If / else', category: 'Flow control' });
-    expect(entries.filter((e) => e.id.startsWith('control:')).map((e) => e.title)).toEqual(['If / else', 'Filter', 'Wait', 'Repeat', 'Parallel', 'End the run']);
+    expect(entries.filter((e) => e.id.startsWith('control:')).map((e) => e.title)).toEqual(['If / else', 'Filter', 'Wait', 'Delay', 'Repeat', 'Parallel', 'End the run']);
   });
 
   it('lists agent step types under AI as well as in their own tab, ', () => {

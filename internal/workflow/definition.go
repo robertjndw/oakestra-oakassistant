@@ -212,13 +212,13 @@ const (
 // does; the name is the outcome that results.
 type Cases map[string][]Match
 
-// Step is one entry of a step list. Exactly one of Uses, Wait, Repeat,
-// End, Branch and Parallel is set: Uses runs a step type from the catalog
-// with With as its inputs, the others are control steps the engine handles
-// itself.
+// Step is one entry of a step list. Exactly one of Uses, Wait, Delay,
+// Repeat, End, Branch and Parallel is set: Uses runs a step type from the
+// catalog with With as its inputs, the others are control steps the engine
+// handles itself.
 type Step struct {
 	// ID names the step for references (steps.<id>) and run.step. Wait,
-	// repeat and end steps must have one.
+	// delay, repeat and end steps must have one.
 	ID   string         `json:"id,omitempty"`
 	If   *Condition     `json:"if,omitempty"`
 	Uses string         `json:"uses,omitempty"`
@@ -228,6 +228,7 @@ type Step struct {
 	// need them are skipped. Left out, a failure fails the run.
 	OnFailure string    `json:"on_failure,omitempty"`
 	Wait      *Wait     `json:"wait,omitempty"`
+	Delay     *Delay    `json:"delay,omitempty"`
 	Repeat    *Repeat   `json:"repeat,omitempty"`
 	End       *End      `json:"end,omitempty"`
 	Branch    *Branch   `json:"branch,omitempty"`
@@ -251,6 +252,12 @@ type Wait struct {
 	// OnTimeout "end" (the default) ends the run as cancelled with
 	// run.outcome "timeout"; "continue" goes on with outcome "timeout".
 	OnTimeout string `json:"on_timeout"`
+	// Message is shown above the buttons of the wait's dashboard cases (a
+	// case holding EventDashboardAnswered) on the run's page, rendered once
+	// when the wait opens. Templates are allowed; the dashboard shows the
+	// result as plain text, since it may carry what a model or a webhook
+	// wrote.
+	Message string `json:"message,omitempty"`
 }
 
 // MarshalJSON implements json.Marshaler, writing TimeoutTemplate where it
@@ -264,8 +271,47 @@ func (w Wait) MarshalJSON() ([]byte, error) {
 		For       Cases  `json:"for"`
 		Timeout   any    `json:"timeout"`
 		OnTimeout string `json:"on_timeout"`
-	}{w.For, timeout, w.OnTimeout})
+		Message   string `json:"message,omitempty"`
+	}{w.For, timeout, w.OnTimeout, w.Message})
 }
+
+// DashboardCases are the names of the wait's cases a person answers with a
+// button on the run's page: those holding a matcher on
+// EventDashboardAnswered, sorted.
+func (w *Wait) DashboardCases() []string {
+	var out []string
+	for _, name := range sortedCaseNames(w.For) {
+		if slices.ContainsFunc(w.For[name], func(m Match) bool { return m.Event == EventDashboardAnswered }) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// EventDashboardAnswered is the event of a wait case a person answers with
+// a button on the run's page in the dashboard.
+const EventDashboardAnswered = "dashboard.answered"
+
+// Delay pauses the run for a fixed time, written as a bare duration
+// (delay: 2h). Afterwards steps.<id>.outcome is OutcomeElapsed.
+type Delay struct {
+	Duration Duration
+	// Template is a duration written with settings, such as
+	// "{{ settings.cool_down_hours }}h"; it takes Duration's place in the
+	// encoding, and Expand turns it into Duration.
+	Template string
+}
+
+// MarshalJSON implements json.Marshaler: a delay is its duration alone.
+func (d Delay) MarshalJSON() ([]byte, error) {
+	if d.Template != "" {
+		return marshalCanonical(d.Template)
+	}
+	return marshalCanonical(d.Duration)
+}
+
+// OutcomeElapsed is a delay's outcome once its time has passed.
+const OutcomeElapsed = "elapsed"
 
 // OnTimeout values and the outcome a timeout gives.
 const (

@@ -37,6 +37,7 @@ import type {
   RepositoryLabel,
   RepositoryPatch,
   Run,
+  RunAnswer,
   RunDetail,
   RunFilter,
   Settings,
@@ -184,6 +185,7 @@ export function createClient(json: AddonClient) {
     run: (id: string, signal?: AbortSignal) => get<RunDetail>(`/v1/runs/${enc(id)}`, signal),
     retryRun: (id: string) => post<RunDetail>(`/v1/runs/${enc(id)}/retry`),
     cancelRun: (id: string) => post<RunDetail>(`/v1/runs/${enc(id)}/cancel`),
+    answerRun: (id: string, answer: RunAnswer) => post<RunDetail>(`/v1/runs/${enc(id)}/answer`, answer),
 
     settings: (signal?: AbortSignal) => get<Settings>('/v1/settings', signal),
     saveSettings: (changes: Settings) => patch<Settings>('/v1/settings', changes),
@@ -736,6 +738,19 @@ export const useCancelRun = () =>
     invalidate: ['runs', 'run', 'job'],
     success: () => 'The run was cancelled',
   });
+
+/** Answers an open wait from the run's page; errors are shown by the caller, which tells a 409 (the run no longer waits there) apart. */
+export const useAnswerRun = () =>
+  useApiMutation((c, { runId, ...answer }: RunAnswer & { runId: string }) => c.answerRun(runId, answer), {
+    invalidate: ['runs', 'run', 'job'],
+    success: (_run, v) => `Answered ${v.case}`,
+  });
+
+/** Fetches a run again, for when an action on it found it changed. */
+export function useRefreshRun() {
+  const queryClient = useQueryClient();
+  return (id: string) => queryClient.invalidateQueries({ queryKey: key('run', id) });
+}
 
 export const useSaveSettings = () =>
   useApiMutation((c, patch: Settings) => c.saveSettings(patch), {

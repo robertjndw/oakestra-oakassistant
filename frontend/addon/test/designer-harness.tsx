@@ -92,7 +92,7 @@ export function Harness({
 
 /** The designer reads repositories, accounts and integrations for its forms, so it needs a host; `routes` replace the empty answers. */
 export function render(ui: ReactElement, routes: FakeRoutes = {}) {
-  const backend = createFakeBackend({ 'GET /v1/repositories': () => [], 'GET /v1/connections': () => [], 'GET /v1/integrations': () => [], ...routes });
+  const backend = createFakeBackend({ 'GET /v1/repositories': () => [], 'GET /v1/connections': () => [], 'GET /v1/integrations': () => [], 'GET /v1/workflows': () => [], ...routes });
   return { ...renderInHost(ui, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' }), backend };
 }
 

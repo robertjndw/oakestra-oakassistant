@@ -25,6 +25,7 @@ import { Link, useParams } from 'react-router';
 import { errorText, isLiveRun, type RunDecision, type RunDetail, useCancelRun, useIsAdmin, useRepositories, useRetryRun, useRun } from '../api';
 import { canCancel, canRetry, CancelRunDialog } from '../components/run-row';
 import { type RunNames, RunSteps, useRunNamesOf } from '../components/run-steps';
+import { WaitAnswers } from '../components/wait-answer';
 import { formatPercent, formatTime, plural, RunStateBadge, safeHref, startedByText, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
@@ -132,6 +133,8 @@ function RunBody({ run, names }: { run: RunDetail; names: RunNames }) {
           <AlertDescription>{run.reason}</AlertDescription>
         </Alert>
       ) : null}
+
+      <WaitAnswers run={run} />
 
       <CardGrid>
         <SectionCard title="Run">

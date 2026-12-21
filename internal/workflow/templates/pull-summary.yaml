@@ -1,0 +1,41 @@
+# Pull request summary: when a pull request is opened, or a draft is marked
+# ready for review, the assistant reads the change and writes a short
+# summary of what it does and what a reviewer should look at. It posts one
+# comment (marker summary) and edits that same comment on later runs, so a
+# pull request never collects several. Nothing else is written.
+#
+# Drafts and pull requests the assistant opened itself are left alone. The
+# prompt is plain text you are meant to rewrite, for example to ask for a
+# changelog line or to point at the parts of the code your team watches.
+name: Pull request summary
+description: Comments a short summary of what a pull request changes and what a reviewer should look at.
+triggers:
+  - repository:
+      repositories: []
+      events:
+        - event: pull.opened
+        - event: pull.ready_for_review
+if:
+  all:
+    - field: item.draft
+      is: false
+    - field: item.by_assistant
+      is: false
+    - field: item.state
+      is: open
+steps:
+  - id: summarize
+    uses: agent.run
+    with:
+      context: [item, item.diff]
+      prompt: |-
+        Summarize this pull request for the people who will review it. Use the description and the diff, and look at the surrounding code where the diff is not enough.
+
+        Write two short parts. First, what the change does and why, in a few sentences. Second, what a reviewer should look at: the riskiest or least obvious parts, behaviour that changes for users, and anything that looks untested. Be specific and name files. If the description and the diff disagree, say so. Do not review line by line and do not invent anything you cannot see.
+      output:
+        summary: string
+  - id: post
+    uses: forge.comment
+    with:
+      marker: summary
+      body: "{{ steps.summarize.output.summary }}"

@@ -28,11 +28,13 @@ const (
 	maxAsks              = 5
 	maxAskLength         = 500
 	maxReasonLength      = 1000
-	maxTextLength        = 16000
-	maxLoginLength       = 100
-	maxPathPrefixLength  = 200
-	MinWaitTimeout       = time.Minute
-	MaxWaitTimeout       = 365 * 24 * time.Hour
+	// MaxWaitMessage bounds a wait's message, in characters, as written.
+	MaxWaitMessage      = 1000
+	maxTextLength       = 16000
+	maxLoginLength      = 100
+	maxPathPrefixLength = 200
+	MinWaitTimeout      = time.Minute
+	MaxWaitTimeout      = 365 * 24 * time.Hour
 )
 
 var (
@@ -162,6 +164,8 @@ type validator struct {
 	// itemLess is true when every trigger is one without an item (webhook,
 	// schedule, manual): runs have no repository and no item.
 	itemLess bool
+	// calls are the workflow.call steps seen, for Calls.
+	calls []Call
 }
 
 // Validate checks d against the catalog and returns every problem, each
@@ -340,6 +344,10 @@ func (v *validator) repositoryTrigger(t Trigger, path string) {
 	}
 	for j, m := range t.Repository.Events {
 		p := fmt.Sprintf("%s.events[%d]", rp, j)
+		if et, ok := v.c.Event(m.Event); ok && et.Dashboard {
+			v.ps.add(p+".event", "%s is a button on a run's page, so it only works in a wait's cases; it starts no run.", et.Name)
+			continue
+		}
 		if et, ok := v.c.Event(m.Event); ok && !et.HasItem() {
 			v.ps.add(p+".event", "%s is about no issue or pull request, so it is a trigger of its own, not an event of a repository trigger.", et.Name)
 			continue
@@ -421,7 +429,9 @@ func (v *validator) match(m Match, path string, sc scope, kind string) {
 		if et.Watched && m.Of == "" && kind == "wait" {
 			v.ps.add(path, "%s needs of: the step whose %s to watch.", et.Name, targetWord(et.Target))
 		}
-		if len(m.From) > 0 && !et.Sender {
+		if et.Dashboard {
+			v.dashboardMatch(m, et, path, kind)
+		} else if len(m.From) > 0 && !et.Sender {
 			v.ps.add(path+".from", "The code host does not say who caused %s, so from cannot apply to it.", et.Name)
 		}
 		if kind == "trigger" && len(et.Inputs) > 0 {
@@ -459,7 +469,7 @@ func (v *validator) match(m Match, path string, sc scope, kind string) {
 	if m.OncePer != "" && kind != "trigger" {
 		v.ps.add(path+".once_per", "once_per only applies to triggers.")
 	}
-	if m.Of != "" {
+	if m.Of != "" && !et.Dashboard {
 		if kind == "trigger" {
 			v.ps.add(path+".of", "of cannot be used in a trigger: a new run has no steps yet.")
 		} else {
@@ -482,6 +492,24 @@ func (v *validator) match(m Match, path string, sc scope, kind string) {
 		if !validLogin(l) {
 			v.ps.add(fmt.Sprintf("%s.from[%d]", path, i), "%q is not a login such as \"alice\".", clip(l, 40))
 		}
+	}
+}
+
+// dashboardMatch checks a matcher on a dashboard event (dashboard.answered):
+// a button on the run's page, which only a wait has and which is about the
+// run itself, answered by an admin rather than someone on the code host.
+func (v *validator) dashboardMatch(m Match, et EventType, path, kind string) {
+	switch kind {
+	case "trigger":
+		v.ps.add(path+".event", "%s is a button on a run's page, so it only works in a wait's cases; it starts no run.", et.Name)
+	case "cancel":
+		v.ps.add(path+".event", "%s is a button on a run's page, so it only works in a wait's cases. To stop a run from the dashboard, cancel it there.", et.Name)
+	}
+	if m.Of != "" {
+		v.ps.add(path+".of", "%s is answered on the run's page, not on something a step posted; leave of out.", et.Name)
+	}
+	if len(m.From) > 0 {
+		v.ps.add(path+".from", "from narrows who on the code host may cause an event; %s is answered by an admin on the run's page, so leave from out.", et.Name)
 	}
 }
 
@@ -608,28 +636,30 @@ func (v *validator) step(s *Step, path string, finally bool) {
 	si := v.infos[s]
 	sc := v.scopeOf(si)
 	n := 0
-	for _, set := range []bool{s.Uses != "", s.Wait != nil, s.Repeat != nil, s.End != nil, s.Branch != nil, s.Parallel != nil} {
+	for _, set := range []bool{s.Uses != "", s.Wait != nil, s.Delay != nil, s.Repeat != nil, s.End != nil, s.Branch != nil, s.Parallel != nil} {
 		if set {
 			n++
 		}
 	}
 	if n != 1 {
-		v.ps.add(path, "A step needs exactly one of uses, wait, repeat, end, branch and parallel.")
+		v.ps.add(path, "A step needs exactly one of uses, wait, delay, repeat, end, branch and parallel.")
 	}
 	container := s.Branch != nil || s.Parallel != nil
 	if s.ID != "" && !idRe.MatchString(s.ID) {
 		v.ps.add(path+".id", "%q is not an id: use lower-case letters, digits and _, starting with a letter, at most 64.", clip(s.ID, 70))
 	}
 	if s.ID == "" && s.Uses == "" && !container && n == 1 {
-		v.ps.add(path, "Give this step an id: wait, repeat and end steps are named in run.step and their outcome is read by id.")
+		v.ps.add(path, "Give this step an id: wait, delay, repeat and end steps are named in run.step and their outcome is read by id.")
 	}
 	if finally && s.Uses == "" && !container && n == 1 {
-		v.ps.add(path, "finally may only use step types, branches and parallels: there is nothing left to wait for, repeat or end.")
+		v.ps.add(path, "finally may only use step types, branches and parallels: there is nothing left to wait for, delay, repeat or end.")
 	}
 	if si.lane != nil && n == 1 {
 		switch {
 		case s.Wait != nil:
 			v.ps.add(path, "A lane of a parallel cannot wait: a run waits in one place only. Put the wait after the parallel.")
+		case s.Delay != nil:
+			v.ps.add(path, "A lane of a parallel cannot pause with a delay: a run pauses in one place only. Put the delay before or after the parallel.")
 		case s.End != nil:
 			v.ps.add(path, "A lane of a parallel cannot end the run while the other lanes still work. Put the end after the parallel, with a condition on what the lane found.")
 		case s.Parallel != nil:
@@ -664,6 +694,8 @@ func (v *validator) step(s *Step, path string, finally bool) {
 		v.with(si, path, sc)
 	case s.Wait != nil:
 		v.wait(s.Wait, path+".wait", sc)
+	case s.Delay != nil:
+		v.delay(s.Delay, path+".delay")
 	case s.Repeat != nil:
 		v.repeat(si, path+".repeat")
 	case s.End != nil:
@@ -776,7 +808,8 @@ func (v *validator) wait(w *Wait, path string, sc scope) {
 	if v.itemLess {
 		for _, name := range sortedCaseNames(w.For) {
 			for i, m := range w.For[name] {
-				if m.Of == "" {
+				// A dashboard answer is about the run itself, which every run has.
+				if m.Of == "" && m.Event != EventDashboardAnswered {
 					v.ps.add(fmt.Sprintf("%s.for.%s[%d]", path, clip(name, 60), i), "A run of this workflow has no item, so a wait only sees events on what an earlier step opened or posted: add of, naming that step.")
 				}
 			}
@@ -791,6 +824,26 @@ func (v *validator) wait(w *Wait, path string, sc scope) {
 	}
 	if w.OnTimeout != OnTimeoutEnd && w.OnTimeout != OnTimeoutContinue {
 		v.ps.add(path+".on_timeout", "on_timeout must be end or continue, not %q.", clip(w.OnTimeout, 40))
+	}
+	if w.Message != "" {
+		switch {
+		case len(w.DashboardCases()) == 0:
+			v.ps.add(path+".message", "The message is shown above the buttons of the wait's %s cases on the run's page, and this wait has none; "+
+				"add a case with {event: %s} or leave the message out.", EventDashboardAnswered, EventDashboardAnswered)
+		case utf8.RuneCountInString(w.Message) > MaxWaitMessage:
+			v.ps.add(path+".message", "The message may be at most %d characters.", MaxWaitMessage)
+		}
+		v.value(w.Message, TypeString, Input{}, path+".message", sc)
+	}
+}
+
+// delay checks a delay's duration, bounded like a wait's timeout.
+func (v *validator) delay(d *Delay, path string) {
+	switch t := time.Duration(d.Duration); {
+	case t == 0:
+		v.ps.add(path, "Give the delay a duration such as 2h.")
+	case t < MinWaitTimeout || t > MaxWaitTimeout:
+		v.ps.add(path, "A delay must lie between 1m and 365d.")
 	}
 }
 
@@ -1130,6 +1183,8 @@ func (v *validator) record(si *stepInfo) vtype {
 		}
 		f["outcome"] = vtype{name: TypeString, enum: outs}
 		f["event"] = vtype{name: "event"}
+	case s.Delay != nil:
+		f["outcome"] = vtype{name: TypeString, enum: []string{OutcomeElapsed}}
 	case s.Repeat != nil:
 		f["outcome"] = vtype{name: TypeString, enum: []string{OutcomeUntil, OutcomeMax}}
 		f["iterations"] = vtype{name: TypeInteger}
@@ -1196,6 +1251,8 @@ func (v *validator) with(si *stepInfo, path string, sc scope) {
 		if w, _ := s.With["workflow"].(string); w == v.d.Name {
 			v.ps.add(path+".with.workflow", "A workflow cannot start itself.")
 		}
+	case CallStep:
+		v.call(si, path, sc)
 	}
 }
 

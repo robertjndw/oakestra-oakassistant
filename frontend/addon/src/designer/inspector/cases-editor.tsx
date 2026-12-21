@@ -3,7 +3,7 @@ import { PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Cases, Catalog, Match, WorkflowDefinition } from '../../api/types';
-import { eventOf, ITEMLESS_SOURCES } from '../catalog';
+import { DASHBOARD_EVENT, eventOf, ITEMLESS_SOURCES, lacksItem } from '../catalog';
 import { listSteps, stepsBefore, withKey } from '../model';
 import { FieldRow, ListRows, UnknownKeys } from './controls';
 
@@ -24,32 +24,42 @@ interface Context {
 
 const targetWord = (target: string | undefined) => (target === 'pull' ? 'pull request' : target === 'comment' ? 'comment' : (target ?? 'item'));
 
+type MatcherKind = 'event' | 'command' | 'button';
+
 function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; match: Match; onChange: (m: Match) => void; onRemove: () => void; id: string }) {
   const { catalog, def, path, kind, readOnly } = ctx;
   const isCommand = match.command !== undefined;
   const event = eventOf(catalog, match.event);
-  // Events with no item cannot happen on a run's item; the one already chosen stays listed so it is never hidden.
-  const events = catalog.events.filter((e) => !ITEMLESS_SOURCES.has(e.source ?? '') || e.name === match.event);
+  const isButton = !isCommand && event?.dashboard === true;
+  const buttons = kind === 'wait' && catalog.events.some((e) => e.name === DASHBOARD_EVENT);
+  // Events with no item cannot happen on a run's item, and a button exists only in a wait; the one already chosen stays listed so it is never hidden.
+  const events = catalog.events.filter((e) => e.name === match.event || (!e.dashboard && !ITEMLESS_SOURCES.has(e.source ?? '')));
   const earlier = path ? stepsBefore(def, path).map((r) => r.id) : listSteps(def).flatMap((v) => (v.step.id ? [v.step.id] : []));
   const ofOptions = match.of && !earlier.includes(match.of) ? [match.of, ...earlier] : earlier;
   const needsOf = event?.watched === true;
   const unknown = Object.keys(match).filter((k) => !KNOWN.includes(k));
   const sender = isCommand || event?.sender === true;
+  const current: MatcherKind = isCommand ? 'command' : isButton ? 'button' : 'event';
+  const choose = (v: MatcherKind) => {
+    if (v === current) return;
+    // A button is answered by an admin about the run itself, so no step to watch and no login apply.
+    if (v === 'button') onChange({ event: DASHBOARD_EVENT });
+    if (v === 'command') onChange({ command: 'run' });
+    if (v === 'event') onChange(isCommand ? withKey(withKey(match, 'command', undefined), 'early', undefined) : {});
+  };
   return (
     <div className="oas:flex oas:flex-col oas:gap-3 oas:rounded-md oas:border oas:p-2" role="group" aria-label={`Event or command ${id}`}>
       <div className="oas:flex oas:items-center oas:gap-1.5">
         <OptionSelect
           aria-label={`${id} kind`}
           disabled={readOnly}
-          value={isCommand ? 'command' : 'event'}
+          value={current}
           options={[
             { value: 'event', label: 'An event' },
             { value: 'command', label: 'A command' },
+            ...(buttons || isButton ? [{ value: 'button', label: "A button on the run's page" }] : []),
           ]}
-          onValueChange={(v) => {
-            if (v === 'command' && !isCommand) onChange(withKey(withKey(match, 'event', undefined), 'command', 'run'));
-            if (v === 'event' && isCommand) onChange(withKey(withKey(match, 'command', undefined), 'early', undefined));
-          }}
+          onValueChange={(v) => choose(v as MatcherKind)}
         />
         {readOnly ? null : (
           <Button type="button" variant="ghost" size="icon" aria-label={`Remove event or command ${id}`} onClick={onRemove}>
@@ -57,7 +67,11 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; m
           </Button>
         )}
       </div>
-      {isCommand ? (
+      {isButton ? (
+        <p className="oas:text-sm oas:text-muted-foreground">
+          An admin answers on the run&apos;s page with a button named after this case, and may add a note. The step&apos;s event then holds who answered (by) and the note.
+        </p>
+      ) : isCommand ? (
         <FieldRow label="Command" htmlFor={`${id}-command`} description="Written as /oak <command> or @handle <command>.">
           <Input id={`${id}-command`} value={match.command ?? ''} readOnly={readOnly} onChange={(e) => onChange({ ...match, command: e.target.value })} />
         </FieldRow>
@@ -73,21 +87,23 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; m
           />
         </FieldRow>
       )}
-      <FieldRow
-        label={needsOf ? `Step to watch` : 'On a step (optional)'}
-        htmlFor={`${id}-of`}
-        description={needsOf ? `The step whose ${targetWord(event?.target)} to watch. Required for this event.` : 'Leave empty to match on the run\'s own issue or pull request.'}
-        error={needsOf && !match.of ? 'Choose the step to watch.' : undefined}
-      >
-        <OptionSelect
-          id={`${id}-of`}
-          disabled={readOnly}
-          value={match.of ?? ''}
-          emptyOption={{ label: needsOf ? 'Choose a step' : 'The run\'s own item' }}
-          options={ofOptions.map((v) => ({ value: v, label: v }))}
-          onValueChange={(v) => onChange(withKey(match, 'of', v === '' ? undefined : v))}
-        />
-      </FieldRow>
+      {isButton ? null : (
+        <FieldRow
+          label={needsOf ? `Step to watch` : 'On a step (optional)'}
+          htmlFor={`${id}-of`}
+          description={needsOf ? `The step whose ${targetWord(event?.target)} to watch. Required for this event.` : 'Leave empty to match on the run\'s own issue or pull request.'}
+          error={needsOf && !match.of ? 'Choose the step to watch.' : undefined}
+        >
+          <OptionSelect
+            id={`${id}-of`}
+            disabled={readOnly}
+            value={match.of ?? ''}
+            emptyOption={{ label: needsOf ? 'Choose a step' : 'The run\'s own item' }}
+            options={ofOptions.map((v) => ({ value: v, label: v }))}
+            onValueChange={(v) => onChange(withKey(match, 'of', v === '' ? undefined : v))}
+          />
+        </FieldRow>
+      )}
       {sender ? (
         <FieldRow label="Only from these people" description="Logins. Empty means anyone allowed to cause it.">
           <ListRows label={`${id} login`} value={match.from ?? []} readOnly={readOnly} onChange={(next) => onChange(withKey(match, 'from', next.length === 0 ? undefined : next))} />
@@ -164,12 +180,18 @@ function CaseEditor({ ctx, name, matchers, cases, onCases }: { ctx: Context; nam
         <MatcherEditor key={i} ctx={ctx} id={`${name} ${i + 1}`} match={m} onChange={(next) => setMatchers(matchers.map((x, j) => (j === i ? next : x)))} onRemove={() => setMatchers(matchers.filter((_x, j) => j !== i))} />
       ))}
       {ctx.readOnly ? null : (
-        <Button type="button" variant="outline" size="sm" className="oas:self-start" onClick={() => setMatchers([...matchers, { command: 'approve' }])}>
+        <Button type="button" variant="outline" size="sm" className="oas:self-start" onClick={() => setMatchers([...matchers, newMatcher(ctx)])}>
           <PlusIcon aria-hidden /> Add an event or command to {name}
         </Button>
       )}
     </div>
   );
+}
+
+/** What a new case or matcher starts as: a button in a wait of a run without an item, which sees no command on its own; else the approve command. */
+function newMatcher(ctx: Context): Match {
+  const buttons = ctx.kind === 'wait' && lacksItem(ctx.def, ctx.catalog) && ctx.catalog.events.some((e) => e.name === DASHBOARD_EVENT);
+  return buttons ? { event: DASHBOARD_EVENT } : { command: 'approve' };
 }
 
 /** True when every case holds only events and commands the editor can show whole. */
@@ -199,7 +221,7 @@ export function CasesEditor({ label, value, onChange, ...ctx }: Context & { labe
           onClick={() => {
             let n = names.length + 1;
             while (`case_${n}` in cases) n++;
-            set({ ...cases, [ctx.kind === 'wait' && names.length === 0 ? 'approved' : `case_${n}`]: [{ command: 'approve' }] });
+            set({ ...cases, [ctx.kind === 'wait' && names.length === 0 ? 'approved' : `case_${n}`]: [newMatcher(ctx)] });
           }}
         >
           <PlusIcon aria-hidden /> Add a case

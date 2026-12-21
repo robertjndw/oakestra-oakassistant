@@ -70,7 +70,16 @@
 // events (comment.thumbs_up, pull.feedback) arrive through no forge event:
 // the engine looks for them after each poll, so they only work in a wait,
 // always with of. workflow.started is the trigger that lets another
-// workflow's workflow.start step start this one.
+// workflow's workflow.start step start this one on the same item; a form
+// (manual.started) lets another workflow's workflow.call step start this one
+// with values, from any run. dashboard.answered
+// (EventDashboardAnswered, a Dashboard event) is a button on the run's page
+// in the dashboard: only in a wait's cases, never a trigger or in
+// cancel_on, without of and from, in runs with or without an item; each
+// case holding it is one button labelled with the case's name
+// (Wait.DashboardCases), and its event has by (the admin) and note (their
+// optional text, typed as text, so it is fenced for agents, defused in
+// comments and never becomes a login, label or repository).
 //
 // # Steps
 //
@@ -97,8 +106,9 @@
 // that text is decided by where the value comes from, never by its content.
 //
 // A step is exactly one of uses (a step type from the catalog, with its
-// inputs under with), wait, repeat, end, branch or parallel; wait, repeat
-// and end are control steps the engine handles and need an id. Every step
+// inputs under with), wait, delay, repeat, end, branch or parallel; wait,
+// delay, repeat and end are control steps the engine handles and need an
+// id. Every step
 // may have an if; a step whose if is false is skipped. A step type step may
 // set on_failure: continue, so its failure only marks it failed instead of
 // failing the run.
@@ -107,7 +117,14 @@
 //     name becomes steps.<id>.outcome and the event steps.<id>.event. The
 //     timeout is required, 1m to 365d. When it passes, on_timeout end (the
 //     default) ends the run as cancelled with run.outcome timeout and
-//     run.step the wait's id; continue goes on with outcome timeout.
+//     run.step the wait's id; continue goes on with outcome timeout. A
+//     wait with a dashboard case may have a message (at most
+//     MaxWaitMessage characters, templated like an end's reason, settings
+//     allowed), rendered when the wait opens and shown as plain text above
+//     the buttons; a message on a wait without one is a problem.
+//   - delay: pauses the run for a fixed time, written as a bare duration
+//     (delay: 2h, or "{{ settings.hours }}h"), 1m to 365d like a wait's
+//     timeout; its outcome is elapsed. Not in finally nor in a lane.
 //   - repeat: runs its steps at most max (1 to 100) times, until its until
 //     condition holds after an iteration. Its outcome is until or max.
 //     cancel_on on a repeat cancels the run only while it is inside it
@@ -162,7 +179,8 @@
 // text its text (scalars only), and a list setting placed as an element of
 // a list is spliced into it. References work in any step input (a literal
 // one too: the expansion is the literal), in from (logins or text), in a
-// wait's timeout ("{{ settings.days }}d") and in a condition's is, in and
+// wait's timeout ("{{ settings.days }}d") and message, in a delay
+// ("{{ settings.hours }}h") and in a condition's is, in and
 // contains. A condition on field
 // settings.<name> is a problem at its field, and so is an if on a trigger
 // or a matcher (a cancel_on or wait case entry); both say to delete the
@@ -252,7 +270,8 @@
 // once_per to event and if_running to allow (runs go side by side; skip
 // and replace stay available). Validate refuses mixing them with repository
 // triggers, cancel_on (also in repeats), once_per item or
-// head, item.* references, waits without of, step types that need the
+// head, item.* references, wait cases without of (dashboard.answered
+// excepted: it is about the run itself), step types that need the
 // item (unless their on input names an item an earlier step produced) and
 // step types that need a repository without their repository input naming
 // one (an agent with workspace: none needs none, and then takes neither a
@@ -261,6 +280,24 @@
 // (ParseFields, FillForm, TypeFields and TypeForm) are typed as declared.
 // A webhook trigger needs an id (EventType.NeedsID); TriggerKey names every
 // trigger (its id, or event#index).
+//
+// workflow.call (CallStep) hands values to another workflow's form, from a
+// run with or without an item. Its inputs input maps field names to values
+// of type data, so Validate checks only that the keys are field names and
+// that each value is one; the target's form is outside the definition, so
+// Calls lists every call with each value typed at the step's place (the
+// type of an exact reference, text for text with templates, whether data
+// from outside is placed) and CheckCall judges them against the form's
+// fields by the rules of a step input: a written-out value through the
+// form's own check (Field.check, the one FillForm runs), a reference by
+// assignable, data never into a choice, text with templates never into a
+// number or boolean, and every required field given. FormTrigger and
+// FormFields read a target's form. In the started run event.inputs are
+// typed as the fields declare whoever filled them: a text field is text,
+// the class model output has, never a login, label list, branch or
+// repository, and since every reference to it is a template it is fenced
+// for agents and defused in comments, so values another run hands over
+// (a webhook's body, a model's answer) meet the care untrusted text gets.
 //
 // TypeData is data from outside, a webhook's body: assignable only to
 // text, number and boolean inputs and prompt values, never to a login,
@@ -309,7 +346,10 @@
 // StepAt finds a step by the path the engine stores for it.
 //
 // Templates returns the built-in definitions (templates/*.yaml): review,
-// triage, enrichment, the three fix templates and the general ones. What a
+// triage, enrichment, the three fix templates and the general ones (issue
+// assistant, pull summary, pull labeler, docs after merge, needs-info
+// reminder, task to pull request, note to issue, alert to issue, weekly docs,
+// question to chat, scheduled report, scheduled check, webhook to chat). What a
 // template does is set by its steps and events, not by a setting: the triage and
 // enrichment templates have no settings, and their YAML comments show the
 // writing steps an author adds (the issue type, labels and assignee before
@@ -321,5 +361,10 @@
 // several places share or the author must fill in: review's
 // request_changes, the fix templates' approvers, instructions,
 // protected_paths, max_changed_files and plan_expiry_days; everything else
-// is a step input, left out where it equals the default.
+// is a step input, left out where it equals the default. Two scheduled
+// templates read the state of a repository through forge.list_items:
+// issue-digest hands the list of open issues to an agent without a
+// workspace, and stale-pulls posts the pull requests nobody updated for
+// stale_after days to a chat, through a branch on the list's count and
+// without a model.
 package workflow

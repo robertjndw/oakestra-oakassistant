@@ -121,6 +121,29 @@ describe('what a step can read', () => {
     expect(outputsOf(catalog, { ...step, with: { ...step.with, tools: 'edit' } }).map((n) => n.path)).toContain('steps.a.changes');
   });
 
+  it('gives a delay only its state and the outcome elapsed, like the server records it', () => {
+    const nodes = outputsOf(catalog, { id: 'cool_down', delay: '2h' });
+    expect(nodes.map((n) => n.path)).toEqual(['steps.cool_down.outcome', 'steps.cool_down.state']);
+    expect(nodes[0]!.enum).toEqual(['elapsed']);
+    // A delay emptied while being edited is still a delay.
+    expect(outputsOf(catalog, { id: 'cool_down', delay: '' })[0]!.enum).toEqual(['elapsed']);
+  });
+
+  it('lets a step after a wait read who answered on the run page and the note', () => {
+    const d: WorkflowDefinition = {
+      name: 'n',
+      triggers: [{ event: 'manual.started' }],
+      steps: [
+        { id: 'ask', wait: { for: { approved: [{ event: 'dashboard.answered' }], rejected: [{ event: 'dashboard.answered' }] }, timeout: '1d', message: 'Go?' } },
+        { id: 'tell', uses: 'notify.send' },
+      ],
+    };
+    const nodes = flatten(dataAt(d, catalog, 'steps[1]'));
+    expect(nodes.find((n) => n.path === 'steps.ask.event.by')).toMatchObject({ type: 'login' });
+    expect(nodes.find((n) => n.path === 'steps.ask.event.note')).toMatchObject({ type: 'string' });
+    expect(nodes.find((n) => n.path === 'steps.ask.outcome')!.enum).toEqual(['approved', 'rejected']);
+  });
+
   it('finds a path below open data, of the type the open data holds', () => {
     const hook: WorkflowDefinition = { name: 'h', triggers: [{ event: 'webhook.received' }], steps: [{ id: 'x', uses: 'notify.send' }] };
     const groups = dataAt(hook, catalog, 'steps[0]');
@@ -128,7 +151,7 @@ describe('what a step can read', () => {
     expect(findData(groups, 'event.nothing')).toBeUndefined();
   });
 
-  it.each(['review', 'triage', 'enrichment', 'fix-with-approval', 'alert-to-issue', 'weekly-docs', 'question-to-chat'])('finds every field the %s template reads', (id) => {
+  it.each(['review', 'triage', 'enrichment', 'fix-with-approval', 'alert-to-issue', 'weekly-docs', 'question-to-chat', 'pull-summary', 'docs-after-merge', 'task-to-pull', 'pull-labeler', 'needs-info-reminder', 'scheduled-check', 'webhook-to-chat', 'note-to-issue', 'issue-digest', 'stale-pulls', 'alert-to-issue-approved'])('finds every field the %s template reads', (id) => {
     const def = templateDefinition(id);
     const settings = new Set(Object.keys(def.settings ?? {}).map((n) => `settings.${n}`));
     for (const { path } of listSteps(def)) {
@@ -141,5 +164,12 @@ describe('what a step can read', () => {
         expect(findData(groups, p), `${path}: ${p}`).toBeDefined();
       }
     }
+  });
+});
+
+describe('workflow.call outputs', () => {
+  it('gives the started run and whether it started', () => {
+    const out = outputsOf(catalog, { id: 'go', uses: 'workflow.call' });
+    expect(out.map((n) => [n.path, n.type])).toEqual(expect.arrayContaining([['steps.go.run_id', 'string'], ['steps.go.started', 'boolean']]));
   });
 });

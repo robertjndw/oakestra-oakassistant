@@ -19,7 +19,7 @@ describe('uniqueName', () => {
 
 describe('the templates', () => {
   it('are the ones the server has, and only those with shared values have settings', () => {
-    expect(all.map((t) => t.id)).toEqual(['review', 'triage', 'enrichment', 'plan-fix', 'fix-with-approval', 'fix-now']);
+    expect(all.map((t) => t.id)).toEqual(['review', 'triage', 'enrichment', 'plan-fix', 'fix-with-approval', 'fix-now', 'pull-summary', 'docs-after-merge', 'pull-labeler', 'needs-info-reminder']);
     const names = (id: string) => Object.keys(pick(id).definition.settings ?? {});
     expect(names('triage')).toEqual([]);
     expect(names('enrichment')).toEqual([]);

@@ -264,14 +264,15 @@ steps:
   - {uses: forge.open_pull, with: {repository: github:o/docs, changes: '{{ steps.w.changes }}', title: t}}
   - {uses: forge.comment, with: {body: x}}
   - {uses: workflow.start, with: {workflow: Other}}
+  - {uses: forge.list_items, with: {repository: github:o/private}}
 `)
 	d, err := workflow.DecodeYAML(b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []workflow.Flow{
-		{Run: "github:o/app", Reads: []string{"github:o/app", "github:o/docs"}, Writes: []string{"github:o/app", "github:o/docs"}},
-		{Run: "github:o/lib", Reads: []string{"github:o/docs", "github:o/lib"}, Writes: []string{"github:o/docs", "github:o/lib"}},
+		{Run: "github:o/app", Reads: []string{"github:o/app", "github:o/docs", "github:o/private"}, Writes: []string{"github:o/app", "github:o/docs"}},
+		{Run: "github:o/lib", Reads: []string{"github:o/docs", "github:o/lib", "github:o/private"}, Writes: []string{"github:o/docs", "github:o/lib"}},
 	}
 	if got := workflow.Repositories(d, blocks.MustCatalog()); !reflect.DeepEqual(got, want) {
 		t.Errorf("Repositories = %+v, want %+v", got, want)

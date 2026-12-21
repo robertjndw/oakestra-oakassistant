@@ -74,7 +74,7 @@ func TestBlocks(t *testing.T) {
 			t.Errorf("event %s: title %q, category %q, icon %q, description %q", e.Name, e.Title, e.Category, e.Icon, e.Description)
 		}
 		if !slices.Contains([]string{workflow.SourceRepository, workflow.SourceWorkflow, workflow.SourceWebhook,
-			workflow.SourceSchedule, workflow.SourceManual}, e.Source) {
+			workflow.SourceSchedule, workflow.SourceManual, workflow.SourceDashboard}, e.Source) {
 			t.Errorf("event %s: source %q", e.Name, e.Source)
 		}
 		checkInputs(t, e.Name, e.Inputs)
@@ -132,7 +132,7 @@ func TestCatalogOrder(t *testing.T) {
 	for _, st := range MustCatalog().Steps {
 		ids = append(ids, st.ID)
 	}
-	want := []string{"agent.run", "http.request", "notify.send", "workflow.start", "forge.comment", "forge.add_labels", "forge.assign",
+	want := []string{"agent.run", "http.request", "notify.send", "workflow.start", "workflow.call", "forge.list_items", "forge.comment", "forge.add_labels", "forge.assign",
 		"forge.unassign_assistant", "forge.set_issue_type", "forge.open_issue", "forge.open_pull", "review.run", "review.post", "triage.run",
 		"triage.post", "enrich.run", "fix.plan", "fix.post_plan", "fix.implement", "fix.answer_feedback", "fix.push_and_reply", "fix.hand_over", "fix.post_status"}
 	if !slices.Equal(ids, want) {

@@ -210,7 +210,7 @@ expect 404 "POST /jobs (jobs are started through POST /workflows/{id}/runs)"
 acall GET /workflow-templates
 expect 200 "GET /workflow-templates"
 printf '%s' "$body" >"$tmp/templates.json"
-[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","enrichment","fix-now","fix-with-approval","issue-assistant","plan-fix","question-to-chat","review","scheduled-report","triage","weekly-docs"]' ] ||
+[ "$(jq -c '[.[].id] | sort' "$tmp/templates.json")" = '["alert-to-issue","alert-to-issue-approved","docs-after-merge","enrichment","fix-now","fix-with-approval","issue-assistant","issue-digest","needs-info-reminder","note-to-issue","plan-fix","pull-labeler","pull-summary","question-to-chat","review","scheduled-check","scheduled-report","stale-pulls","task-to-pull","triage","webhook-to-chat","weekly-docs"]' ] ||
   fail "unexpected workflow templates: $(jq -c '[.[].id]' "$tmp/templates.json")"
 jq -e 'all(.[]; (.name | length > 0) and (.description | length > 0) and (.yaml | length > 0) and (.definition.steps | length > 0))' "$tmp/templates.json" >/dev/null ||
   fail "a template lacks a name, description, YAML or steps: $body"
@@ -686,7 +686,7 @@ two_polls() {
 
 # The templates without an item name placeholders (a repository, a chat integration) that
 # exist nowhere, so a save is refused with a problem that points at the setting.
-for id in alert-to-issue weekly-docs question-to-chat scheduled-report; do
+for id in alert-to-issue alert-to-issue-approved weekly-docs question-to-chat scheduled-report scheduled-check webhook-to-chat task-to-pull note-to-issue issue-digest stale-pulls; do
   acall POST /workflows/validate "$(jq -c --arg id "$id" '.[] | select(.id == $id) | {definition}' "$tmp/templates.json")"
   expect 200 "validating template $id as shipped"
   jq -e '(.problems | length > 0) and (.problems | all(.path | startswith("settings")))' <<<"$body" >/dev/null ||
@@ -725,14 +725,15 @@ done
 step "integrations: an HTTP API and a Mattermost webhook, both on the private network, secrets stored and never returned"
 
 # With its placeholders filled in, each of those templates is accepted.
-for id in alert-to-issue weekly-docs question-to-chat scheduled-report; do
+for id in alert-to-issue alert-to-issue-approved weekly-docs question-to-chat scheduled-report scheduled-check webhook-to-chat task-to-pull note-to-issue issue-digest stale-pulls; do
   acall POST /workflows/validate "$(jq -c --arg id "$id" --arg r "$fref" '.[] | select(.id == $id) | .definition
     | (if .settings.repository then .settings.repository.value = $r else . end)
-    | (if .settings.chat then .settings.chat.value = "smoke-chat" else . end) | {definition: .}' "$tmp/templates.json")"
+    | (if .settings.chat then .settings.chat.value = "smoke-chat" else . end)
+    | (if .settings.service then .settings.service.value = "smoke-api" else . end) | {definition: .}' "$tmp/templates.json")"
   expect 200 "validating template $id with its settings filled"
   [ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "template $id with its settings filled has problems: $body"
 done
-step "templates: the four without an item are refused at their placeholders and accepted once filled"
+step "templates: the eleven without an item are refused at their placeholders and accepted once filled"
 
 # Webhook: an alert becomes an issue, then the team's API and chat are told in two lanes.
 cat >"$tmp/alert.yaml" <<YAML

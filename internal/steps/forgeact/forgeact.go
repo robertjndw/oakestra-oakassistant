@@ -16,6 +16,7 @@ const (
 	OpenPullStep     = "forge.open_pull"
 	UnassignStep     = "forge.unassign_assistant"
 	OpenIssueStep    = "forge.open_issue"
+	ListItemsStep    = "forge.list_items"
 )
 
 // target is the issue or pull request an action writes to: the on input, or

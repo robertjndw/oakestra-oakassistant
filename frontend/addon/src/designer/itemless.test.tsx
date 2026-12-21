@@ -255,6 +255,8 @@ describe('what a lane or finally may hold', () => {
       { id: 'rep_ok', repeat: { max: 2, steps: [{ id: 'x', uses: 'agent.run' }] } },
       { id: 'par', parallel: { lanes: [{ name: 'one', steps: [{ id: 'l1', uses: 'agent.run' }] }, { name: 'two', steps: [{ id: 'l2', uses: 'agent.run' }] }] } },
       { id: 'br', branch: { cases: [{ name: 'c', steps: [{ id: 'e', end: { state: 'done' } }] }] } },
+      { id: 'pause', delay: '2h' },
+      { id: 'rep_pause', repeat: { max: 2, steps: [{ id: 'inner_pause', delay: '{{ settings.hours }}h' }] } },
     ],
   });
   const lane = 'steps[4].parallel.lanes[0].steps';
@@ -269,6 +271,16 @@ describe('what a lane or finally may hold', () => {
     expect(placementRefusal(lanes.steps[1]!, 'steps')).toBeUndefined();
   });
 
+  it('refuses a delay in a lane and in finally like a wait, also inside a container', () => {
+    expect(placementRefusal(lanes.steps[6]!, lane)).toMatch(/this delay/);
+    expect(placementRefusal(lanes.steps[7]!, lane)).toMatch(/inside this delay/);
+    expect(placementRefusal(lanes.steps[6]!, 'finally')).toMatch(/finally steps hold only/);
+    expect(placementRefusal(lanes.steps[6]!, 'steps[3].repeat.steps')).toBeUndefined();
+    expect(moveStep(lanes, 'steps[6]', lane, 0)).toBeUndefined();
+    expect(moveStep(lanes, 'steps[6]', 'finally', 0)).toBeUndefined();
+    expect(moveStep(lanes, 'steps[6]', 'steps[3].repeat.steps', 0)).toBeDefined();
+  });
+
   it('refuses the move itself, not only the palette', () => {
     expect(moveStep(lanes, 'steps[1]', lane, 1)).toBeUndefined();
     expect(moveStep(lanes, 'steps[2]', lane, 1)).toBeUndefined();
@@ -276,11 +288,11 @@ describe('what a lane or finally may hold', () => {
     expect(moveStep(lanes, 'steps[0]', lane, 1)).toBeDefined();
   });
 
-  it('offers the palette the same: no wait, end or parallel in a lane or a repeat in it, no wait, repeat or end in finally', () => {
+  it('offers the palette the same: no wait, delay, end or parallel in a lane or a repeat in it, no wait, delay, repeat or end in finally', () => {
     const blocked = (list: string) => paletteEntries(lanes, catalog, list).filter((e) => e.disabled && e.id.startsWith('control:')).map((e) => e.id);
-    expect(blocked(lane)).toEqual(['control:filter', 'control:wait', 'control:parallel', 'control:end']);
+    expect(blocked(lane)).toEqual(['control:filter', 'control:wait', 'control:delay', 'control:parallel', 'control:end']);
     expect(blocked('steps[3].repeat.steps')).toEqual([]);
-    expect(blocked('finally')).toEqual(['control:filter', 'control:wait', 'control:repeat', 'control:end']);
+    expect(blocked('finally')).toEqual(['control:filter', 'control:wait', 'control:delay', 'control:repeat', 'control:end']);
   });
 });
 
@@ -317,5 +329,17 @@ describe('a free JSON body', () => {
     expect(seen.at(-1)?.steps[0]?.with?.body).toBe('{{ event.body }}');
     fireEvent.change(body, { target: { value: '' } });
     expect(seen.at(-1)?.steps[0]?.with).not.toHaveProperty('body');
+  });
+});
+
+describe('workflow.call', () => {
+  it('is offered in a workflow without an item, and in one with', () => {
+    const itemless = def({ triggers: [{ event: 'webhook.received' }] });
+    const withItem = def({ triggers: [repo({ repositories: [], events: [{ event: 'issue.opened' }] })] });
+    for (const d of [itemless, withItem]) {
+      const entry = paletteEntries(d, catalog, 'steps').find((e) => e.id === 'step:workflow.call');
+      expect(entry).toBeDefined();
+      expect(entry!.disabled).toBeUndefined();
+    }
   });
 });

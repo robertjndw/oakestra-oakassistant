@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -13,6 +14,13 @@ import (
 // Validate hands back the input in both encodings, as written: the
 // built-in templates (which carry settings references and, with no
 // repository filled in, problems) must survive the round trip unchanged.
+// sameJSON compares two encodings by value: the response writer escapes <, >
+// and & (a list<string> output type) where the canonical encoding does not.
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
 func TestValidateReturnsBothEncodings(t *testing.T) {
 	e := newFlowEnv(t)
 	sawSettings := false
@@ -36,7 +44,7 @@ func TestValidateReturnsBothEncodings(t *testing.T) {
 				}
 				var vr validateJSON
 				mustDecode(t, raw, &vr)
-				if !bytes.Equal(vr.Definition, canonical) {
+				if !sameJSON(vr.Definition, canonical) {
 					t.Errorf("%s: definition\n got %s\nwant %s", name, vr.Definition, canonical)
 				}
 				back, err := workflow.DecodeYAML([]byte(vr.YAML))

@@ -88,14 +88,17 @@ internal/workflow     workflow definitions: decode (YAML, JSON; a top-level `rep
                       picker's tabs show, a step type's presets), its events and
                       object types and the inputs step types share (no step type itself), settings and their
                       expansion (Expand), Validate, templates and conditions, the one step-tree walker (Walk,
-                      WalkList, Step.Children, StepAt; branch and parallel steps), the built-in templates (review,
+                      WalkList, Step.Children, StepAt; branch, parallel and delay steps, a wait's message and its
+                      dashboard.answered cases), the built-in templates (review,
                       triage, enrichment, plan-fix, fix-with-approval and fix-now, each holding only steps and events that can
-                      run in it and a Repository trigger naming no repository, plus issue-assistant, alert-to-issue,
-                      weekly-docs, question-to-chat and scheduled-report; a setting only where a value is shared or
+                      run in it and a Repository trigger naming no repository, plus issue-assistant, pull-summary, pull-labeler,
+                      docs-after-merge, needs-info-reminder, alert-to-issue, alert-to-issue-approved, weekly-docs, question-to-chat,
+                      scheduled-report, scheduled-check, webhook-to-chat, task-to-pull, note-to-issue, issue-digest and stale-pulls; a setting only where a value is shared or
                       must be filled in; each has a category in templates.go)
 internal/steps        the contract step types implement for the engine (Block, AgentStep, ActionStep, Env, Claim,
                       Skip/Fail/Retry, optional OutcomeChecker, TriggerObserver, Phased, Wording, InputChecker),
-                      their Registry and workflow.start's catalog entry (the engine implements it); Integrations
+                      their Registry and the catalog entries of workflow.start and workflow.call (the engine
+                      implements them); Integrations
                       (the interface to outside services cmd hands in), SendOnce, CreatedMarker
 internal/blocks       the list of every step block and every trigger, one line each: builds the workflow.Catalog
                       (with the triggers' events), the steps.Registry and the triggers.Registry, refusing duplicate
@@ -127,7 +130,8 @@ internal/steps/forgeact  forge.comment, forge.add_labels, forge.assign, forge.se
                       only, add never remove, the bot's own marked comment only, each claims before it writes;
                       open_pull validates the change set again and commits only to a branch it claimed, only
                       in the repository the change set's job checked out; open_issue is found again by its run marker
-                      after a crash)
+                      after a crash); forge.list_items only reads (open issues or pull requests, filtered after the
+                      listing, as capped text)
 internal/issuekit     what the issue step types share: ReadIssue, label helpers, HasBotComment
 internal/triageplan   triage's plan and draft, the comment rendered from a draft and the issue's current state, prompt
                       inputs, label history, outcome and options
@@ -139,8 +143,9 @@ internal/reviewfmt    review.post's layout: placement of findings, templates, ve
 internal/safetext     SafeText, NoMarkers, Code, CodeBlock, Clip, CapComment: the one copy of the text-safety
                       helpers
 internal/engine       workflow runtime: workflows and versions (Save with server-side checks, lost-update guard),
-                      trigger matching, durable runs, waits, repeats, decisions (Decider), dry runs,
-                      workflow.start, the jobs.Owner "engine", Sink and PollObserver for the poller, the watcher
+                      trigger matching, durable runs, waits, delays, dashboard answers (Answer), repeats, decisions
+                      (Decider), dry runs, workflow.start and workflow.call, the jobs.Owner "engine", Sink and
+                      PollObserver for the poller, the watcher
 internal/decider      the engine.Decider of a server: ask conditions to the decision model, else the language
                       model at temperature 0 with a strict {answer, reason}; neither answering is an error
 internal/assist       the workflow assistant: the model drafts a definition from an admin's words and asks where
@@ -170,7 +175,8 @@ internal/api          admin API under /admin/v1 (admin listener only); platforms
                       number or from a trigger with inputs, trigger secrets, backfill,
                       outcomes; a save adds the repositories its triggers name; no attach routes),
                       workflow-templates, workflow-catalog (trigger nodes, events, steps), runs (list, get, retry,
-                      cancel; a step row carries its model `usage`)
+                      cancel, answer; a step row carries its model `usage`, an open wait its message and the cases
+                      the dashboard answers)
 frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Dockerfile and nginx template. Sidebar:
                       Workflows, Runs, Integrations, Models (route `models`, the model servers; `llm-endpoints` redirects), Setup,
                       Settings. Workflows: a designer (`src/designer`)
@@ -187,7 +193,7 @@ frontend/addon        dashboard addon UI (Module Federation, prefix oas), its Do
                       overview: the switch is in its header and a trigger's live facts (`src/designer/live.ts`, webhook
                       address and secret) are on its node and in its inspector; new ones open on an unsaved draft at
                       `workflows/new?template=<id>`. Runs is the only execution list (a job is the detail of a run's
-                      step, `runs/:runId/jobs/:jobId`). Integrations has Accounts (`integrations/accounts/:id`) and
+                      step, `runs/:runId/jobs/:jobId`); a run's page answers a wait's dashboard cases with buttons. Integrations has Accounts (`integrations/accounts/:id`) and
                       Services, and a repository's settings at `integrations/repositories/:id`; the old paths
                       (connections, repositories, jobs) redirect
 oakestra-addon.json   marketplace manifest: services oas (host port 8098) and oas_ui, ui block
@@ -514,33 +520,49 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   nothing), and outcome checks run beside them. Trouble
   that will not pass by itself shows as the run's `problem` and fails its step after a day; transient
   trouble only backs it off.
-- Engine flood caps count automatic runs (running ones per repository, waiting excluded, and per
+- Engine flood caps count automatic runs (running ones per repository, waiting excluded but a run in a delay
+  included, and per
   author and hour) in the transaction that inserts the run, before any model call; comment commands
   of people with write access (narrowed by `from`, which never widens) and admin runs are manual and
   never capped. An ask condition is decided once per run, its answer stored before it is acted on;
   skipped runs are pruned after 30 days.
 - Change sets of engine jobs are kept until the step that consumes them finished or the run ended,
   then released by the sweep, also after a crash. Dry runs write nothing to the forge, reactions
-  included: their steps get a read-only forge, and a wait ends the dry run with a note.
+  included: their steps get a read-only forge, and a wait ends the dry run with a note (a delay is passed
+  at once with a note).
 - Runs without an item (no repository trigger, all triggers webhook, schedule or manual; `workflow.IsItemLess`) store `repository_id`
   NULL (`Run.RepositoryID` ""), `item_kind` '' and `item_number` 0; their jobs belong to the repository the step
   checks out, or to none (NULL). No step reads `Env.Repository`, `Env.Forge` or `Env.Item` there
   (`steps.Run.ItemLess`): a step acts only on what its repository input names, or on the item an earlier step
   produced through its on input. Validate refuses mixing repository triggers with the others, `cancel_on`, once_per item
   or head, `item.*`, waits without `of`, item steps without an on input, and repository steps without a repository
-  input (an agent with `workspace: none` excepted). `if_running` defaults to allow there.
+  input (an agent with `workspace: none` excepted). `if_running` defaults to allow there. Such runs are started by
+  their triggers, an admin, or another run's `workflow.call` through a form trigger (`manual.started`).
 - A trigger start (`triggers.Host.Start`) is one transaction: the dedupe key
   `wf|<workflow>|-|trigger:<key>|<scope>` (unique), if_running, the cap `max_auto_runs_per_workflow` (automatic
   starts only, running runs, before any model call) and a schedule's due-time move, guarded by its old value, so
   a repeated delivery, two ticks or a crash between any two statements never give two runs. A schedule's due time
   is recomputed on save and enable (from now), cleared while disabled; after downtime the missed times give one run.
+- `workflow.call` starts a workflow through its form, from a run with or without an item, in that same transaction
+  with the calling run as parent and the scope `call:<hash of run, step path, iteration>` (no attempt: a crash, a
+  replay or a person's retry finds the run it started). Its values go through the trigger's own check (`Manual`,
+  `workflow.FillForm`); Save judges them first (`workflow.Calls`, `workflow.CheckCall`: unknown or missing fields,
+  written-out values that do not fit, references of the wrong type, data from outside never into a choice) and
+  refuses a target that does not exist or has no form; a target changed since fails the step with a sentence, a
+  switched off or deleted one skips it. The started run is automatic exactly when the calling run is (capped by
+  `max_auto_runs_per_workflow`; over it the step backs off), its event has no `by`, and a run with a parent never
+  starts another (`workflow.start` and `workflow.call` are skipped there), so workflows never chain or loop. The
+  caller's reads are judged against what the target writes (`allow_private_to_public` of the caller; Save and again
+  at run time with today's visibility; unknown fails closed), a target that sends to a service is a warning.
+  `event.inputs` is typed per field and every reference to it is templated, so whoever filled the form, agents get
+  it fenced and comments defuse it. Dry runs start nothing.
 - A webhook accepts nothing until an admin set its secret (at least 24 characters), sealed through
   `store.SecretBox` with associated data `workflow_triggers.secret:<id>`, never returned or logged. Rate limits
   (per address, plus one shared by every address that has not accepted a call yet, so made-up addresses cannot shut out webhooks in use; bounded memory) and the 256 KiB body cap apply before any database work; the
   credential (Bearer or `X-Hub-Signature-256`) is compared in constant time; unknown, disabled, deleted and
   secret-less addresses answer the same 404; no credential or raw header is stored. The public id is random and
   says nothing about the workflow.
-- `data` (a webhook's body) is assignable only to text, number, boolean and data inputs (http.request's body) and prompt values, never to a
+- `data` (a webhook's body) is assignable only to text, number, boolean and data inputs (http.request's body, workflow.call's inputs, whose values the target's form then types: never a choice) and prompt values, never to a
   login, label, branch, repository, issue, pull, command or an input with an enum or format, not even inside
   templated text; a runtime shape that does not fit fails the step with a sentence (`workflow.MismatchError`). It is
   fenced for agents, goes through `SafeText` in comments and is fenced and capped for ask conditions.
@@ -629,6 +651,26 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   bounded, at most 20 fields, never `decisions`), checked when posted, before Finalize and in Finalize; its
   output output is never rendered. An empty change set is no changes output and a note, so the steps that
   need it skip.
+- `forge.list_items` writes nothing and declares `Reads`, so its repository counts as read in the private-to-public
+  and integration checks. Its `items` output is text built on the server (titles and excerpts through `safetext.Line`,
+  logins and labels as code spans, at most 100 items and 24 KiB) and is not `Rendered`: issue text from the public reaches
+  a model only fenced, as any templated value, and `forge.comment` defuses it again.
+- A `delay` step (`delay: 2h`, 1m to 365d, settings allowed, an id required, never in `finally` or a lane) writes
+  its row (kind `delay`, state `waiting`) with its deadline and parks the run until then; the run stays `running`,
+  so it keeps its flood-cap slot (a delay first must not let capped triggers pile up runs that wake together), and
+  no event is offered to it. Its end (outcome `elapsed`) is one transaction guarded by the row waiting and the run
+  running, so a cancel, a `cancel_on` case or a workflow delete in between wins; the deadline is the row's, so a
+  restart resumes it. A retry starts a cancelled delay over; a dry run passes it with a note.
+- `dashboard.answered` (`workflow.EventDashboardAnswered`, a `Dashboard` event) exists only in wait cases, without
+  `of` or `from`, in runs with or without an item (exempt from the item-less `of` rule); each case holding it is a
+  button on the run's page. `POST /admin/v1/runs/{id}/answer` (admin only, admin listener only) takes `{step, case,
+  note?}`; `engine.Answer` consumes it like any wait event in one transaction guarded by that wait's row still
+  waiting, its deadline not passed and the run waiting, under trigger id `dashboard:<row>` in `run_events`, so a
+  cancel, a timeout (also one the tick has not written yet) or an earlier answer wins (409); a case that is not a
+  dashboard case of that wait is a 422 that changes nothing. The event holds `by` (the admin's name from `auth`)
+  and `note` (at most 1000 characters, no control characters but line breaks and tabs), which is typed text: fenced
+  for agents, defused in comments, never a login, label, branch or repository. The wait's `message` is rendered once
+  when it opens, stored in the row's inputs and shown by the dashboard as plain text, never as HTML or markdown.
 - The workflow assistant (`POST /admin/v1/workflows/assist`, package `assist`) is admin only and stores nothing.
   The model sees the names of accounts, repositories and integrations, never an address, a config or a secret;
   the admin's messages are its instruction and the current draft and the names are fenced data. Its output is

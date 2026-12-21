@@ -46,6 +46,7 @@ type Engine interface {
 	RunsOfJobs(ctx context.Context, jobIDs []string) (map[string]string, error)
 	Retry(ctx context.Context, runID string) (engine.Run, error)
 	Cancel(ctx context.Context, runID, by string) (engine.Run, error)
+	Answer(ctx context.Context, req engine.AnswerRequest) (engine.Run, error)
 	SuccessfulDryRun(ctx context.Context) (bool, error)
 }
 

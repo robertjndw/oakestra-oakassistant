@@ -369,7 +369,7 @@ func (d *decoder) steps(m map[string]any, key, path string) []Step {
 }
 
 func (d *decoder) step(v any, path string) Step {
-	m := d.object(v, path, "A step", "id", "uses", "with", "if", "on_failure", "wait", "repeat", "end", "branch", "parallel")
+	m := d.object(v, path, "A step", "id", "uses", "with", "if", "on_failure", "wait", "delay", "repeat", "end", "branch", "parallel")
 	if m == nil {
 		return Step{}
 	}
@@ -391,6 +391,9 @@ func (d *decoder) step(v any, path string) Step {
 	}
 	if w, ok := m["wait"]; ok {
 		s.Wait = d.wait(w, join(path, "wait"))
+	}
+	if dv, ok := m["delay"]; ok {
+		s.Delay = d.delay(dv, join(path, "delay"))
 	}
 	if r, ok := m["repeat"]; ok {
 		s.Repeat = d.repeat(r, join(path, "repeat"))
@@ -455,11 +458,11 @@ func (d *decoder) parallel(v any, path string) *Parallel {
 }
 
 func (d *decoder) wait(v any, path string) *Wait {
-	m := d.object(v, path, "wait", "for", "timeout", "on_timeout")
+	m := d.object(v, path, "wait", "for", "timeout", "on_timeout", "message")
 	if m == nil {
 		return &Wait{}
 	}
-	w := &Wait{For: d.cases(m, "for", path), OnTimeout: d.str(m, "on_timeout", path)}
+	w := &Wait{For: d.cases(m, "for", path), OnTimeout: d.str(m, "on_timeout", path), Message: d.str(m, "message", path)}
 	if w.OnTimeout == "" {
 		w.OnTimeout = OnTimeoutEnd
 	}
@@ -473,6 +476,24 @@ func (d *decoder) wait(v any, path string) *Wait {
 		w.Timeout = t
 	}
 	return w
+}
+
+// delay reads a delay's duration: text such as 2h, or one built from
+// settings such as "{{ settings.hours }}h".
+func (d *decoder) delay(v any, path string) *Delay {
+	s, ok := v.(string)
+	switch {
+	case !ok:
+		d.ps.add(path, "delay is a duration such as 30m, 2h or 1d, not %s.", describe(v))
+		return &Delay{}
+	case strings.Contains(s, "{{"):
+		return &Delay{Template: s}
+	}
+	t, err := ParseDuration(s)
+	if err != nil {
+		d.ps.add(path, "%s", sentence(err.Error()))
+	}
+	return &Delay{Duration: t}
 }
 
 func (d *decoder) repeat(v any, path string) *Repeat {

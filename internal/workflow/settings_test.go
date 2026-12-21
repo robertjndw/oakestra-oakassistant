@@ -411,10 +411,17 @@ func mustDecode(t *testing.T, src string) *workflow.Definition {
 // something before the workflow is saved (a repository, an integration):
 // empty, they are refused with a sentence that names the setting.
 var templatePlaceholders = map[string][]string{
-	"alert-to-issue":   {"repository", "chat"},
-	"weekly-docs":      {"repository"},
-	"question-to-chat": {"chat"},
-	"scheduled-report": {"repository", "chat"},
+	"alert-to-issue":          {"repository", "chat"},
+	"alert-to-issue-approved": {"repository", "chat"},
+	"weekly-docs":             {"repository"},
+	"question-to-chat":        {"chat"},
+	"scheduled-report":        {"repository", "chat"},
+	"scheduled-check":         {"service", "chat"},
+	"webhook-to-chat":         {"chat"},
+	"task-to-pull":            {"repository"},
+	"note-to-issue":           {"repository"},
+	"issue-digest":            {"repository", "chat"},
+	"stale-pulls":             {"repository", "chat"},
 }
 
 func TestTemplatePlaceholdersAreRefusedEmpty(t *testing.T) {

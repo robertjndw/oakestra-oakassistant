@@ -1,0 +1,61 @@
+{
+  "name": "Pull request summary",
+  "description": "Comments a short summary of what a pull request changes and what a reviewer should look at.",
+  "triggers": [
+    {
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "pull.opened"
+          },
+          {
+            "event": "pull.ready_for_review"
+          }
+        ]
+      }
+    }
+  ],
+  "once_per": "item",
+  "if_running": "skip",
+  "if": {
+    "all": [
+      {
+        "field": "item.draft",
+        "is": false
+      },
+      {
+        "field": "item.by_assistant",
+        "is": false
+      },
+      {
+        "field": "item.state",
+        "is": "open"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "summarize",
+      "uses": "agent.run",
+      "with": {
+        "context": [
+          "item",
+          "item.diff"
+        ],
+        "output": {
+          "summary": "string"
+        },
+        "prompt": "Summarize this pull request for the people who will review it. Use the description and the diff, and look at the surrounding code where the diff is not enough.\n\nWrite two short parts. First, what the change does and why, in a few sentences. Second, what a reviewer should look at: the riskiest or least obvious parts, behaviour that changes for users, and anything that looks untested. Be specific and name files. If the description and the diff disagree, say so. Do not review line by line and do not invent anything you cannot see."
+      }
+    },
+    {
+      "id": "post",
+      "uses": "forge.comment",
+      "with": {
+        "body": "{{ steps.summarize.output.summary }}",
+        "marker": "summary"
+      }
+    }
+  ]
+}

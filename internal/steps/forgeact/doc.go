@@ -1,7 +1,8 @@
 // Package forgeact holds the generic action step types that write to a
 // repository, an issue or a pull request: forge.comment, forge.add_labels,
 // forge.assign, forge.set_issue_type, forge.open_issue, forge.open_pull and
-// forge.unassign_assistant. Each is safe on its own, whatever feeds it:
+// forge.unassign_assistant, plus forge.list_items, which only reads. Each is
+// safe on its own, whatever feeds it:
 //
 //   - A label or issue type is checked against the repository's list at
 //     write time (never created), an assignee against its assignable users
@@ -62,9 +63,23 @@
 //     run, so the engine never lets an issue the assistant opened in a run
 //     start that run's workflow again (no loop through issue.opened);
 //     commands are only read from comments, never from an issue's text.
+//   - forge.list_items reads the open issues or pull requests of its target
+//     repository (its repository input, else the run's) through the
+//     forge's listings and writes nothing, so it runs as it is in a dry run
+//     and saves no claim. Its filters (labels, without_labels, idle_days,
+//     unassigned for issues, skip_drafts for pulls; CheckInputs refuses the
+//     two on the wrong kind) apply after the listing, and its items output
+//     is text: one line per item, titles and excerpts through
+//     safetext.Line, logins and labels as code spans, at most limit
+//     (MaxListLimit) items and MaxListText bytes, with truncated set when
+//     the forge's page cap, the limit or the size cap left items out. The
+//     output is not marked Rendered, so forge.comment defuses it again and
+//     an agent's prompt fences it like any templated value; it declares
+//     Reads, so the engine counts its repository as read when it judges
+//     private content flowing to a public place or an integration.
 //
 // CommentBlock, AddLabelsBlock, AssignBlock, UnassignBlock,
-// SetIssueTypeBlock, OpenIssueBlock and OpenPullBlock return the seven step types as
+// SetIssueTypeBlock, OpenIssueBlock, OpenPullBlock and ListItemsBlock return the eight step types as
 // steps.Block values: each catalog entry (inputs, outputs, title, category,
 // icon, what a run needs) beside its implementation; internal/blocks lists
 // them.

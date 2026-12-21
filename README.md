@@ -332,7 +332,8 @@ the addon's database, not in your repositories, and it is global. A workflow has
   model answers;
 - **steps** that run in order: a step type from the catalog (review a pull request, post a
   comment, add labels, run your own agent task, open a pull request), a **wait** for a person or
-  an event, a **repeat**, or an early **end**;
+  an event (also an answer given with a button on the run's page), a **delay**, a **repeat**, or
+  an early **end**;
 - optional **finally** steps that run when the run ended, however it ended.
 
 Every save makes a new, immutable **version**. A run keeps the version it started with, so
@@ -427,19 +428,34 @@ Every repository template starts with one Repository trigger that names no repos
 the repositories it works on. The review template starts only on a request until you add the
 pull request events.
 
-One more works on issues: `issue-assistant` (Issue assistant) answers a new issue, or `/oak ask`,
-with one comment. It uses the plain Agent step, so you can change what it does by editing the prompt.
+More use the plain Agent step, so you can change what they do by editing the prompt. They have a
+Repository trigger that names no repository, like the ones above:
 
-Four templates show what workflows without an item can do. Like the others they are saved
-disabled; their placeholders are settings (`repository`, `chat`) whose example values name nothing
-that exists, so saving is refused until you fill them in, and the error names the setting.
+| Template | Starts on | What it does |
+| --- | --- | --- |
+| `issue-assistant` (Issue assistant) | an issue is opened, `/oak ask` | One new comment that answers the issue from the issue and the code. |
+| `pull-summary` (Pull request summary) | a pull request is opened or a draft is marked ready | One comment (marker `summary`), edited in place on later runs: what the change does and what a reviewer should look at. Drafts and the assistant's own pull requests are skipped. |
+| `pull-labeler` (Pull request labeler) | a pull request is opened | An agent picks labels from what the pull request changes and `forge.add_labels` adds them. Only labels the repository already lists are added, and none is ever removed. |
+| `docs-after-merge` (Docs after merge) | a pull request is merged | An editing agent updates the documentation for what was merged and `forge.open_pull` proposes it as a draft pull request. Pull requests the assistant opened do not start it. |
+| `needs-info-reminder` (Needs-info reminder) | an issue is updated and carries the `needs_info_label` setting | The run waits `days` days for a comment (or the issue closing); on a timeout, `forge.comment` posts one reminder. The run sees the issue as it was when it started, so removing the label does not stop it. |
+
+Eleven templates show what workflows without an item can do. Like the others they are saved
+disabled; their placeholders are settings (`repository`, `chat`, `service`) whose example values name
+nothing that exists, so saving is refused until you fill them in, and the error names the setting.
 
 | Template | Starts on | What it does |
 | --- | --- | --- |
 | `alert-to-issue` (Alert to issue) | a call to the workflow's webhook | A model reads the alert without any repository; when a person has to act, a `branch` opens an issue in the `repository` setting and tells the `chat` integration about it. |
+| `alert-to-issue-approved` (Alert to issue, approved) | a call to the workflow's webhook | The same, but the run first waits up to two days for an admin to press approved or rejected on the run's page, which shows the drafted title; only an approval opens the issue and tells the chat. |
 | `weekly-docs` (Weekly docs pull request) | Mondays at 6:00 UTC | An editing agent fixes the documentation of the `repository` setting and `forge.open_pull` proposes it as a draft pull request on a branch of its own. |
 | `question-to-chat` (Question to chat) | an admin's form on the workflow page | A model answers the question without any repository and `notify.send` posts the answer to the `chat` integration. |
 | `scheduled-report` (Scheduled report) | Mondays at 7:00 UTC | An agent reads the `repository` setting and writes the report its prompt asks for, and `notify.send` posts it to the `chat` integration. |
+| `scheduled-check` (Scheduled check) | every hour | `http.request` makes one GET to the `path` of the `service` integration, a model without any repository decides from the answer whether there is a problem, and only then a `branch` sends `notify.send` to the `chat` integration. |
+| `webhook-to-chat` (Webhook to chat) | a call to the workflow's webhook | A model summarizes the body in two or three sentences without any repository and `notify.send` posts it to the `chat` integration. |
+| `task-to-pull` (Task to pull request) | an admin's form on the workflow page | An editing agent does the task in the `repository` setting and `forge.open_pull` proposes the result as a draft pull request. It never merges. |
+| `note-to-issue` (Note to issue) | an admin's form on the workflow page | A model turns the rough note into a clear title and description without any repository and `forge.open_issue` opens the issue in the `repository` setting. |
+| `issue-digest` (Issue digest) | Mondays at 7:00 UTC | `forge.list_items` lists the open issues of the `repository` setting, an agent without a workspace writes a digest from the list (new, stuck, needs an owner), and `notify.send` posts it to the `chat` integration. |
+| `stale-pulls` (Stale pull requests) | Mondays at 8:00 UTC | `forge.list_items` lists the open pull requests of the `repository` setting nobody updated for `stale_after` days (drafts left out), and a `branch` posts them to the `chat` integration only when there are any. No model is involved. |
 
 ### Making a template do more
 
@@ -558,7 +574,9 @@ picks its model),
 `GET/PUT/DELETE /workflows/{id}`, `POST /workflows/{id}/enable` and `/disable`,
 `GET /workflows/{id}/versions`, `GET /workflows/{id}/export` (YAML), `POST /workflows/{id}/runs`,
 `GET /workflows/{id}/backfill`, `GET /workflows/{id}/outcomes`, `GET /runs`, `GET /runs/{id}`,
-`POST /runs/{id}/retry` and `/cancel`, `GET /workflow-templates` and `GET /workflow-catalog`.
+`POST /runs/{id}/retry` and `/cancel`, `POST /runs/{id}/answer` (`{step, case, note?}`: answers a
+wait's `dashboard.answered` case; 409 once the run no longer waits there), `GET /workflow-templates`
+and `GET /workflow-catalog`.
 
 Outside services that workflows send to are services, called integrations in the API (an HTTP API, or a Slack, Mattermost or
 Discord incoming webhook), kept by name with their secret sealed and never returned:
@@ -611,7 +629,7 @@ included), so nobody is notified by it, and logins, labels and file paths are sh
 **Caps.** A run that a person started (a command from someone with write access, a manual run,
 a backfill) is manual and never capped. Every other run is automatic, and automatic runs are
 capped before any model call: `max_auto_runs_per_repo` running automatic runs per repository
-(waiting runs do not count) and `max_auto_runs_per_author_hour` per author and hour (see
+(waiting runs do not count, runs in a delay do) and `max_auto_runs_per_author_hour` per author and hour (see
 [Settings](#settings)). A trigger over a cap is skipped, with a warning on the repository.
 Review requests and assignments are automatic, since the forge does not say who made them.
 `max_concurrent_jobs` and `max_concurrent_jobs_per_repo` limit how many job containers run at
@@ -636,13 +654,16 @@ day.
 - **Retry** resumes a failed or cancelled run at the step that ended it, keeping the earlier
   outputs. It is refused for a deleted workflow's run and when another live run of the workflow is on the same item.
 - **Cancel** ends a live run; its `finally` steps run.
+- **Answer**: a run that waits on `dashboard.answered` cases shows the wait's message and one
+  button per case on its page, with an optional note (admins only). The first answer counts; a
+  cancel or the wait's timeout wins over a later one.
 - A job's service on Oakestra is deleted as soon as the job ends.
 
 **Dry runs.** A dry run (admin only: `POST /admin/v1/workflows/{id}/runs` with
 `{"repository_id", "kind": "issue" or "pull", "number", "dry_run": true}`) runs the whole workflow
 on one item and shows what each writing step would have written, without writing anything to the
 forge, reactions included. A wait ends a dry run with a
-note saying what a real run would wait for. It also works on a disabled workflow, which makes it
+note saying what a real run would wait for; a delay is passed at once with a note. It also works on a disabled workflow, which makes it
 the safe way to judge a model and a definition before switching one on.
 
 **Triage existing issues (backfill).** OakAssistant only reacts to what happens after a
@@ -1040,7 +1061,8 @@ workflows, and comment commands are added there too.
 
 Three more events start a workflow from outside the forge. Their runs have **no repository and
 no item**: a workflow's triggers are either all repository triggers or all of these, and
-such a workflow has no repository trigger, no `cancel_on`, and every step that needs a
+such a workflow has no repository trigger, no `cancel_on`, wait cases need `of` (except
+`dashboard.answered`), and every step that needs a
 repository names it in its `repository` input (an `agent.run` with `workspace: none` needs none).
 `item.*` does not exist there; `event.*` holds what the trigger brings. `once_per` is `event`
 and `if_running` defaults to `allow` (runs go side by side; `skip` and `replace` still work).
@@ -1082,6 +1104,8 @@ steps:
 - **Form.** `fields` maps names to `{type, label?, description?, required?, default?, enum?, min?,
   max?, max_length?}` with type `text`, `longtext`, `choice` (with `enum`), `boolean`, `number`
   or `integer`. The workflow's run button sends `inputs`; a wrong value is refused per field.
+  Another workflow's `workflow.call` step fills the same form, checked the same way; such a run
+  has no `event.by`, and its `event.inputs` are untrusted text like any templated value.
 - `event.body` is **data from outside**: a step input that takes text, a number or a boolean may
   use it (a number or boolean must be one at run time, else the step fails), but
   never a login, label, branch, repository, issue, pull request, command or a value from a fixed
@@ -1090,7 +1114,8 @@ steps:
   runs of the workflow); runs from the form, an admin's run and dry runs are not. A dry run of a
   webhook or schedule workflow takes a sample `body`.
 - Retry, cancel, dry runs and finally work as for any run; a backfill and a run on an issue are
-  refused, and `workflow.start` cannot start or be used in such a workflow.
+  refused, and `workflow.start` cannot start or be used in such a workflow. `workflow.call` can:
+  it starts a workflow through its form from any run, with or without an item.
 
 ### Conditions
 
@@ -1151,10 +1176,10 @@ own, and `instructions`). `settings.<name>` reads a [setting](#settings-of-a-wor
 A reference to a missing value skips the step that needs it (and so on down the chain) when the
 input is required; an optional input falls back to its default or stays unset.
 
-### Steps, wait, repeat, end and finally
+### Steps, wait, delay, repeat, end and finally
 
-A step is exactly one of `uses` (a step type with its inputs under `with`), `wait`, `repeat`,
-`end`, `branch` or `parallel`. `wait`, `repeat` and `end` need an `id`. Ids are lower-case letters, digits and `_`, at most 64.
+A step is exactly one of `uses` (a step type with its inputs under `with`), `wait`, `delay`, `repeat`,
+`end`, `branch` or `parallel`. `wait`, `delay`, `repeat` and `end` need an `id`. Ids are lower-case letters, digits and `_`, at most 64.
 `on_failure: continue` on a step type step lets the run go on when it fails: its outputs are
 missing, so the steps that need them are skipped. Without it a failure fails the run.
 
@@ -1233,7 +1258,25 @@ finally:
   `early: true` on a command lets it count when it arrived while the run was busy before the
   wait opened; it is kept for the run and used once. Never put it on an approval. A wait also
   ends when its pull request was merged or closed while the run was busy, and a wait on a
-  thumbs-up whose comment was deleted ends the run quietly.
+  thumbs-up whose comment was deleted ends the run quietly. A case on `{event: dashboard.answered}`
+  is a button an admin presses on the run's page, in workflows with or without an item, without
+  `of` or `from`; an optional `message` (at most 1000 characters, templates allowed) is shown above
+  the buttons as plain text, and the event has `by` (the admin) and `note` (their optional note,
+  text that is fenced for agents and defused in comments like any other):
+
+  ```yaml
+  - id: approve
+    wait:
+      message: "Open an issue titled: {{ steps.draft.output.title }}"
+      timeout: 2d
+      for:
+        approved: [{event: dashboard.answered}]
+        rejected: [{event: dashboard.answered}]
+  ```
+- **delay** pauses the run for a fixed time: `- {id: cool_down, delay: 2h}` (a whole number of
+  `m`, `h` or `d`, 1m to 365d; a setting works as `"{{ settings.hours }}h"`). Its outcome is
+  `elapsed`. The run stays `running` while it pauses, so it keeps counting against the caps for
+  automatic runs, and a cancel or a `cancel_on` case ends it. Not in `finally` or a parallel lane.
 - **repeat** runs its steps at most `max` times, until its `until` condition holds after an
   iteration. Its outcome is `until` or `max`. It may nest three deep. `cancel_on` on a repeat
   cancels the run only while it is inside it (the fix templates: closing the issue while it plans).
@@ -1297,6 +1340,26 @@ finally:
 - **workflow.start** starts another workflow on the same item (the target needs the
   `workflow.started` trigger). A run started this way cannot start another. A target without an
   item (a webhook, schedule or form workflow) is refused when saving.
+- **workflow.call** starts another workflow through its form (a `manual.started` trigger) and
+  hands it values, from any run, so several workflows can share one, such as a "tell the team"
+  flow. It does not wait for that run:
+
+  ```yaml
+  - id: tell
+    uses: workflow.call
+    with:
+      workflow: Tell the team
+      inputs: {title: "{{ event.body.title }}", urgent: true}
+  ```
+
+  A save is refused when the target does not exist or has no form, when an input names no field,
+  a required field is missing, a written-out value does not fit its field, or data from outside
+  would fill a choice. A run that reads a private repository may not hand values to a workflow
+  that writes to a public one without `allow_private_to_public` (checked on save and again when
+  the step runs), and a target that sends to a service is a warning. Neither `workflow.start`
+  nor `workflow.call` runs in a run another workflow started: they are skipped, so workflows
+  never chain or loop. The started run is automatic, and capped by `max_auto_runs_per_workflow`,
+  when the calling run is; a target that changed since the save fails the step with a sentence.
 
 ### Step types
 
@@ -1607,6 +1670,32 @@ in between either, and commands are only read from comments, never from an issue
 
 Outputs: `issue` (issue); `number` (integer); `url` (string).
 
+##### `forge.list_items`
+
+Lists the open issues or pull requests of a repository and writes nothing, so a workflow without
+an item (a schedule, a webhook, a form) can work on the state of a repository. The filters apply
+after the code host's listing, which stops at its page cap (`truncated` says so). The list is text,
+one line per item (number, title, author, labels, assignees for issues, last update, link), with
+titles and excerpts through the same defusing as comments and logins and labels as code spans; it
+is at most 24 KiB whatever the limit. It is not a rendered output, so a comment defuses it again
+and an agent's prompt gets it fenced as data, never as instructions. Its repository counts as read
+for the private-to-public checks.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `repository` | `repository` |  | The repository to list, as account:owner/name; the run's repository when left out. Written out. |
+| `kind` | `string` | `"issues"` | Whether to list open issues or open pull requests. One of `issues`, `pulls`. |
+| `labels` | `list<string>` |  | Only items carrying every one of these labels (compared without case). At most 100 characters; at most 20 entries. |
+| `without_labels` | `list<string>` |  | Leave out items carrying any of these labels. At most 100 characters; at most 20 entries. |
+| `idle_days` | `integer` |  | Only items nobody updated for at least this many days, for stale ones. 1 to 365. |
+| `unassigned` | `boolean` | `false` | Only issues nobody is assigned to; issues only. |
+| `skip_drafts` | `boolean` | `false` | Leave out draft pull requests; pull requests only. |
+| `order` | `string` | `"newest"` | Newest first, or the ones nobody updated for the longest first. One of `newest`, `least_recently_updated`. |
+| `limit` | `integer` | `30` | The most items to list. 1 to 100. |
+| `excerpts` | `boolean` | `false` | Add the start of each item's description, one short line. |
+
+Outputs: `items` (string); `count` (integer); `truncated` (boolean).
+
 ##### `http.request`
 
 Calls an HTTP service (category Messages and alerts). The workflow names the service, called an integration in the inputs; its
@@ -1654,6 +1743,21 @@ workflow's own dedupe key. A run started this way cannot start another.
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `workflow` | `string` |  | The workflow's name. Required. Written out. At most 100 characters. |
+
+##### `workflow.call`
+
+Starts another workflow through its form (a manual.started trigger) and hands it values, which
+its run reads as event.inputs; the values are checked against the form's fields. It does not wait
+for that run. A repeated start (a crash, a replay, a retry of the calling run) never gives a
+second run, and a run another workflow started cannot start one itself.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `workflow` | `string` |  | The name of the workflow to start; it needs a form (a manual.started trigger). Required. Written out. At most 100 characters. |
+| `inputs` | `map<data>` | `{}` | The values of the form's fields, by field name. They may come from this run (an event, a step's output); the started run treats them as untrusted text, fenced for models and defused in comments. At most 20 entries. |
+
+Outputs: `run_id` (string), `started` (boolean: false when the run this step started earlier was
+found again). A dry run starts nothing and says so.
 
 ### The agent step
 

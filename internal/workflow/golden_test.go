@@ -84,7 +84,7 @@ func TestGolden(t *testing.T) {
 }
 
 func TestBuiltInTemplates(t *testing.T) {
-	want := []string{"alert-to-issue", "enrichment", "fix-now", "fix-with-approval", "issue-assistant", "plan-fix", "question-to-chat", "review", "scheduled-report", "triage", "weekly-docs"}
+	want := []string{"alert-to-issue", "alert-to-issue-approved", "docs-after-merge", "enrichment", "fix-now", "fix-with-approval", "issue-assistant", "issue-digest", "needs-info-reminder", "note-to-issue", "plan-fix", "pull-labeler", "pull-summary", "question-to-chat", "review", "scheduled-check", "scheduled-report", "stale-pulls", "task-to-pull", "triage", "webhook-to-chat", "weekly-docs"}
 	var got []string
 	for _, tpl := range workflow.Templates() {
 		got = append(got, tpl.ID)

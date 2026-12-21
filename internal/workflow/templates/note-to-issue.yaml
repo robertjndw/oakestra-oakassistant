@@ -1,0 +1,45 @@
+# Note to issue: an admin pastes a rough note into a form on the workflow's
+# page; a model, without any repository, turns it into a clear issue title
+# and description, and the assistant opens the issue in the repository of
+# the setting. Nothing else is written.
+#
+# The repository is a setting whose value is a placeholder: the workflow
+# cannot be saved until it names a repository the assistant reaches. The
+# issue's text goes through the same defusing as every comment (no
+# mentions that notify).
+name: Note to issue
+description: Turns a rough note from a form into a clear issue in a repository.
+settings:
+  repository:
+    value: github:your-org/your-repo
+    type: text
+    label: Repository for the issues
+    help: Where the issues are opened, as account:owner/name.
+triggers:
+  - id: note
+    event: manual.started
+    with:
+      fields:
+        note:
+          type: longtext
+          label: Note
+          required: true
+          max_length: 4000
+steps:
+  - id: shape
+    uses: agent.run
+    with:
+      workspace: none
+      prompt: |-
+        Turn this rough note into an issue. Write a short, specific title and a description that says what is wanted or wrong, what is known, and what is still open. Keep the author's meaning and do not add facts that are not in the note.
+
+        {{ event.inputs.note }}
+      output:
+        title: string
+        description: string
+  - id: issue
+    uses: forge.open_issue
+    with:
+      repository: "{{ settings.repository }}"
+      title: "{{ steps.shape.output.title }}"
+      body: "{{ steps.shape.output.description }}"

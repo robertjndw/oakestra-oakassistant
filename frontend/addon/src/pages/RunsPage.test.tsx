@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { catalogFixture } from '../../test/designer';
 import { stubFlowDom } from '../../test/designer-harness';
 import { adminMe, connection, githubPlatform, jobDetail, memberMe, repository, run, runDetail, runStep, setupFixture, workflow } from '../../test/fixtures';
-import type { WorkflowDefinition } from '../api';
+import type { RunDetail, WorkflowDefinition } from '../api';
 import { RunPage } from './RunPage';
 import { RunsPage } from './RunsPage';
 
@@ -234,6 +234,100 @@ describe('RunPage', () => {
     expect(wait).toHaveTextContent('14 days');
     expect(wait).toHaveTextContent('approved: the "/oak approve" command by alice or a thumbs-up');
     expect(wait).toHaveTextContent('cancelled: the "/oak stop" command');
+  });
+
+  it('says until when a delay pauses the run', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({ state: 'waiting', steps: [runStep({ state: 'waiting', kind: 'delay', step_id: 'cool_down', uses: undefined, deadline: Date.now() + 7_200_000 })] }),
+    });
+    const pause = await screen.findByLabelText(/^How long .* pauses$/);
+    expect(pause).toHaveTextContent(/^Paused until .*, then the run goes on\.$/);
+  });
+
+  describe('answering a wait on the page', () => {
+    const waiting = (over: Partial<RunDetail> = {}) =>
+      runDetail({
+        state: 'waiting',
+        steps: [
+          runStep({
+            state: 'waiting',
+            kind: 'wait',
+            step_id: 'approval',
+            uses: undefined,
+            deadline: Date.now() + 86_400_000,
+            waits_for: {
+              cases: { approved: [{ event: 'dashboard.answered' }], rejected: [{ event: 'dashboard.answered' }], stopped: [{ command: 'stop' }] },
+              timeout: '1d',
+              on_timeout: 'end',
+              message: '<b>Ship</b> the fix?\nThe model wrote this.',
+              answers: ['approved', 'rejected'],
+            },
+          }),
+        ],
+        ...over,
+      });
+
+    it('shows the message as plain text and one button per answer, and posts the chosen case with the note', async () => {
+      let answered = false;
+      const { calls, user } = renderRun({
+        'GET /v1/runs/run1': () => (answered ? runDetail({ state: 'running' }) : waiting()),
+        'POST /v1/runs/run1/answer': () => {
+          answered = true;
+          return runDetail({ state: 'running' });
+        },
+      });
+      const panel = await screen.findByRole('group', { name: 'Answer approval' });
+      const message = within(panel).getByTestId('wait-message');
+      expect(message.textContent).toBe('<b>Ship</b> the fix?\nThe model wrote this.');
+      expect(message.querySelector('b')).toBeNull();
+      expect(within(panel).getAllByRole('button').map((b) => b.textContent)).toEqual(['approved', 'rejected']);
+      await user.type(within(panel).getByRole('textbox', { name: 'Note (optional)' }), '  Looks fine  ');
+      await user.click(within(panel).getByRole('button', { name: 'rejected' }));
+      await waitFor(() => expect(calls('POST', '/v1/runs/run1/answer')).toHaveLength(1));
+      expect(calls('POST', '/v1/runs/run1/answer')[0]?.body).toEqual({ step: 'approval', case: 'rejected', note: 'Looks fine' });
+      await waitFor(() => expect(screen.queryByRole('group', { name: 'Answer approval' })).toBeNull());
+    });
+
+    it('leaves the note out when there is none', async () => {
+      const { calls, user } = renderRun({ 'GET /v1/runs/run1': () => waiting(), 'POST /v1/runs/run1/answer': () => runDetail({ state: 'running' }) });
+      await user.click(await screen.findByRole('button', { name: 'approved' }));
+      await waitFor(() => expect(calls('POST', '/v1/runs/run1/answer')).toHaveLength(1));
+      expect(calls('POST', '/v1/runs/run1/answer')[0]?.body).toEqual({ step: 'approval', case: 'approved' });
+    });
+
+    it('fetches the run again and says so when the run no longer waits there', async () => {
+      const { calls, user } = renderRun({
+        'GET /v1/runs/run1': () => waiting(),
+        'POST /v1/runs/run1/answer': () => json({ error: { code: 'invalid_state', message: 'The run no longer waits at approval.' } }, { status: 409 }),
+      });
+      await user.click(await screen.findByRole('button', { name: 'approved' }));
+      expect(await screen.findByText(/The run no longer waits here/)).toBeInTheDocument();
+      await waitFor(() => expect(calls('GET', '/v1/runs/run1').length).toBeGreaterThan(1));
+    });
+
+    it('shows the error of any other refusal', async () => {
+      const { user } = renderRun({
+        'GET /v1/runs/run1': () => waiting(),
+        'POST /v1/runs/run1/answer': () => json({ error: { code: 'invalid', message: 'rejected is not answered on the run page.' } }, { status: 422 }),
+      });
+      await user.click(await screen.findByRole('button', { name: 'rejected' }));
+      expect(await screen.findByText(/rejected is not answered on the run page\./)).toBeInTheDocument();
+    });
+
+    it('shows the message without buttons to someone who is not an admin', async () => {
+      renderRun({ 'GET /v1/runs/run1': () => waiting() }, { admin: false });
+      const panel = await screen.findByRole('group', { name: 'Answer approval' });
+      expect(within(panel).getByTestId('wait-message')).toBeInTheDocument();
+      expect(within(panel).queryByRole('button')).toBeNull();
+      expect(panel).toHaveTextContent('An admin answers here with one of: approved, rejected.');
+    });
+
+    it('shows no panel for a wait without buttons', async () => {
+      renderRun({ 'GET /v1/runs/run1': () => waiting({ steps: [runStep({ state: 'waiting', kind: 'wait', step_id: 'approval', uses: undefined, waits_for: { cases: { go: [{ command: 'go' }] }, timeout: '1d', on_timeout: 'end' } })] }) });
+      expect(await screen.findByLabelText('What approval waits for')).toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Answer approval' })).toBeNull();
+    });
   });
 
   it('shows why a skipped or failed run ended, and the problem of a stuck one', async () => {

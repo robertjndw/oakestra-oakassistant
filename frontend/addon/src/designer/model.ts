@@ -18,7 +18,7 @@ interface StepRef {
   path: string;
 }
 
-type StepKind = 'step' | 'repeat' | 'branch' | 'parallel' | 'wait' | 'end';
+type StepKind = 'step' | 'repeat' | 'branch' | 'parallel' | 'wait' | 'delay' | 'end';
 
 /** The ids steps may have, as the backend checks them. */
 export const ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
@@ -119,6 +119,8 @@ export function stepKind(step: WorkflowStep): StepKind {
   if (step.branch) return 'branch';
   if (step.parallel) return 'parallel';
   if (step.wait) return 'wait';
+  // A delay is a bare string, which an author may have emptied while editing it.
+  if (step.delay !== undefined) return 'delay';
   if (step.end) return 'end';
   return 'step';
 }
@@ -221,18 +223,18 @@ function kindsIn(step: WorkflowStep): Set<StepKind> {
 }
 
 /**
- * Why `step` may not go into the list `toList`, if it may not: a lane of a parallel holds no wait, end or
- * parallel at any depth (so a repeat or branch only when none of them is inside it), and finally holds no
- * wait, repeat or end. The server refuses these on save; saying so at the drop is kinder.
+ * Why `step` may not go into the list `toList`, if it may not: a lane of a parallel holds no wait, delay,
+ * end or parallel at any depth (so a repeat or branch only when none of them is inside it), and finally
+ * holds no wait, delay, repeat or end. The server refuses these on save; saying so at the drop is kinder.
  */
 export function placementRefusal(step: WorkflowStep, toList: string): string | undefined {
   const kinds = kindsIn(step);
   if (inLaneList(toList)) {
-    const bad = (['wait', 'end', 'parallel'] as const).find((k) => kinds.has(k));
-    if (bad) return `A parallel lane cannot hold a wait, an end or another parallel, at any depth, so ${stepKind(step) === bad ? 'this' : 'what is inside this'} ${bad} cannot go there.`;
+    const bad = (['wait', 'delay', 'end', 'parallel'] as const).find((k) => kinds.has(k));
+    if (bad) return `A parallel lane cannot hold a wait, a delay, an end or another parallel, at any depth, so ${stepKind(step) === bad ? 'this' : 'what is inside this'} ${bad} cannot go there.`;
   }
   if (inFinallyList(toList)) {
-    const bad = (['wait', 'repeat', 'end'] as const).find((k) => kinds.has(k));
+    const bad = (['wait', 'delay', 'repeat', 'end'] as const).find((k) => kinds.has(k));
     if (bad) return `The finally steps hold only step types, branches and parallels, so ${stepKind(step) === bad ? 'this' : 'what is inside this'} ${bad} cannot go there.`;
   }
   return undefined;

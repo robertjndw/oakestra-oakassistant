@@ -181,7 +181,11 @@ func (e *Engine) check(ctx context.Context, d *workflow.Definition) (checked, er
 		if err != nil {
 			return checked{}, err
 		}
-		ps = append(ps, traced(append(ips, sps...), written)...)
+		cps, err := e.checkCallTargets(ctx, x)
+		if err != nil {
+			return checked{}, err
+		}
+		ps = append(ps, traced(slices.Concat(ips, sps, cps), written)...)
 	}
 	if len(ps) > 0 {
 		return checked{}, ps
@@ -195,6 +199,11 @@ func (e *Engine) check(ctx context.Context, d *workflow.Definition) (checked, er
 	}
 	if ps, err = e.checkVisibility(ctx, x, repos); err != nil {
 		return checked{}, err
+	}
+	if len(ps) == 0 {
+		if ps, err = e.checkCallVisibility(ctx, x, repos); err != nil {
+			return checked{}, err
+		}
 	}
 	if len(ps) > 0 {
 		return checked{}, traced(ps, written)
@@ -468,7 +477,7 @@ func assignedConflict(ctx context.Context, tx *sql.Tx, id string) error {
 func (e *Engine) checkStepTypes(d *workflow.Definition) workflow.Problems {
 	var ps workflow.Problems
 	eachStep(d, func(s *workflow.Step, path string) {
-		if s.Uses != "" && s.Uses != startWorkflowStep && !e.o.Steps.Has(s.Uses) {
+		if s.Uses != "" && !steps.EngineImplemented(s.Uses) && !e.o.Steps.Has(s.Uses) {
 			if _, known := e.catalog.Step(s.Uses); known {
 				ps = append(ps, workflow.Problem{Path: path + ".uses",
 					Message: fmt.Sprintf("The step type %s is not available on this server yet.", s.Uses)})
@@ -818,6 +827,15 @@ func (e *Engine) startTargetWarnings(ctx context.Context, d *workflow.Definition
 		return nil, err
 	}
 	out = append(out, iw...)
+	cw, err := e.callWarnings(ctx, x)
+	if err != nil {
+		return nil, err
+	}
+	ciw, err := e.callIntegrationWarnings(ctx, x)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, slices.Concat(cw, ciw)...)
 	eachStep(x, func(s *workflow.Step, path string) {
 		if s.Uses != startWorkflowStep || err != nil {
 			return

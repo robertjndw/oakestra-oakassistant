@@ -1,0 +1,60 @@
+# Needs-info reminder: when an issue gets the needs-info label, the run
+# waits for someone to comment on it. If nobody does within the waiting
+# time, the assistant posts one reminder comment, once. Closing the issue
+# meanwhile ends the wait without a reminder. It writes nothing else and
+# never closes the issue. The run only sees the issue as it was when the
+# label was set, so a label taken off again does not stop the reminder.
+#
+# The label and the waiting time are settings. The label is only looked
+# for, never set, so use the name your repository already has (the
+# triage template can add it). Issues the assistant opened itself are left
+# alone.
+name: Needs-info reminder
+description: Reminds the reporter once when an issue labeled needs-info got no answer within a few days.
+settings:
+  needs_info_label:
+    value: needs-info
+    type: label
+    label: Needs-info label
+    help: The label that says the issue waits for more information from its reporter.
+  days:
+    value: 7
+    type: integer
+    label: Days to wait
+    help: How long to wait for a comment before the reminder is posted.
+    min: 1
+    max: 90
+triggers:
+  - repository:
+      repositories: []
+      events:
+        - event: issue.updated
+once_per: item
+if:
+  all:
+    - field: item.by_assistant
+      is: false
+    - field: item.state
+      is: open
+    - field: item.kind
+      is: issue
+    - field: item.labels
+      contains: "{{ settings.needs_info_label }}"
+steps:
+  - id: answer
+    wait:
+      for:
+        commented:
+          - event: comment.created
+        closed:
+          - event: issue.closed
+      timeout: "{{ settings.days }}d"
+      on_timeout: continue
+  - id: remind
+    if:
+      field: steps.answer.outcome
+      is: timeout
+    uses: forge.comment
+    with:
+      marker: needs-info-reminder
+      body: "This issue is still waiting for more information. When you have a moment, please add the missing details so that it can be looked at."

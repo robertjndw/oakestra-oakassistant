@@ -228,6 +228,11 @@ func (w *walker) live(s *workflow.Step, p, iter string, row *stepRow, loop *loop
 			return move{block: true, until: row.Deadline}
 		}
 		return move{fn: func(ctx context.Context) error { return w.e.timeoutWait(ctx, st, s, row) }}
+	case kindDelay:
+		if w.now.Before(row.Deadline) {
+			return move{block: true, until: row.Deadline}
+		}
+		return move{fn: func(ctx context.Context) error { return w.e.finishDelay(ctx, st, row) }}
 	case kindUses:
 		data := w.data(loop)
 		if w.e.catalogKind(s.Uses) == workflow.KindAgent {
@@ -284,7 +289,13 @@ func (w *walker) start(s *workflow.Step, p, iter string, loop *loopCtx) move {
 		if st.run.DryRun {
 			return move{fn: func(ctx context.Context) error { return w.e.dryRunWait(ctx, st, s) }}
 		}
-		return move{fn: func(ctx context.Context) error { return w.e.openWait(ctx, st, s, p, iter) }}
+		msg := w.waitMessage(s, data)
+		return move{fn: func(ctx context.Context) error { return w.e.openWait(ctx, st, s, p, iter, msg) }}
+	case s.Delay != nil:
+		if st.run.DryRun {
+			return move{fn: func(ctx context.Context) error { return w.e.dryRunDelay(ctx, st, s, p, iter) }}
+		}
+		return move{fn: func(ctx context.Context) error { return w.e.openDelay(ctx, st, s, p, iter) }}
 	case s.Repeat != nil:
 		return move{fn: func(ctx context.Context) error {
 			_, err := w.e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: kindRepeat, state: StateRunning})
@@ -342,6 +353,30 @@ func (w *walker) endOf(s *workflow.Step, row *stepRow) ending {
 		end.row = row.ID
 	}
 	return end
+}
+
+// maxWaitMessage bounds a wait's rendered message as its row keeps it.
+const maxWaitMessage = 4000
+
+// waitMessage renders a wait's message for the run's page, once, when the
+// wait opens: "" when there is none or it cannot be rendered (a value it
+// places is missing), since the buttons work without it.
+func (w *walker) waitMessage(s *workflow.Step, data map[string]any) string {
+	if s.Wait.Message == "" {
+		return ""
+	}
+	v, err := workflow.Render(s.Wait.Message, data)
+	if err != nil {
+		w.e.log.Warn("engine: a wait's message could not be rendered", "run", w.st.run.ID, "step", s.ID, "err", err)
+		return ""
+	}
+	switch t := v.(type) {
+	case string:
+		return clipText(t, maxWaitMessage)
+	case int64, float64, bool:
+		return fmt.Sprint(t)
+	}
+	return ""
 }
 
 func timeoutEnding(s *workflow.Step, row *stepRow) ending {
@@ -523,6 +558,8 @@ func rowKind(s *workflow.Step) string {
 	switch {
 	case s.Wait != nil:
 		return kindWait
+	case s.Delay != nil:
+		return kindDelay
 	case s.Repeat != nil:
 		return kindRepeat
 	case s.End != nil:

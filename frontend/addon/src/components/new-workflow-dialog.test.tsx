@@ -10,8 +10,9 @@ import { workflowTemplates } from '../../test/fixtures';
 import { NewWorkflowDialog, newWorkflowQuery, templateTabs } from './new-workflow-dialog';
 
 const withCategories = (categories: (string | undefined)[]): WorkflowTemplate[] => workflowTemplates().map((t, i) => ({ ...t, category: categories[i] }));
-// review, triage, enrichment, plan-fix, fix-with-approval, fix-now, alert-to-issue, weekly-docs, question-to-chat
-const categorized = () => withCategories(['Code', 'Issues', 'Issues', 'Code', 'Code', 'Code', 'Messages and alerts', 'Code', 'Messages and alerts']);
+// review, triage, enrichment, plan-fix, fix-with-approval, fix-now, alert-to-issue, weekly-docs, question-to-chat, pull-summary, docs-after-merge, task-to-pull, pull-labeler,
+// needs-info-reminder, scheduled-check, webhook-to-chat, note-to-issue, issue-digest, stale-pulls, alert-to-issue-approved
+const categorized = () => withCategories(['Code', 'Issues', 'Issues', 'Code', 'Code', 'Code', 'Messages and alerts', 'Code', 'Messages and alerts', 'Code', 'Code', 'Code', 'Code', 'Issues', 'Messages and alerts', 'Messages and alerts', 'Issues', 'Issues', 'Code', 'Messages and alerts']);
 
 function open(templates: WorkflowTemplate[], routes: FakeRoutes = {}) {
   const onChoose = vi.fn();
@@ -56,8 +57,8 @@ describe('NewWorkflowDialog', () => {
     const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
     await within(dialog).findByRole('option', { name: 'Issue triage' });
     const count = (name: string) => Number(within(dialog).getByRole('tab', { name: name }).textContent?.replace(name, ''));
-    expect(count('All')).toBe(9);
-    expect(count('Code') + count('Issues') + count('Messages and alerts')).toBe(9);
+    expect(count('All')).toBe(20);
+    expect(count('Code') + count('Issues') + count('Messages and alerts')).toBe(20);
   });
 
   it('calls a manual trigger a form, and shows one description per start choice', async () => {
@@ -77,7 +78,7 @@ describe('NewWorkflowDialog', () => {
     const { user } = open(categorized());
     const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
     await user.click(await within(dialog).findByRole('tab', { name: 'Issues' }));
-    expect(names(dialog)).toEqual(['Issue triage', 'Bug enrichment']);
+    expect(names(dialog)).toEqual(['Issue triage', 'Bug enrichment', 'Needs-info reminder', 'Note to issue', 'Issue digest']);
     expect(selected(dialog)).toHaveAccessibleName('Issue triage');
   });
 

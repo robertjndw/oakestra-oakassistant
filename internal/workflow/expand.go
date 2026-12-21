@@ -171,6 +171,16 @@ func (x *expander) steps(list []Step, base string) {
 			if w.TimeoutTemplate != "" {
 				x.timeout(w, p+".wait.timeout")
 			}
+			if w.Message != "" {
+				if r, ok := x.str(w.Message, p+".wait.message", p+".wait.message", false).(string); ok {
+					w.Message = r
+				} else {
+					x.ps.add(p+".wait.message", "The message is text, so a setting placed in it must be text too.")
+				}
+			}
+		}
+		if dl := s.Delay; dl != nil && dl.Template != "" {
+			x.delay(dl, p+".delay")
 		}
 		if r := s.Repeat; r != nil {
 			if r.Until != nil {
@@ -199,21 +209,34 @@ func (x *expander) steps(list []Step, base string) {
 }
 
 func (x *expander) timeout(w *Wait, p string) {
-	r := x.str(w.TimeoutTemplate, p, p, false)
+	w.Timeout = x.duration(w.TimeoutTemplate, "timeout", "14d", "days", "d", p)
+	w.TimeoutTemplate = ""
+}
+
+func (x *expander) delay(dl *Delay, p string) {
+	dl.Duration = x.duration(dl.Template, "delay", "2h", "hours", "h", p)
+	dl.Template = ""
+}
+
+// duration expands a duration built from settings; what names it in the
+// sentences (a timeout, a delay) with an example and the unit a number
+// setting is usually counted in.
+func (x *expander) duration(tmpl, what, example, units, unit, p string) Duration {
+	r := x.str(tmpl, p, p, false)
 	s, ok := r.(string)
 	switch {
 	case !ok:
-		x.ps.add(p, "A timeout is text such as 14d; write it as \"{{ settings.days }}d\" when the setting is a number of days.")
+		x.ps.add(p, "A %s is text such as %s; write it as \"{{ settings.%s }}%s\" when the setting is a number of %s.", what, example, units, unit, units)
 	case strings.Contains(s, "{{"):
-		x.ps.add(p, "A timeout can only be built from settings: it is configuration, never something a run reads.")
+		x.ps.add(p, "A %s can only be built from settings: it is configuration, never something a run reads.", what)
 	default:
 		t, err := ParseDuration(s)
 		if err != nil {
 			x.ps.add(p, "%s", sentence(err.Error()))
 		}
-		w.Timeout = t
+		return t
 	}
-	w.TimeoutTemplate = ""
+	return 0
 }
 
 // triggers expands the matchers of the triggers. Repository references are
@@ -634,6 +657,10 @@ func cloneSteps(list []Step) []Step {
 		if s.End != nil {
 			e := *s.End
 			s.End = &e
+		}
+		if s.Delay != nil {
+			dl := *s.Delay
+			s.Delay = &dl
 		}
 		if s.Branch != nil {
 			b := Branch{Cases: make([]BranchCase, len(s.Branch.Cases)), Else: cloneSteps(s.Branch.Else)}

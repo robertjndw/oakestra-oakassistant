@@ -138,6 +138,7 @@ function detailOf(step: WorkflowStep, fallback?: string): string | undefined {
     const cases = Object.keys(step.wait.for ?? {});
     return `For ${cases.join(' or ') || 'an event'}${step.wait.timeout ? `, at most ${step.wait.timeout}` : ''}`;
   }
+  if (step.delay !== undefined) return step.delay ? `For ${String(step.delay)}` : 'No duration yet';
   if (step.end) return `As ${step.end.state}${step.end.outcome ? `, ${step.end.outcome}` : ''}`;
   return fallback;
 }

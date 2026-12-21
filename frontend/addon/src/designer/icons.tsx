@@ -1,4 +1,5 @@
 import {
+  AlarmClockIcon,
   BellIcon,
   BotIcon,
   BoxIcon,
@@ -27,11 +28,13 @@ import {
   HandIcon,
   HourglassIcon,
   ListChecksIcon,
+  ListFilterIcon,
   type LucideIcon,
   MessageSquareIcon,
   MessageSquareReplyIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
+  MousePointerClickIcon,
   PencilIcon,
   PlayIcon,
   RepeatIcon,
@@ -54,6 +57,7 @@ import {
 // The catalog names icons in lucide's kebab case. Only the ones in use are imported, so the chunk
 // does not carry the whole set; a name that is not here falls back to a box.
 const ICONS: Record<string, LucideIcon> = {
+  'alarm-clock': AlarmClockIcon,
   bell: BellIcon,
   bot: BotIcon,
   bug: BugIcon,
@@ -81,10 +85,12 @@ const ICONS: Record<string, LucideIcon> = {
   hand: HandIcon,
   hourglass: HourglassIcon,
   'list-checks': ListChecksIcon,
+  'list-filter': ListFilterIcon,
   'message-square': MessageSquareIcon,
   'message-square-reply': MessageSquareReplyIcon,
   'message-square-text': MessageSquareTextIcon,
   'messages-square': MessagesSquareIcon,
+  'mouse-pointer-click': MousePointerClickIcon,
   pencil: PencilIcon,
   play: PlayIcon,
   repeat: RepeatIcon,

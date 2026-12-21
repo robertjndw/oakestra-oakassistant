@@ -235,6 +235,17 @@
       "target": "pull"
     },
     {
+      "name": "dashboard.answered",
+      "title": "Answer on the run's page",
+      "category": "General",
+      "icon": "mouse-pointer-click",
+      "description": "An admin pressed the case's button on the run's page in the dashboard, with an optional note. Only in a wait, in runs with or without an item: each case holding it is one button, labelled with the case's name, and the wait's message is shown above them. event.by is the admin, event.note the note.",
+      "source": "dashboard",
+      "item": "",
+      "sender": false,
+      "dashboard": true
+    },
+    {
       "name": "webhook.received",
       "title": "Webhook",
       "category": "General",
@@ -667,6 +678,147 @@
         }
       ],
       "outputs": []
+    },
+    {
+      "id": "workflow.call",
+      "kind": "action",
+      "title": "Call workflow",
+      "category": "Flow control",
+      "icon": "workflow",
+      "description": "Starts another workflow through its form (a manual.started trigger) and hands it values, which its run reads as event.inputs; the values are checked against the form's fields. It does not wait for that run. A repeated start never gives a second run, and a run another workflow started cannot start one itself.",
+      "inputs": [
+        {
+          "name": "workflow",
+          "type": "string",
+          "description": "The name of the workflow to start; it needs a form (a manual.started trigger).",
+          "required": true,
+          "literal": true,
+          "max_length": 100
+        },
+        {
+          "name": "inputs",
+          "type": "map\u003cdata\u003e",
+          "description": "The values of the form's fields, by field name. They may come from this run (an event, a step's output); the started run treats them as untrusted text, fenced for models and defused in comments.",
+          "default": {},
+          "max_items": 20
+        }
+      ],
+      "outputs": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "The id of the run that was started."
+        },
+        {
+          "name": "started",
+          "type": "boolean",
+          "description": "True when this step stored the run now, false when the run this step started earlier was found (a repeat after a crash)."
+        }
+      ]
+    },
+    {
+      "id": "forge.list_items",
+      "kind": "action",
+      "title": "List issues or pull requests",
+      "category": "Repository",
+      "icon": "list-filter",
+      "description": "Lists the open issues or pull requests of a repository, filtered by labels, assignees and how long nobody updated them, so a scheduled or webhook workflow can work on the state of a repository. It writes nothing. The list is text, one line per item, with mentions defused; an agent's prompt gets it fenced as data.",
+      "needs": "repository",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "repository",
+          "type": "repository",
+          "description": "The repository to list, as account:owner/name; the run's repository when left out.",
+          "literal": true
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Whether to list open issues or open pull requests.",
+          "default": "issues",
+          "enum": [
+            "issues",
+            "pulls"
+          ]
+        },
+        {
+          "name": "labels",
+          "type": "list\u003cstring\u003e",
+          "description": "Only items carrying every one of these labels.",
+          "max_length": 100,
+          "max_items": 20,
+          "format": "label"
+        },
+        {
+          "name": "without_labels",
+          "type": "list\u003cstring\u003e",
+          "description": "Leave out items carrying any of these labels.",
+          "max_length": 100,
+          "max_items": 20,
+          "format": "label"
+        },
+        {
+          "name": "idle_days",
+          "type": "integer",
+          "description": "Only items nobody updated for at least this many days, for stale ones.",
+          "min": 1,
+          "max": 365
+        },
+        {
+          "name": "unassigned",
+          "type": "boolean",
+          "description": "Only issues nobody is assigned to; issues only.",
+          "default": false
+        },
+        {
+          "name": "skip_drafts",
+          "type": "boolean",
+          "description": "Leave out draft pull requests; pull requests only.",
+          "default": false
+        },
+        {
+          "name": "order",
+          "type": "string",
+          "description": "Newest first, or the ones nobody updated for the longest first.",
+          "default": "newest",
+          "enum": [
+            "newest",
+            "least_recently_updated"
+          ]
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "The most items to list.",
+          "default": 30,
+          "min": 1,
+          "max": 100
+        },
+        {
+          "name": "excerpts",
+          "type": "boolean",
+          "description": "Add the start of each item's description, one short line.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "items",
+          "type": "string",
+          "description": "The items, one line each: number, title, author, labels, assignees, last update and link. Titles come from whoever opened them."
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "How many items the list holds."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "True when the code host's listing, the limit or the size cap left items out."
+        }
+      ]
     },
     {
       "id": "forge.comment",
@@ -2237,6 +2389,16 @@
           "name": "feedback",
           "type": "list\u003cfeedback_item\u003e",
           "description": "For pull.feedback, the review feedback it counted, which the step answering it should answer and no other; missing for other events."
+        },
+        {
+          "name": "by",
+          "type": "login",
+          "description": "For dashboard.answered, the admin who answered; missing for other events."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "For dashboard.answered, the note the admin wrote, a person's text; missing when there is none."
         }
       ]
     },

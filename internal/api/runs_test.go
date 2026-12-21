@@ -161,3 +161,63 @@ func TestRunRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestAnswerRoute(t *testing.T) {
+	e := newFlowEnv(t)
+	wf := e.createWorkflow(`name: Approve
+triggers: [{id: alerts, event: webhook.received}]
+steps:
+  - id: approve
+    wait:
+      message: 'Open an issue for {{ event.body.msg }}?'
+      timeout: 2d
+      for: {approved: [{event: dashboard.answered}], rejected: [{event: dashboard.answered}]}
+`)
+	var run runDetailJSON
+	e.call(http.MethodPost, Prefix+"/workflows/"+wf.ID+"/runs", `{"body":{"msg":"disk full"}}`, http.StatusCreated, &run)
+	if err := e.eng.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	code, raw := e.example("Read a run waiting for an answer", http.MethodGet, Prefix+"/runs/"+run.ID, "")
+	mustDecode(t, raw, &run)
+	if code != http.StatusOK || run.State != engine.StateWaiting || len(run.Steps) != 1 || run.Steps[0].WaitsFor == nil {
+		t.Fatalf("waiting run = %d %s", code, raw)
+	}
+	w := run.Steps[0].WaitsFor
+	if w.Message != "Open an issue for disk full?" || strings.Join(w.Answers, ",") != "approved,rejected" || run.Steps[0].Deadline == nil {
+		t.Fatalf("waits_for = %+v", w)
+	}
+	answer := Prefix + "/runs/" + run.ID + "/answer"
+	tests := []struct {
+		name, path, body, field string
+		want                    int
+	}{
+		{"unknown run", Prefix + "/runs/u_missing/answer", `{"step":"approve","case":"approved"}`, "", 404},
+		{"no step", answer, `{"case":"approved"}`, "step", 422},
+		{"no case", answer, `{"step":"approve"}`, "case", 422},
+		{"a case the dashboard does not answer", answer, `{"step":"approve","case":"maybe"}`, "approved, rejected", 422},
+		{"not a wait", answer, `{"step":"nothing","case":"approved"}`, "no wait", 422},
+		{"a note too long", answer, mustJSON(map[string]any{"step": "approve", "case": "approved", "note": strings.Repeat("x", engine.MaxAnswerNote+1)}), "note", 422},
+		{"a note with control characters", answer, `{"step":"approve","case":"approved","note":"a\u0007b"}`, "note", 422},
+		{"an unknown field", answer, `{"step":"approve","case":"approved","by":"mallory"}`, "", 400},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, raw := e.do(http.MethodPost, tt.path, tt.body, "")
+			if code != tt.want || !strings.Contains(string(raw), tt.field) {
+				t.Fatalf("= %d %s, want %d naming %q", code, raw, tt.want, tt.field)
+			}
+			errCode(t, raw)
+		})
+	}
+	code, raw = e.example("Answer a run's wait", http.MethodPost, answer, `{"step":"approve","case":"approved","note":"Looks real.\nGo ahead."}`)
+	mustDecode(t, raw, &run)
+	if code != http.StatusOK || run.State != engine.StateRunning || run.Steps[0].Outcome != "approved" ||
+		run.Steps[0].Event["note"] != "Looks real.\nGo ahead." || run.Steps[0].Event["by"] != "dev" {
+		t.Fatalf("answer = %d %s", code, raw)
+	}
+	code, raw = e.do(http.MethodPost, answer, `{"step":"approve","case":"rejected"}`, "")
+	if code != http.StatusConflict || errCode(t, raw) != "invalid_state" {
+		t.Fatalf("second answer = %d %s", code, raw)
+	}
+}

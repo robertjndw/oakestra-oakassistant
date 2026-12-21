@@ -46,6 +46,37 @@
 // has no item (a webhook, schedule or form workflow) is refused, since
 // workflow.start hands on the run's item.
 //
+// workflow.call starts a workflow through its form (the first manual.started
+// trigger, workflow.FormTrigger) with values, from any run; the engine
+// implements it too (callWorkflow). Save refuses a target that does not
+// exist or has no form, and values the form would not take
+// (workflow.Calls and workflow.CheckCall: unknown fields, missing required
+// ones, written-out values that do not fit, references of the wrong type,
+// data from outside into a choice), and warns of a target that is switched
+// off or starts workflows itself. At run time the values are resolved one
+// field at a time (a missing source leaves only that field out; a missing
+// required field skips the step) and go through the trigger's own Manual,
+// the check an admin's form takes, so a target that changed since the save
+// fails the step with that sentence; a missing, switched off or deleted
+// target skips it, as for workflow.start. The start is the trigger start
+// transaction (startFromTrigger with the calling run as parent) under the
+// scope call:<hash of run, path, iteration>: a crash, a replay or a
+// person's retry of the calling run finds the run this step started
+// (started false) and never stores a second, like workflow.start, whose key
+// is the target's own for the item. The started run is automatic, and so
+// counted against the target's max_auto_runs_per_workflow, exactly when the
+// calling run is (a flood of webhook calls stays capped, a person's run calls
+// as that person could); over the cap the step tries again with a backoff,
+// since running runs end. Its event has no by. A run another workflow
+// started (parent_run_id set) skips both workflow.start and workflow.call,
+// so workflows never chain and A calling B calling A ends after B. The
+// values may carry whatever the calling run read, so the caller's flows are
+// judged against what the target writes: a private (or unknown) read
+// feeding a public (or unknown) write of the target is refused at Save and
+// fails the step at run time with today's visibility, unless the caller
+// allows private to public; a target that sends to a service is a warning.
+// A dry run checks the values and starts nothing.
+//
 // Services: Save refuses an integration input (FormatIntegration,
 // FormatChat) naming no service or one of the wrong kind
 // (Options.Integrations.Lookup), and warns, unless allow_private_to_public,
@@ -88,7 +119,8 @@
 //     now, so a retry that gives a row a new key, a cancel the job had not
 //     heard of yet or a crash between Enqueue and recording the job id
 //     leaks neither a job nor a change set.
-//   - run_events: every event a run took (start, wait, cancel), early
+//   - run_events: every event a run took (start, wait, cancel; a dashboard
+//     answer under dashboard:<wait row>, so a second answer finds it taken), early
 //     commands kept for a wait still to come, and feedback items counted
 //     (seen:<repository>:<kind>:<id>), keyed by run and trigger id, so a
 //     redelivered event is never taken twice. Trigger ids start with the
@@ -111,9 +143,10 @@
 //
 // # States
 //
-// A run is running, waiting (an open wait), done, skipped (the workflow's
-// condition said no; pruned after SkippedRetention), failed or cancelled.
-// A step row is running, waiting, done, skipped, failed or cancelled. Every
+// A run is running (also while a delay pauses it), waiting (an open wait),
+// done, skipped (the workflow's condition said no; pruned after
+// SkippedRetention), failed or cancelled. A step row is running, waiting
+// (an open wait or a pausing delay), done, skipped, failed or cancelled. Every
 // change is a guarded update: main steps only while the run is running,
 // finally steps only while finally_state is pending, a wait's event only
 // while the run is waiting, a cancel only while the run is live. A move
@@ -202,6 +235,32 @@
 // case, on the subject's kind, from an allowed author, and with of on an item
 // of one of its runs) but that nothing took gets the confused reaction.
 //
+// Answer takes a dashboard answer (dashboard.answered) for the open wait at
+// a step id: the case must be one of the wait's dashboard cases
+// (*AnswerError otherwise, the request's fault), and it is consumed like
+// any wait event, in one transaction guarded by the wait's row still
+// waiting, its deadline not passed and the run waiting, under the trigger
+// id dashboard:<row>. A cancel, a timeout (also one the tick has not
+// written yet) or an earlier answer therefore wins over a late one, which
+// is a *StateError. The event holds by (the admin) and note (trimmed,
+// MaxAnswerNote characters), and no item in a run without one. The wait's
+// message is rendered once, when the wait opens, and kept in its row's
+// inputs for the run's page.
+//
+// # Delays
+//
+// A delay step writes its row (kind delay, state waiting) with its deadline
+// and the run parks until then; the deadline is the row's, so a restart
+// resumes it, and no worker holds it meanwhile. The run stays running, not
+// waiting: a delay waits for nothing but the clock, offers itself to no
+// event, and keeps counting against the flood caps, since a delay at the
+// start of a workflow would otherwise let capped triggers pile up runs that
+// all wake at once. Once the deadline passed the row is done with outcome
+// elapsed, in a transaction guarded by the row waiting and the run running,
+// so a cancel, a cancel_on case or a workflow delete in between wins. A
+// retry starts a cancelled delay over with its full time; a dry run passes
+// it at once with a note.
+//
 // An agent step's job is pinned to the commit its runner checks out: the
 // owner's Prepare stores Prepared.Refs.HeadSHA in the row's claim before
 // the spec leaves the server, Finalize gets it as AgentResult.Checkout, and
@@ -218,7 +277,7 @@
 // Commands need write access (narrowed by from; from never widens), and
 // runs they start are manual. Runs from other events are automatic and
 // capped by the settings max_auto_runs_per_repo (automatic runs running
-// on the repository; waiting runs do not count) and
+// on the repository; waiting runs do not count, runs in a delay do) and
 // max_auto_runs_per_author_hour, checked in the transaction that inserts
 // the run and before any model call. A trigger over a cap comes back to
 // the poller as forge.SkippedEvent.
@@ -236,12 +295,13 @@
 // (steps.Run.ItemLess). An agent job belongs to the repository its step
 // checks out, or to none for workspace: none, and then takes the default
 // model server and model, the default runner image and no placement.
-// Triggers start such runs through TriggerHost (see package triggers);
-// their dedupe key is wf|<workflow>|-|trigger:<key>|<scope>. if_running
+// Triggers start such runs through TriggerHost (see package triggers), and
+// so does another run's workflow.call step through a form trigger, in the
+// same transaction; their dedupe key is wf|<workflow>|-|trigger:<key>|<scope>. if_running
 // defaults to allow: runs go side by side unless the workflow says skip
 // or replace, which then look at the workflow's live runs without an item.
 // Automatic starts (a webhook, a schedule) are capped per workflow by
-// max_auto_runs_per_workflow (running runs; waiting ones do not count), in
+// max_auto_runs_per_workflow (running runs, a delay included; waiting ones do not count), in
 // the transaction that inserts the run; manual ones are not. Visibility
 // judges what the steps name (fail closed); an ask condition reads the
 // event, capped like an item and fenced by the decider. Retry works (with
@@ -293,7 +353,8 @@
 //
 // A dry run (admin only) writes nothing to the forge, reactions included:
 // its steps get a read-only forge and return previews. A wait ends a dry
-// run with a note saying what a real run would wait for.
+// run with a note saying what a real run would wait for; a delay is passed
+// at once with a note, since it waits for nothing a dry run lacks.
 //
 // # Text and limits
 //
@@ -319,7 +380,7 @@
 //
 // StartedByOf derives what started a run (event, command, webhook,
 // schedule, manual, workflow, backfill) from the stored event and dedupe
-// key.
+// key; a run without an item that has a parent was started by workflow.call.
 //
 // StartChecker (CheckStart) is asked before an automatic trigger starts a
 // run, once per step type of the workflow; a refusal starts nothing and is

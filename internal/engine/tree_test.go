@@ -13,10 +13,11 @@ import (
 
 // optionalFields are the fields the catalog documents as missing at times:
 // pull request fields on issues, an event's author when the forge does not
-// say, its comment and command when there is none, a command's note.
+// say, its comment and command when there is none, a command's note, who
+// answered on the dashboard and the note they gave.
 var optionalFields = map[string][]string{
 	"item":    {"draft", "merged", "fork", "head_sha", "head_ref", "base_ref"},
-	"event":   {"author", "comment", "command", "feedback"},
+	"event":   {"author", "comment", "command", "feedback", "by", "note"},
 	"command": {"note"},
 }
 

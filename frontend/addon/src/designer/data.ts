@@ -63,7 +63,7 @@ function nodeOf(catalog: Catalog, prefix: string, o: CatalogOutput, depth = 0): 
 }
 
 /** The catalog type a form field's value has in templates. */
-const FORM_TYPES: Record<string, string> = { text: 'string', longtext: 'string', choice: 'string', boolean: 'boolean', number: 'number', integer: 'integer' };
+export const FORM_TYPES: Record<string, string> = { text: 'string', longtext: 'string', choice: 'string', boolean: 'boolean', number: 'number', integer: 'integer' };
 
 const typeFields = (catalog: Catalog, type: string): CatalogOutput[] => catalog.types.find((t) => t.name === type)?.fields ?? [];
 
@@ -144,6 +144,8 @@ export function outputsOf(catalog: Catalog, step: WorkflowStep, prefix = `steps.
     const cases = Object.keys(isObj(step.wait.for) ? step.wait.for : {}).sort();
     outcome(step.wait.on_timeout === 'continue' ? [...cases, 'timeout'] : cases);
     out.push({ name: 'event', type: 'event', description: 'The event that ended the wait.' });
+  } else if (step.delay !== undefined) {
+    outcome(['elapsed']);
   } else if (step.repeat) {
     outcome(['until', 'max']);
     out.push({ name: 'iterations', type: 'integer', description: 'How many rounds ran.' });

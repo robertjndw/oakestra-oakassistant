@@ -172,7 +172,7 @@ func newHarness(t *testing.T) *harness {
 
 	h.reg = steps.NewRegistry(blocks.MustCatalog())
 	for _, st := range h.reg.Catalog().Steps {
-		if st.ID == startWorkflowStep {
+		if steps.EngineImplemented(st.ID) {
 			continue
 		}
 		var impl any = fakeAction{h: h, uses: st.ID}

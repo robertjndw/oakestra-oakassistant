@@ -5,8 +5,9 @@
 // validated against (with the events and object types of the workflow
 // package) and Registry the steps.Registry the engine runs them from. A
 // duplicate id, an implementation that does not fit its kind, or a missing
-// one is an error; workflow.start is the one block without an
-// implementation, because the engine implements it (steps.EngineImplemented).
+// one is an error; workflow.start and workflow.call are the blocks without
+// an implementation, because the engine implements them
+// (steps.EngineImplemented).
 //
 // Steps lists the blocks grouped by category in the order of
 // workflow.StepCategories (general ones first, then those about

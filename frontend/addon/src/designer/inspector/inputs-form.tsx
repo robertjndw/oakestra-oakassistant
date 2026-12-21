@@ -7,6 +7,7 @@ import { ReadOnlyValue } from './controls';
 import { InputControl } from './input-control';
 import { PromptInput } from './prompt-input';
 import { settingOf } from './setting-bound';
+import { WorkflowCallInputs } from './workflow-call-input';
 
 const NEEDS_WORKSPACE = ['repository', 'tools', 'context'];
 
@@ -71,9 +72,11 @@ export function InputsForm({
       />
     );
   };
+  // A setting-bound target or inputs keep the generic controls, which know how to show a setting.
+  const callForm = step.uses === 'workflow.call' && settingOf(withValues.workflow) === undefined && settingOf(withValues.inputs) === undefined;
   const prompt = order.prompt;
   const moreHasProblem = order.more.some((i) => fieldProblem(placed, `with.${i.name}`) !== undefined);
-  const moreShown = order.more.filter((i) => !(noWorkspace && NEEDS_WORKSPACE.includes(i.name) && withValues[i.name] === undefined));
+  const moreShown = order.more.filter((i) => !(callForm && i.name === 'inputs')).filter((i) => !(noWorkspace && NEEDS_WORKSPACE.includes(i.name) && withValues[i.name] === undefined));
   return (
     <div className="oas:flex oas:flex-col oas:gap-4">
       {noWorkspace ? <p className="oas:text-sm oas:text-muted-foreground">Without a workspace the model works on the prompt alone, so it checks out no repository and has no tools or context.</p> : null}
@@ -84,7 +87,11 @@ export function InputsForm({
           <PromptInput id={`${idPrefix}-prompt`} input={prompt} value={withValues.prompt} readOnly={readOnly} data={data} error={fieldProblem(placed, 'with.prompt')} onChange={(v) => set('prompt', v)} />
         )
       ) : null}
-      {order.main.map(control)}
+      {callForm ? (
+        <WorkflowCallInputs fallback={type.inputs.map(control)} idPrefix={idPrefix} withValues={withValues} onSet={set} readOnly={readOnly} placed={placed} data={data} />
+      ) : (
+        order.main.map(control)
+      )}
       {moreShown.length > 0 ? (
         <details open={moreHasProblem ? true : undefined} className="oas:flex oas:flex-col oas:gap-4">
           <summary className="oas:cursor-pointer oas:text-sm oas:font-medium">More options ({moreShown.length})</summary>

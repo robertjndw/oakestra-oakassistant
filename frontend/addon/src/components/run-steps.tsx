@@ -245,6 +245,7 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
         <span className={skipped ? 'oas:text-sm oas:text-muted-foreground' : 'oas:text-sm oas:font-medium'}>{label(step)}</span>
         {step.step_id && step.step_id !== label(step) ? <InlineCode className="oas:text-xs oas:text-muted-foreground">{step.step_id}</InlineCode> : null}
         {step.kind === 'wait' ? <span className="oas:text-xs oas:text-muted-foreground">waits for an event</span> : null}
+        {step.kind === 'delay' ? <span className="oas:text-xs oas:text-muted-foreground">pauses the run</span> : null}
         {step.kind === 'branch' && step.state === 'done' ? (
           <span className="oas:text-xs oas:text-muted-foreground">{step.outcome ? (step.outcome === 'else' ? 'Took the else arm' : `Took the case ${step.outcome.replaceAll('_', ' ')}`) : 'No case matched'}</span>
         ) : step.outcome && step.outcome !== 'done' ? (
@@ -287,6 +288,17 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
             ))}
           </ul>
         </div>
+      ) : null}
+      {step.kind === 'delay' && step.state === 'waiting' ? (
+        <p className="oas:text-sm" aria-label={`How long ${label(step)} pauses`}>
+          {step.deadline ? (
+            <>
+              Paused until <time dateTime={new Date(step.deadline).toISOString()} title={formatTime(step.deadline)}>{formatTime(step.deadline)}</time>, then the run goes on.
+            </>
+          ) : (
+            'Paused.'
+          )}
+        </p>
       ) : null}
       {preview ? (
         <Collapsible defaultOpen className="oas:rounded-md oas:border">

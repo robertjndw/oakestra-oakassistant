@@ -6,7 +6,7 @@ import type { Condition, WorkflowDefinition } from '../../api/types';
 import { listSteps } from '../model';
 import { checkWords, choiceOf, choicesFor, comparisons, type Family, familyOf, fits, groupWords, readCheck, readGroup, withField, writeCheck, writeGroup } from './condition-model';
 
-const TEMPLATES = ['review', 'triage', 'enrichment', 'fix-with-approval', 'alert-to-issue', 'weekly-docs', 'question-to-chat'];
+const TEMPLATES = ['review', 'triage', 'enrichment', 'fix-with-approval', 'alert-to-issue', 'weekly-docs', 'question-to-chat', 'pull-summary', 'docs-after-merge', 'task-to-pull', 'pull-labeler', 'needs-info-reminder', 'scheduled-check', 'webhook-to-chat', 'note-to-issue'];
 
 /** Every condition a definition holds, wherever an editor shows one. */
 function conditionsOf(def: WorkflowDefinition): Condition[] {

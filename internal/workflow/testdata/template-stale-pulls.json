@@ -1,0 +1,76 @@
+{
+  "name": "Stale pull requests",
+  "description": "Once a week, names the open pull requests nobody updated for a while in the team's chat.",
+  "settings": {
+    "repository": {
+      "value": "github:your-org/your-repo",
+      "type": "text",
+      "label": "Repository",
+      "help": "The repository whose pull requests are checked, as account:owner/name."
+    },
+    "chat": {
+      "value": "team-chat",
+      "type": "text",
+      "label": "Chat service",
+      "help": "Where the reminder goes, as the service is called under Integrations."
+    },
+    "stale_after": {
+      "value": 14,
+      "type": "integer",
+      "label": "Stale after (days)",
+      "help": "A pull request counts as stale when nobody updated it for this many days.",
+      "min": 1,
+      "max": 365
+    }
+  },
+  "triggers": [
+    {
+      "id": "weekly",
+      "event": "schedule.due",
+      "with": {
+        "cron": "0 8 * * 1",
+        "timezone": "UTC"
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "stale",
+      "uses": "forge.list_items",
+      "with": {
+        "idle_days": "{{ settings.stale_after }}",
+        "kind": "pulls",
+        "limit": 30,
+        "order": "least_recently_updated",
+        "repository": "{{ settings.repository }}",
+        "skip_drafts": true
+      }
+    },
+    {
+      "id": "remind",
+      "branch": {
+        "cases": [
+          {
+            "name": "some_stale",
+            "if": {
+              "field": "steps.stale.count",
+              "gt": 0
+            },
+            "steps": [
+              {
+                "id": "post",
+                "uses": "notify.send",
+                "with": {
+                  "integration": "{{ settings.chat }}",
+                  "text": "Open pull requests in {{ settings.repository }} with no update for {{ settings.stale_after }} days or more ({{ steps.stale.count }}):\n\n{{ steps.stale.items }}"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

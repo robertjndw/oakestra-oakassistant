@@ -208,6 +208,10 @@ const (
 	// written before any step of the arm starts.
 	kindBranch   = "branch"
 	kindParallel = "parallel"
+	// kindDelay rows wait for their deadline in state waiting while the
+	// run stays running: a delay waits for nothing but the clock, so it
+	// keeps its flood-cap slot and no event is offered to it.
+	kindDelay = "delay"
 )
 
 // container reports whether rows of kind hold other steps: a running one
@@ -490,6 +494,8 @@ func StartedByOf(r Run) StartedBy {
 		return StartedBy{Kind: StartedByManual, Name: name}
 	case name == "backfill":
 		return StartedBy{Kind: StartedByBackfill, Name: name}
+	case r.ParentRunID != "" && r.ItemLess:
+		return StartedBy{Kind: StartedByWorkflow, Name: callWorkflowStep}
 	case name == workflowStarted || r.ParentRunID != "":
 		return StartedBy{Kind: StartedByWorkflow, Name: workflowStarted}
 	case name == "webhook.received":

@@ -164,6 +164,14 @@
 //	GET    /runs/{id}                       the run with its steps
 //	POST   /runs/{id}/retry                 admin; a failed or cancelled run again
 //	POST   /runs/{id}/cancel                admin; a run that has not ended
+//	POST   /runs/{id}/answer                admin; {step, case, note?} answers a case
+//	                                        on dashboard.answered of the run's open wait
+//	                                        (note at most 1000 characters, event.note;
+//	                                        event.by is the admin) -> the run, as GET
+//	                                        /runs/{id}; 404 unknown run, 409
+//	                                        invalid_state when the run no longer waits
+//	                                        there (answered, timed out, cancelled), 422
+//	                                        a field, or a case the dashboard does not answer
 //	GET    /llm-endpoints                   list (bare array); never the key, only has_api_key
 //	POST   /llm-endpoints                   admin; {name, base_url, api_key, default_model,
 //	                                        kit_models, is_default, decision_model};
@@ -276,15 +284,18 @@
 // without an item)} for every run (engine.StartedByOf), state, finally_state?, outcome?, reason?, end_step?, note?, problem?,
 // problem_since?, decisions, automatic, author?, dry_run, parent_run_id?,
 // created_at, updated_at, ended_at?}; GET /runs/{id} adds steps: [{id,
-// path, iteration?, step_id?, kind (uses, wait, repeat, end, branch,
+// path, iteration?, step_id?, kind (uses, wait, delay, repeat, end, branch,
 // parallel; a branch's outcome is the arm it took), uses?, state, outcome?, outputs,
 // event?, preview?, inputs?, error?, note?, attempt, job_id?, usage?,
 // deadline?, waits_for?, started_at, finished_at?}], where usage sums up an
 // agent step's job ({model?, tokens_used, token_ceiling, turns_used,
 // max_turns, duration_ms}; ceilings 0 before its first launch, duration_ms
 // 0 until it started and finished; all jobs of a run read in one query) and an open wait carries its
-// deadline and waits_for {cases, timeout, on_timeout} from the pinned
-// version. A run that cannot be retried or cancelled in its state is a 409
+// deadline and waits_for {cases, timeout, on_timeout, message?, answers?}
+// from the pinned version: answers are the cases POST /runs/{id}/answer
+// takes, message the text the run's page shows above them, rendered when
+// the wait opened (plain text that may carry a model's or a webhook's
+// words). A delay that still pauses (state waiting) carries its deadline. A run that cannot be retried or cancelled in its state is a 409
 // invalid_state with the engine's sentence.
 //
 // Outcomes are the engine's windows (one per writing step that has

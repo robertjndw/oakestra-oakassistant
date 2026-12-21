@@ -267,7 +267,8 @@ func (e *Engine) resetRow(ctx context.Context, tx *sql.Tx, row stepRow) error {
 	ms := store.Millis(now)
 	var err error
 	switch {
-	case row.Kind == kindWait || row.Kind == kindEnd:
+	case row.Kind == kindWait || row.Kind == kindEnd || row.Kind == kindDelay:
+		// A delay starts over with its full time, as a wait opens again.
 		_, err = tx.ExecContext(ctx, `DELETE FROM run_steps WHERE id = ?`, row.ID)
 	case row.Kind == kindBranch && row.State == StateFailed:
 		// Its cases could not be checked, so it took no arm: it decides

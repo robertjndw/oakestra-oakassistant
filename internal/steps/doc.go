@@ -99,10 +99,15 @@
 // outputs and wrote for real, which is what an OutcomeChecker of a step
 // that only decides (triage, whose comment triage.post writes) looks at.
 //
-// workflow.start is the one step type without an implementation here: it
-// starts runs, which only the engine may, so the engine implements it and
-// its entry (StartWorkflowBlock) lives in this package, where the engine
-// and internal/blocks both see it (EngineImplemented).
+// workflow.start and workflow.call are the step types without an
+// implementation here: they start runs, which only the engine may, so the
+// engine implements them and their entries (StartWorkflowBlock,
+// CallWorkflowBlock) live in this package, where the engine and
+// internal/blocks both see them (EngineImplemented). workflow.start hands
+// on the run's item (Needs item); workflow.call hands values to another
+// workflow's form and works in any run, which is why it is a step type of
+// its own rather than a mode: what a run needs for a step is its catalog
+// entry's.
 //
 // The input readers (StringInput, BoolInput, Int, IntInput, Strings,
 // NonBlankStrings, DistinctStrings, ...) are the one copy every step type

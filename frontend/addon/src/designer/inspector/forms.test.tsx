@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { sample } from '../../../test/designer';
 import { Harness, pick, render, stubFlowDom } from '../../../test/designer-harness';
-import type { WorkflowDefinition } from '../../api/types';
+import type { Workflow, WorkflowDefinition } from '../../api/types';
 
 stubFlowDom();
 
@@ -556,5 +556,127 @@ describe('settings declarations', () => {
     def.settings = { a: 1 };
     open(def, true);
     expect(screen.queryByRole('button', { name: 'Add a setting' })).not.toBeInTheDocument();
+  });
+});
+
+describe('workflow.call', () => {
+  const wf = (name: string, triggers: WorkflowDefinition['triggers'], id = name): Workflow => ({
+    id,
+    name,
+    description: '',
+    enabled: true,
+    version: 1,
+    definition: { name, triggers, steps: [] },
+    repositories: [],
+    repository_ids: [],
+    created_at: 0,
+    updated_at: 0,
+  });
+  const form = {
+    event: 'manual.started',
+    with: { fields: { title: { type: 'text', label: 'Title', required: true }, level: { type: 'choice', enum: ['low', 'high'] }, count: { type: 'integer', min: 1 } } },
+  };
+  const workflows = [wf('Tell the team', [form]), wf('Hooked', [{ event: 'webhook.received' }]), wf('Calls', [{ event: 'manual.started' }]), wf('Empty form', [{ event: 'manual.started' }])];
+  const caller = (call: Record<string, unknown> = { workflow: 'Tell the team' }): WorkflowDefinition => ({
+    name: 'calls',
+    triggers: [{ id: 'hook', event: 'webhook.received', with: { secret_name: 'x' } }],
+    steps: [{ id: 'go', uses: 'workflow.call', with: call as never }],
+  });
+  const openCall = (def: WorkflowDefinition) => {
+    const seen: WorkflowDefinition[] = [];
+    render(<Harness initial={def} onChange={(d) => seen.push(d)} />, { 'GET /v1/workflows': () => workflows });
+    return { last: () => seen[seen.length - 1]!, user: userEvent.setup() };
+  };
+
+  it('lists only the workflows with a form, not the one being edited, and one row per field', async () => {
+    const { user } = openCall({ ...caller(), name: 'Calls' });
+    await pick('Call workflow go');
+    await user.click(await screen.findByRole('combobox', { name: 'Workflow' }));
+    const names = (await screen.findAllByRole('option')).map((o) => o.textContent);
+    expect(names).toEqual(['Tell the team', 'Empty form']);
+    await user.keyboard('{Escape}');
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Level' })).toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: /^Count/ })).toBeInTheDocument();
+  });
+
+  it('writes with.inputs.<field>, drops the key when it is cleared and types the values', async () => {
+    const { last, user } = openCall(caller());
+    await pick('Call workflow go');
+    const title = await screen.findByRole('textbox', { name: /^Title/ });
+    await user.type(title, 'Hi');
+    expect(last().steps[0]!.with).toEqual({ workflow: 'Tell the team', inputs: { title: 'Hi' } });
+    await choose(user, 'Level', 'high');
+    await user.type(screen.getByRole('spinbutton', { name: /^Count/ }), '3');
+    expect(last().steps[0]!.with!.inputs).toEqual({ title: 'Hi', level: 'high', count: 3 });
+    await user.clear(title);
+    expect(last().steps[0]!.with!.inputs).toEqual({ level: 'high', count: 3 });
+  });
+
+  it('shows a key the form has no field for, and removes it', async () => {
+    const { last, user } = openCall(caller({ workflow: 'Tell the team', inputs: { title: 'a', gone: 'b' } }));
+    await pick('Call workflow go');
+    const stale = await screen.findByRole('group', { name: 'Unknown field gone' });
+    expect(stale).toHaveTextContent(/no such field/);
+    await user.click(within(stale).getByRole('button', { name: 'Remove gone' }));
+    expect(last().steps[0]!.with!.inputs).toEqual({ title: 'a' });
+  });
+
+  it('says so when the target is not found or has no fields', async () => {
+    const { user } = openCall(caller({ workflow: 'Nowhere' }));
+    await pick('Call workflow go');
+    expect(await screen.findByText(/server will refuse it/)).toBeInTheDocument();
+    await choose(user, 'Workflow', 'Empty form');
+    expect(await screen.findByText(/form without fields/)).toBeInTheDocument();
+  });
+});
+
+describe('pause steps', () => {
+  const paused = (): WorkflowDefinition => ({
+    name: 'Pause',
+    triggers: [{ event: 'manual.started' }],
+    steps: [
+      { id: 'ask', wait: { for: { approved: [{ command: 'approve' }] }, timeout: '1d' } },
+      { id: 'cool_down', delay: '2h' },
+      { id: 'later', delay: '{{ settings.hours }}h' },
+    ],
+  });
+
+  it('makes a case a button on the run page, without a step to watch, and then offers the message', async () => {
+    const { last, user } = open(paused());
+    await pick('Wait ask');
+    expect(screen.queryByRole('textbox', { name: /^Message/ })).not.toBeInTheDocument();
+    await choose(user, 'approved 1 kind', "A button on the run's page");
+    expect(last().steps[0]!.wait!.for).toEqual({ approved: [{ event: 'dashboard.answered' }] });
+    expect(screen.queryByRole('combobox', { name: /Step to watch|On a step/ })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: /^Message/ }), 'Ship it?');
+    expect(last().steps[0]!.wait!.message).toBe('Ship it?');
+    await user.clear(screen.getByRole('textbox', { name: /^Message/ }));
+    expect(last().steps[0]!.wait).not.toHaveProperty('message');
+  });
+
+  it('edits a delay as a number and a unit, and says when it is out of bounds', async () => {
+    const { last, user } = open(paused());
+    await pick('Delay cool_down');
+    const amount = screen.getByRole('spinbutton', { name: 'Pause for' });
+    expect(amount).toHaveValue(2);
+    await user.clear(amount);
+    await user.type(amount, '3');
+    expect(last().steps[1]!.delay).toBe('3h');
+    await choose(user, 'Unit', 'days');
+    expect(last().steps[1]!.delay).toBe('3d');
+    await user.type(amount, '99');
+    expect(last().steps[1]!.delay).toBe('399d');
+    expect(screen.getByText('A delay must lie between 1 minute and 365 days.')).toBeInTheDocument();
+  });
+
+  it('keeps a delay built from a setting as text', async () => {
+    const { seen, user } = open(paused());
+    await pick('Delay later');
+    expect(screen.getByRole('textbox', { name: 'Pause for' })).toHaveValue('{{ settings.hours }}h');
+    expect(screen.queryByRole('spinbutton', { name: 'Pause for' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reset to 1 hour' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('textbox', { name: 'Pause for' }));
+    expect(seen).toEqual([]);
   });
 });

@@ -507,6 +507,7 @@ func TestWorkflowAuth(t *testing.T) {
 		{"user backfills", http.MethodPost, w + "/backfill", `{"repository_id":"r","numbers":[1]}`, http.StatusForbidden},
 		{"user retries a run", http.MethodPost, Prefix + "/runs/u_x/retry", "", http.StatusForbidden},
 		{"user cancels a run", http.MethodPost, Prefix + "/runs/u_x/cancel", "", http.StatusForbidden},
+		{"user answers a run's wait", http.MethodPost, Prefix + "/runs/u_x/answer", `{"step":"approve","case":"approved"}`, http.StatusForbidden},
 		{"admin disables", http.MethodPost, w + "/disable", "", http.StatusOK},
 	}
 	for _, tt := range tests {

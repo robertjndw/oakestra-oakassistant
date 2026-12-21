@@ -117,14 +117,15 @@ Top level: name (required), description, triggers (at least one), steps, finally
 
 Triggers are either repository triggers or triggers without an item, never both kinds in one workflow.
 - A repository trigger: {"repository": {"repositories": ["account:owner/name"], "events": [{"event": "issue.opened"}, {"command": "triage", "on": "issue"}]}}. events are events with an item (listed below) or comment commands: {"command": "x"} runs on "/oak x" in a comment, by people with write access; command is lower case letters, digits, - and _; on is issue or pull. Runs are about that issue or pull request (item.*). A workflow may have several repository triggers.
-- A trigger without an item: {"id": "weekly", "event": "schedule.due", "with": {"cron": "0 7 * * 1", "timezone": "UTC"}}, {"id": "alert", "event": "webhook.received"} (needs an id) or {"id": "ask", "event": "manual.started", "with": {"fields": {"question": {"type": "longtext", "label": "Question", "required": true}}}}. Runs have no repository and no item: no item.* references, no cancel_on, no waits; a step that needs the item must name one an earlier step produced in its on input, a step that needs a repository must name it in its repository input, and an agent with workspace none needs neither.
+- A trigger without an item: {"id": "weekly", "event": "schedule.due", "with": {"cron": "0 7 * * 1", "timezone": "UTC"}}, {"id": "alert", "event": "webhook.received"} (needs an id) or {"id": "ask", "event": "manual.started", "with": {"fields": {"question": {"type": "longtext", "label": "Question", "required": true}}}}. Runs have no repository and no item: no item.* references, no cancel_on, and a wait's cases need of except dashboard.answered; a step that needs the item must name one an earlier step produced in its on input, a step that needs a repository must name it in its repository input, and an agent with workspace none needs neither.
 
 Steps. Give every step an id (lower case letters, digits and _, starting with a letter, unique). A step is exactly one of:
 - {"id": "x", "uses": "<step type>", "with": {<inputs>}}: a step type listed below; required inputs (*) must be set, literal ones (!) written out, never a reference. "on_failure": "continue" lets the run go on when it fails.
 - {"id": "x", "branch": {"cases": [{"name": "bug", "if": <condition>, "steps": [...]}], "else": [...]}}: runs the first case whose if holds, else the else steps; steps.x.outcome is the case's name or else.
-- {"id": "x", "parallel": {"lanes": [{"name": "a", "steps": [...]}, {"name": "b", "steps": [...]}]}}: lanes run side by side; no wait, end or parallel inside; a lane never reads another lane's steps.
+- {"id": "x", "parallel": {"lanes": [{"name": "a", "steps": [...]}, {"name": "b", "steps": [...]}]}}: lanes run side by side; no wait, delay, end or parallel inside; a lane never reads another lane's steps.
 - {"id": "x", "repeat": {"max": 3, "until": <condition>, "steps": [...]}}
-- {"id": "x", "wait": {"for": {"approved": [{"command": "approve"}]}, "timeout": "7d"}}: parks the run until a case matches; repository triggers only; timeout 1m to 365d.
+- {"id": "x", "wait": {"for": {"approved": [{"command": "approve"}]}, "timeout": "7d"}}: parks the run until a case matches; steps.x.outcome is the case's name; timeout 1m to 365d. A case on {"event": "dashboard.answered"} is a button an admin presses on the run's page, in any workflow: {"id": "x", "wait": {"message": "Open the issue {{ steps.draft.output.title }}?", "for": {"approved": [{"event": "dashboard.answered"}], "rejected": [{"event": "dashboard.answered"}]}, "timeout": "2d"}}; message (optional) is shown above the buttons; steps.x.event.by is the admin, steps.x.event.note their note.
+- {"id": "x", "delay": "2h"}: pauses the run for that long (1m to 365d, a whole number of m, h or d), in any workflow; steps.x.outcome is elapsed.
 - {"id": "x", "end": {"state": "done", "outcome": "not_needed", "reason": "a sentence"}}: ends the run early (state done, failed or cancelled).
 Any step may have "if": <condition>; a false if skips it. finally holds steps that run after the run ended.
 
@@ -143,6 +144,7 @@ func writeCatalog(b *strings.Builder, c *workflow.Catalog) {
 	var watched []string
 	for _, e := range c.Events {
 		switch {
+		case e.Dashboard:
 		case e.Watched:
 			watched = append(watched, e.Name)
 		case e.HasItem():
@@ -154,7 +156,7 @@ func writeCatalog(b *strings.Builder, c *workflow.Catalog) {
 	}
 	b.WriteString("Triggers without an item:\n")
 	for _, e := range c.Events {
-		if e.HasItem() {
+		if e.HasItem() || e.Dashboard {
 			continue
 		}
 		fmt.Fprintf(b, "- %s: %s", e.Name, short(e.Description, maxDescription))

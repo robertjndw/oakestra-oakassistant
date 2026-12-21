@@ -25,7 +25,7 @@ func (e *Engine) TriggerHost() triggers.Host { return triggerHost{e} }
 type triggerHost struct{ e *Engine }
 
 func (h triggerHost) Start(ctx context.Context, s triggers.Start) (triggers.Started, error) {
-	return h.e.startFromTrigger(ctx, s)
+	return h.e.startFromTrigger(ctx, s, "")
 }
 
 func (h triggerHost) Hook(ctx context.Context, id string) (triggers.Hook, error) {
@@ -73,8 +73,9 @@ func (e *Engine) triggerOf(w Workflow, key, event string) (workflow.Match, bool)
 // startFromTrigger stores a run of a workflow without an item. The run
 // insert, the dedupe check, the cap and a schedule's due-time move are one
 // transaction: a crash anywhere leaves either all of it or none, and a
-// repeated start of the same scope finds the run it stored.
-func (e *Engine) startFromTrigger(ctx context.Context, s triggers.Start) (triggers.Started, error) {
+// repeated start of the same scope finds the run it stored. parent is the
+// run whose workflow.call step asks, "" for a trigger or an admin.
+func (e *Engine) startFromTrigger(ctx context.Context, s triggers.Start, parent string) (triggers.Started, error) {
 	w, err := e.Workflow(ctx, s.WorkflowID)
 	if errors.Is(err, ErrNotFound) {
 		return triggers.Started{}, triggers.ErrNotFound
@@ -108,7 +109,7 @@ func (e *Engine) startFromTrigger(ctx context.Context, s triggers.Start) (trigge
 		key += "|dry:" + store.NewID("")
 	}
 	nr := newRun{workflow: w, key: key, item: map[string]any{}, event: event, automatic: s.Automatic,
-		author: s.By, dryRun: s.DryRun}
+		author: s.By, dryRun: s.DryRun, parent: parent}
 	ok, decided := e.freeCheck(ctx, w.Name, def.If, map[string]any{"event": event})
 	skip := decided && !ok
 	maxRuns := e.maxAutoRunsPerWorkflow(ctx)
@@ -569,7 +570,7 @@ func (e *Engine) StartItemLess(ctx context.Context, req ManualTriggerStart) (Run
 		return Run{}, FieldProblems(ps)
 	}
 	res, err := e.startFromTrigger(ctx, triggers.Start{WorkflowID: w.ID, TriggerKey: key, Event: t.Event,
-		Scope: "manual:" + store.NewID(""), Fields: fields, By: req.By, DryRun: req.DryRun})
+		Scope: "manual:" + store.NewID(""), Fields: fields, By: req.By, DryRun: req.DryRun}, "")
 	if errors.Is(err, triggers.ErrNotFound) {
 		return Run{}, ErrNotFound
 	}

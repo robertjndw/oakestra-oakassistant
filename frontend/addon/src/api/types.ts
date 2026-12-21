@@ -554,7 +554,9 @@ export interface WorkflowStep {
   uses?: string;
   with?: Record<string, Json>;
   if?: Condition;
-  wait?: { for: Cases; timeout: string; on_timeout?: string };
+  wait?: { for: Cases; timeout: string; on_timeout?: string; message?: string };
+  /** A pause: a whole number plus m, h or d (`2h`), or a template built from settings (`{{ settings.hours }}h`). */
+  delay?: string;
   repeat?: { max: number; until?: Condition; cancel_on?: Cases; steps: WorkflowStep[] };
   end?: { state: string; outcome?: string; reason?: string };
   branch?: { cases: BranchCase[]; else?: WorkflowStep[] };
@@ -764,13 +766,15 @@ export interface CatalogEvent {
   watched?: boolean;
   target?: string;
   rerun?: boolean;
-  /** Where it comes from: repository, workflow, webhook, schedule or manual. Only the first two have an issue or pull request. */
+  /** Where it comes from: repository, workflow, webhook, schedule, manual or dashboard. Only the first two have an issue or pull request. */
   source?: string;
   inputs?: CatalogInput[];
   /** What event.* holds in a run of an event without an item. */
   fields?: CatalogOutput[];
   /** A trigger on it must have an id, because something outside the definition belongs to it. */
   needs_id?: boolean;
+  /** Answered with a button on the run's page: only in a wait's cases, without of or from. */
+  dashboard?: boolean;
 }
 
 /** What a builder offers as a trigger node: Repository first, then one per trigger without an item. */
@@ -857,6 +861,18 @@ export interface RunWait {
   cases: Cases;
   timeout: string;
   on_timeout: string;
+  /** The wait's message, rendered when it opened. Plain text that may carry what a model or a webhook wrote. */
+  message?: string;
+  /** The cases an admin answers with a button on the run's page, sorted. */
+  answers?: string[];
+}
+
+/** An admin's answer to an open wait from the run's page. */
+export interface RunAnswer {
+  /** The wait's step id. */
+  step: string;
+  case: string;
+  note?: string;
 }
 
 export interface RunStep {

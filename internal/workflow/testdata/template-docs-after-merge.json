@@ -1,0 +1,57 @@
+{
+  "name": "Docs after merge",
+  "description": "When a pull request is merged, proposes the matching documentation update as a draft pull request.",
+  "triggers": [
+    {
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "pull.closed"
+          }
+        ]
+      }
+    }
+  ],
+  "once_per": "item",
+  "if_running": "skip",
+  "if": {
+    "all": [
+      {
+        "field": "item.merged",
+        "is": true
+      },
+      {
+        "field": "item.by_assistant",
+        "is": false
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "write",
+      "uses": "agent.run",
+      "with": {
+        "context": [
+          "item",
+          "item.diff"
+        ],
+        "output": {
+          "summary": "string",
+          "title": "string"
+        },
+        "prompt": "A pull request was just merged. Update this repository's documentation (the README and any docs directory) so that it describes what the pull request changed. Fix what the change made out of date, wrong or missing, keep the existing structure and wording style, and change nothing else. If the change needs no documentation update, change nothing.\n\nThen give a pull request title and a short summary of what you changed and why.",
+        "tools": "edit"
+      }
+    },
+    {
+      "id": "pull",
+      "uses": "forge.open_pull",
+      "with": {
+        "body": "Documentation for {{ item.url }}.\n\n{{ steps.write.output.summary }}",
+        "changes": "{{ steps.write.changes }}",
+        "title": "{{ steps.write.output.title }}"
+      }
+    }
+  ]
+}

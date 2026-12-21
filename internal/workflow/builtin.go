@@ -25,7 +25,7 @@ func NewCatalogWithEvents(steps []StepType, events []EventType) (*Catalog, error
 			return nil, fmt.Errorf("workflow: an event has no name")
 		case slices.ContainsFunc(evs, func(e EventType) bool { return e.Name == ev.Name }):
 			return nil, fmt.Errorf("workflow: the event %q is listed twice", ev.Name)
-		case ev.HasItem() || ev.ForgeEvent != "" || ev.Watched:
+		case ev.HasItem() || ev.ForgeEvent != "" || ev.Watched || ev.Dashboard:
 			return nil, fmt.Errorf("workflow: the event %q of a trigger must have no item", ev.Name)
 		}
 		evs = append(evs, ev)
@@ -75,6 +75,8 @@ func Events() []EventType {
 			Description: "Someone with write access gave a thumbs-up to the comment a step posted, after its current text was written. When the comment is deleted while a wait watches it, the run ends quietly with outcome comment_deleted."},
 		{Name: "pull.feedback", Title: "Review feedback", Category: CategoryPulls, Icon: "message-square-reply", Source: SourceRepository, Item: OnPull, Sender: true, Watched: true, Target: OnPull,
 			Description: "Someone with write access left a review or inline comment on the pull request a step opened that the assistant has not answered. It fires once per new head commit or newest item, so feedback a failed step left unanswered waits for something new. event.feedback lists the items it counted; a later event counts only newer ones."},
+		{Name: EventDashboardAnswered, Title: "Answer on the run's page", Category: CategoryGeneral, Icon: "mouse-pointer-click", Source: SourceDashboard, Dashboard: true,
+			Description: "An admin pressed the case's button on the run's page in the dashboard, with an optional note. Only in a wait, in runs with or without an item: each case holding it is one button, labelled with the case's name, and the wait's message is shown above them. event.by is the admin, event.note the note."},
 	}
 }
 
@@ -125,6 +127,8 @@ func ObjectTypes() []ObjectType {
 			{Name: "command", Type: "command", Description: "The command, when a command matched."},
 			{Name: "feedback", Type: "list<feedback_item>",
 				Description: "For pull.feedback, the review feedback it counted, which the step answering it should answer and no other; missing for other events."},
+			{Name: "by", Type: TypeLogin, Description: "For dashboard.answered, the admin who answered; missing for other events."},
+			{Name: "note", Type: TypeString, Description: "For dashboard.answered, the note the admin wrote, a person's text; missing when there is none."},
 		}},
 		{Name: "feedback_item", Description: "A review or inline comment a pull.feedback event counted.", Fields: []Output{
 			{Name: "kind", Type: TypeString, Enum: []string{"review", "inline"}, Description: "A submitted review or an inline comment."},

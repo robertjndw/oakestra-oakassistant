@@ -2,7 +2,7 @@ import { Alert, AlertDescription, Input, OptionSelect, Switch } from '@oakestra/
 import { ContainerIcon, ServerIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import type { WorkflowStep } from '../../api/types';
+import type { Cases, WorkflowStep } from '../../api/types';
 import { CONTAINER_TEXT, isFilter, runsInContainer, stepType } from '../catalog';
 import { useDesigner } from '../context';
 import { dataAt } from '../data';
@@ -12,6 +12,7 @@ import { BranchForm, ParallelForm } from './container-forms';
 import { casesEditable, CasesEditor } from './cases-editor';
 import { ConditionEditor } from './condition-editor';
 import { FieldRow, ReadOnlyValue, UnknownKeys } from './controls';
+import { DelayField } from './delay-field';
 import { InputsForm } from './inputs-form';
 import { InputControl } from './input-control';
 
@@ -19,11 +20,15 @@ import { InputControl } from './input-control';
 const KNOWN: Record<string, string[]> = {
   step: ['id', 'if', 'on_failure', 'uses', 'with'],
   wait: ['id', 'if', 'wait'],
+  delay: ['id', 'if', 'delay'],
   repeat: ['id', 'if', 'repeat'],
   end: ['id', 'if', 'end'],
   branch: ['id', 'if', 'branch'],
   parallel: ['id', 'if', 'parallel'],
 };
+
+/** The cases of a wait an admin answers with a button on the run's page; the message shows above those buttons. */
+const hasButton = (cases: Cases | undefined) => Object.values(cases ?? {}).some((list) => Array.isArray(list) && list.some((m) => m?.event === 'dashboard.answered'));
 
 const END_STATES = [
   { value: 'done', label: 'Done' },
@@ -181,7 +186,30 @@ export function StepInspector({ path }: { path: string }) {
           ) : (
             <ReadOnlyValue label="Events it waits for" value={step.wait?.for} />
           )}
+          {hasButton(step.wait?.for) || step.wait?.message ? (
+            <InputControl
+              idPrefix="wait"
+              input={{ name: 'message', type: 'string', max_length: 1000, description: "Shown on the run's page above the buttons, as plain text. It may read earlier steps." }}
+              value={step.wait?.message}
+              readOnly={readOnly}
+              data={data}
+              error={
+                hasButton(step.wait?.for)
+                  ? fieldProblem(placed, 'wait.message')
+                  : "The message only shows with a button: add a case answered on the run's page, or clear the message."
+              }
+              onChange={(v) => set((s) => ({ ...s, wait: withKey(s.wait!, 'message', v === '' ? undefined : v) }), `message:${path}`)}
+            />
+          ) : null}
         </>
+      ) : null}
+      {kind === 'delay' ? (
+        <DelayField
+          value={typeof step.delay === 'string' ? step.delay : String(step.delay ?? '')}
+          readOnly={readOnly}
+          problem={fieldProblem(placed, 'delay')}
+          onChange={(v) => set((s) => ({ ...s, delay: v }), `delay:${path}`)}
+        />
       ) : null}
       {filter ? (
         <>

@@ -30,6 +30,8 @@ func Steps() []steps.Block {
 		httpreq.Block(),
 		notify.Block(),
 		steps.StartWorkflowBlock(),
+		steps.CallWorkflowBlock(),
+		forgeact.ListItemsBlock(),
 		forgeact.CommentBlock(),
 		forgeact.AddLabelsBlock(),
 		forgeact.AssignBlock(),

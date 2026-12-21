@@ -75,6 +75,10 @@ type EventType struct {
 	// the step whose comment or pull request to watch (Target).
 	Watched bool   `json:"watched,omitempty"`
 	Target  string `json:"target,omitempty"`
+	// Dashboard events are answers a person gives with a button on the run's
+	// page: they only work in a wait, need no of and no item, and start
+	// nothing.
+	Dashboard bool `json:"dashboard,omitempty"`
 	// Rerun lets the event start a failed or cancelled run with the same
 	// key again, like a command does, although it names no sender.
 	Rerun bool `json:"rerun,omitempty"`
@@ -175,6 +179,9 @@ const (
 	SourceWebhook  = "webhook"
 	SourceSchedule = "schedule"
 	SourceManual   = "manual"
+	// SourceDashboard events are answers given on a run's page; they end
+	// waits and start no run.
+	SourceDashboard = "dashboard"
 )
 
 // Categories a builder lists step types under, in the order the catalog
@@ -239,6 +246,7 @@ func triggerTypes(events []EventType) []TriggerType {
 	out := []TriggerType{repo}
 	for _, ev := range events {
 		switch {
+		case ev.Dashboard:
 		case ev.HasItem() && !ev.Watched:
 			out[0].Events = append(out[0].Events, ev.Name)
 		case !ev.HasItem():

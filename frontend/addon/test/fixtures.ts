@@ -69,6 +69,17 @@ export const workflowTemplates = (): WorkflowTemplate[] =>
     ['alert-to-issue', 'alert-to-issue'],
     ['weekly-docs', 'weekly-docs'],
     ['question-to-chat', 'question-to-chat'],
+    ['pull-summary', 'pull-summary'],
+    ['docs-after-merge', 'docs-after-merge'],
+    ['task-to-pull', 'task-to-pull'],
+    ['pull-labeler', 'pull-labeler'],
+    ['needs-info-reminder', 'needs-info-reminder'],
+    ['scheduled-check', 'scheduled-check'],
+    ['webhook-to-chat', 'webhook-to-chat'],
+    ['note-to-issue', 'note-to-issue'],
+    ['issue-digest', 'issue-digest'],
+    ['stale-pulls', 'stale-pulls'],
+    ['alert-to-issue-approved', 'alert-to-issue-approved'],
   ].map(([id, file]) => {
     const definition = JSON.parse(readFileSync(resolve(process.cwd(), '../../internal/workflow/testdata', `template-${file}.json`), 'utf8')) as WorkflowDefinition;
     return {

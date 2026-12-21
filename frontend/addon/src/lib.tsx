@@ -367,6 +367,8 @@ export function describeMatch(m: Match, title: (event: string) => string = (even
       return 'the pull request being closed or merged';
     case 'issue.closed':
       return 'the issue being closed';
+    case 'dashboard.answered':
+      return "an answer on the run's page";
     default:
       return `${m.event ? title(m.event) : 'an event'}${by}`;
   }
