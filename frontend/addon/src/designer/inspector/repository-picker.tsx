@@ -74,9 +74,11 @@ function AccountGroup({ connection, added, value, typed, showName, onToggle }: {
 }
 
 /**
- * The repositories a Repository trigger listens to, as `connection:owner/name`. The list is what the
- * accounts can see, searchable; a repository that is not added yet is added by the server when the
- * workflow is saved. Readers see the chosen names only.
+ * The repositories a Repository trigger listens to, as `connection:owner/name`. Suggestions from what
+ * the accounts can see open only while someone types (or presses ArrowDown), so the inspector is not
+ * taken up by a list nobody asked for; the accounts' listings are fetched only then too. A repository
+ * that is not added yet is added by the server when the workflow is saved. Readers see the chosen
+ * names only.
  */
 export function RepositoryPicker({ value, onChange, readOnly, labelledBy }: { value: readonly string[]; onChange: (next: string[]) => void; readOnly: boolean; labelledBy?: string }) {
   const admin = useIsAdmin();
@@ -84,7 +86,17 @@ export function RepositoryPicker({ value, onChange, readOnly, labelledBy }: { va
   const connections = useConnections();
   const repositories = useRepositories();
   const [search, setSearch] = useState('');
+  // ArrowDown opens the list without typing, for someone who wants to browse what the accounts can see.
+  const [browsing, setBrowsing] = useState(false);
   const toggle = (ref: string) => onChange(value.includes(ref) ? value.filter((v) => v !== ref) : [...value, ref]);
+  const close = () => {
+    setSearch('');
+    setBrowsing(false);
+  };
+  const choose = (ref: string) => {
+    toggle(ref);
+    close();
+  };
 
   // The repositories the server already knows, to link their settings and to show one that was paused.
   const knownAs = (ref: string): Repository | undefined =>
@@ -129,6 +141,7 @@ export function RepositoryPicker({ value, onChange, readOnly, labelledBy }: { va
 
   const accounts = connections.data ?? [];
   const typed = search.trim();
+  const open = browsing || search !== '';
   return (
     <div className="oas:flex oas:flex-col oas:gap-2">
       {chosen}
@@ -144,22 +157,42 @@ export function RepositoryPicker({ value, onChange, readOnly, labelledBy }: { va
         </p>
       ) : null}
       {accounts.length > 0 ? (
-        <Command loop label="Repositories to choose from" className="oas:rounded-md oas:border" aria-labelledby={labelledBy}>
+        <Command
+          loop
+          label="Repositories to choose from"
+          className="oas:rounded-md oas:border oas:[&_[data-slot=command-input-wrapper]]:border-b-0"
+          aria-labelledby={labelledBy}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) close();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && open) {
+              e.preventDefault();
+              e.stopPropagation();
+              close();
+            } else if (e.key === 'ArrowDown' && !open) {
+              setBrowsing(true);
+            }
+          }}
+        >
           <CommandInput value={search} onValueChange={setSearch} placeholder="Search, or type owner/name" />
-          <CommandList className="oas:max-h-56">
-            <CommandEmpty>{FULL_NAME.test(typed) ? 'Not listed.' : 'No repository matches. Type owner/name to use one that is not listed.'}</CommandEmpty>
-            {accounts.map((c) => (
-              <AccountGroup
-                key={c.id}
-                connection={c}
-                added={(repositories.data ?? []).filter((r) => r.connection_id === c.id)}
-                value={value}
-                typed={typed}
-                showName={accounts.length > 1}
-                onToggle={toggle}
-              />
-            ))}
-          </CommandList>
+          {open ? (
+            // Keeps the focus in the input while an item is clicked, so the blur does not close the list first.
+            <CommandList className="oas:max-h-56 oas:border-t" onMouseDown={(e) => e.preventDefault()}>
+              <CommandEmpty>{FULL_NAME.test(typed) ? 'Not listed.' : 'No repository matches. Type owner/name to use one that is not listed.'}</CommandEmpty>
+              {accounts.map((c) => (
+                <AccountGroup
+                  key={c.id}
+                  connection={c}
+                  added={(repositories.data ?? []).filter((r) => r.connection_id === c.id)}
+                  value={value}
+                  typed={typed}
+                  showName={accounts.length > 1}
+                  onToggle={choose}
+                />
+              ))}
+            </CommandList>
+          ) : null}
         </Command>
       ) : null}
     </div>

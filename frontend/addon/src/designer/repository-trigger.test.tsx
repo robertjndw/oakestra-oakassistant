@@ -64,9 +64,11 @@ describe('the Repository trigger', () => {
   it('chooses a repository the account can see and ticks events, writing the contract shape', async () => {
     const { user, last } = open(withRepository());
     await pick('Repository trigger');
-    await user.click(await screen.findByRole('option', { name: /oakestra\/secret/ }));
+    await user.type(await screen.findByPlaceholderText('Search, or type owner/name'), 'secret');
+    const secret = await screen.findByRole('option', { name: /oakestra\/secret/ });
+    expect(secret).toHaveTextContent('private');
+    await user.click(secret);
     expect(last().triggers).toEqual([{ repository: { repositories: ['GitHub App:oakestra/secret'], events: [] } }]);
-    expect(screen.getByRole('option', { name: /oakestra\/secret/ })).toHaveTextContent('private');
     await user.click(screen.getByRole('checkbox', { name: 'Issue opened' }));
     await user.click(screen.getByRole('checkbox', { name: 'Pull request opened' }));
     expect(last().triggers).toEqual([{ repository: { repositories: ['GitHub App:oakestra/secret'], events: [{ event: 'issue.opened' }, { event: 'pull.opened' }] } }]);
@@ -79,10 +81,30 @@ describe('the Repository trigger', () => {
   it('takes a typed owner/name that is not listed', async () => {
     const { user, last } = open(withRepository());
     await pick('Repository trigger');
-    await screen.findByRole('option', { name: /oakestra\/oakestra/ });
-    await user.type(screen.getByPlaceholderText('Search, or type owner/name'), 'other/thing');
+    await user.type(await screen.findByPlaceholderText('Search, or type owner/name'), 'other/thing');
     await user.click(await screen.findByRole('option', { name: 'Use other/thing' }));
     expect(last().triggers[0]?.repository?.repositories).toEqual(['GitHub App:other/thing']);
+  });
+
+  it('shows suggestions only while someone types or browses, and closes them after a choice', async () => {
+    const { user, last } = open(withRepository());
+    await pick('Repository trigger');
+    const search = await screen.findByPlaceholderText('Search, or type owner/name');
+    expect(screen.queryByRole('option', { name: /oakestra\/oakestra/ })).toBeNull();
+    await user.type(search, 'oak');
+    await user.click(await screen.findByRole('option', { name: /oakestra\/oakestra/ }));
+    expect(last().triggers[0]?.repository?.repositories).toEqual(['GitHub App:oakestra/oakestra']);
+    expect(search).toHaveValue('');
+    expect(search).toHaveFocus();
+    expect(screen.queryByRole('option', { name: /oakestra\/secret/ })).toBeNull();
+    await user.keyboard('{ArrowDown}');
+    expect(await screen.findByRole('option', { name: /oakestra\/secret/ })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('option', { name: /oakestra\/secret/ })).toBeNull();
+    await user.type(search, 'oak');
+    await screen.findByRole('option', { name: /oakestra\/secret/ });
+    await user.click(screen.getByRole('heading', { name: 'Repository trigger' }));
+    expect(screen.queryByRole('option', { name: /oakestra\/secret/ })).toBeNull();
   });
 
   it('adds comment commands next to the events', async () => {
