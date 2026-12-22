@@ -110,6 +110,7 @@ describe('NewWorkflowPage', () => {
   it('saves switched on once the Repository trigger names a repository', async () => {
     const { user, posts } = open('triage');
     await pick('Repository trigger');
+    await user.type(await screen.findByPlaceholderText('Search, or type owner/name'), 'oak');
     await user.click(await screen.findByRole('option', { name: /oakestra\/oakestra/ }));
     await waitFor(() => expect(screen.queryByTestId('saved-switched-off')).toBeNull());
     await user.click(screen.getByRole('button', { name: 'Save and switch on' }));
