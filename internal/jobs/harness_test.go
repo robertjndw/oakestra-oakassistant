@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent/agenttest"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/prreview"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
@@ -108,12 +106,17 @@ type harness struct {
 	llmSrv *agenttest.Server
 	llm    *resolver
 	clock  *clock
-	reg    *features.Registry
-	m      *Manager
-	pub    *httptest.Server
-	logs   *bytes.Buffer
+	// owner prepares the jobs the harness queues.
+	owner *testOwner
+	m     *Manager
+	pub   *httptest.Server
+	logs  *bytes.Buffer
+
+	// opts are the Manager's options, for restart.
+	opts Options
 
 	mu          sync.Mutex
+	handler     http.Handler
 	deployments map[string]oakestratest.Deployment
 	undeployed  []string
 }
@@ -121,6 +124,7 @@ type harness struct {
 type harnessCfg struct {
 	stageDelay time.Duration
 	options    []func(*Options)
+	owner      []func(*testOwner)
 }
 
 type harnessOpt func(*harnessCfg)
@@ -133,6 +137,11 @@ func withStageDelay(d time.Duration) harnessOpt {
 
 func withOptions(fn func(*Options)) harnessOpt {
 	return func(c *harnessCfg) { c.options = append(c.options, fn) }
+}
+
+// withOwner adjusts the test owner before anything runs.
+func withOwner(fn func(*testOwner)) harnessOpt {
+	return func(c *harnessCfg) { c.owner = append(c.owner, fn) }
 }
 
 func newHarness(t *testing.T, llmTurns []agenttest.Turn, opts ...harnessOpt) *harness {
@@ -193,31 +202,46 @@ func newHarness(t *testing.T, llmTurns []agenttest.Turn, opts ...harnessOpt) *ha
 	h.llmSrv.RequireKey = secretKey
 	h.llm = &resolver{base: h.llmSrv.BaseURL(), model: "forced-model"}
 
-	h.reg = features.Builtin(prreview.New())
-	if err := h.reg.SetModes(t.Context(), db, h.repo.ID, map[string]features.Mode{features.PRReview: features.ModeApply}); err != nil {
-		t.Fatal(err)
-	}
-	// The harness feeds pull request events and expects jobs from them.
-	if err := h.reg.SetOptions(t.Context(), db, h.repo.ID, features.PRReview, json.RawMessage(`{"auto_review":true}`)); err != nil {
-		t.Fatal(err)
-	}
-
-	handler := http.Handler(http.NotFoundHandler())
-	h.pub = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
+	h.handler = http.NotFoundHandler()
+	h.pub = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		hd := h.handler
+		h.mu.Unlock()
+		hd.ServeHTTP(w, r)
+	}))
 	t.Cleanup(h.pub.Close)
 
 	factory := forge.NewFactory(h.repos, nil, nil, forgetest.Driver(h.forge))
 	o := Options{
-		DB: db, Repos: h.repos, Forges: factory, Features: h.reg, Oakestra: h.oak, LLM: h.llm,
+		DB: db, Repos: h.repos, Forges: factory, Oakestra: h.oak, LLM: h.llm,
 		PublicURL: h.pub.URL, DefaultRunnerImage: "runner:test", Now: h.clock.Now,
 		Logger: slog.New(slog.NewTextHandler(syncWriter{h}, nil)), RetryBackoff: time.Minute,
 	}
 	for _, fn := range cfg.options {
 		fn(&o)
 	}
-	h.m = New(o)
-	handler = h.m.Handler()
+	h.opts = o
+	h.owner = &testOwner{repos: h.repos, forges: factory}
+	for _, fn := range cfg.owner {
+		fn(h.owner)
+	}
+	h.restart(nil)
 	return h
+}
+
+// restart replaces the Manager with a new one on the same database, as a
+// server restart does: nothing survives but the rows. The test owner is
+// registered anew, and so is every owner in more.
+func (h *harness) restart(more map[string]Owner) {
+	m := New(h.opts)
+	m.AddOwner(testOwnerName, h.owner)
+	for name, o := range more {
+		m.AddOwner(name, o)
+	}
+	h.m = m
+	h.mu.Lock()
+	h.handler = m.Handler()
+	h.mu.Unlock()
 }
 
 // syncWriter collects the log so tests can assert that secrets never reach it.
@@ -251,9 +275,9 @@ func (h *harness) addPull(p forge.PullRequest) forge.PullRequest {
 
 func (h *harness) enqueue(pr forge.PullRequest, dry bool) Job {
 	h.t.Helper()
-	j, created, err := h.m.Enqueue(h.t.Context(), Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: features.PRReview,
-		Trigger: features.Trigger{Subject: forge.PullSubject(pr.Number), HeadSHA: pr.HeadSHA, Key: pr.HeadSHA, Title: pr.Title},
-		Mode:    features.ModeApply, DryRun: dry})
+	tj := h.pullJob(h.repo, pr)
+	tj.DryRun = dry
+	j, created, err := h.queue(tj)
 	if err != nil || !created {
 		h.t.Fatalf("enqueue: created=%v err=%v", created, err)
 	}

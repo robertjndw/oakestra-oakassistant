@@ -124,19 +124,17 @@ type Store struct {
 	now func() time.Time
 }
 
-// NewStore returns a Store. box seals connections.private_key.
+// NewStore returns a Store. box seals connections.secret.
 func NewStore(db *store.DB, box *store.SecretBox) *Store {
 	return &Store{db: db, box: box, now: time.Now}
 }
 
 // keyAAD binds a sealed secret to its row, so a value copied into another
-// connection does not open there. The column is still named private_key
-// (it held GitHub App keys before connections were platform-neutral)
-// because the name is part of the associated data: renaming it would stop
-// every stored secret from opening.
-func keyAAD(id string) string { return "connections.private_key:" + id }
+// connection does not open there. The column's name is part of the
+// associated data: renaming it would stop every stored secret from opening.
+func keyAAD(id string) string { return "connections.secret:" + id }
 
-const connectionCols = `id, name, kind, base_url, config, driver_state, handle, private_key != '', created_at, updated_at`
+const connectionCols = `id, name, kind, base_url, config, driver_state, handle, secret != '', created_at, updated_at`
 
 func scanConnection(row interface{ Scan(...any) error }) (Connection, error) {
 	var c Connection
@@ -190,7 +188,7 @@ func (s *Store) CreateConnection(ctx context.Context, in ConnectionInput) (Conne
 	id := store.NewID(store.PrefixConnection)
 	now := store.Millis(s.now())
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO connections (id, name, kind, base_url, config, driver_state, handle, private_key, created_at, updated_at)
+		`INSERT INTO connections (id, name, kind, base_url, config, driver_state, handle, secret, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, in.Name, string(in.Kind), in.BaseURL, cfg, st, in.Handle, s.box.Seal(in.Secret, keyAAD(id)), now, now)
 	if err != nil {
@@ -262,7 +260,7 @@ func (s *Store) UpdateConnection(ctx context.Context, id string, p ConnectionPat
 			add("handle", *p.Handle)
 		}
 		if p.Secret != nil {
-			add("private_key", s.box.Seal(p.Secret, keyAAD(id)))
+			add("secret", s.box.Seal(p.Secret, keyAAD(id)))
 		}
 		// Another host or other settings mean another account on the
 		// platform; what the driver cached (installation ids, a slug)
@@ -352,7 +350,7 @@ type storedVerification struct {
 // sealed secret is enough to notice a new one without opening it.
 func verificationConfig(ctx context.Context, q store.Querier, id string) (string, error) {
 	var base, cfg, sealed string
-	err := q.QueryRowContext(ctx, `SELECT base_url, config, private_key FROM connections WHERE id = ?`, id).Scan(&base, &cfg, &sealed)
+	err := q.QueryRowContext(ctx, `SELECT base_url, config, secret FROM connections WHERE id = ?`, id).Scan(&base, &cfg, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrConnectionNotFound
 	}
@@ -420,7 +418,7 @@ func (s *Store) LastVerification(ctx context.Context, id string) (v ConnectionVe
 // secret opens the sealed secret of connection id.
 func (s *Store) secret(ctx context.Context, id string) ([]byte, error) {
 	var sealed string
-	err := s.db.QueryRowContext(ctx, `SELECT private_key FROM connections WHERE id = ?`, id).Scan(&sealed)
+	err := s.db.QueryRowContext(ctx, `SELECT secret FROM connections WHERE id = ?`, id).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrConnectionNotFound
 	}
@@ -611,10 +609,35 @@ func (s *Store) UpdateRepository(ctx context.Context, id string, p RepositoryPat
 	return s.GetRepository(ctx, id)
 }
 
-// DeleteRepository removes a repository with its feature settings and job
+// DeleteRepository removes a repository with its settings and job
 // history (ON DELETE CASCADE).
 func (s *Store) DeleteRepository(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM repositories WHERE id = ?`, id)
+	return deleteRepository(ctx, s.db, id)
+}
+
+// DeleteRepositoryTx is DeleteRepository inside the caller's transaction,
+// so taking a repository out of every workflow and deleting it commit
+// together or not at all.
+func (s *Store) DeleteRepositoryTx(ctx context.Context, tx *sql.Tx, id string) error {
+	return deleteRepository(ctx, tx, id)
+}
+
+// DeleteRepositoryIfUnused deletes a repository only while no workflow
+// listens to it, decided by the delete statement itself, so a workflow saved
+// on it in the meantime keeps it (its listening rows would go with it).
+// workflow_repositories belongs to the engine and is only read here.
+func (s *Store) DeleteRepositoryIfUnused(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM repositories WHERE id = ?
+		AND NOT EXISTS (SELECT 1 FROM workflow_repositories WHERE repository_id = ?)`, id, id)
+	if err != nil {
+		return false, fmt.Errorf("forge: delete repository: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func deleteRepository(ctx context.Context, q store.Querier, id string) error {
+	res, err := q.ExecContext(ctx, `DELETE FROM repositories WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("forge: delete repository: %w", err)
 	}

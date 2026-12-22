@@ -20,14 +20,14 @@ const AUTOMATION: readonly SectionDef[] = [
   {
     id: 'polling',
     title: 'Polling',
-    description: 'OakAssistant asks the forge for new issues, pull requests and comments; nothing is pushed to it.',
+    description: 'OakAssistant asks the code host for new issues, pull requests and comments; nothing is pushed to it.',
     keys: ['default_poll_interval'],
   },
   {
-    id: 'automatic-jobs',
-    title: 'Automatic jobs',
-    description: 'Caps on the jobs that issues, pull requests and comments start by themselves. Manual runs and comment commands from people with write access are never capped.',
-    keys: ['max_auto_jobs_per_repo', 'max_auto_jobs_per_author_hour'],
+    id: 'automatic-runs',
+    title: 'Automatic runs',
+    description: 'Caps on the runs that issues, pull requests, comments, webhooks and schedules start by themselves. Runs started by hand and comment commands from people with write access are never capped.',
+    keys: ['max_auto_runs_per_repo', 'max_auto_runs_per_author_hour', 'max_auto_runs_per_workflow'],
   },
 ];
 
@@ -40,7 +40,7 @@ const LIMITS: readonly SectionDef[] = [
   },
   {
     id: 'model',
-    title: 'Steps and tokens',
+    title: 'Turns and tokens',
     description: 'How much work the model may do in one job.',
     keys: [STEPS_KEY, 'job_token_budget'],
   },

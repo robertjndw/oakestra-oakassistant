@@ -209,6 +209,7 @@ type GHFile struct {
 type ghRepo struct {
 	owner, name string
 	private     bool
+	noIssues    bool
 	issues      map[int]*GHIssue
 	pulls       map[int]*GHPull
 	comments    []*GHComment
@@ -1054,10 +1055,14 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 			return
 		}
 		g.json(c.w, c.r, map[string]any{"name": name, "commit": map[string]string{"sha": sha}})
+	case len(p) == 1 && p[0] == "issues" && r.noIssues && (m == http.MethodGet || m == http.MethodPost):
+		g.fail(c.w, http.StatusGone, "Issues are disabled for this repo")
 	case len(p) == 1 && p[0] == "issues" && m == http.MethodGet:
 		if g.need(c, "issues", "read") {
 			g.listIssues(c, r)
 		}
+	case len(p) == 1 && p[0] == "issues" && m == http.MethodPost:
+		g.createIssue(c, r)
 	case len(p) == 2 && p[0] == "issues" && p[1] == "events" && m == http.MethodGet:
 		if g.need(c, "issues", "read") {
 			g.listLabelEvents(c, r)
@@ -1256,6 +1261,9 @@ func (g *GitHub) listIssues(c *ghCtx, r *ghRepo) {
 	s := since(c.r)
 	state := cmpOr(q.Get("state"), "open")
 	all := slices.Collect(maps.Values(r.issues))
+	if creator := q.Get("creator"); creator != "" {
+		all = slices.DeleteFunc(all, func(is *GHIssue) bool { return !strings.EqualFold(is.User, creator) })
+	}
 	if q.Get("sort") == "created" && q.Get("direction") == "desc" {
 		slices.SortFunc(all, func(a, b *GHIssue) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	} else {
@@ -1268,6 +1276,38 @@ func (g *GitHub) listIssues(c *ghCtx, r *ghRepo) {
 		}
 	}
 	g.paginate(c.w, c.r, items)
+}
+
+// DisableIssues turns issues off in full ("owner/name"): listing and
+// creating answer 410, as GitHub does.
+func (g *GitHub) DisableIssues(full string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.repo(full).noIssues = true
+}
+
+// createIssue opens an issue as the App. Unknown labels are created, as
+// GitHub does for a token that can push.
+func (g *GitHub) createIssue(c *ghCtx, r *ghRepo) {
+	if !g.need(c, "issues", "write") {
+		return
+	}
+	var body struct {
+		Title  string   `json:"title"`
+		Body   string   `json:"body"`
+		Labels []string `json:"labels"`
+	}
+	_ = json.NewDecoder(c.r.Body).Decode(&body)
+	if strings.TrimSpace(body.Title) == "" {
+		g.fail(c.w, http.StatusUnprocessableEntity, "Validation Failed")
+		return
+	}
+	r.number++
+	now := g.tick()
+	is := &GHIssue{Number: r.number, Title: body.Title, Body: body.Body, State: "open", User: g.bot(),
+		Labels: append([]string{}, body.Labels...), CreatedAt: now, UpdatedAt: now}
+	r.issues[is.Number] = is
+	g.created(c, g.issueJSON(r, is))
 }
 
 // bot is the login the App acts as.

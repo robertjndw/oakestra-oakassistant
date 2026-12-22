@@ -136,3 +136,43 @@ func TestDemoFixIssue(t *testing.T) {
 		t.Errorf("feedback finish: %s %s", name, got)
 	}
 }
+
+func TestDemoGenericAgent(t *testing.T) {
+	d := Demo(DemoOptions{})
+	finish := func(schema string) Request {
+		var r Request
+		raw := `{"tools":[{"function":{"name":"finish","parameters":` + schema + `}}]}`
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	turn := d(finish(`{"type":"object","required":["actionable","title","count","ratio","kind","tags"],"properties":{
+		"actionable":{"type":"boolean"},"title":{"type":"string","maxLength":8},"count":{"type":"integer","minimum":5},
+		"ratio":{"type":"number"},"kind":{"enum":["b","a"]},"tags":{"type":"array"},"extra":{"type":"string"}}}`), 0)
+	if len(turn.ToolCalls) != 1 || turn.ToolCalls[0].Name != "finish" {
+		t.Fatalf("turn = %+v, want finish", turn)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(turn.ToolCalls[0].Args), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"actionable": true, "title": "Scripted", "count": 5.0, "ratio": 1.0, "kind": "b", "tags": []any{}}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if gj, _ := json.Marshal(got[k]); string(gj) != mustJSON(v) {
+			t.Errorf("%s = %s, want %s", k, gj, mustJSON(v))
+		}
+	}
+	again := d(finish(`{"type":"object","required":["a"],"properties":{"a":{"type":"string"}}}`), 3)
+	if again.ToolCalls[0].Args != `{"a":"Scripted answer for a"}` {
+		t.Errorf("not deterministic or unexpected: %s", again.ToolCalls[0].Args)
+	}
+	// The step types' own schemas keep their scripted answers.
+	triage := d(finish(`{"required":["assignee_candidates"],"properties":{"assignee_candidates":{"type":"array"}}}`), 0)
+	if triage.ToolCalls[0].Name != "read_file" {
+		t.Errorf("triage schema got %+v, want its scripted read_file", triage)
+	}
+}

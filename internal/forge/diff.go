@@ -119,33 +119,9 @@ func normalizeComment(c ReviewComment) ReviewComment {
 	return c
 }
 
-// SplitReviewComments separates the comments that can sit on the diff from
-// the ones that must go into the body. A comment is inline when its line
-// is on the new side of the diff and, for a range, when the whole range is
-// in one hunk. A range that is not is folded whole rather than shortened
-// to its last line: its body may carry a suggestion that replaces exactly
-// the range, which on a single line would replace the wrong code. Choosing
-// a different anchor is up to the caller. Comments with an empty body are
-// dropped.
-func SplitReviewComments(comments []ReviewComment, lines map[string]map[int]int) (inline, folded []ReviewComment) {
-	for _, c := range comments {
-		c = normalizeComment(c)
-		if c.Body == "" {
-			continue
-		}
-		_, onDiff := lines[c.Path][c.Line]
-		if c.Line > 0 && onDiff && (!c.IsRange() || RangeInHunk(lines, c.Path, c.StartLine, c.Line)) {
-			inline = append(inline, c)
-		} else {
-			folded = append(folded, c)
-		}
-	}
-	return inline, folded
-}
-
-// SplitAnchored is SplitReviewComments for a forge that leaves the diff
+// SplitAnchored separates review comments for a forge that leaves the diff
 // check to the caller and to its own API: every comment with a line stays
-// inline, the others are folded.
+// inline, the others are folded. Comments with an empty body are dropped.
 func SplitAnchored(comments []ReviewComment) (inline, folded []ReviewComment) {
 	for _, c := range comments {
 		c = normalizeComment(c)
@@ -167,7 +143,7 @@ func SplitAnchored(comments []ReviewComment) (inline, folded []ReviewComment) {
 const MaxReviewBodyRunes = 60000
 
 // reviewShortened ends a body that was clipped to MaxReviewBodyRunes.
-const reviewShortened = "\n\n[review shortened to fit the forge's size limit]"
+const reviewShortened = "\n\n[review shortened to fit the code host's size limit]"
 
 // foldedHeader introduces the folded comments in a review body.
 const foldedHeader = "Could not be placed on a line:"

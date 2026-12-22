@@ -12,7 +12,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
 
-// required lists the App permissions the features need, in the order the
+// required lists the App permissions the step types need, in the order the
 // checklist names them, as a new App is registered with them. core is the
 // level pull request review, triage and bug enrichment get by with: Apps
 // registered before fixing issues existed have contents read-only, and
@@ -73,7 +73,7 @@ func problem(err error) (msg, hint string) {
 	if s := statusOf(err); s != 0 {
 		return fmt.Sprintf("GitHub answered with an unexpected error (HTTP %d).", s), "Run the check again later. If it persists, check GitHub's status page."
 	}
-	return "This server could not reach GitHub.", "Check the connection's base URL (https://api.github.com for github.com, https://<host>/api/v3 for GitHub Enterprise) and that this server can reach it through any proxy or firewall."
+	return "This server could not reach GitHub.", "Check the account's base URL (https://api.github.com for github.com, https://<host>/api/v3 for GitHub Enterprise) and that this server can reach it through any proxy or firewall."
 }
 
 func skipped(id, why string) forge.Check {
@@ -81,7 +81,7 @@ func skipped(id, why string) forge.Check {
 }
 
 // VerifyConnection implements forge.Forge: the App JWT is accepted, the
-// App has the permissions the features need, and it is installed
+// App has the permissions the step types need, and it is installed
 // somewhere.
 func (c *Client) VerifyConnection(ctx context.Context) ([]forge.Check, error) {
 	out := make([]forge.Check, 0, 3)
@@ -113,7 +113,7 @@ func (c *Client) VerifyConnection(ctx context.Context) ([]forge.Check, error) {
 	}
 	// A check is either passing or failing, and a failing permissions check
 	// blocks the whole setup; a missing permission only fixing issues needs
-	// must not take the other features down, so it passes with a note.
+	// must not take the other step types down, so it passes with a note.
 	fix := fixOnly(app.Permissions)
 	switch {
 	case len(missing) == 0 && len(fix) == 0:

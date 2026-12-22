@@ -1,15 +1,15 @@
 // Package runner is the job container's logic: fetch the spec with the
 // per-job start token (which the server swaps for a session token that only
 // the job API client holds), ask the decision model when the job has one,
-// check the repository out at the pinned commit, run the feature's agent
+// check the repository out at the pinned commit, run the step type's agent
 // loop against the server's LLM proxy and deliver the result, for a job
 // that edits preceded by the files it changed. It imports
-// jobapi, featurekit, agent and llm only, never the store, the forge
+// jobapi, kit, agent and llm only, never the store, the forge
 // clients or the Oakestra client.
 //
 // # Decision model
 //
-// When the spec carries Decisions and the kit is a featurekit.Decider, the
+// When the spec carries Decisions and the kit is a kit.Decider, the
 // runner asks the kit's questions through the job's decide route before
 // the checkout, once, with DecideTimeout (30 s) and no retry. Decision
 // calls happen only here, only through the server's proxy, which holds the
@@ -19,14 +19,23 @@
 // type open) the decided fields go into the prompt as already decided and
 // are written over the agent's result afterwards, so the decision model
 // wins deterministically. The agent's finish tool never offers the
-// decisions property (featurekit.AgentSchema) and any decisions block in
+// decisions property (kit.AgentSchema) and any decisions block in
 // its result is stripped; only the runner writes one. Any failure (an
 // error, 501, the budget, the timeout, a result that does not validate)
 // is an event, "The decision model did not answer (...); the language
 // model decides instead.", and the job runs as without a decision model:
-// a Fast triage becomes Thorough.
+// a Fast triage becomes Thorough. A spec whose inputs carry the author's
+// own task asks nothing (the kit's plan is only a note): the decision model
+// would answer without the author's words, so the agent decides
+// everything.
 //
 // # Checkout
+//
+// A spec with Workspace none (jobapi.WorkspaceNone) checks nothing out: no
+// clone, no git, no tools but the agent's finish, no change collection;
+// the kit's prompt says there is no repository. The runner announces that
+// it can do this on every job API call (jobapi.HeaderCapabilities), so the
+// server can refuse such a job to an older image.
 //
 // Checkout runs git init, adds the credential-free clone URL and fetches
 // the head SHA, the base branch and base SHA, and the default branch's
@@ -116,7 +125,7 @@
 //
 // The repository's setup command runs once before the agent starts, with
 // -net host, through the same run tool (limits, guard, reaping, run
-// budget); its result goes into the prompt (featurekit.Workspace.Setup).
+// budget); its result goes into the prompt (kit.Workspace.Setup).
 // The model's commands always get -net none. ProbeConfinement picks how
 // once per job and the event log says which: IsolationNamespace starts a
 // second stage in a new user namespace (mapping only the sandbox uid and
@@ -189,8 +198,8 @@
 // The memory watchdog sums RssAnon plus RssShmem (VmRSS where absent) of
 // every process whose real uid is the sandbox uid, from the world readable
 // /proc/<pid>/status, four times a second, and kills the command's tree
-// over Limits.RunMemoryMB (SandboxDefaultMemoryMB when an older server sent
-// none). It is a best-effort bound, because Oakestra gives job
+// over Limits.RunMemoryMB (SandboxDefaultMemoryMB when it is zero). It is a
+// best-effort bound, because Oakestra gives job
 // containers no memory limit: an allocation burst between two polls is
 // not stopped, shared file pages are not counted, and a cgroup limit in the
 // node engine is the real fix.

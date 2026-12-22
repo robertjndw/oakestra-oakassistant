@@ -1,13 +1,13 @@
 // Package agent runs one tool-calling conversation with a language model over
 // a cloned repository and ends with a single schema-checked JSON result. The
-// runner container uses it for every feature.
+// runner container uses it for every step type.
 //
 // # Loop
 //
 // Loop sends the system and user prompt plus the tools to an OpenAI-compatible
 // endpoint (package llm) and executes the tool calls it gets back. The model
 // ends the run by calling the built-in finish tool whose arguments are the
-// result; they are validated against the feature's JSON Schema and, if
+// result; they are validated against the step type's JSON Schema and, if
 // invalid, sent back with the list of problems for a bounded number of
 // retries. The server validates the result again before publishing anything:
 // the loop's validation is there to give the model a chance to correct itself,
@@ -152,5 +152,5 @@
 // instead of silently ignoring it.
 //
 // Package agenttest holds the scripted fake endpoint used by the tests here
-// and by the feature tests of later phases.
+// and by the step type tests.
 package agent

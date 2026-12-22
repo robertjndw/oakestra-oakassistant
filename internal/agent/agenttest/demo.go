@@ -10,7 +10,7 @@ import (
 )
 
 // DemoOptions are the repository facts Demo's answers rely on. Logins and
-// labels must exist on the forge, or the publishers drop them (which is
+// labels must exist on the code host, or the posting steps drop them (which is
 // what they should do with a real model's inventions too).
 type DemoOptions struct {
 	// Label is the label triage proposes, "bug" when empty.
@@ -26,10 +26,10 @@ type DemoOptions struct {
 	OffDiffFiles []string
 }
 
-// Demo returns a Respond func that makes every feature succeed without a
+// Demo returns a Respond func that makes every step type succeed without a
 // model: the endpoint self-check gets its plain answer and its tool call,
 // and an agent run makes one real tool call before it calls finish with a
-// result that fits the feature it recognises from the finish tool's
+// result that fits the step type it recognises from the finish tool's
 // schema. A pull request review reads the diff and reports one finding on
 // an added line and one outside the diff; triage reads a file and
 // classifies the issue as a bug; bug enrichment greps the checkout. Fix
@@ -37,8 +37,11 @@ type DemoOptions struct {
 // next to it, implements that with edit_file and write_file and checks its
 // diff, and on feedback edits the file once more and answers each item of
 // the prompt (see demoFix).
-// Anything it does not recognise gets a plain text answer, which the
-// agent loop treats as a model that does not call tools.
+// The generic agent step, whose result fields are the workflow author's
+// own, finishes at once with a value per required field that fits the
+// schema (see demoGeneric). Anything else it does not recognise gets a
+// plain text answer, which the agent loop treats as a model that does not
+// call tools.
 func Demo(o DemoOptions) func(Request, int) Turn {
 	if o.Label == "" {
 		o.Label = "bug"
@@ -49,6 +52,8 @@ func Demo(o DemoOptions) func(Request, int) Turn {
 	return func(req Request, _ int) Turn {
 		names := req.ToolNames()
 		switch {
+		case isAssist(req):
+			return TextTurn(DemoAssistAnswer)
 		case len(names) == 0:
 			return TextTurn("ok")
 		case slices.Equal(names, []string{"ping"}):
@@ -72,6 +77,9 @@ func Demo(o DemoOptions) func(Request, int) Turn {
 		case schema["phase"]:
 			return demoFix(req, calls, o)
 		}
+		if answer, ok := demoGeneric(req); ok {
+			return FinishTurn(mustJSON(answer))
+		}
 		return TextTurn("I do not know this task.")
 	}
 }
@@ -92,6 +100,87 @@ func finishSchema(req Request) map[string]bool {
 		}
 	}
 	return out
+}
+
+// demoGeneric answers a finish tool none of the step types' schemas matched:
+// every required property gets a fixed value of its type (true, 1, a short
+// text naming the field, an empty list, the first enum value), so a workflow
+// that branches on the result takes the same arm on every run. The boolean
+// is true on purpose: the arm that acts is the one a smoke run wants to see.
+func demoGeneric(req Request) (map[string]any, bool) {
+	for _, t := range req.Tools {
+		if t.Function.Name != "finish" {
+			continue
+		}
+		var s struct {
+			Required   []string                   `json:"required"`
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if json.Unmarshal(t.Function.Parameters, &s) != nil || len(s.Properties) == 0 {
+			return nil, false
+		}
+		out := map[string]any{}
+		for name, raw := range s.Properties {
+			if !slices.Contains(s.Required, name) {
+				continue
+			}
+			out[name] = demoValue(name, raw)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// demoValue is the fixed value for one property of a finish schema.
+func demoValue(name string, raw json.RawMessage) any {
+	var p struct {
+		Type      json.RawMessage `json:"type"`
+		Enum      []any           `json:"enum"`
+		MinLength int             `json:"minLength"`
+		MaxLength int             `json:"maxLength"`
+		Minimum   *float64        `json:"minimum"`
+		Maximum   *float64        `json:"maximum"`
+	}
+	_ = json.Unmarshal(raw, &p)
+	if len(p.Enum) > 0 {
+		return p.Enum[0]
+	}
+	kind := ""
+	if json.Unmarshal(p.Type, &kind) != nil {
+		var kinds []string
+		_ = json.Unmarshal(p.Type, &kinds)
+		for _, k := range kinds {
+			if k != "null" {
+				kind = k
+				break
+			}
+		}
+	}
+	switch kind {
+	case "boolean":
+		return true
+	case "integer", "number":
+		v := 1.0
+		if p.Minimum != nil && v < *p.Minimum {
+			v = *p.Minimum
+		}
+		if p.Maximum != nil && v > *p.Maximum {
+			v = *p.Maximum
+		}
+		return v
+	case "array":
+		return []any{}
+	case "object":
+		return map[string]any{}
+	}
+	text := "Scripted answer for " + name
+	if p.MaxLength > 0 && len(text) > p.MaxLength {
+		text = text[:p.MaxLength]
+	}
+	for len(text) < p.MinLength {
+		text += "."
+	}
+	return text
 }
 
 // toolResults counts the tool answers so far, which is how far the
@@ -224,4 +313,26 @@ func mustJSON(v any) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+// AssistMarker opens the workflow assistant's system prompt (assist.Marker;
+// a test of package assist keeps the two equal), which is how Demo tells an
+// assistant request from the others.
+const AssistMarker = "You write workflow definitions for OakAssistant"
+
+// DemoAssistAnswer is Demo's answer to the workflow assistant whatever was
+// asked: a small workflow that is valid with any accounts, repositories and
+// integrations (a form whose question a model answers without a
+// repository), wrapped in prose and a code fence as local models answer,
+// with one question.
+const DemoAssistAnswer = "Here is a first draft.\n```json\n" + `{"message": "I drafted a workflow that answers a question from a form.", ` +
+	`"definition": {"name": "Answer a question", "description": "Answers a question an admin types into a form.", ` +
+	`"triggers": [{"id": "ask", "event": "manual.started", "with": {"fields": {"question": {"type": "longtext", "label": "Question", "required": true}}}}], ` +
+	`"steps": [{"id": "answer", "uses": "agent.run", "with": {"workspace": "none", "prompt": "Answer this question in a few short paragraphs: {{ event.inputs.question }}", "output": {"answer": "string"}}}]}, ` +
+	`"questions": [{"topic": "Delivery", "question": "Where should the answer go?", "assumption": "Nowhere yet: the answer stays on the run.", "options": ["A chat service", "A new issue"]}]}` +
+	"\n```"
+
+func isAssist(req Request) bool {
+	msgs := req.Decoded()
+	return len(msgs) > 0 && msgs[0].Role == "system" && strings.HasPrefix(msgs[0].Content, AssistMarker)
 }

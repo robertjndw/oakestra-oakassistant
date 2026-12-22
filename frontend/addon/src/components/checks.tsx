@@ -7,6 +7,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Stack,
 } from '@oakestra/ui';
 import { CircleCheckIcon, CircleXIcon, LoaderCircleIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -89,5 +90,47 @@ export function CheckDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * What a "Save and check" dialog shows once the save went through: the check's progress, its lines,
+ * or why it could not run. The save stands either way, so a failed check offers to run the check
+ * again instead of going back to a form whose next submit would create a second entry.
+ */
+export function SavedCheckResult({
+  name,
+  pendingText,
+  pending,
+  error,
+  checks,
+  onCheckAgain,
+  onClose,
+}: {
+  name: string;
+  pendingText: string;
+  pending: boolean;
+  error: unknown;
+  checks?: Check[];
+  onCheckAgain: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Stack>
+      {pending ? <PendingStatus>{pendingText}</PendingStatus> : null}
+      {error && !pending ? <p className="oas:text-sm">{name} is saved, but the check did not run.</p> : null}
+      {pending ? null : <BackendErrorAlert title="Could not run the check" error={error} />}
+      {checks ? <CheckList checks={checks} /> : null}
+      <DialogFooter>
+        {error && !pending ? (
+          <Button variant="outline" onClick={onCheckAgain}>
+            Check again
+          </Button>
+        ) : null}
+        <Button onClick={onClose} disabled={pending}>
+          Close
+        </Button>
+      </DialogFooter>
+    </Stack>
   );
 }

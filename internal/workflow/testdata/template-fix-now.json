@@ -1,0 +1,407 @@
+{
+  "name": "Fix right away",
+  "description": "Plans a fix for an issue, builds it right away, opens a pull request and answers review feedback.",
+  "settings": {
+    "approvers": {
+      "value": [],
+      "type": "logins",
+      "label": "Who can ask",
+      "help": "Logins that may start a fix, ask for changes and stop it. Empty means everyone with write access.",
+      "group": "Approval"
+    },
+    "max_changed_files": {
+      "value": 20,
+      "type": "integer",
+      "label": "Most changed files",
+      "help": "A change touching more files is not opened as a pull request.",
+      "group": "Limits",
+      "min": 1,
+      "max": 100
+    },
+    "protected_paths": {
+      "value": [
+        ".github/"
+      ],
+      "type": "list",
+      "label": "Paths it never writes",
+      "help": "One path prefix per line. A change that touches one of them is refused.",
+      "group": "Limits",
+      "max_length": 200,
+      "max_items": 50
+    },
+    "instructions": {
+      "value": "",
+      "type": "longtext",
+      "label": "Fix instructions",
+      "help": "Given to the model for every plan and change: coding rules, what to avoid, or the language to write in.",
+      "group": "Instructions",
+      "max_length": 4000
+    }
+  },
+  "triggers": [
+    {
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "issue.assigned_to_assistant"
+          },
+          {
+            "command": "fix",
+            "on": "issue",
+            "from": [
+              "{{ settings.approvers }}"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "skip",
+  "cancel_on": {
+    "stopped": [
+      {
+        "command": "stop",
+        "from": [
+          "{{ settings.approvers }}"
+        ]
+      },
+      {
+        "command": "stop",
+        "of": "pr",
+        "from": [
+          "{{ settings.approvers }}"
+        ]
+      }
+    ]
+  },
+  "if": {
+    "all": [
+      {
+        "field": "item.state",
+        "is": "open"
+      },
+      {
+        "any": [
+          {
+            "field": "event.name",
+            "in": [
+              "comment.created",
+              "manual"
+            ]
+          },
+          {
+            "field": "item.by_assistant",
+            "is": false
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "planning",
+      "repeat": {
+        "max": 1,
+        "cancel_on": {
+          "issue_closed": [
+            {
+              "event": "issue.closed"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "id": "plan",
+            "uses": "fix.plan",
+            "with": {
+              "instructions": "{{ settings.instructions }}",
+              "max_changed_files": "{{ settings.max_changed_files }}",
+              "note": "{{ event.command.note }}",
+              "note_author": "{{ event.author }}",
+              "protected_paths": "{{ settings.protected_paths }}"
+            }
+          },
+          {
+            "id": "gone",
+            "if": {
+              "field": "steps.plan.state",
+              "is": "skipped"
+            },
+            "end": {
+              "state": "cancelled",
+              "outcome": "issue_closed",
+              "reason": "The issue was closed before the plan was written."
+            }
+          },
+          {
+            "id": "post",
+            "uses": "fix.post_plan",
+            "with": {
+              "next": "build",
+              "plan": "{{ steps.plan.plan }}"
+            }
+          },
+          {
+            "id": "cannot_plan",
+            "if": {
+              "field": "steps.plan.outcome",
+              "is": "cannot_plan"
+            },
+            "end": {
+              "state": "done",
+              "outcome": "cannot_plan",
+              "reason": "{{ steps.plan.reason }}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "building",
+      "uses": "fix.post_status",
+      "with": {
+        "posted": "{{ steps.post.state }}",
+        "status": "building"
+      },
+      "on_failure": "continue"
+    },
+    {
+      "id": "code",
+      "uses": "fix.implement",
+      "with": {
+        "commands": "feedback",
+        "instructions": "{{ settings.instructions }}",
+        "max_changed_files": "{{ settings.max_changed_files }}",
+        "plan": "{{ steps.plan.plan }}",
+        "protected_paths": "{{ settings.protected_paths }}"
+      }
+    },
+    {
+      "id": "not_built",
+      "if": {
+        "field": "steps.code.state",
+        "is": "skipped"
+      },
+      "end": {
+        "state": "cancelled",
+        "outcome": "issue_closed",
+        "reason": "The issue was closed before the plan was built."
+      }
+    },
+    {
+      "id": "blocked",
+      "if": {
+        "field": "steps.code.outcome",
+        "is": "blocked"
+      },
+      "end": {
+        "state": "failed",
+        "outcome": "blocked",
+        "reason": "{{ steps.code.reason }}"
+      }
+    },
+    {
+      "id": "pr",
+      "uses": "forge.open_pull",
+      "with": {
+        "body": "{{ steps.code.body }}",
+        "changes": "{{ steps.code.changes }}",
+        "issue": "{{ item }}",
+        "max_changed_files": "{{ settings.max_changed_files }}",
+        "protected_paths": "{{ settings.protected_paths }}",
+        "title": "{{ steps.code.title }}"
+      }
+    },
+    {
+      "id": "opened",
+      "uses": "fix.post_status",
+      "with": {
+        "posted": "{{ steps.post.state }}",
+        "pull": "{{ steps.pr.pull }}",
+        "status": "opened"
+      },
+      "on_failure": "continue"
+    },
+    {
+      "id": "feedback",
+      "repeat": {
+        "max": 100,
+        "until": {
+          "any": [
+            {
+              "field": "steps.review.outcome",
+              "is": "closed"
+            },
+            {
+              "field": "steps.hand_over.handed",
+              "is": true
+            }
+          ]
+        },
+        "steps": [
+          {
+            "id": "review",
+            "if": {
+              "not": {
+                "field": "loop.previous.push.outcome",
+                "is": "moved"
+              }
+            },
+            "wait": {
+              "for": {
+                "closed": [
+                  {
+                    "event": "pull.closed",
+                    "of": "pr"
+                  }
+                ],
+                "feedback": [
+                  {
+                    "event": "pull.feedback",
+                    "of": "pr",
+                    "from": [
+                      "{{ settings.approvers }}"
+                    ]
+                  },
+                  {
+                    "command": "fix",
+                    "of": "pr",
+                    "from": [
+                      "{{ settings.approvers }}"
+                    ],
+                    "early": true
+                  }
+                ]
+              },
+              "timeout": "365d",
+              "on_timeout": "end"
+            }
+          },
+          {
+            "id": "hand_over",
+            "if": {
+              "field": "steps.review.outcome",
+              "is": "feedback"
+            },
+            "uses": "fix.hand_over",
+            "with": {
+              "branch": "{{ steps.pr.branch }}",
+              "pull": "{{ steps.pr.pull }}",
+              "rounds": "{{ loop.previous.push.rounds }}"
+            },
+            "on_failure": "continue"
+          },
+          {
+            "id": "revise",
+            "if": {
+              "all": [
+                {
+                  "any": [
+                    {
+                      "field": "steps.review.outcome",
+                      "is": "feedback"
+                    },
+                    {
+                      "field": "loop.previous.push.outcome",
+                      "is": "moved"
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "field": "steps.hand_over.handed",
+                    "is": true
+                  }
+                }
+              ]
+            },
+            "uses": "fix.answer_feedback",
+            "with": {
+              "answered": "{{ loop.previous.push.answered }}",
+              "instructions": "{{ settings.instructions }}",
+              "max_changed_files": "{{ settings.max_changed_files }}",
+              "plan": "{{ steps.plan.plan }}",
+              "protected_paths": "{{ settings.protected_paths }}",
+              "pull": "{{ steps.pr.pull }}",
+              "request": "{{ steps.review.event }}"
+            },
+            "on_failure": "continue"
+          },
+          {
+            "id": "push",
+            "uses": "fix.push_and_reply",
+            "with": {
+              "branch": "{{ steps.pr.branch }}",
+              "changes": "{{ steps.revise.changes }}",
+              "max_changed_files": "{{ settings.max_changed_files }}",
+              "protected_paths": "{{ settings.protected_paths }}",
+              "pull": "{{ steps.pr.pull }}",
+              "replies": "{{ steps.revise.replies }}"
+            },
+            "on_failure": "continue"
+          }
+        ]
+      }
+    },
+    {
+      "id": "handed",
+      "if": {
+        "field": "steps.hand_over.handed",
+        "is": true
+      },
+      "wait": {
+        "for": {
+          "closed": [
+            {
+              "event": "pull.closed",
+              "of": "pr"
+            }
+          ]
+        },
+        "timeout": "365d",
+        "on_timeout": "end"
+      }
+    },
+    {
+      "id": "ended",
+      "if": {
+        "any": [
+          {
+            "field": "steps.review.outcome",
+            "is": "closed"
+          },
+          {
+            "field": "steps.handed.outcome",
+            "is": "closed"
+          }
+        ]
+      },
+      "uses": "fix.post_status",
+      "with": {
+        "posted": "{{ steps.post.state }}",
+        "pull": "{{ steps.pr.pull }}",
+        "status": "pull_ended"
+      },
+      "on_failure": "continue"
+    }
+  ],
+  "finally": [
+    {
+      "uses": "fix.post_status",
+      "with": {
+        "posted": "{{ steps.post.state }}",
+        "pull": "{{ steps.pr.pull }}",
+        "status": "run_ended"
+      }
+    },
+    {
+      "if": {
+        "field": "run.outcome",
+        "is": "stopped"
+      },
+      "uses": "forge.unassign_assistant"
+    }
+  ]
+}

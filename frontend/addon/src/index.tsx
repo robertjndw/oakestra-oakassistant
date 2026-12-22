@@ -4,41 +4,81 @@ import { defineAddon } from '@oakestra/dashboard-sdk';
 import { BotIcon } from 'lucide-react';
 import { ADDON_ID } from 'virtual:oakestra-addon';
 
-import { ConnectionsPage } from './pages/ConnectionsPage';
-import { JobCrumb, JobPage } from './pages/JobPage';
-import { JobsPage } from './pages/JobsPage';
+import { AccountCrumb, AccountPage } from './pages/AccountPage';
+import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LLMEndpointsPage } from './pages/LLMEndpointsPage';
 import { LandingPage } from './pages/LandingPage';
-import { RepositoriesPage } from './pages/RepositoriesPage';
 import { RepositoryCrumb, RepositoryPage } from './pages/RepositoryPage';
 import { AdvancedPage, AutomationPage, CapacityPage, LimitsPage } from './pages/settings/pages';
+import { RunCrumb, RunPage } from './pages/RunPage';
+import { RunsPage } from './pages/RunsPage';
 import { SetupPage } from './pages/SetupPage';
+import { StepCrumb, StepPage } from './pages/StepPage';
+import { WorkflowCrumb, WorkflowPage } from './pages/WorkflowPage';
+import { NewWorkflowPage } from './pages/WorkflowNewPage';
+import { WorkflowsPage } from './pages/WorkflowsPage';
+import { ConnectionsRedirect, JobRedirect, JobsRedirect, ModelsRedirect, RepositoriesRedirect, RepositoryRedirect } from './redirects';
 
 export default defineAddon({
   id: ADDON_ID,
   label: 'OakAssistant',
   routes: [
-    // Setup until it is complete, Repositories afterwards.
+    // Setup until it is complete, Workflows afterwards.
     { index: true, Component: LandingPage },
     { path: 'setup', crumb: 'Setup', Component: SetupPage },
     {
-      path: 'repositories',
-      crumb: 'Repositories',
+      path: 'workflows',
+      crumb: 'Workflows',
       children: [
-        { index: true, Component: RepositoriesPage },
-        { path: ':repositoryId', crumb: RepositoryCrumb, Component: RepositoryPage },
+        { index: true, Component: WorkflowsPage },
+        // Before ':workflowId', so "new" is not read as an id.
+        { path: 'new', crumb: 'New workflow', Component: NewWorkflowPage },
+        { path: ':workflowId', crumb: WorkflowCrumb, Component: WorkflowPage },
+      ],
+    },
+    {
+      path: 'runs',
+      crumb: 'Runs',
+      children: [
+        { index: true, Component: RunsPage },
+        {
+          path: ':runId',
+          crumb: RunCrumb,
+          children: [
+            { index: true, Component: RunPage },
+            // What an agent step did: the detail of one step of the run.
+            { path: 'jobs/:jobId', crumb: StepCrumb, Component: StepPage },
+          ],
+        },
+      ],
+    },
+    {
+      path: 'integrations',
+      crumb: 'Integrations',
+      children: [
+        { index: true, Component: IntegrationsPage },
+        { path: 'accounts/:connectionId', crumb: AccountCrumb, Component: AccountPage },
+        { path: 'repositories/:repositoryId', crumb: RepositoryCrumb, Component: RepositoryPage },
+      ],
+    },
+    { path: 'models', crumb: 'Models', Component: LLMEndpointsPage },
+    // The old addresses, kept so bookmarks and links in comments still work.
+    { path: 'llm-endpoints', Component: ModelsRedirect },
+    { path: 'connections', Component: ConnectionsRedirect },
+    {
+      path: 'repositories',
+      children: [
+        { index: true, Component: RepositoriesRedirect },
+        { path: ':repositoryId', Component: RepositoryRedirect },
       ],
     },
     {
       path: 'jobs',
-      crumb: 'Jobs',
       children: [
-        { index: true, Component: JobsPage },
-        { path: ':jobId', crumb: JobCrumb, Component: JobPage },
+        { index: true, Component: JobsRedirect },
+        { path: ':jobId', Component: JobRedirect },
       ],
     },
-    { path: 'connections', crumb: 'Connections', Component: ConnectionsPage },
-    { path: 'llm-endpoints', crumb: 'Models', Component: LLMEndpointsPage },
     // Only Settings is gated by role; the backend enforces admin rights on every call anyway.
     // One sub-page per topic, each with its own draft; the parent only carries the role and crumb.
     {
@@ -55,7 +95,7 @@ export default defineAddon({
   ],
   settings: {
     path: 'settings',
-    description: 'Capacity, polling and automatic job caps, per-job limits and the job image.',
+    description: 'Capacity, polling and automatic caps, limits per job container and the container image.',
     roles: ['Admin'],
   },
   contributions: {
@@ -66,11 +106,11 @@ export default defineAddon({
         path: '',
         icon: BotIcon,
         children: [
+          { id: 'workflows', label: 'Workflows', path: 'workflows' },
+          { id: 'runs', label: 'Runs', path: 'runs' },
+          { id: 'integrations', label: 'Integrations', path: 'integrations' },
+          { id: 'models', label: 'Models', path: 'models' },
           { id: 'setup', label: 'Setup', path: 'setup' },
-          { id: 'repositories', label: 'Repositories', path: 'repositories' },
-          { id: 'jobs', label: 'Jobs', path: 'jobs' },
-          { id: 'connections', label: 'Connections', path: 'connections' },
-          { id: 'llm-endpoints', label: 'Models', path: 'llm-endpoints' },
           { id: 'settings', label: 'Settings', path: 'settings', roles: ['Admin'] },
         ],
       },

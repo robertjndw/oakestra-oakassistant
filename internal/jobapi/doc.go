@@ -18,6 +18,14 @@
 // the runner, which talks to the server's LLM proxy with the session token
 // as its bearer.
 //
+// Spec.Workspace is "" (check out Repo) or WorkspaceNone (nothing to check
+// out: Repo is empty and there is no clone token). The client sends
+// HeaderCapabilities with Capabilities on every call; the server serves a
+// spec without a workspace only to a runner that lists
+// CapabilityWorkspaceNone, and a spec whose kit inputs carry an author's
+// own task (a step's changed prompt) only to one that lists
+// CapabilityCustomPrompt.
+//
 // A job given a decision model at launch gets Spec.Decisions; the runner
 // asks it through RouteDecide (Client.Decide), again only with the session
 // token. The question and answer types mirror llm's so the wire contract
@@ -42,5 +50,5 @@
 // again, modes are ModeFile or ModeExecutable, and a job over
 // Limits.MaxChangedFiles or the runner's size caps ends as incomplete with
 // ErrorChanges instead of posting part of its work. Spec.Phase names the
-// step of a feature that runs as several jobs.
+// step of a step type that runs as several jobs.
 package jobapi

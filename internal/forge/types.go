@@ -314,7 +314,6 @@ type Reaction string
 const (
 	ReactionEyes     Reaction = "eyes"
 	ReactionThumbsUp Reaction = "+1"
-	ReactionRocket   Reaction = "rocket"
 	ReactionConfused Reaction = "confused"
 )
 
@@ -358,9 +357,14 @@ type NewCommit struct {
 	ParentSHA string       `json:"parent_sha"`
 	Message   string       `json:"message"`
 	Files     []FileChange `json:"files"`
+	// Created, when set, is told the commit's id after the commit was made
+	// and before Branch points at it; an error leaves the branch alone.
+	// A caller that stores the id can tell after a crash whether the head
+	// of the branch is its own commit or somebody else's.
+	Created func(ctx context.Context, sha string) error `json:"-"`
 }
 
-// MaxCommitFiles bounds the files of one NewCommit; the features cap far
+// MaxCommitFiles bounds the files of one NewCommit; the step types cap far
 // lower, this only keeps one call from turning into thousands of requests.
 const MaxCommitFiles = 300
 
@@ -453,6 +457,33 @@ func ValidBranchName(b string) error {
 	return nil
 }
 
+// NewIssue is an issue for CreateIssue. Marker is the short key (see
+// ValidMarker) the issue is found by again; Labels must come from the
+// repository's own list, since a forge may create unknown ones.
+type NewIssue struct {
+	Title  string   `json:"title"`
+	Body   string   `json:"body"`
+	Labels []string `json:"labels,omitempty"`
+	Marker string   `json:"marker"`
+}
+
+// Validate checks what every adapter refuses alike: no title, a marker
+// that could break out of its HTML comment, and a body or title that
+// already carries a marker line of its own, so callers' text can never
+// make an issue look like the bot's.
+func (n NewIssue) Validate() error {
+	if strings.TrimSpace(n.Title) == "" {
+		return fmt.Errorf("forge: an issue needs a title: %w", ErrInvalid)
+	}
+	if err := ValidMarker(n.Marker); err != nil {
+		return fmt.Errorf("%w: %w", err, ErrInvalid)
+	}
+	if strings.Contains(n.Body, "<!--") || strings.Contains(n.Title, "<!--") {
+		return fmt.Errorf("forge: issue text may not carry an HTML comment: %w", ErrInvalid)
+	}
+	return nil
+}
+
 // NewPull is a pull request for OpenPull: Head is the branch with the
 // changes, Base the branch they go into, both in the same repository.
 type NewPull struct {
@@ -518,7 +549,7 @@ func (c CloneCredentials) String() string {
 	return fmt.Sprintf("{URL:%s Username:%s Token:[redacted] ExpiresAt:%s}", c.URL, c.Username, c.ExpiresAt.Format(time.RFC3339))
 }
 
-// Capabilities says what a forge supports, so callers branch on features
+// Capabilities says what a forge supports, so callers branch on capabilities
 // instead of on the forge's name.
 type Capabilities struct {
 	// InlineReviews: review comments can sit on diff lines.
@@ -526,18 +557,9 @@ type Capabilities struct {
 	// RequestChanges: a review can block merging (otherwise a
 	// request_changes verdict is posted as a comment).
 	RequestChanges bool
-	// HTMLMarkers: comment bodies keep HTML comments hidden, so UpsertComment
-	// markers are invisible.
-	HTMLMarkers bool
-	// RepoScopedTokens: tokens are minted per repository and per permission
-	// set, so a leaked token reaches one repository only.
-	RepoScopedTokens bool
 	// ConditionalRequests: polling honours ETags and a not-modified answer
 	// is cheap.
 	ConditionalRequests bool
-	// ReviewRequests: the bot can be asked for a review (itself or through
-	// Forge.Handle), so EventPullReviewRequested can happen.
-	ReviewRequests bool
 	// Reactions: AddReaction does something.
 	Reactions bool
 	// ReactionUsers: ListCommentReactions says who reacted, so a reaction
@@ -554,7 +576,7 @@ type Capabilities struct {
 	// lines. Without it a suggestion is shown as a plain code block.
 	Suggestions bool
 	// MaxCommentRunes is the longest comment or review body the forge
-	// takes; 0 means features.MaxCommentRunes.
+	// takes; 0 means safetext.MaxCommentRunes.
 	MaxCommentRunes int
 }
 

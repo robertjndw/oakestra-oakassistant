@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 
+import type { Connection } from '../api';
 import type { StepProps } from '../pages/setup/parts';
 
 /**
@@ -21,6 +22,11 @@ export interface PlatformUi {
 export interface PlatformModule extends PlatformUi {
   /** The `forge_connection` step, for a platform whose onboarding is more than the generic form. */
   ConnectionStep?: ComponentType<StepProps>;
+  /**
+   * The guided way to add an account, for the Add account dialog under Integrations: the same
+   * onboarding as `ConnectionStep` without the checklist around it. Without it the generic form is used.
+   */
+  AccountSetup?: ComponentType<{ admin: boolean; onSaved: (connection: Connection) => void | Promise<unknown> }>;
   /**
    * Mounted above the setup steps. Finishes a registration the forge sent the browser back from;
    * it must do nothing unless the address carries that forge's return.

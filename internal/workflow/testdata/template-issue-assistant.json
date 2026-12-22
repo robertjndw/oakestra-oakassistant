@@ -1,0 +1,58 @@
+{
+  "name": "Issue assistant",
+  "description": "Reads a new issue and the code, then answers or points to the relevant code.",
+  "triggers": [
+    {
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "issue.opened"
+          },
+          {
+            "command": "ask",
+            "on": "issue",
+            "once_per": "event"
+          }
+        ]
+      }
+    }
+  ],
+  "once_per": "item",
+  "if_running": "skip",
+  "if": {
+    "all": [
+      {
+        "field": "item.by_assistant",
+        "is": false
+      },
+      {
+        "field": "item.state",
+        "is": "open"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "answer",
+      "uses": "agent.run",
+      "with": {
+        "context": [
+          "item",
+          "item.comments"
+        ],
+        "output": {
+          "answer": "string"
+        },
+        "prompt": "You help the maintainers of this repository with its issues. Read the issue and its comments, then look through the code for what is relevant.\n\nWrite a short, friendly reply. If the issue is a question, answer it and say where in the code or docs the answer comes from. If it reports a problem, point to the files and functions that are most likely involved and say what else would help to narrow it down. If you cannot tell, say so instead of guessing. Do not promise a fix."
+      }
+    },
+    {
+      "id": "reply",
+      "uses": "forge.comment",
+      "with": {
+        "body": "{{ steps.answer.output.answer }}"
+      }
+    }
+  ]
+}

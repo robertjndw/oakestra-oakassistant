@@ -1,8 +1,14 @@
 import {
   captionClassName,
   EmptyState,
+  Inline,
   QueryState,
   SectionCard,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Stack,
   StatCard,
   StatGroup,
@@ -23,7 +29,8 @@ import {
   type LabelOutcome,
   type TriageOutcomes,
   type TriageOutcomeSummary,
-  useTriageOutcomes,
+  useWorkflowOutcomes,
+  type Workflow,
 } from "../api";
 import { formatPercent } from "../lib";
 import { ProbabilityBars } from "./probability-bars";
@@ -157,7 +164,7 @@ function WorstLabels({ labels }: { labels: LabelOutcome[] }) {
       </div>
       <p className={captionClassName}>
         A label that is often removed or missed is a good candidate for a label
-        instruction in the options on the Issue triage tab.
+        instruction in the workflow's triage step.
       </p>
     </Subsection>
   );
@@ -221,49 +228,73 @@ function Body({ data, days }: { data: TriageOutcomes; days: number }) {
   );
 }
 
-/** Whether people kept what issue triage did, over the last 30 or 90 days. */
+/** Whether people kept what a workflow's triage steps did, over the last 30 or 90 days, for one repository at a time. */
 export function TriageOutcomesSection({
-  repositoryId,
-  triageOn,
+  workflow,
+  repositories,
 }: {
-  repositoryId: string;
-  triageOn: boolean;
+  workflow: Workflow;
+  /** The repositories the workflow runs on. */
+  repositories: { id: string; full_name: string }[];
 }) {
   const [days, setDays] = useState<number>(WINDOWS[0]);
-  const outcomes = useTriageOutcomes(repositoryId, days);
-  // With triage off, only history is worth a section; an error there would just be noise.
-  if (
-    !triageOn &&
-    !(outcomes.data?.summary || (outcomes.data?.pending ?? 0) > 0)
-  )
-    return null;
+  const [picked, setPicked] = useState('');
+  const repositoryId = picked || repositories[0]?.id || '';
+  const outcomes = useWorkflowOutcomes(workflow.id, repositoryId, days);
+  if (repositories.length === 0) return null;
   return (
     <SectionCard
       title="How triage did"
       description="Whether people kept the labels, assignee and type that triage set."
       actions={
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          aria-label="Time window"
-          value={String(days)}
-          onValueChange={(next) => next && setDays(Number(next))}
-        >
-          {WINDOWS.map((w) => (
-            <ToggleGroupItem key={w} value={String(w)} className="oas:px-3">
-              {w} days
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        <Inline gap="sm">
+          {repositories.length > 1 ? (
+            <Select value={repositoryId} onValueChange={setPicked}>
+              <SelectTrigger className="oas:w-48" aria-label="Repository of the results">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {repositories.map((r) => (
+                  <SelectItem key={r.id} value={r.id}>
+                    {r.full_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            aria-label="Time window"
+            value={String(days)}
+            onValueChange={(next) => next && setDays(Number(next))}
+          >
+            {WINDOWS.map((w) => (
+              <ToggleGroupItem key={w} value={String(w)} className="oas:px-3">
+                {w} days
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </Inline>
       }
     >
-      <QueryState
-        query={outcomes}
-        scope="section"
-        errorTitle="Could not load the triage results"
-      >
-        {(data) => <Body data={data} days={days} />}
+      <QueryState query={outcomes} scope="section" errorTitle="Could not load the triage results">
+        {(data) => {
+          const windows = data.windows.filter((w) => w.uses === 'triage.run');
+          return windows.length === 0 ? (
+            <EmptyState size="sm" icon={<ListChecksIcon />} title="No triage step" description="This workflow has no step that triages." />
+          ) : (
+            <Stack>
+              {windows.map((w) => (
+                <Stack key={w.step_id}>
+                  {windows.length > 1 ? <p className="oas:text-sm oas:font-medium">Step {w.step_id}</p> : null}
+                  <Body data={{ days: data.days, delay_days: data.delay_days, pending: w.pending, summary: w.summary as TriageOutcomeSummary | null }} days={days} />
+                </Stack>
+              ))}
+            </Stack>
+          );
+        }}
       </QueryState>
     </SectionCard>
   );

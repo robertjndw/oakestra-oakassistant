@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -34,10 +34,10 @@ func (l Limits) Set() bool { return l.MaxSteps > 0 }
 
 // Constants of the derivation in jobLimits.
 const (
-	// fallbackMaxSteps is for a feature without a kit, which cannot run
+	// fallbackMaxSteps is for a kit that is not registered, which cannot run
 	// anyway; it only keeps the arithmetic sane.
 	fallbackMaxSteps = 40
-	// maxCompletionTokens is enough for the largest result a feature writes
+	// maxCompletionTokens is enough for the largest result a step writes
 	// in one finish call.
 	maxCompletionTokens = 8192
 	// reasoningCompletionTokens is the cap for a model that thinks first:
@@ -55,26 +55,26 @@ const (
 
 // limitSettings are the settings jobLimits reads.
 type limitSettings struct {
-	// maxSteps maps a feature id to its steps (job_max_steps).
+	// maxSteps maps a kit id to its steps (job_max_steps).
 	maxSteps map[string]int
 	// tokenBudget is job_token_budget, 0 when unset (automatic).
 	tokenBudget int64
 }
 
-// jobLimits derives a job's limits from the feature and phase, the settings, the
+// jobLimits derives a job's limits from the kit and phase, the settings, the
 // model's context window in tokens (0 when unknown) and whether the
 // endpoint lists it as a reasoning model. Compaction keeps each
 // prompt under ContextTokens, so a step costs at most ContextTokens plus
 // MaxCompletionTokens and the derived token ceiling cannot be reached
 // before the steps run out; only a model that keeps failing or an endpoint
 // that counts differently hits it.
-func jobLimits(feature, phase string, s limitSettings, window int64, reasoning bool) Limits {
-	// job_max_steps is per feature, not per phase: a person who raises it
-	// wants every job of the feature to get the room.
-	steps := s.maxSteps[feature]
+func jobLimits(kitID, phase string, s limitSettings, window int64, reasoning bool) Limits {
+	// job_max_steps is per kit, not per phase: a person who raises it
+	// wants every job of the step type to get the room.
+	steps := s.maxSteps[kitID]
 	if steps <= 0 {
 		steps = fallbackMaxSteps
-		if n, ok := featurekit.StepsFor(feature, phase); ok {
+		if n, ok := kit.StepsFor(kitID, phase); ok {
 			steps = n
 		}
 	}
@@ -122,12 +122,12 @@ func (m *Manager) limitsOf(ctx context.Context, j Job) Limits {
 		return j.Limits
 	}
 	var facts windowEntry
-	if res, err := m.o.LLM.Resolve(ctx, j.LLMEndpointID, j.Model, j.Feature); err == nil {
+	if res, err := m.o.LLM.Resolve(ctx, j.LLMEndpointID, j.Model, j.Kit); err == nil {
 		cfg := res.Config
 		cfg.Model = res.Model
 		facts = m.modelFacts(ctx, cfg)
 	}
-	l := jobLimits(j.Feature, j.Phase, m.runtime(ctx).limits, facts.tokens, facts.reasoning)
+	l := jobLimits(j.Kit, j.Phase, m.runtime(ctx).limits, facts.tokens, facts.reasoning)
 	if _, err := m.o.DB.ExecContext(ctx, `UPDATE jobs SET limits = ?, updated_at = ? WHERE id = ? AND limits = ''`,
 		encodeLimits(l), store.Millis(m.now()), j.ID); err != nil {
 		m.log.Warn("jobs: cannot store the job's limits", "job", j.ID, "err", err)

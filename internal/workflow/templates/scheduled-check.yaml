@@ -1,0 +1,68 @@
+# Scheduled check: every hour the workflow calls one address of an HTTP
+# service (a status or health endpoint, say), and a model, without any
+# repository, decides from the answer whether something is wrong. Only
+# when so, the team's chat gets one message saying what. Nothing is
+# written when all is well.
+#
+# The HTTP service, the path and the chat service are settings whose values
+# are placeholders: the workflow cannot be saved until the services exist
+# under Integrations. The call is one GET and is repeated on its own only
+# when it never left. Change the cron expression in the trigger for another
+# rhythm (the least spacing is five minutes). A call that fails is an
+# error of the run, which shows on its page; make the step
+# on_error_status continue to have the model judge a failing status too.
+name: Scheduled check
+description: Calls an HTTP endpoint every hour and tells the team's chat when the answer shows a problem.
+settings:
+  service:
+    value: status-api
+    type: text
+    label: HTTP service
+    help: The HTTP service that is called, as it is called under Integrations.
+  path:
+    value: /health
+    type: text
+    label: Path
+    help: Added to the service's base address; starts with /.
+  chat:
+    value: team-chat
+    type: text
+    label: Chat service
+    help: Where the message goes when there is a problem, as the service is called under Integrations.
+triggers:
+  - id: hourly
+    event: schedule.due
+    with:
+      cron: 0 * * * *
+      timezone: UTC
+steps:
+  - id: fetch
+    uses: http.request
+    with:
+      integration: "{{ settings.service }}"
+      method: GET
+      path: "{{ settings.path }}"
+      on_error_status: continue
+  - id: assess
+    uses: agent.run
+    with:
+      workspace: none
+      prompt: |-
+        An automated check called a service and got this answer. Decide whether it shows a problem a person should look at: an error status, an unhealthy or degraded state, or values that look wrong. If all is well, say so.
+
+        Status: {{ steps.fetch.status }}
+        Answer: {{ steps.fetch.body }}
+      output:
+        problem: boolean
+        summary: string
+  - id: route
+    branch:
+      cases:
+        - name: problem
+          if: {field: steps.assess.output.problem, is: true}
+          steps:
+            - id: tell
+              uses: notify.send
+              with:
+                integration: "{{ settings.chat }}"
+                text: "The scheduled check found a problem: {{ steps.assess.output.summary }}"

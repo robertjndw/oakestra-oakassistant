@@ -76,9 +76,6 @@ func New(cfg Config) *Client {
 	return &Client{cfg: cfg, http: hc}
 }
 
-// Model is the default model name from the config.
-func (c *Client) Model() string { return c.cfg.Model }
-
 // Message is one chat message.
 type Message struct {
 	// Role is system, user, assistant or tool.
@@ -287,20 +284,14 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 // Model capabilities as servers such as the oakestra-openai-api addon
 // report them in the model list.
 const (
-	CapabilityChat       = "chat"
-	CapabilityDecisions  = "decisions"
-	CapabilityEmbeddings = "embeddings"
+	CapabilityChat      = "chat"
+	CapabilityDecisions = "decisions"
 )
 
-// Model features as the same servers report them: what a model's requests
-// may use beyond its routes.
-const (
-	// FeatureTools means the engine accepts tools in a chat request.
-	FeatureTools = "tools"
-	// FeatureReasoning means the model thinks before it answers, and those
-	// tokens count against a request's max_tokens.
-	FeatureReasoning = "reasoning"
-)
+// FeatureReasoning is a model feature as the same servers report them: the
+// model thinks before it answers, and those tokens count against a
+// request's max_tokens.
+const FeatureReasoning = "reasoning"
 
 // ModelInfo is one entry of the model list.
 type ModelInfo struct {
@@ -310,7 +301,7 @@ type ModelInfo struct {
 	// and which then means "unknown", not "none".
 	Capabilities []string
 	// Features is what the server says the model's requests may use
-	// (FeatureTools, FeatureReasoning); nil when it says nothing. An empty
+	// (such as FeatureReasoning); nil when it says nothing. An empty
 	// list is not proof of absence either: the openai-api addon reports
 	// none for "auto", whatever model that ends up at.
 	Features []string

@@ -3,6 +3,7 @@ package forgetest
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -135,5 +136,60 @@ func TestIssueLabelEventsAndOutcomeFields(t *testing.T) {
 	cs, err := f.ListSubjectComments(ctx, r, forge.IssueSubject(n))
 	if err != nil || len(cs) != 1 || cs[0].Reactions != (forge.Reactions{Up: 2, Down: 1}) {
 		t.Fatalf("comments = %+v, %v", cs, err)
+	}
+}
+
+func TestFakeCreateIssueRefusals(t *testing.T) {
+	f := New("oak[bot]")
+	r := forge.Repo{Owner: "acme", Name: "widgets"}
+	n := forge.NewIssue{Title: "t", Marker: "oakassistant:x"}
+	f.DisableIssues(r, true)
+	if _, err := f.CreateIssue(t.Context(), r, n); !errors.Is(err, forge.ErrForbidden) {
+		t.Errorf("issues disabled: %v, want forge.ErrForbidden", err)
+	}
+	f.DisableIssues(r, false)
+	f.FailNext("CreateIssue", &forge.RateLimitError{})
+	if _, err := f.CreateIssue(t.Context(), r, n); err == nil {
+		t.Error("an injected failure did not reach CreateIssue")
+	}
+	if _, err := f.CreateIssue(t.Context(), r, n); err != nil {
+		t.Errorf("after the failure: %v", err)
+	}
+}
+
+func TestSplitReviewComments(t *testing.T) {
+	lines := forge.ChangedLines(forge.Diff{Files: []forge.FilePatch{{Path: "a.go", Patch: "@@ -1,1 +1,2 @@\n x\n+y\n@@ -8,1 +9,2 @@\n p\n+q"}}})
+	tests := []struct {
+		name   string
+		in     forge.ReviewComment
+		inline bool
+		start  int
+	}{
+		{"on line", forge.ReviewComment{Path: "./a.go", Line: 2, Body: " on line "}, true, 0},
+		{"off diff", forge.ReviewComment{Path: "a.go", Line: 8, Body: "off diff"}, false, 0},
+		{"whole file", forge.ReviewComment{Path: "b.go", Body: "file"}, false, 0},
+		{"range in hunk", forge.ReviewComment{Path: "a.go", StartLine: 1, Line: 2, Body: "r"}, true, 1},
+		{"range across hunks", forge.ReviewComment{Path: "a.go", StartLine: 2, Line: 9, Body: "r"}, false, 2},
+		{"range start off diff", forge.ReviewComment{Path: "a.go", StartLine: 5, Line: 9, Body: "r"}, false, 5},
+		{"start not before line", forge.ReviewComment{Path: "a.go", StartLine: 2, Line: 2, Body: "r"}, true, 0},
+		{"start after line", forge.ReviewComment{Path: "a.go", StartLine: 7, Line: 2, Body: "r"}, true, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inline, folded := splitReviewComments([]forge.ReviewComment{tt.in}, lines)
+			got := folded
+			if tt.inline {
+				got = inline
+			}
+			if len(got) != 1 || len(inline)+len(folded) != 1 {
+				t.Fatalf("inline %+v folded %+v", inline, folded)
+			}
+			if c := got[0]; c.StartLine != tt.start || c.Path != forge.CleanPath(tt.in.Path) || c.Body != strings.TrimSpace(tt.in.Body) {
+				t.Errorf("comment = %+v", c)
+			}
+		})
+	}
+	if inline, folded := splitReviewComments([]forge.ReviewComment{{Path: "a.go", Line: 1, Body: "  "}}, lines); len(inline)+len(folded) != 0 {
+		t.Error("empty comment kept")
 	}
 }

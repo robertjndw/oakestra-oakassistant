@@ -23,7 +23,7 @@ import { ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { useCompleteRegistration, useConnections, useRegistration, useRegistrationUrl, useVerifyStep } from '../../api';
+import { type Connection, useCompleteRegistration, useConnections, useRegistration, useRegistrationUrl, useVerifyStep } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
 import { ConnectionForm, HandleField } from '../../components/connection-form';
 import { errorFor, formLevelError, inlineLinkClassName, postForm, safeHref } from '../../lib';
@@ -46,7 +46,7 @@ const appOwners: { value: AppOwner; label: string; description: string }[] = [
     value: 'bot_account',
     label: 'A GitHub account made for the assistant',
     description:
-      'For one App that serves several organizations. Sign in to GitHub as that account before you press the button, and give the App the account\'s name: GitHub only lets you use an existing account name for an App when the account is yours. People then request that account as a reviewer to reach the App. The App is created public so that other accounts can install it; nothing runs on a repository until you add it here.',
+      'For one App that serves several organizations. Sign in to GitHub as that account before you press the button, and give the App the account\'s name: GitHub only lets you use an existing account name for an App when the account is yours. People then request that account as a reviewer to reach the App. The App is created public so that other organizations and users can install it; nothing runs on a repository until a workflow\'s Repository trigger names it.',
   },
   {
     value: 'personal',
@@ -61,11 +61,27 @@ const LOGIN = /^[A-Za-z0-9](?:-?[A-Za-z0-9])*$/;
 /** Where GitHub sends the browser back to: this page, without the query GitHub adds itself. */
 const returnUrl = () => `${window.location.origin}${window.location.pathname}`;
 
-export function GitHubAppStep({ step, admin, onDone }: StepProps) {
-  const connections = useConnections();
+/**
+ * Creating the App on GitHub (or entering an existing one by hand), shared by the setup step and
+ * the Add account dialog under Integrations. GitHub sends the browser back to the page this was
+ * started on, where `GitHubAppReturn` finishes the registration.
+ *
+ * `replace` is the account whose App a new one takes the place of. The caller names it on purpose:
+ * the Add account dialog passes none, so adding a second account never swaps the App of the first.
+ */
+export function GitHubAppSetup({
+  admin,
+  replace: connection,
+  needsAttention = false,
+  onSaved,
+}: {
+  admin: boolean;
+  replace?: Connection;
+  needsAttention?: boolean;
+  onSaved: (connection: Connection) => void | Promise<unknown>;
+}) {
   const manifest = useRegistration();
   const urlRequest = useRegistrationUrl();
-  const { verify, pending, error } = useStepVerifier(step, onDone);
   const [owner, setOwner] = useState<AppOwner>('organization');
   const [org, setOrg] = useState('');
   // What the person typed as the App's name; until then an organization's App gets the suggestion.
@@ -76,7 +92,6 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
   const [baseUrl, setBaseUrl] = useState('');
   const [leaving, setLeaving] = useState(false);
   const [url, setUrl] = useState<string>();
-  const connection = connections.data?.find((c) => c.kind === KIND);
   const orgMissing = owner === 'organization' && !org.trim();
   const name = typedName ?? (owner === 'organization' ? suggestedAppName(org) : '');
   const incomplete = orgMissing || !name.trim();
@@ -126,8 +141,6 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
 
   return (
     <Stack gap="lg">
-      <StepStatus step={step} checking={pending} />
-      <BackendErrorAlert title="Could not run the check" error={error} />
       {admin ? (
         <>
           <Stack gap="sm">
@@ -197,7 +210,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
                   Using GitHub Enterprise Server?
                 </summary>
                 <Field className="oas:mt-3" data-invalid={!!errorFor(manifest.error, 'base_url')}>
-                  <FieldLabel htmlFor="gh-app-create-base_url">API address</FieldLabel>
+                  <FieldLabel htmlFor="gh-app-create-base_url">Address</FieldLabel>
                   <Input
                     id="gh-app-create-base_url"
                     value={baseUrl}
@@ -217,7 +230,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
             )}
             {connection ? (
               <p className="oas:text-sm oas:text-muted-foreground">
-                OakAssistant already uses the App with ID {connection.config.app_id}. A new App replaces it in the connection "{connection.name}" and has to
+                OakAssistant already uses the App with ID {connection.config.app_id}. A new App replaces it in the account "{connection.name}" and has to
                 be installed on your repositories again; the old App stays on GitHub until you delete it there.
               </p>
             ) : null}
@@ -240,7 +253,7 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
             </p>
           </Stack>
           <Separator />
-          <details className="oas:text-sm" open={(!!connection && step.status !== 'done') || undefined}>
+          <details className="oas:text-sm" open={(!!connection && needsAttention) || undefined}>
             <summary className={cn('oas:w-fit oas:cursor-pointer oas:rounded-sm oas:font-medium', focusRingClassName)}>
               {connection ? 'Edit the App ID and key by hand' : 'Have an App already, or prefer to enter the App ID and key by hand?'}
             </summary>
@@ -265,11 +278,24 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
                   <BackendErrorAlert title="Could not prepare the GitHub link" error={urlRequest.error} />
                 </>
               )}
-              <ConnectionForm idPrefix="gh-app" kind={KIND} connection={connection} submitLabel="Save and check" onSaved={() => verify()} />
+              <ConnectionForm idPrefix="gh-app" kind={KIND} connection={connection} submitLabel="Save and check" onSaved={onSaved} />
             </Stack>
           </details>
         </>
       ) : null}
+    </Stack>
+  );
+}
+
+export function GitHubAppStep({ step, admin, onDone }: StepProps) {
+  const { verify, pending, error } = useStepVerifier(step, onDone);
+  // The checklist is about the one GitHub account; a new App made here takes its place.
+  const existing = useConnections().data?.find((c) => c.kind === KIND);
+  return (
+    <Stack gap="lg">
+      <StepStatus step={step} checking={pending} />
+      <BackendErrorAlert title="Could not run the check" error={error} />
+      <GitHubAppSetup admin={admin} replace={existing} needsAttention={step.status !== 'done'} onSaved={() => verify()} />
     </Stack>
   );
 }
@@ -279,9 +305,10 @@ export function GitHubAppStep({ step, admin, onDone }: StepProps) {
 const handedIn = new Set<string>();
 
 /**
- * Finishes a GitHub App registration: GitHub sent the browser back to the setup page with a
- * one-time code, which the backend exchanges for the App's ID and key. It sits above the steps,
- * not in the App's own step, because that step is only mounted while it is the open one.
+ * Finishes a GitHub App registration: GitHub sent the browser back to the page it was started on
+ * (the setup page or Integrations) with a one-time code, which the backend exchanges for the App's
+ * ID and key. It sits at the top of the page, not in the step or dialog that started it, because
+ * those are not open again when the browser comes back.
  */
 export function GitHubAppReturn({ admin }: { admin: boolean }) {
   const [params, setParams] = useSearchParams();

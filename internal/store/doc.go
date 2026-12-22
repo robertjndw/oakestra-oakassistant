@@ -16,9 +16,9 @@
 // Claiming a queued job (read the next row, mark it launching) relies on
 // that.
 //
-// SecretBox seals the secret columns (connections.private_key,
-// llm_endpoints.api_key) with AES-256-GCM under OAS_SECRET_KEY. Pass the
-// table, column and row id as associated data so a sealed value only opens
-// where it was written. A lost or changed key makes existing secrets
+// SecretBox seals the secret columns (connections.secret,
+// llm_endpoints.api_key, integrations.secret, workflow_triggers.secret) with AES-256-GCM under
+// OAS_SECRET_KEY. Pass the table, column and row id as associated data so
+// a sealed value only opens where it was written. A lost or changed key makes existing secrets
 // unreadable (ErrUnseal); they have to be entered again.
 package store

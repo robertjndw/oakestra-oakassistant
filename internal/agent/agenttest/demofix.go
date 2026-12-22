@@ -7,7 +7,7 @@ import (
 )
 
 // Fix issue phases as the prompts name them ("Phase: plan."). agenttest
-// cannot import featurekit, so the words are repeated here.
+// cannot import kit, so the words are repeated here.
 var fixPhase = regexp.MustCompile(`(?m)^Phase: (plan|implement|feedback)\.$`)
 
 // fixItem finds the ids of the feedback items in a feedback prompt, one
@@ -37,7 +37,7 @@ func DemoFixTestFile(area string) string {
 	return path.Join(path.Dir(area), "FAKEFIX.md")
 }
 
-// demoFix answers the three phases of fix_issue. Every phase reads the
+// demoFix answers the three phases of fix. Every phase reads the
 // area file first; implement and feedback then edit it right below its
 // first line, which needs nothing but that line to be unique.
 func demoFix(req Request, calls int, o DemoOptions) Turn {

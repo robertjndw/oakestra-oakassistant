@@ -2,21 +2,13 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
+	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
-	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
-
-// Both routes are admin only: the plan reads the forge with the App's
-// credentials, and a backfill can queue a hundred model runs at once.
-func (a *API) backfillRoutes(write func(string, http.HandlerFunc)) {
-	write("GET "+Prefix+"/repositories/{id}/backfill/{feature}", a.backfillPlan)
-	write("POST "+Prefix+"/repositories/{id}/backfill/{feature}", a.backfill)
-}
 
 type backfillItemJSON struct {
 	Number    int      `json:"number"`
@@ -25,22 +17,24 @@ type backfillItemJSON struct {
 	Author    string   `json:"author"`
 	Labels    []string `json:"labels"`
 	CreatedAt int64    `json:"created_at"`
-	// Status is new, failed, active or done (jobs.BackfillStatus).
-	Status jobs.BackfillStatus `json:"status"`
-	JobID  string              `json:"job_id,omitempty"`
+	// Status is new, failed, active or done (engine.Backfill*); run_id the
+	// newest real run behind it.
+	Status string `json:"status"`
+	RunID  string `json:"run_id,omitempty"`
 }
 
 type backfillPlanJSON struct {
-	Feature   string             `json:"feature"`
-	Mode      features.Mode      `json:"mode"`
-	Truncated bool               `json:"truncated"`
-	MaxBatch  int                `json:"max_batch"`
-	Items     []backfillItemJSON `json:"items"`
+	WorkflowID   string             `json:"workflow_id"`
+	RepositoryID string             `json:"repository_id"`
+	Truncated    bool               `json:"truncated"`
+	MaxBatch     int                `json:"max_batch"`
+	Items        []backfillItemJSON `json:"items"`
 }
 
 type backfillBody struct {
-	Numbers []int `json:"numbers"`
-	DryRun  bool  `json:"dry_run"`
+	RepositoryID string `json:"repository_id"`
+	Numbers      []int  `json:"numbers"`
+	DryRun       bool   `json:"dry_run"`
 }
 
 type backfillSkipJSON struct {
@@ -49,39 +43,42 @@ type backfillSkipJSON struct {
 }
 
 type backfillResultJSON struct {
-	Queued  []jobJSON          `json:"queued"`
+	Started []runJSON          `json:"started"`
 	Skipped []backfillSkipJSON `json:"skipped"`
 }
 
 func (a *API) backfillPlan(w http.ResponseWriter, r *http.Request) {
-	js, ok := a.jobs(w, r)
+	en, ok := a.engine(w, r)
 	if !ok {
 		return
 	}
-	feature := r.PathValue("feature")
-	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
-	defer cancel()
-	p, err := js.PlanBackfill(ctx, r.PathValue("id"), feature)
-	if err != nil {
-		httpx.WriteError(w, r, backfillError(err))
+	repoID := r.URL.Query().Get("repository_id")
+	if repoID == "" {
+		httpx.WriteError(w, r, fieldError("repository_id", "is required"))
 		return
 	}
-	out := backfillPlanJSON{Feature: feature, Mode: p.Mode, Truncated: p.Truncated, MaxBatch: jobs.MaxBackfill,
-		Items: make([]backfillItemJSON, 0, len(p.Items))}
-	for _, it := range p.Items {
-		labels := it.Labels
+	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
+	defer cancel()
+	p, err := en.PlanBackfill(ctx, r.PathValue("id"), repoID)
+	if err != nil {
+		httpx.WriteError(w, r, workflowError(err))
+		return
+	}
+	out := backfillPlanJSON{WorkflowID: r.PathValue("id"), RepositoryID: repoID, Truncated: p.Truncated,
+		MaxBatch: engine.MaxBackfill, Items: make([]backfillItemJSON, 0, len(p.Candidates))}
+	for _, c := range p.Candidates {
+		labels := c.Labels
 		if labels == nil {
 			labels = []string{}
 		}
-		out.Items = append(out.Items, backfillItemJSON{Number: it.Trigger.Subject.Number, Title: it.Trigger.Title,
-			URL: it.Trigger.URL, Author: it.Author, Labels: labels, CreatedAt: store.Millis(it.CreatedAt),
-			Status: it.Status, JobID: it.JobID})
+		out.Items = append(out.Items, backfillItemJSON{Number: c.Number, Title: c.Title, URL: c.URL, Author: c.Author,
+			Labels: labels, CreatedAt: store.Millis(c.CreatedAt), Status: c.Status, RunID: c.RunID})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (a *API) backfill(w http.ResponseWriter, r *http.Request) {
-	js, ok := a.jobs(w, r)
+	en, ok := a.engine(w, r)
 	if !ok {
 		return
 	}
@@ -91,11 +88,14 @@ func (a *API) backfill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case b.RepositoryID == "":
+		httpx.WriteError(w, r, fieldError("repository_id", "is required"))
+		return
 	case len(b.Numbers) == 0:
 		httpx.WriteError(w, r, fieldError("numbers", "choose at least one issue"))
 		return
-	case len(b.Numbers) > jobs.MaxBackfill:
-		httpx.WriteError(w, r, fieldError("numbers", "at most %d at a time; queue the rest in another batch", jobs.MaxBackfill))
+	case len(b.Numbers) > engine.MaxBackfill:
+		httpx.WriteError(w, r, fieldError("numbers", "at most %d at a time; start the rest in another batch", engine.MaxBackfill))
 		return
 	}
 	for _, n := range b.Numbers {
@@ -106,32 +106,23 @@ func (a *API) backfill(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
 	defer cancel()
-	res, err := js.Backfill(ctx, jobs.BackfillRequest{RepositoryID: r.PathValue("id"), Feature: r.PathValue("feature"),
-		Numbers: b.Numbers, DryRun: b.DryRun})
+	res, err := en.Backfill(ctx, engine.BackfillRequest{WorkflowID: r.PathValue("id"), RepositoryID: b.RepositoryID,
+		Numbers: b.Numbers, DryRun: b.DryRun, By: userName(r)})
 	if err != nil {
-		httpx.WriteError(w, r, backfillError(err))
+		httpx.WriteError(w, r, workflowError(err))
 		return
 	}
-	out := backfillResultJSON{Queued: make([]jobJSON, 0, len(res.Queued)), Skipped: make([]backfillSkipJSON, 0, len(res.Skipped))}
-	for _, j := range res.Queued {
-		out.Queued = append(out.Queued, jobView(j))
+	names := &runNames{en: en, defs: map[string]*workflow.Definition{}}
+	out := backfillResultJSON{Started: make([]runJSON, 0, len(res.Started)), Skipped: make([]backfillSkipJSON, 0, len(res.Skipped))}
+	for _, run := range res.Started {
+		out.Started = append(out.Started, runView(run, names.def(r.Context(), run.WorkflowID, run.Version)))
 	}
 	for _, s := range res.Skipped {
-		out.Skipped = append(out.Skipped, backfillSkipJSON(s))
+		out.Skipped = append(out.Skipped, backfillSkipJSON{Number: s.Number, Reason: s.Reason})
 	}
 	status := http.StatusOK
-	if len(out.Queued) > 0 {
+	if len(out.Started) > 0 {
 		status = http.StatusCreated
 	}
 	httpx.WriteJSON(w, status, out)
-}
-
-func backfillError(err error) error {
-	switch {
-	case errors.Is(err, jobs.ErrNoBackfill):
-		return fieldError("feature", "cannot run on existing issues or pull requests")
-	case errors.Is(err, context.DeadlineExceeded):
-		return forgeError(err)
-	}
-	return jobError(err)
 }

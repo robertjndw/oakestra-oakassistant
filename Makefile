@@ -80,7 +80,7 @@ down: ## Stop the demo stack and drop its data volume
 	docker compose down --volumes
 
 .PHONY: up-standalone
-up-standalone: ## Build and start the standalone stack (fake Oakestra + server, no dashboard) for make smoke
+up-standalone: ## Build and start the standalone stack (fake Oakestra, fake forge and model, server; no dashboard) for make smoke
 	VERSION=$(VERSION) docker compose -f compose.standalone.yaml up -d --build --wait
 
 .PHONY: down-standalone

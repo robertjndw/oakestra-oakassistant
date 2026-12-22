@@ -37,10 +37,6 @@ type issueStream struct {
 	Cursor int64             `json:"cursor"`
 	ETag   string            `json:"etag,omitempty"`
 	Seen   map[int]issueSeen `json:"seen,omitempty"`
-	// Assignees is true once every entry of Seen either carries the
-	// Assigned flag or is marked Legacy. A state saved before assignments
-	// were tracked lacks it; markLegacy upgrades it in place.
-	Assignees bool `json:"a,omitempty"`
 }
 
 type issueSeen struct {
@@ -49,28 +45,6 @@ type issueSeen struct {
 	// Assigned is whether the bot (its login or handle) was among the
 	// assignees.
 	Assigned bool `json:"a,omitempty"`
-	// Legacy marks an entry remembered before assignments were tracked:
-	// its Assigned is unknown, so the next sighting only records it. The
-	// entry loses the mark the first time it is written again.
-	Legacy bool `json:"l,omitempty"`
-}
-
-// markLegacy upgrades a state saved before assignments were tracked. Its
-// entries say nothing about the bot's assignment, and a false flag would
-// read as "not assigned", so an issue the bot was assigned to long ago
-// would fire on its next edit. Marking them (rather than bumping
-// stateVersion, which would baseline the repository again and drop every
-// event between the last poll and this one) keeps the cursors and costs
-// one flag per entry until the issue changes or is pruned.
-func (st *pollState) markLegacy() {
-	if st.Issues.Assignees {
-		return
-	}
-	for n, s := range st.Issues.Seen {
-		s.Legacy = true
-		st.Issues.Seen[n] = s
-	}
-	st.Issues.Assignees = true
 }
 
 type pullStream struct {
@@ -103,9 +77,7 @@ func issueEvents(st *pollState, repo forge.Repo, is forge.Issue, asked []string)
 	open := is.State == forge.StateOpen
 	seen = issueSeen{Updated: store.Millis(is.UpdatedAt), Open: open, Assigned: names(is.Assignees, asked)}
 	prev, ok := st.Issues.Seen[is.Number]
-	// A legacy entry differs from a fresh one by its marks alone; the
-	// issue itself has not changed if its time and state have not.
-	if ok && (prev == seen || prev.Legacy && prev.Updated == seen.Updated && prev.Open == seen.Open) {
+	if ok && prev == seen {
 		return nil, seen, true
 	}
 	if !ok && seen.Updated < st.Baseline {
@@ -140,9 +112,8 @@ func issueEvents(st *pollState, repo forge.Repo, is forge.Issue, asked []string)
 	// never pruned), so finding the bot assigned now means it was assigned
 	// in this change or before the repository was watched. Both count: the
 	// first is the common way to hand an old issue to the bot, and
-	// the second is an assignment nobody took back. A legacy entry only
-	// records the flag, since its earlier value is unknown.
-	if open && seen.Assigned && (!ok || !prev.Legacy && !prev.Assigned) {
+	// the second is an assignment nobody took back.
+	if open && seen.Assigned && (!ok || !prev.Assigned) {
 		evs = append(evs, ev(forge.EventIssueAssigned))
 	}
 	return evs, seen, false

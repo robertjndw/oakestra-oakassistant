@@ -1,0 +1,56 @@
+# Bug enrichment: once per issue that carries the bug label, or that issue
+# triage classified as a bug, and again for every "/oak enrich" command. It
+# posts or updates the enrichment comment and changes nothing else. To look
+# for another label, change it in the condition; to start only from triage
+# and the command, delete the three issue events.
+#
+# To also add a label for the reproduction verdict, add a step after the
+# comment (the enrich step's reproduced_label and not_reproduced_label name
+# the labels; verdict_label is missing when the verdict earns none, which
+# skips the step, and forge.add_labels leaves out a label the repository
+# does not have):
+#
+#   - id: verdict
+#     uses: forge.add_labels
+#     with:
+#       labels: ["{{ steps.enrich.verdict_label }}"]
+#
+# if_running is replace so that a command is never lost behind the automatic
+# run of the same issue; an automatic trigger never replaces a run somebody
+# asked for.
+name: Bug enrichment
+description: Comments on bug reports with missing information, suspected files and commits, and a reproduction verdict when reproduction is on.
+triggers:
+  - repository:
+      repositories: []
+      events:
+      - event: issue.opened
+      - event: issue.reopened
+      - event: issue.updated
+      - event: workflow.started
+      - command: enrich
+        on: issue
+        once_per: event
+once_per: item
+if_running: replace
+if:
+  all:
+    - field: item.by_assistant
+      is: false
+    - field: item.state
+      is: open
+    - field: item.kind
+      is: issue
+    - any:
+        - field: event.name
+          in: [comment.created, workflow.started, manual]
+        - field: item.labels
+          contains: bug
+steps:
+  - id: enrich
+    uses: enrich.run
+  - id: comment
+    uses: forge.comment
+    with:
+      body: "{{ steps.enrich.comment }}"
+      marker: enrich

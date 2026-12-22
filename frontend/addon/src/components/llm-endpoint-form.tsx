@@ -1,5 +1,6 @@
 import {
   Button,
+  DialogFooter,
   DisabledReason,
   Field,
   FieldDescription,
@@ -20,7 +21,7 @@ import {
 import { RefreshCwIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import { errorText, type Feature, type LLMEndpoint, useProbeModels, useSaveLLMEndpoint } from '../api';
+import { errorText, type LLMEndpoint, useProbeModels, useSaveLLMEndpoint } from '../api';
 import { errorFor, formLevelError } from '../lib';
 import { BackendErrorAlert } from './backend-error';
 
@@ -58,13 +59,13 @@ function ModelSelect({
 }
 
 /**
- * Create or edit an LLM endpoint. The model is picked from the list the server itself reports, so
- * the list is loaded (with the typed address and key, nothing is saved yet) before saving. When
+ * Create or edit a model server. The model is picked from the list the server itself reports, so
+ * the list can be loaded (with the typed address and key, nothing is saved yet) before saving. When
  * the server cannot be asked, the model name can still be typed by hand.
  */
 export function LLMEndpointForm({
   endpoint,
-  features = [],
+  kits = [],
   idPrefix,
   submitLabel = 'Save',
   withOverrides = false,
@@ -72,12 +73,14 @@ export function LLMEndpointForm({
   onCancel,
 }: {
   endpoint?: LLMEndpoint;
-  features?: Feature[];
+  /** The step types a model can be set for; stored as `kit_models` by their runner kit id. */
+  kits?: readonly { id: string; label: string }[];
   idPrefix: string;
   submitLabel?: string;
-  /** Per-feature model overrides; the checklist leaves them out. */
+  /** A model per step type; the checklist leaves them out. */
   withOverrides?: boolean;
   onSaved: (endpoint: LLMEndpoint) => void | Promise<unknown>;
+  /** Given inside a dialog, which then gets the dialog's footer with Cancel next to the submit button. */
   onCancel?: () => void;
 }) {
   const [saved, setSaved] = useState<LLMEndpoint | undefined>(endpoint);
@@ -85,7 +88,7 @@ export function LLMEndpointForm({
   const [baseUrl, setBaseUrl] = useState(endpoint?.base_url ?? '');
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState(endpoint?.default_model ?? '');
-  const [overrides, setOverrides] = useState<Record<string, string>>(endpoint?.feature_models ?? {});
+  const [overrides, setOverrides] = useState<Record<string, string>>(endpoint?.kit_models ?? {});
   const [list, setList] = useState<string[]>([]);
   const [probeError, setProbeError] = useState<string>();
   const [localError, setLocalError] = useState<{ field: string; message: string }>();
@@ -140,7 +143,7 @@ export function LLMEndpointForm({
       });
       if (mine !== round.current) return;
       // A server that says what each model serves may also list embedding and decision models,
-      // which cannot write a review. One that says nothing keeps its whole list.
+      // which cannot run an agent. One that says nothing keeps its whole list.
       setList(models.filter((m) => !capabilities?.[m] || capabilities[m].includes('chat')));
       clearError('base_url', 'api_key', 'default_model');
     } catch (e) {
@@ -166,7 +169,7 @@ export function LLMEndpointForm({
     setLocalError(undefined);
     if (!name.trim()) return fail('name', 'Enter a name, for example "Oakestra OpenAI API".');
     if (!validAddress) {
-      return fail('base_url', 'Enter the address of the server, starting with http:// or https://, for example http://10.0.0.5:8095/v1');
+      return fail('base_url', 'Enter the address of the model server, starting with http:// or https://, for example http://10.0.0.5:8095/v1');
     }
     if (!model.trim()) return fail('default_model', 'Choose a model. Press "Load models" to get the list, or type its name.');
     setBusy(true);
@@ -179,7 +182,7 @@ export function LLMEndpointForm({
           base_url: baseUrl.trim(),
           default_model: model.trim(),
           ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-          ...(withOverrides || saved ? { feature_models: cleanOverrides } : {}),
+          ...(withOverrides || saved ? { kit_models: cleanOverrides } : {}),
         },
       });
       setSaved(result);
@@ -196,7 +199,7 @@ export function LLMEndpointForm({
     <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-4">
       <FieldGroup className="oas:gap-4">
         <BackendErrorAlert
-          title="Could not save the endpoint"
+          title="Could not save the model server"
           error={formLevelError(save.error, 'name', 'base_url', 'default_model', 'api_key', 'model')}
         />
         <Field data-invalid={!!error('name')}>
@@ -214,7 +217,7 @@ export function LLMEndpointForm({
           <FieldError>{error('name')}</FieldError>
         </Field>
         <Field data-invalid={!!error('base_url')}>
-          <FieldLabel htmlFor={id('base_url')}>Server address</FieldLabel>
+          <FieldLabel htmlFor={id('base_url')}>Address</FieldLabel>
           <Input
             id={id('base_url')}
             value={baseUrl}
@@ -250,12 +253,12 @@ export function LLMEndpointForm({
             }}
             onBlur={autoLoad}
             autoComplete="new-password"
-            placeholder={saved?.has_api_key ? 'Leave empty to keep the stored key' : 'sk-ooa-...'}
+            placeholder="sk-ooa-..."
             aria-invalid={!!error('api_key')}
             aria-describedby={id('api_key-hint')}
           />
           <FieldDescription id={id('api_key-hint')}>
-            For the Oakestra OpenAI API addon, create a key on its "API keys" page: it starts with <InlineCode>sk-ooa-</InlineCode>. Leave the field
+            {saved?.has_api_key ? 'A key is stored already. Leave this empty to keep it. ' : ''}For the Oakestra OpenAI API addon, create a key on its "API keys" page: it starts with <InlineCode>sk-ooa-</InlineCode>. Leave the field
             empty if your server needs no key.
           </FieldDescription>
           <FieldError>{error('api_key')}</FieldError>
@@ -286,7 +289,7 @@ export function LLMEndpointForm({
                   : 'Press "Load models" to choose from the models the server has, or type the name. The model must support tool calling.'}
           </FieldDescription>
           <FieldError>{error('default_model')}</FieldError>
-          <DisabledReason className="oas:w-fit" reason={validAddress ? undefined : 'Enter the server address first.'}>
+          <DisabledReason className="oas:w-fit" reason={validAddress ? undefined : 'Enter the address first.'}>
             <Button
               type="button"
               variant="outline"
@@ -301,27 +304,27 @@ export function LLMEndpointForm({
             </Button>
           </DisabledReason>
         </Field>
-        {withOverrides && features.length > 0 ? (
+        {withOverrides && kits.length > 0 ? (
           <FieldSet className="oas:gap-3">
-            <FieldLegend variant="label">Different model for one feature (optional)</FieldLegend>
-            <FieldDescription>Leave a feature on "same as above" to use the model chosen above for it.</FieldDescription>
-            {features.map((feature) => (
-              <Field key={feature.id} className="oas:gap-1">
-                <FieldLabel htmlFor={id(`override-${feature.id}`)}>{feature.label}</FieldLabel>
+            <FieldLegend variant="label">Different model per step type (optional)</FieldLegend>
+            <FieldDescription>Leave a step type on "same as above" to use the model chosen above for it.</FieldDescription>
+            {kits.map((kit) => (
+              <Field key={kit.id} className="oas:gap-1">
+                <FieldLabel htmlFor={id(`override-${kit.id}`)}>{kit.label}</FieldLabel>
                 {list.length > 0 ? (
                   <ModelSelect
-                    id={id(`override-${feature.id}`)}
-                    value={overrides[feature.id] ?? ''}
-                    onChange={(v) => setOverrides((o) => ({ ...o, [feature.id]: v }))}
+                    id={id(`override-${kit.id}`)}
+                    value={overrides[kit.id] ?? ''}
+                    onChange={(v) => setOverrides((o) => ({ ...o, [kit.id]: v }))}
                     models={list}
                     placeholder="Same as above"
                     allowEmpty
                   />
                 ) : (
                   <Input
-                    id={id(`override-${feature.id}`)}
-                    value={overrides[feature.id] ?? ''}
-                    onChange={(e) => setOverrides((o) => ({ ...o, [feature.id]: e.target.value }))}
+                    id={id(`override-${kit.id}`)}
+                    value={overrides[kit.id] ?? ''}
+                    onChange={(e) => setOverrides((o) => ({ ...o, [kit.id]: e.target.value }))}
                     placeholder="Same as above"
                     autoComplete="off"
                   />
@@ -331,16 +334,20 @@ export function LLMEndpointForm({
           </FieldSet>
         ) : null}
       </FieldGroup>
-      <div className="oas:flex oas:gap-2">
-        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
-          {submitLabel}
-        </SubmitButton>
-        {onCancel ? (
+      {onCancel ? (
+        <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-        ) : null}
-      </div>
+          <SubmitButton pending={busy} pendingLabel="Saving and checking...">
+            {submitLabel}
+          </SubmitButton>
+        </DialogFooter>
+      ) : (
+        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
+          {submitLabel}
+        </SubmitButton>
+      )}
     </form>
   );
 }

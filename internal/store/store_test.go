@@ -22,7 +22,7 @@ func openTest(t *testing.T) *DB {
 
 func TestOpenCreatesSchema(t *testing.T) {
 	db := openTest(t)
-	for _, table := range []string{"connections", "repositories", "repo_features", "llm_endpoints", "jobs", "settings"} {
+	for _, table := range []string{"connections", "repositories", "llm_endpoints", "jobs", "settings", "workflows", "runs", "integrations"} {
 		var name string
 		err := db.QueryRowContext(t.Context(),
 			`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name)
@@ -92,8 +92,8 @@ func seedRepo(t *testing.T, db *DB) string {
 func insertJob(t *testing.T, db *DB, repo, dedupe string) error {
 	t.Helper()
 	_, err := db.ExecContext(t.Context(),
-		`INSERT INTO jobs (id, repository_id, feature, dedupe_key, state, state_since, created_at, updated_at)
-		 VALUES (?, ?, 'pr_review', ?, 'queued', 0, 0, 0)`, NewID(PrefixJob), repo, dedupe)
+		`INSERT INTO jobs (id, repository_id, owner, kit, dedupe_key, state, state_since, created_at, updated_at)
+		 VALUES (?, ?, 'engine', 'review', ?, 'queued', 0, 0, 0)`, NewID(PrefixJob), repo, dedupe)
 	return err
 }
 
@@ -113,19 +113,6 @@ func TestSchemaDefaults(t *testing.T) {
 	if enabled != 1 || reproduce != 0 || pollState != "{}" || placement != "" || interval.Valid {
 		t.Errorf("repository defaults: enabled=%d reproduce=%d poll_state=%q placement=%q interval=%v",
 			enabled, reproduce, pollState, placement, interval)
-	}
-
-	if _, err := db.ExecContext(ctx,
-		`INSERT INTO repo_features (repository_id, feature, updated_at) VALUES (?, 'issue_triage', 0)`, repo); err != nil {
-		t.Fatal(err)
-	}
-	var mode, options string
-	if err := db.QueryRowContext(ctx,
-		`SELECT mode, options FROM repo_features WHERE repository_id = ?`, repo).Scan(&mode, &options); err != nil {
-		t.Fatal(err)
-	}
-	if mode != "suggest" || options != "{}" {
-		t.Errorf("feature defaults: mode=%q options=%q", mode, options)
 	}
 
 	if err := insertJob(t, db, repo, "k1"); err != nil {
@@ -151,10 +138,10 @@ func TestSchemaConstraints(t *testing.T) {
 		run  func() error
 	}{
 		{"duplicate dedupe key", func() error {
-			if err := insertJob(t, db, repo, "gh/o/r/pr_review/7/abc"); err != nil {
+			if err := insertJob(t, db, repo, "gh/o/r/review/7/abc"); err != nil {
 				return err
 			}
-			return insertJob(t, db, repo, "gh/o/r/pr_review/7/abc")
+			return insertJob(t, db, repo, "gh/o/r/review/7/abc")
 		}},
 		{"job for unknown repository", func() error { return insertJob(t, db, "r_missing", "k2") }},
 		{"duplicate repository", func() error {
@@ -190,14 +177,10 @@ func TestDeletingRepositoryCascades(t *testing.T) {
 	if err := insertJob(t, db, repo, "k"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx,
-		`INSERT INTO repo_features (repository_id, feature, updated_at) VALUES (?, 'pr_review', 0)`, repo); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM repositories WHERE id = ?`, repo); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"jobs", "repo_features"} {
+	for _, table := range []string{"jobs"} {
 		var n int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != 0 {
 			t.Errorf("%s rows after repository delete = %d, %v", table, n, err)

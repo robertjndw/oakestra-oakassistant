@@ -93,7 +93,7 @@ func TestVerifyConfig(t *testing.T) {
 				return agenttest.Turn{Status: 400, ErrMessage: "bad " + verifyKey}
 			}
 			return llm.Config{BaseURL: s.BaseURL(), Model: "good", APIKey: verifyKey}
-		}, nil, llm.CheckChat, "refused the test question", "chat model"},
+		}, nil, llm.CheckChat, "refused the test question", "language model"},
 		{"chat server error", func(t *testing.T) llm.Config {
 			s := toolServer(t)
 			s.Respond = func(agenttest.Request, int) agenttest.Turn { return agenttest.Turn{Status: 500} }
@@ -163,7 +163,7 @@ func TestVerifyStored(t *testing.T) {
 	srv.RequireKey = verifyKey
 	s, _ := newStore(t)
 	e := mustCreate(t, s, llm.EndpointInput{Name: "a", BaseURL: srv.BaseURL(), APIKey: verifyKey, DefaultModel: "good",
-		FeatureModels: map[string]string{"pr_review": "other"}})
+		KitModels: map[string]string{"review": "other"}})
 	checks, err := s.Verify(t.Context(), e.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ func TestVerifyStoresTheResult(t *testing.T) {
 		{DefaultModel: new("other")},
 		{APIKey: new(verifyKey)},
 		{BaseURL: new(srv.BaseURL() + "/")},
-		{SetFeatureModels: true, FeatureModels: map[string]string{"pr_review": "good"}},
+		{SetKitModels: true, KitModels: map[string]string{"review": "good"}},
 	} {
 		if _, err := s.Verify(t.Context(), e.ID); err != nil {
 			t.Fatal(err)

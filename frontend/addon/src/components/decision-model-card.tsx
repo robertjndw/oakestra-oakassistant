@@ -3,6 +3,7 @@ import {
   AlertDescription,
   Button,
   ConfirmDialog,
+  DropdownMenuItem,
   EmptyState,
   Fact,
   FactList,
@@ -13,12 +14,13 @@ import {
   PopoverContent,
   PopoverTrigger,
   RelativeTime,
+  RowMenu,
   SectionCard,
   Stack,
   StatusBadge,
   type StatusTone,
 } from '@oakestra/ui';
-import { CircleHelpIcon, TriangleAlertIcon, ZapIcon } from 'lucide-react';
+import { CircleHelpIcon, Trash2Icon, TriangleAlertIcon, ZapIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { errorText, type LLMEndpoint, useDeleteLLMEndpoint, useSetDecisionModel, useVerifyDecision } from '../api';
@@ -27,7 +29,7 @@ import { PendingStatus, CheckList } from './checks';
 import { DecisionModelDialog } from './decision-model-dialog';
 import { DecisionResult } from './decision-result';
 
-export const DECIDES = ['Issue type', 'Labels', 'Duplicates', 'Missing info', 'Bug severity'] as const;
+export const DECIDES = ['Workflow conditions', 'Issue type', 'Labels', 'Duplicates', 'Missing info', 'Bug severity'] as const;
 
 export type DecisionHealth = 'ready' | 'failing' | 'unchecked';
 
@@ -54,8 +56,8 @@ export function WhatIsADecisionModel() {
       </PopoverTrigger>
       <PopoverContent className="oas:w-80 oas:space-y-2 oas:text-sm">
         <p>
-          A small model that does not write text. It answers short questions with a probability, such as which labels fit an issue, and does
-          it in seconds.
+          A small model that does not write text. It answers short questions with a probability, such as whether a workflow's condition
+          holds or which labels fit an issue, and does it in seconds.
         </p>
         <p>Serve one with the OpenAI API addon: add a model with Serves set to Decisions.</p>
         <p className="oas:text-muted-foreground">
@@ -74,7 +76,7 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
   const clear = useSetDecisionModel();
   const remove = useDeleteLLMEndpoint();
   const close = () => setDialog(undefined);
-  const description = 'Decides labels, issue type, duplicates and bug severity in seconds.';
+  const description = 'Answers the yes/no questions of workflow conditions and decides labels, issue type, duplicates and bug severity, in seconds.';
 
   if (!current) {
     return (
@@ -116,9 +118,18 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
             <Button size="sm" variant="outline" onClick={() => setDialog('set')}>
               Edit
             </Button>
-            <Button size="sm" variant="outline" onClick={() => { clear.reset(); remove.reset(); setDialog('remove'); }}>
-              Delete
-            </Button>
+            <RowMenu label="More actions for the decision model">
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  clear.reset();
+                  remove.reset();
+                  setDialog('remove');
+                }}
+              >
+                <Trash2Icon aria-hidden /> Delete
+              </DropdownMenuItem>
+            </RowMenu>
           </>
         ) : undefined
       }
@@ -127,14 +138,14 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
         {health === 'failing' ? (
           <Alert variant="warning">
             <TriangleAlertIcon aria-hidden />
-            <AlertDescription>The decision model is not answering. Jobs use your language model until it does.</AlertDescription>
+            <AlertDescription>The decision model is not answering. Runs use your language model until it does.</AlertDescription>
           </Alert>
         ) : null}
         <FactList>
           <Fact label="Model">
             <InlineCode>{current.decision_model}</InlineCode>
           </Fact>
-          <Fact label="Server">
+          <Fact label="Model server">
             {current.name} <span className="oas:text-muted-foreground">({current.base_url})</span>
           </Fact>
           <Fact label="API">{current.decision_api ? `/v1/${current.decision_api}` : 'Not known until it is checked'}</Fact>
@@ -167,7 +178,7 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
         title="Delete the decision model?"
         description={`${
           decisionsOnly ? `${current.name} only serves decisions, so it is deleted as well.` : `${current.name} stays as a language model.`
-        } Jobs use your language model for every decision again.`}
+        } Runs use your language model for every decision again.`}
         error={clear.error || remove.error ? errorText(clear.error ?? remove.error) : undefined}
         confirmLabel="Delete decision model"
         pendingLabel="Deleting..."

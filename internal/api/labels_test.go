@@ -4,12 +4,12 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/triage"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
 
 func TestRepositoryLabels(t *testing.T) {
-	e, repo, _ := newJobsEnv(t, triage.New())
+	e := newFlowEnv(t)
+	repo := e.repo
 	e.fake.SetLabels(repo.Repo,
 		forge.Label{Name: "enhancement", Color: "A2EEEF", Description: "New feature or request"},
 		forge.Label{Name: "Bug", Color: "#d73a4a"},

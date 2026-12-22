@@ -1,7 +1,7 @@
 // Package forgetest holds test doubles for the forge layer.
 //
 // Fake is an in-memory forge.Forge for the poller, the admin API and the
-// later job and publisher phases. Tests add repositories, issues, pull
+// engine and step type tests. Tests add repositories, issues, pull
 // requests and comments, push new head SHAs, edit comments, and then
 // inspect what was posted: reviews (Reviews), comments (Comments), labels
 // and assignees (GetIssue, GetPull) and reactions (Reactions). Every
@@ -16,7 +16,9 @@
 // the Fake's clock passes a time, and FailCheck makes a self-check of
 // VerifyConnection or VerifyRepository fail.
 //
-// PostReview, UpsertComment and the label calls follow the same rules as
+// CreateIssue finds the Fake's own issue by marker before it creates one
+// (DisableIssues makes it wrap forge.ErrForbidden, as a repository without
+// issues does). PostReview, UpsertComment and the label calls follow the same rules as
 // the real implementations (one review per head SHA, comments off the
 // diff or ranges across hunks folded into the body before the footer,
 // markers found and edited in place), using the shared helpers in package

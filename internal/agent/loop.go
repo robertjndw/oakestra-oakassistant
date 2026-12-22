@@ -15,7 +15,7 @@ import (
 )
 
 // FinishTool is the name of the built-in tool that ends a run. Its
-// parameters are the feature's result schema.
+// parameters are the kit's result schema.
 const FinishTool = "finish"
 
 // Chatter is the part of *llm.Client the loop uses.

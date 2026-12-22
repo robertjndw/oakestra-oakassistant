@@ -9,7 +9,7 @@ const HEX = /^[0-9a-f]{6}$/i;
  * reads better. The hairline in the text colour keeps a white or black label visible on a
  * page of the same colour. Undefined for a colour that is not six hex digits.
  */
-export function labelStyle(color: string | undefined): CSSProperties | undefined {
+function labelStyle(color: string | undefined): CSSProperties | undefined {
   if (!color || !HEX.test(color)) return undefined;
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(color.slice(i, i + 2), 16)) as [number, number, number];
   const light = (r * 299 + g * 587 + b * 114) / 1000 >= 150;

@@ -1,14 +1,11 @@
 package api
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
 
@@ -19,25 +16,24 @@ func TestRepositoryCRUD(t *testing.T) {
 	var r repositoryJSON
 	e.call(http.MethodPost, Prefix+"/repositories", `{"connection_id":"`+c.ID+`","full_name":"oakestra/oakestra",
 		"poll_interval_seconds":120,"reproduction_enabled":true,"setup_command":"make deps","test_command":"make test",
-		"placement_cluster":"cluster1","placement_node":"node-1","model":"qwen","features":{"issue_triage":{"mode":"apply"}}}`,
+		"placement_cluster":"cluster1","placement_node":"node-1","model":"qwen"}`,
 		http.StatusCreated, &r)
 	if r.FullName != "oakestra/oakestra" || r.Owner != "oakestra" || !r.Enabled || r.PollIntervalSeconds == nil ||
 		*r.PollIntervalSeconds != 120 || !r.ReproductionEnabled || r.SetupCommand != "make deps" ||
 		r.PlacementNode != "node-1" || r.Model != "qwen" || r.LastPolledAt != nil || r.CreatedAt == 0 {
 		t.Fatalf("created = %+v", r)
 	}
-	wantModes := map[string]features.Mode{"pr_review": "suggest", "issue_triage": "apply", "bug_enrichment": "suggest",
-		"fix_issue": "suggest"}
-	checkModes(t, r, wantModes)
+	// Without an engine nothing applies, and the list is still a list.
+	if r.Workflows == nil || len(r.Workflows) != 0 {
+		t.Fatalf("workflows = %#v", r.Workflows)
+	}
 
 	var got repositoryJSON
 	e.call(http.MethodPatch, Prefix+"/repositories/"+r.ID, `{"enabled":false,"poll_interval_seconds":null,
-		"placement_cluster":"","placement_node":"","features":{"pr_review":{"mode":"off"}}}`, http.StatusOK, &got)
+		"placement_cluster":"","placement_node":""}`, http.StatusOK, &got)
 	if got.Enabled || got.PollIntervalSeconds != nil || got.PlacementCluster != "" || got.TestCommand != "make test" {
 		t.Fatalf("patched = %+v", got)
 	}
-	wantModes["pr_review"] = "off"
-	checkModes(t, got, wantModes)
 
 	// An absent field keeps its value; only null clears.
 	e.call(http.MethodPatch, Prefix+"/repositories/"+r.ID, `{"poll_interval_seconds":30}`, http.StatusOK, &got)
@@ -51,24 +47,11 @@ func TestRepositoryCRUD(t *testing.T) {
 	if len(list) != 1 || list[0].ID != r.ID {
 		t.Fatalf("list = %+v", list)
 	}
-	checkModes(t, list[0], wantModes)
 
 	e.call(http.MethodGet, Prefix+"/repositories/"+r.ID, "", http.StatusOK, &got)
 	e.call(http.MethodDelete, Prefix+"/repositories/"+r.ID, "", http.StatusNoContent, nil)
 	e.call(http.MethodGet, Prefix+"/repositories/"+r.ID, "", http.StatusNotFound, nil)
 	e.call(http.MethodDelete, Prefix+"/repositories/"+r.ID, "", http.StatusNotFound, nil)
-}
-
-func checkModes(t *testing.T, r repositoryJSON, want map[string]features.Mode) {
-	t.Helper()
-	if len(r.Features) != len(want) {
-		t.Fatalf("features = %+v, want %v", r.Features, want)
-	}
-	for id, m := range want {
-		if r.Features[id].Mode != m {
-			t.Errorf("features[%s] = %q, want %q", id, r.Features[id].Mode, m)
-		}
-	}
 }
 
 func TestRepositoryValidation(t *testing.T) {
@@ -91,8 +74,7 @@ func TestRepositoryValidation(t *testing.T) {
 		{"bad cluster name", `{` + base + `,"placement_cluster":"a b"}`, 422, "placement_cluster"},
 		{"long command", `{` + base + `,"setup_command":"` + strings.Repeat("x", maxCommandLen+1) + `"}`, 422, "setup_command"},
 		{"long model", `{` + base + `,"model":"` + strings.Repeat("m", maxModelLen+1) + `"}`, 422, "model"},
-		{"unknown feature", `{` + base + `,"features":{"autofix":{"mode":"apply"}}}`, 422, "features.autofix"},
-		{"unknown mode", `{` + base + `,"features":{"pr_review":{"mode":"yolo"}}}`, 422, "features.pr_review"},
+		{"features are gone", `{` + base + `,"features":{"review":{"mode":"apply"}}}`, 400, ""},
 		{"unknown llm endpoint", `{` + base + `,"llm_endpoint_id":"l_missing"}`, 422, "llm_endpoint_id"},
 		{"duplicate", `{"connection_id":"` + c.ID + `","full_name":"O/Taken"}`, 409, ""},
 		{"unknown field", `{` + base + `,"owner":"o"}`, 400, ""},
@@ -116,15 +98,15 @@ func TestRepositoryValidation(t *testing.T) {
 		t.Fatalf("repositories after failed creates = %d", len(list))
 	}
 
-	// A rejected patch changes nothing, features included.
+	// A rejected patch changes nothing.
 	code, raw := e.do(http.MethodPatch, Prefix+"/repositories/"+existing.ID,
-		`{"enabled":false,"features":{"pr_review":{"mode":"bogus"}}}`, "")
+		`{"enabled":false,"placement_node":"n1"}`, "")
 	if code != 422 {
 		t.Fatalf("patch = %d %s", code, raw)
 	}
 	var got repositoryJSON
 	e.call(http.MethodGet, Prefix+"/repositories/"+existing.ID, "", http.StatusOK, &got)
-	if !got.Enabled || got.Features["pr_review"].Mode != features.DefaultMode {
+	if !got.Enabled || got.PlacementNode != "" {
 		t.Fatalf("after a rejected patch = %+v", got)
 	}
 	e.call(http.MethodPatch, Prefix+"/repositories/r_missing", `{"enabled":false}`, http.StatusNotFound, nil)
@@ -188,88 +170,4 @@ func TestRepositoryVerify(t *testing.T) {
 		})
 	}
 	e.call(http.MethodPost, Prefix+"/repositories/r_missing/verify", "", http.StatusNotFound, nil)
-}
-
-// strictFeature stands in for a built feature whose options have rules:
-// only {"limit": 0..5} is accepted.
-type strictFeature struct{ features.Feature }
-
-func (strictFeature) ValidateOptions(raw json.RawMessage) error {
-	var o struct {
-		Limit int `json:"limit"`
-	}
-	if err := features.DecodeOptions(raw, &o); err != nil {
-		return err
-	}
-	if o.Limit < 0 || o.Limit > 5 {
-		return errors.New("limit must be between 0 and 5")
-	}
-	return nil
-}
-
-func TestRepositoryFeatureOptions(t *testing.T) {
-	strict := strictFeature{features.Planned(features.Info{ID: features.IssueTriage, Label: "Issue triage",
-		Modes: features.AllModes(), DefaultOptions: json.RawMessage(`{"limit":3}`)})}
-	e := newEnvWith(t, config.AdminAuthNone, nil, features.Builtin(strict))
-	c := e.createConnection("gh")
-
-	var r repositoryJSON
-	e.call(http.MethodPost, Prefix+"/repositories", `{"connection_id":"`+c.ID+`","full_name":"o/r",
-		"features":{"issue_triage":{"mode":"apply","options":{"limit":2}}}}`, http.StatusCreated, &r)
-	if got := r.Features["issue_triage"]; got.Mode != features.ModeApply || string(got.Options) != `{"limit":2}` {
-		t.Fatalf("created issue_triage = %+v", got)
-	}
-	if got := r.Features["pr_review"]; got.Mode != features.DefaultMode || string(got.Options) != `{}` {
-		t.Fatalf("pr_review without a row = %+v", got)
-	}
-
-	// Options alone keep the mode, a mode alone keeps the options.
-	var got repositoryJSON
-	e.call(http.MethodPatch, Prefix+"/repositories/"+r.ID, `{"features":{"issue_triage":{"options":{ "limit" : 4 }}}}`, http.StatusOK, &got)
-	if f := got.Features["issue_triage"]; f.Mode != features.ModeApply || string(f.Options) != `{"limit":4}` {
-		t.Fatalf("after options patch = %+v", f)
-	}
-	e.call(http.MethodPatch, Prefix+"/repositories/"+r.ID, `{"features":{"issue_triage":{"mode":"suggest"}}}`, http.StatusOK, &got)
-	if f := got.Features["issue_triage"]; f.Mode != features.ModeSuggest || string(f.Options) != `{"limit":4}` {
-		t.Fatalf("after mode patch = %+v", f)
-	}
-
-	tests := []struct {
-		name, body, field string
-	}{
-		{"rule broken", `{"features":{"issue_triage":{"options":{"limit":9}}}}`, "features.issue_triage.options"},
-		{"unknown key", `{"features":{"issue_triage":{"options":{"limt":1}}}}`, "features.issue_triage.options"},
-		{"wrong type", `{"features":{"issue_triage":{"options":{"limit":"two"}}}}`, "features.issue_triage.options"},
-		{"not an object", `{"features":{"issue_triage":{"options":[1]}}}`, "features.issue_triage.options"},
-		{"neither field", `{"features":{"issue_triage":{}}}`, "features.issue_triage"},
-		{"unknown feature", `{"features":{"autofix":{"options":{}}}}`, "features.autofix"},
-		{"too large", `{"features":{"pr_review":{"options":{"x":"` + strings.Repeat("a", maxOptionsBytes) + `"}}}}`, "features.pr_review.options"},
-		// A valid mode next to bad options must not be applied either.
-		{"mixed", `{"enabled":false,"features":{"pr_review":{"mode":"off"},"issue_triage":{"options":{"limit":-1}}}}`, "features.issue_triage.options"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			code, raw := e.do(http.MethodPatch, Prefix+"/repositories/"+r.ID, tt.body, "")
-			if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), tt.field) {
-				t.Fatalf("= %d %s, want 422 naming %s", code, raw, tt.field)
-			}
-		})
-	}
-	e.call(http.MethodGet, Prefix+"/repositories/"+r.ID, "", http.StatusOK, &got)
-	if !got.Enabled || got.Features["pr_review"].Mode != features.DefaultMode || string(got.Features["issue_triage"].Options) != `{"limit":4}` {
-		t.Fatalf("rejected patches changed the repository: %+v", got)
-	}
-
-	// null resets the options to the defaults.
-	e.call(http.MethodPatch, Prefix+"/repositories/"+r.ID, `{"features":{"issue_triage":{"options":null}}}`, http.StatusOK, &got)
-	if f := got.Features["issue_triage"]; string(f.Options) != `{}` || f.Mode != features.ModeSuggest {
-		t.Fatalf("after reset = %+v", f)
-	}
-
-	// The feature list carries the defaults the UI shows.
-	var fs []features.Info
-	e.call(http.MethodGet, Prefix+"/features", "", http.StatusOK, &fs)
-	if len(fs) != 4 || fs[1].ID != features.IssueTriage || string(fs[1].DefaultOptions) != `{"limit":3}` {
-		t.Fatalf("features = %+v", fs)
-	}
 }

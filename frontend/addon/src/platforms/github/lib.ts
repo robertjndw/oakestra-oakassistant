@@ -44,7 +44,7 @@ export const githubUi: PlatformUi = {
   installFallback: (baseUrl) => ({ href: githubAppsUrl(baseUrl), label: 'Open your GitHub Apps on GitHub' }),
   installHelp: {
     known:
-      'Choose the account that holds your repositories, then the repositories the assistant may read. GitHub offers only the account that owns a private App, every account for a public one; installing it on an organization needs an owner of it.',
+      'Choose the organization or user that holds your repositories, then the repositories the assistant may read. GitHub offers only the organization or user that owns a private App, all of them for a public one; installing it on an organization needs an owner of it.',
     unknown: 'Choose the App, then "Install App" in the left menu. For an App owned by an organization, open the organization\'s settings first.',
   },
 };

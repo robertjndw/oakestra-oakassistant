@@ -34,6 +34,10 @@ type Fake struct {
 
 	// MaxItems caps polling pages; 0 means no cap. Set it before use.
 	MaxItems int
+	// MaxDiscovered caps the repositories Discover lists, in name order,
+	// and sets Truncated past it, like a forge listing that stops at its
+	// page cap; 0 means no cap. Set it before use.
+	MaxDiscovered int
 	// OnCommit, when set, names the commits CommitFiles makes: it gets the
 	// commit without its SHA and returns the id to store it under. A test
 	// that serves a real repository to the runner uses it to make the same
@@ -59,8 +63,12 @@ type repoState struct {
 	issueTypes []forge.IssueType
 	perms      map[string]forge.Permission
 	codeowners string
-	reviews    map[int][]PostedReview
-	reactions  []Reaction
+	// private is what Discover reports as the repository's visibility.
+	private bool
+	// noIssues is a repository with issues turned off.
+	noIssues  bool
+	reviews   map[int][]PostedReview
+	reactions []Reaction
 	// labelEvents are label changes on issues, oldest first; Title is
 	// filled in when they are listed.
 	labelEvents []forge.LabelEvent
@@ -102,8 +110,8 @@ var _ forge.Forge = (*Fake)(nil)
 func New(self string) *Fake {
 	return &Fake{
 		self: forge.User{Login: self, Bot: true},
-		caps: forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
-			RepoScopedTokens: true, ConditionalRequests: true, ReviewRequests: true, Reactions: true, Suggestions: true,
+		caps: forge.Capabilities{InlineReviews: true, RequestChanges: true, ConditionalRequests: true, Reactions: true,
+			Suggestions:   true,
 			ReactionUsers: true, Commits: true, ReviewReplies: true},
 		now:         Epoch,
 		repos:       map[string]*repoState{},
@@ -379,6 +387,21 @@ func (f *Fake) SetCodeowners(r forge.Repo, content string) {
 	f.mu.Unlock()
 }
 
+// SetPrivate sets the visibility Discover reports for r.
+func (f *Fake) SetPrivate(r forge.Repo, private bool) {
+	f.mu.Lock()
+	f.repo(r).private = private
+	f.mu.Unlock()
+}
+
+// DisableIssues turns issues off (or on again) in r: CreateIssue then
+// wraps forge.ErrForbidden, as GitHub's 410 does.
+func (f *Fake) DisableIssues(r forge.Repo, off bool) {
+	f.mu.Lock()
+	f.repo(r).noIssues = off
+	f.mu.Unlock()
+}
+
 // Reviews returns the reviews posted on pull request n.
 func (f *Fake) Reviews(r forge.Repo, n int) []PostedReview {
 	f.mu.Lock()
@@ -452,9 +475,6 @@ func (f *Fake) enter(method string) error {
 
 // ---- forge.Forge ----
 
-// Kind implements forge.Forge; the fake poses as GitHub.
-func (f *Fake) Kind() forge.Kind { return Kind }
-
 // Capabilities implements forge.Forge.
 func (f *Fake) Capabilities() forge.Capabilities {
 	f.mu.Lock()
@@ -504,7 +524,7 @@ func (f *Fake) Discover(context.Context) (forge.Discovery, error) {
 	}
 	d := forge.Discovery{Accounts: []string{}, Repositories: []forge.DiscoveredRepo{}}
 	seen := map[string]bool{}
-	for key := range f.repos {
+	for key, rs := range f.repos {
 		r, err := forge.ParseRepo(key)
 		if err != nil {
 			continue
@@ -513,10 +533,13 @@ func (f *Fake) Discover(context.Context) (forge.Discovery, error) {
 			seen[r.Owner] = true
 			d.Accounts = append(d.Accounts, r.Owner)
 		}
-		d.Repositories = append(d.Repositories, forge.DiscoveredRepo{Repo: r})
+		d.Repositories = append(d.Repositories, forge.DiscoveredRepo{Repo: r, Private: rs.private})
 	}
 	slices.Sort(d.Accounts)
 	slices.SortFunc(d.Repositories, func(a, b forge.DiscoveredRepo) int { return strings.Compare(a.Repo.FullName(), b.Repo.FullName()) })
+	if f.MaxDiscovered > 0 && len(d.Repositories) > f.MaxDiscovered {
+		d.Repositories, d.Truncated = d.Repositories[:f.MaxDiscovered], true
+	}
 	return d, nil
 }
 
@@ -992,7 +1015,7 @@ func (f *Fake) PostReview(_ context.Context, r forge.Repo, n int, rv forge.Revie
 			return forge.PostedReview{URL: url, AlreadyPosted: true}, nil
 		}
 	}
-	inline, folded := forge.SplitReviewComments(rv.Comments, forge.ChangedLines(rs.diffs[n]))
+	inline, folded := splitReviewComments(rv.Comments, forge.ChangedLines(rs.diffs[n]))
 	body := forge.ReviewBody(rv.Body, folded, rv.Footer)
 	f.next++
 	f.tick()
@@ -1056,6 +1079,48 @@ func (f *Fake) UpsertComment(_ context.Context, r forge.Repo, s forge.Subject, m
 		}
 	}
 	return *f.addComment(rs, r, s, f.self, text), nil
+}
+
+// CreateIssue implements forge.Forge. Like GitHub's adapter it first looks
+// for the bot's own issue carrying the marker; unlike a real forge it
+// keeps unknown labels as given.
+func (f *Fake) CreateIssue(_ context.Context, r forge.Repo, n forge.NewIssue) (forge.Issue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("CreateIssue"); err != nil {
+		return forge.Issue{}, err
+	}
+	if err := n.Validate(); err != nil {
+		return forge.Issue{}, err
+	}
+	rs, err := f.existing(r)
+	if err != nil {
+		return forge.Issue{}, err
+	}
+	if rs.noIssues {
+		return forge.Issue{}, fmt.Errorf("issues are disabled: %w", forge.ErrForbidden)
+	}
+	for _, is := range f.sortedIssues(rs) {
+		if strings.EqualFold(is.Author.Login, f.self.Login) && forge.HasMarker(is.Body, n.Marker) {
+			return cloneIssue(is), nil
+		}
+	}
+	rs.number++
+	now := f.tick()
+	is := &forge.Issue{Number: rs.number, Title: n.Title, Body: forge.WithMarker(n.Marker, n.Body), State: forge.StateOpen,
+		Author: f.self, Labels: append([]string{}, n.Labels...), Assignees: []string{},
+		URL: fmt.Sprintf("https://forge.test/%s/issues/%d", r, rs.number), CreatedAt: now, UpdatedAt: now}
+	rs.issues[is.Number] = is
+	return cloneIssue(*is), nil
+}
+
+func (f *Fake) sortedIssues(rs *repoState) []forge.Issue {
+	out := make([]forge.Issue, 0, len(rs.issues))
+	for _, is := range rs.issues {
+		out = append(out, *is)
+	}
+	slices.SortFunc(out, func(a, b forge.Issue) int { return b.Number - a.Number })
+	return out
 }
 
 func (f *Fake) subjectExists(rs *repoState, s forge.Subject) error {
@@ -1337,4 +1402,31 @@ func (f *Fake) VerifyRepository(ctx context.Context, r forge.Repo) ([]forge.Chec
 		out[1].OK, out[1].Message = false, "Skipped because the repository is not reachable."
 	}
 	return out, nil
+}
+
+// splitReviewComments separates the comments that can sit on the diff from
+// the ones that must go into the body. A comment is inline when its line
+// is on the new side of the diff and, for a range, when the whole range is
+// in one hunk. A range that is not is folded whole rather than shortened
+// to its last line: its body may carry a suggestion that replaces exactly
+// the range, which on a single line would replace the wrong code. Choosing
+// a different anchor is up to the caller. Comments with an empty body are
+// dropped. It is how GitHub places them, which the fake mimics.
+func splitReviewComments(comments []forge.ReviewComment, lines map[string]map[int]int) (inline, folded []forge.ReviewComment) {
+	for _, c := range comments {
+		c.Path, c.Body = forge.CleanPath(c.Path), strings.TrimSpace(c.Body)
+		if !c.IsRange() {
+			c.StartLine = 0
+		}
+		if c.Body == "" {
+			continue
+		}
+		_, onDiff := lines[c.Path][c.Line]
+		if c.Line > 0 && onDiff && (!c.IsRange() || forge.RangeInHunk(lines, c.Path, c.StartLine, c.Line)) {
+			inline = append(inline, c)
+		} else {
+			folded = append(folded, c)
+		}
+	}
+	return inline, folded
 }

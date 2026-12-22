@@ -1,0 +1,76 @@
+{
+  "name": "Pull request review",
+  "description": "Reviews a pull request at its head commit when someone asks, with inline comments. Never approves.",
+  "settings": {
+    "request_changes": {
+      "value": false,
+      "type": "boolean",
+      "label": "Allow \"Request changes\"",
+      "help": "Lets the assistant mark a review as \"Request changes\" when it finds problems. Switched off, it only comments.",
+      "group": "Review"
+    }
+  },
+  "triggers": [
+    {
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "pull.review_requested"
+          },
+          {
+            "command": "review",
+            "on": "pull"
+          }
+        ]
+      }
+    }
+  ],
+  "once_per": "head",
+  "if_running": "replace",
+  "if": {
+    "all": [
+      {
+        "field": "item.by_assistant",
+        "is": false
+      },
+      {
+        "field": "item.state",
+        "is": "open"
+      },
+      {
+        "any": [
+          {
+            "field": "event.name",
+            "in": [
+              "pull.review_requested",
+              "comment.created",
+              "manual"
+            ]
+          },
+          {
+            "field": "item.draft",
+            "is": false
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "review",
+      "uses": "review.run",
+      "with": {
+        "request_changes": "{{ settings.request_changes }}"
+      }
+    },
+    {
+      "id": "post",
+      "uses": "review.post",
+      "with": {
+        "request_changes": "{{ settings.request_changes }}",
+        "review": "{{ steps.review.result }}"
+      }
+    }
+  ]
+}

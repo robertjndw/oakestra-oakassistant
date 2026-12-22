@@ -2,11 +2,9 @@ package poller
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 
@@ -82,81 +80,6 @@ func TestIssueAssignedEvent(t *testing.T) {
 	}
 }
 
-// TestIssueAssignedAfterUpgrade covers poll states saved before
-// assignments were tracked: their entries lack the flag, which must not
-// read as "not assigned".
-func TestIssueAssignedAfterUpgrade(t *testing.T) {
-	e := setup(t)
-	e.poll(t)
-	is := e.fake.AddIssue(repoA, "alice", "assigned long ago", "")
-	e.fake.UpdateIssue(repoA, is.Number, assign("oak-bot[bot]"))
-	other := e.fake.AddIssue(repoA, "alice", "not assigned", "")
-	e.poll(t)
-	downgrade(t, e)
-
-	if evs := e.poll(t); len(evs) != 0 {
-		t.Fatalf("the first poll after the upgrade emitted %v", kinds(evs))
-	}
-	st := e.state(t)
-	if !st.Issues.Assignees || !st.Issues.Seen[is.Number].Legacy {
-		t.Fatalf("state not upgraded in place: %+v", st.Issues)
-	}
-	if st.Baseline == 0 || st.Issues.Cursor == 0 {
-		t.Fatal("the upgrade reset the state")
-	}
-
-	e.fake.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.Title = "edited" })
-	e.fake.UpdateIssue(repoA, other.Number, assign("oak-bot[bot]"))
-	evs := e.poll(t)
-	want := []forge.EventKind{forge.EventIssueUpdated, forge.EventIssueUpdated}
-	if !slices.Equal(kinds(evs), want) {
-		t.Fatalf("legacy entries fired: %v, want %v", kinds(evs), want)
-	}
-	if st := e.state(t); st.Issues.Seen[is.Number].Legacy || !st.Issues.Seen[is.Number].Assigned {
-		t.Errorf("entry after its first sighting = %+v", st.Issues.Seen[is.Number])
-	}
-
-	// From here on the entry is tracked like any other.
-	e.fake.UpdateIssue(repoA, other.Number, assign())
-	e.poll(t)
-	e.fake.UpdateIssue(repoA, other.Number, assign("oak-bot[bot]"))
-	if evs := e.poll(t); !slices.Equal(kinds(evs), []forge.EventKind{forge.EventIssueUpdated, forge.EventIssueAssigned}) {
-		t.Fatalf("events %v", kinds(evs))
-	}
-}
-
-// downgrade rewrites the stored poll state as the previous version saved
-// it: no assignee flags anywhere.
-func downgrade(t *testing.T, e *env) {
-	t.Helper()
-	st := e.state(t)
-	// The flags are omitempty, so clearing them leaves the document the
-	// previous version wrote.
-	st.Issues.Assignees = false
-	for n, s := range st.Issues.Seen {
-		st.Issues.Seen[n] = issueSeen{Updated: s.Updated, Open: s.Open}
-	}
-	b, err := json.Marshal(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(b), `"a":`) || strings.Contains(string(b), `"l":`) {
-		t.Fatalf("downgraded state still has flags: %s", b)
-	}
-	if _, err := e.db.ExecContext(t.Context(), `UPDATE repositories SET poll_state = ? WHERE id = ?`, string(b), e.repo.ID); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (e *env) state(t *testing.T) *pollState {
-	t.Helper()
-	st, err := e.p.loadState(t.Context(), e.repo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return st
-}
-
 // obsSink is a recSink with the after-poll hook.
 type obsSink struct {
 	*recSink
@@ -217,7 +140,7 @@ func TestPollObserverErrors(t *testing.T) {
 		err         error
 		wantWarning string
 	}{
-		{"transient error is only logged", fmt.Errorf("fix_issue watch: %w", forge.ErrUnavailable), ""},
+		{"transient error is only logged", fmt.Errorf("fix watch: %w", forge.ErrUnavailable), ""},
 		{"skip is a warning", skip, skip.Reason},
 		{"skip joined with an error is a warning", errors.Join(fmt.Errorf("x: %w", forge.ErrUnavailable), skip), skip.Reason},
 	}

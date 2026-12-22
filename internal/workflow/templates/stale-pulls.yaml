@@ -1,0 +1,61 @@
+# Stale pull requests: every Monday morning the assistant lists the open
+# pull requests of one repository that nobody updated for a while and
+# names them in the team's chat. No model is involved: the list is plain
+# text the step builds, titles defused, and the message is only sent when
+# the list holds something. Drafts are left out; set skip_drafts to false
+# on the list step to include them.
+#
+# The repository and the chat service are settings whose values are
+# placeholders: the workflow cannot be saved until the repository is one
+# the assistant reaches and the service exists under Integrations. The
+# repository is only read.
+name: Stale pull requests
+description: Once a week, names the open pull requests nobody updated for a while in the team's chat.
+settings:
+  repository:
+    value: github:your-org/your-repo
+    type: text
+    label: Repository
+    help: The repository whose pull requests are checked, as account:owner/name.
+  chat:
+    value: team-chat
+    type: text
+    label: Chat service
+    help: Where the reminder goes, as the service is called under Integrations.
+  stale_after:
+    value: 14
+    type: integer
+    label: Stale after (days)
+    help: A pull request counts as stale when nobody updated it for this many days.
+    min: 1
+    max: 365
+triggers:
+  - id: weekly
+    event: schedule.due
+    with:
+      cron: 0 8 * * 1
+      timezone: UTC
+steps:
+  - id: stale
+    uses: forge.list_items
+    with:
+      repository: "{{ settings.repository }}"
+      kind: pulls
+      idle_days: "{{ settings.stale_after }}"
+      skip_drafts: true
+      order: least_recently_updated
+      limit: 30
+  - id: remind
+    branch:
+      cases:
+        - name: some_stale
+          if: {field: steps.stale.count, gt: 0}
+          steps:
+            - id: post
+              uses: notify.send
+              with:
+                integration: "{{ settings.chat }}"
+                text: |-
+                  Open pull requests in {{ settings.repository }} with no update for {{ settings.stale_after }} days or more ({{ steps.stale.count }}):
+
+                  {{ steps.stale.items }}

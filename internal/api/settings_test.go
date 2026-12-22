@@ -15,7 +15,7 @@ func TestSettings(t *testing.T) {
 	want := map[string]string{
 		"max_concurrent_jobs": "2", "default_poll_interval": "1m0s", "runner_image": "", "job_timeout": "30m", "job_token_budget": "",
 		"job_max_steps": "{}", "max_concurrent_jobs_per_repo": "2", "job_launch_timeout": "10m", "job_memory_mb": "2048",
-		"runner_image_overrides": "{}", "max_auto_jobs_per_repo": "20", "max_auto_jobs_per_author_hour": "10",
+		"runner_image_overrides": "{}", "max_auto_runs_per_repo": "20", "max_auto_runs_per_author_hour": "10", "max_auto_runs_per_workflow": "10",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("defaults = %v", got)
@@ -34,9 +34,9 @@ func TestSettings(t *testing.T) {
 	}
 
 	e.call(http.MethodPatch, Prefix+"/settings", `{"max_concurrent_jobs_per_repo":"3","job_launch_timeout":"15m",
-		"job_max_steps":"{\"pr_review\":120}","job_memory_mb":"4096","runner_image_overrides":"{\"acme/app\":\"ghcr.io/acme/runner:2\"}"}`,
+		"job_max_steps":"{\"review\":120}","job_memory_mb":"4096","runner_image_overrides":"{\"acme/app\":\"ghcr.io/acme/runner:2\"}"}`,
 		http.StatusOK, &got)
-	if got["max_concurrent_jobs_per_repo"] != "3" || got["job_launch_timeout"] != "15m" || got["job_max_steps"] != `{"pr_review":120}` ||
+	if got["max_concurrent_jobs_per_repo"] != "3" || got["job_launch_timeout"] != "15m" || got["job_max_steps"] != `{"review":120}` ||
 		got["job_memory_mb"] != "4096" || got["runner_image_overrides"] != `{"acme/app":"ghcr.io/acme/runner:2"}` {
 		t.Fatalf("patched job settings = %v", got)
 	}
@@ -68,9 +68,9 @@ func TestSettings(t *testing.T) {
 	}
 
 	// job_max_steps as an object; package jobs reads it as map[string]int.
-	e.call(http.MethodPatch, Prefix+"/settings", `{"job_max_steps":{"issue_triage":5,"bug_enrichment":500}}`, http.StatusOK, &got)
+	e.call(http.MethodPatch, Prefix+"/settings", `{"job_max_steps":{"triage":5,"enrich":500}}`, http.StatusOK, &got)
 	steps, ok, err := store.GetSettingAs[map[string]int](t.Context(), e.db, store.SettingJobMaxSteps)
-	if err != nil || !ok || len(steps) != 2 || steps["issue_triage"] != 5 || steps["bug_enrichment"] != 500 {
+	if err != nil || !ok || len(steps) != 2 || steps["triage"] != 5 || steps["enrich"] != 500 {
 		t.Fatalf("job_max_steps = %v %v %v", steps, ok, err)
 	}
 
@@ -112,12 +112,12 @@ func TestSettingsValidation(t *testing.T) {
 		{"launch timeout not a duration", `{"job_launch_timeout":"soon"}`, "job_launch_timeout"},
 		{"budget too large", `{"job_token_budget":"50000001"}`, "job_token_budget"},
 		{"request budget removed", `{"job_request_budget":80}`, "job_request_budget"},
-		{"steps not JSON", `{"job_max_steps":"pr_review=80"}`, "job_max_steps"},
+		{"steps not JSON", `{"job_max_steps":"review=80"}`, "job_max_steps"},
 		{"steps not an object", `{"job_max_steps":"[80]"}`, "job_max_steps"},
-		{"steps unknown feature", `{"job_max_steps":{"pr_reviews":80}}`, "job_max_steps"},
-		{"steps too few", `{"job_max_steps":{"pr_review":4}}`, "job_max_steps"},
-		{"steps too many", `{"job_max_steps":{"pr_review":501}}`, "job_max_steps"},
-		{"steps fraction", `{"job_max_steps":{"pr_review":80.5}}`, "job_max_steps"},
+		{"steps for an unknown kit", `{"job_max_steps":{"reviews":80}}`, "job_max_steps"},
+		{"steps too few", `{"job_max_steps":{"review":4}}`, "job_max_steps"},
+		{"steps too many", `{"job_max_steps":{"review":501}}`, "job_max_steps"},
+		{"steps fraction", `{"job_max_steps":{"review":80.5}}`, "job_max_steps"},
 		{"steps reset with null", `{"job_max_steps":null}`, "job_max_steps"},
 		{"memory too small", `{"job_memory_mb":"64"}`, "job_memory_mb"},
 		{"memory fraction", `{"job_memory_mb":"512.5"}`, "job_memory_mb"},

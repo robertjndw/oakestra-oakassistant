@@ -46,7 +46,7 @@ const (
 )
 
 // Verify checks the stored endpoint id with its default model and every
-// feature override. Only a missing endpoint or a database failure is an
+// kit override. Only a missing endpoint or a database failure is an
 // error; every problem with the endpoint itself is a failed Check. A
 // decisions-only endpoint is never asked to chat, so it gets only the
 // endpoint and model checks, for its decision model; VerifyDecision tests
@@ -61,7 +61,7 @@ func (s *EndpointStore) Verify(ctx context.Context, id string) ([]Check, error) 
 	switch {
 	case errors.Is(err, store.ErrUnseal):
 		checks = []Check{{ID: CheckEndpoint, Message: "The saved API key cannot be decrypted, most likely because OAS_SECRET_KEY was changed.",
-			Hint: "Edit the endpoint and enter the API key again."},
+			Hint: "Edit the model server and enter the API key again."},
 			skipped(CheckModel), skipped(CheckChat), skipped(CheckToolCalling)}
 	case err != nil:
 		return nil, err
@@ -69,7 +69,7 @@ func (s *EndpointStore) Verify(ctx context.Context, id string) ([]Check, error) 
 		checks = verifyDecisionsOnly(ctx, cfg, e.DecisionModel)
 	default:
 		models := []string{e.DefaultModel}
-		for _, m := range e.FeatureModels {
+		for _, m := range e.KitModels {
 			models = append(models, m)
 		}
 		checks = VerifyConfig(ctx, cfg, models)
@@ -102,7 +102,7 @@ type storedVerification struct {
 // fingerprint identifies what a verification checked. The sealed key is
 // enough to notice a new key without opening it.
 func fingerprint(e Endpoint, sealed string) string {
-	h := sha256.Sum256([]byte(e.BaseURL + "\x00" + sealed + "\x00" + e.DefaultModel + "\x00" + encodeModels(e.FeatureModels)))
+	h := sha256.Sum256([]byte(e.BaseURL + "\x00" + sealed + "\x00" + e.DefaultModel + "\x00" + encodeModels(e.KitModels)))
 	return hex.EncodeToString(h[:])
 }
 
@@ -196,7 +196,7 @@ func verifyDecisionsOnly(ctx context.Context, cfg Config, decisionModel string) 
 		return append(out, *m)
 	}
 	return append(out, Check{ID: CheckModel, OK: true,
-		Message: "The decision model " + quoteModels([]string{decisionModel}) + " is available on the server. This endpoint serves only decisions, so it is never asked to chat."})
+		Message: "The decision model " + quoteModels([]string{decisionModel}) + " is available on the server. This model server serves only decisions, so it is never asked to chat."})
 }
 
 func (c *Client) checkTools(ctx context.Context, model string) Check {
@@ -244,7 +244,7 @@ func ExplainListError(baseURL string, err error) Check {
 		c.Hint = "Run the check again."
 	case e.Kind == KindAuth:
 		c.Message = fmt.Sprintf("The server at %s rejected the API key.", host)
-		c.Hint = "Edit the endpoint and enter the API key again. Check for a missing or extra character, and that the key belongs to this server. If the server needs no key, leave the field empty."
+		c.Hint = "Edit the model server and enter the API key again. Check for a missing or extra character, and that the key belongs to this server. If the server needs no key, leave the field empty."
 	case e.Status == 404 || e.Status == 405 || (e.Kind == KindOther && e.Status == 0):
 		c.Message = fmt.Sprintf("The server at %s is reachable, but the address does not look like an OpenAI-compatible API (it has no model list there).", host)
 		c.Hint = pathHint(baseURL)
@@ -291,7 +291,7 @@ func missingModel(want, listed []string) *Check {
 		}
 	}
 	if slices.Contains(want, "") {
-		return &Check{ID: CheckModel, Message: "No model name is set for this endpoint.", Hint: availableHint(listed)}
+		return &Check{ID: CheckModel, Message: "No model name is set for this model server.", Hint: availableHint(listed)}
 	}
 	if len(missing) == 0 {
 		return nil
@@ -302,7 +302,7 @@ func missingModel(want, listed []string) *Check {
 	}
 	return &Check{ID: CheckModel,
 		Message: fmt.Sprintf("%s %s is not offered by the server.", noun, quoteModels(missing)),
-		Hint:    "Change the model name on the endpoint to one the server offers. " + availableHint(listed)}
+		Hint:    "Change the model name on the model server to one the server offers. " + availableHint(listed)}
 }
 
 // notChatModel fails the model check for a chosen model the server lists
@@ -326,7 +326,7 @@ func notChatModel(want []string, infos []ModelInfo) *Check {
 		}
 		return &Check{ID: CheckModel,
 			Message: fmt.Sprintf("The model %s serves %s on this server, not chat.", quoteModels([]string{m.ID}), serves),
-			Hint:    "Pick a chat model for the endpoint. " + availableHint(chat)}
+			Hint:    "Pick a language model for the model server. " + availableHint(chat)}
 	}
 	return nil
 }
@@ -371,7 +371,7 @@ func explainChat(model string, err error) Check {
 		c.Hint = "Look at the model server's log. Out-of-memory errors are common; a smaller model may help."
 	default:
 		c.Message = fmt.Sprintf("The server refused the test question (HTTP %d).", e.Status)
-		c.Hint = "Check that the model " + quoteModels([]string{model}) + " is a chat model; plain text-completion models cannot be used."
+		c.Hint = "Check that the model " + quoteModels([]string{model}) + " is a language model; plain text-completion models cannot be used."
 	}
 	return c
 }

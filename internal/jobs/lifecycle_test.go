@@ -2,99 +2,21 @@ package jobs
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
-	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
-	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
-var _ poller.Sink = Sink{}
-
-func TestEnqueueDedupe(t *testing.T) {
-	h := newHarness(t, nil)
-	pr := h.addPull(forge.PullRequest{HeadSHA: "h1"})
-	ctx := t.Context()
-	e := func(sha string, manual, dry bool) (Job, bool) {
-		t.Helper()
-		j, created, err := h.m.Enqueue(ctx, Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: features.PRReview,
-			Trigger: features.Trigger{Subject: forge.PullSubject(pr.Number), HeadSHA: sha, Key: sha, Manual: manual},
-			Mode:    features.ModeApply, DryRun: dry})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return j, created
-	}
-	first, created := e("h1", false, false)
-	if !created || first.State != StateQueued {
-		t.Fatalf("first enqueue: created=%v state=%s", created, first.State)
-	}
-	again, created := e("h1", false, false)
-	if created || again.ID != first.ID {
-		t.Errorf("same trigger: created=%v id=%s, want existing %s", created, again.ID, first.ID)
-	}
-	other, created := e("h2", false, false)
-	if !created || other.ID == first.ID {
-		t.Errorf("new head: created=%v", created)
-	}
-	dry1, _ := e("h1", false, true)
-	dry2, created := e("h1", false, true)
-	if !created || dry1.ID == dry2.ID || dry1.ID == first.ID {
-		t.Errorf("dry runs must always get their own row: %s %s %s", first.ID, dry1.ID, dry2.ID)
-	}
-
-	if _, err := h.m.Cancel(ctx, first.ID, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if j, created := e("h1", false, false); created || j.State != StateCancelled {
-		t.Errorf("automatic trigger on a cancelled job: created=%v state=%s", created, j.State)
-	}
-	if j, created := e("h1", true, false); !created || j.ID != first.ID || j.State != StateQueued {
-		t.Errorf("manual trigger on a cancelled job: created=%v id=%s state=%s", created, j.ID, j.State)
-	}
-}
-
-func TestRetryReusesRowAndBumpsAttempt(t *testing.T) {
-	h := newHarness(t, nil)
-	pr := h.addPull(forge.PullRequest{})
-	j := h.enqueue(pr, false)
-	j, _ = h.launch(j.ID)
-	if j.Attempt != 1 {
-		t.Fatalf("attempt = %d", j.Attempt)
-	}
-	firstService := j.ServiceID
-	if _, err := h.m.Retry(t.Context(), j.ID); !errors.Is(err, ErrState) {
-		t.Errorf("retry of a running job: %v, want ErrState", err)
-	}
-	if _, err := h.m.Cancel(t.Context(), j.ID, "stop"); err != nil {
-		t.Fatal(err)
-	}
-	h.tick() // deletes the service
-	if h.serviceExists(firstService) {
-		t.Error("service of the cancelled job still exists")
-	}
-	r, err := h.m.Retry(t.Context(), j.ID)
-	if err != nil || r.ID != j.ID || r.State != StateQueued {
-		t.Fatalf("retry: %+v %v", r.State, err)
-	}
-	j2, _ := h.launch(j.ID)
-	if j2.Attempt != 2 || j2.ServiceName == j.ServiceName || j2.ServiceID == firstService {
-		t.Errorf("second attempt: attempt=%d name=%s (first %s)", j2.Attempt, j2.ServiceName, j.ServiceName)
-	}
-	if _, err := h.m.Retry(t.Context(), "j_missing"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("retry of unknown job: %v", err)
-	}
-}
-
-func TestHappyPathPublishesAndCleansUp(t *testing.T) {
+// TestHappyPathEndsAndCleansUp follows a job of an owner that does not
+// publish from the queue to done: once its result is accepted the job is
+// done and its service and token are gone.
+func TestHappyPathEndsAndCleansUp(t *testing.T) {
 	h := newHarness(t, nil)
 	pr := h.addPull(forge.PullRequest{HeadSHA: "abc123"})
 	j := h.enqueue(pr, false)
@@ -143,68 +65,22 @@ func TestHappyPathPublishesAndCleansUp(t *testing.T) {
 		t.Error("token hash kept after the result")
 	}
 	h.tick()
-	j = h.wantState(j.ID, StatePublishing)
+	j = h.wantState(j.ID, StateDone)
 	if !j.ServiceDeleted || h.serviceExists(j.ServiceID) {
 		t.Error("service not deleted after the result")
 	}
-	h.tick()
-	j = h.wantState(j.ID, StateDone)
-	reviews := h.forge.Reviews(repoA, pr.Number)
-	if len(reviews) != 1 || reviews[0].HeadSHA != "abc123" || len(reviews[0].Comments) != 1 {
-		t.Fatalf("reviews = %+v", reviews)
+	if string(j.Result) == "" || j.FinishedAt.IsZero() {
+		t.Errorf("done job: result %q finished %v", j.Result, j.FinishedAt)
 	}
-	if !strings.Contains(reviews[0].Body, "Off diff") {
-		t.Error("the off-diff finding was not folded into the body")
-	}
-	if len(j.Preview) == 0 || j.FinishedAt.IsZero() {
-		t.Error("preview or finished_at missing")
-	}
-	if m := publishedMode(h, j.ID); m != "apply" {
-		t.Errorf("published_mode = %q, want apply", m)
+	if n := h.owner.notices(); len(n) != 1 || n[0] != (endNotice{j.ID, StateDone}) {
+		t.Errorf("owner notices = %+v", n)
 	}
 	evs, _ := h.m.Events(t.Context(), j.ID)
-	if len(evs) < 2 || evs[0].Message != "runner: cloned" {
+	if len(evs) < 1 || evs[0].Message != "runner: cloned" {
 		t.Errorf("events = %+v", evs)
 	}
 	if strings.Contains(h.logText(), tok) || strings.Contains(h.logText(), secretKey) {
 		t.Error("a secret reached the log")
-	}
-}
-
-func TestDryRunWritesNothingAndStoresPreview(t *testing.T) {
-	h := newHarness(t, nil)
-	if err := h.reg.SetModes(t.Context(), h.db, h.repo.ID, map[string]features.Mode{features.PRReview: features.ModeOff}); err != nil {
-		t.Fatal(err)
-	}
-	pr := h.addPull(forge.PullRequest{})
-	j, created, err := h.m.Trigger(t.Context(), ManualRequest{RepositoryID: h.repo.ID, Feature: features.PRReview, Number: pr.Number, DryRun: true})
-	if err != nil || !created || !j.DryRun || j.Mode != features.ModeSuggest {
-		t.Fatalf("trigger: %+v created=%v err=%v", j, created, err)
-	}
-	if _, _, err := h.m.Trigger(t.Context(), ManualRequest{RepositoryID: h.repo.ID, Feature: features.PRReview, Number: pr.Number}); !errors.Is(err, ErrFeatureOff) {
-		t.Errorf("real run of an off feature: %v", err)
-	}
-	j, tok := h.launch(j.ID)
-	if err := h.client(j.ID, tok).PostResult(t.Context(), completed(validResult)); err != nil {
-		t.Fatal(err)
-	}
-	h.tick()
-	h.tick()
-	j = h.wantState(j.ID, StateDone)
-	if n := len(h.forge.Reviews(repoA, pr.Number)); n != 0 {
-		t.Errorf("dry run posted %d reviews", n)
-	}
-	if h.forge.Calls("PostReview") != 0 {
-		t.Error("dry run called PostReview")
-	}
-	if !strings.Contains(string(j.Preview), "Looks fine overall.") {
-		t.Errorf("preview = %s", j.Preview)
-	}
-	if m := publishedMode(h, j.ID); m != "" {
-		t.Errorf("published_mode of a dry run = %q", m)
-	}
-	if ok, _ := h.m.SuccessfulDryRun(t.Context()); !ok {
-		t.Error("SuccessfulDryRun = false")
 	}
 }
 
@@ -313,16 +189,6 @@ func TestServiceDeletedOnEveryTerminalPath(t *testing.T) {
 			_ = h.client(j.ID, tok).PostResult(h.t.Context(), completed(`{"verdict":"approve"}`))
 		}, StateFailed},
 		{"cancel", func(h *harness, j Job, _ string) { _, _ = h.m.Cancel(h.t.Context(), j.ID, "x") }, StateCancelled},
-		{"publish refused", func(h *harness, j Job, tok string) {
-			_ = h.client(j.ID, tok).PostResult(h.t.Context(), completed(validResult))
-			h.forge.FailNext("PostReview", forge.ErrForbidden)
-			h.tick()
-		}, StateFailed},
-		{"feature turned off", func(h *harness, j Job, tok string) {
-			_ = h.client(j.ID, tok).PostResult(h.t.Context(), completed(validResult))
-			_ = h.reg.SetModes(h.t.Context(), h.db, h.repo.ID, map[string]features.Mode{features.PRReview: features.ModeOff})
-			h.tick()
-		}, StateCancelled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -426,8 +292,7 @@ func TestConcurrencyCaps(t *testing.T) {
 	}
 	for i := range 3 {
 		p := h.forge.AddPull(other, forge.PullRequest{HeadSHA: "x" + string(rune('a'+i))})
-		j, _, err := h.m.Enqueue(t.Context(), Enqueue{Repo: repo2, Kind: forgetest.Kind, Feature: features.PRReview,
-			Trigger: features.Trigger{Subject: forge.PullSubject(p.Number), HeadSHA: p.HeadSHA, Key: p.HeadSHA}, Mode: features.ModeApply})
+		j, _, err := h.queue(h.pullJob(repo2, p))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -491,7 +356,7 @@ func TestLaunchFailsWithoutLLMEndpointOrPublicURL(t *testing.T) {
 		h.llm.err = llm.ErrNoEndpoint
 		j := h.enqueue(h.addPull(forge.PullRequest{}), false)
 		h.tick()
-		if j = h.wantState(j.ID, StateFailed); !strings.Contains(j.Error, "No LLM endpoint") {
+		if j = h.wantState(j.ID, StateFailed); !strings.Contains(j.Error, "No model server") {
 			t.Errorf("error = %q", j.Error)
 		}
 	})
@@ -537,77 +402,6 @@ func TestIncompleteResultRetryPolicy(t *testing.T) {
 	}
 }
 
-func TestPublishRetriesTransientForgeErrors(t *testing.T) {
-	h := newHarness(t, nil)
-	pr := h.addPull(forge.PullRequest{})
-	j, tok := h.launch(h.enqueue(pr, false).ID)
-	if err := h.client(j.ID, tok).PostResult(t.Context(), completed(validResult)); err != nil {
-		t.Fatal(err)
-	}
-	h.tick() // to publishing
-	h.forge.FailNext("PostReview", errors.New("connection reset"))
-	h.tick()
-	j = h.wantState(j.ID, StatePublishing)
-	if j.PublishAttempts != 1 || j.NextAttemptAt.IsZero() {
-		t.Fatalf("publish attempts = %d", j.PublishAttempts)
-	}
-	h.tick() // still backing off
-	if h.forge.Calls("PostReview") != 1 {
-		t.Errorf("PostReview calls = %d during backoff", h.forge.Calls("PostReview"))
-	}
-	h.clock.Advance(2 * time.Minute)
-	h.tick()
-	h.wantState(j.ID, StateDone)
-	if n := len(h.forge.Reviews(repoA, pr.Number)); n != 1 {
-		t.Errorf("reviews = %d", n)
-	}
-}
-
-// A publish that the forge refuses for connection reasons shows on the
-// connection without anyone pressing Check, and the job's own error stays
-// a plain sentence.
-func TestPublishRecordsConnectionProblem(t *testing.T) {
-	var factory *forge.Factory
-	h := newHarness(t, nil, withOptions(func(o *Options) { factory, _ = o.Forges.(*forge.Factory) }))
-	j, tok := h.launch(h.enqueue(h.addPull(forge.PullRequest{}), false).ID)
-	if err := h.client(j.ID, tok).PostResult(t.Context(), completed(validResult)); err != nil {
-		t.Fatal(err)
-	}
-	h.tick() // to publishing
-	raw := fmt.Errorf("POST https://api.github.com/repos/o/r/pulls/1/reviews?token=ghs_RAW: %w", forge.ErrUnauthorized)
-	h.forge.FailNext("PostReview", raw)
-	h.tick()
-	got := h.wantState(j.ID, StateFailed)
-	for _, leak := range []string{"ghs_RAW", "https://", "forge:"} {
-		if strings.Contains(got.Error, leak) {
-			t.Fatalf("job error leaks %q: %q", leak, got.Error)
-		}
-	}
-	if msg := factory.LastError(h.repo.ConnectionID); !strings.Contains(msg, "rejected the connection's credentials") || strings.Contains(msg, "ghs_RAW") {
-		t.Fatalf("connection last error = %q", msg)
-	}
-}
-
-// TestCancelStopsScheduledPublish replays a tick that read the job before
-// an admin cancelled it: the publish step must not post anything.
-func TestCancelStopsScheduledPublish(t *testing.T) {
-	h := newHarness(t, nil)
-	j, tok := h.launch(h.enqueue(h.addPull(forge.PullRequest{}), false).ID)
-	if err := h.client(j.ID, tok).PostResult(t.Context(), completed(validResult)); err != nil {
-		t.Fatal(err)
-	}
-	h.tick()
-	stale := h.wantState(j.ID, StatePublishing)
-	if _, err := h.m.Cancel(t.Context(), j.ID, "Cancelled by admin."); err != nil {
-		t.Fatal(err)
-	}
-	h.m.stepPublishing(t.Context(), stale)
-	h.wantState(j.ID, StateCancelled)
-	if n := len(h.forge.Reviews(repoA, j.Number)); n != 0 {
-		t.Errorf("%d reviews posted after the cancel", n)
-	}
-}
-
 // TestStaleTimeoutKeepsDeliveredResult replays a tick that read the job
 // just before the runner delivered its result and then saw the timeout.
 func TestStaleTimeoutKeepsDeliveredResult(t *testing.T) {
@@ -626,6 +420,6 @@ func TestStaleTimeoutKeepsDeliveredResult(t *testing.T) {
 			t.Fatalf("attempts %d: the delivered result was wiped: outcome %q", attempts, got.Outcome)
 		}
 		h.tick()
-		h.wantState(j.ID, StatePublishing)
+		h.wantState(j.ID, StateDone)
 	}
 }

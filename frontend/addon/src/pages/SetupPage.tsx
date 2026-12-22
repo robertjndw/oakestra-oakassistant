@@ -24,7 +24,7 @@ import { type SetupStep, useIsAdmin, usePlatforms, useSetup } from '../api';
 import { platformFor, returnHandlers } from '../platforms';
 import { ForgeAccessStep, ForgeConnectionStep } from './setup/forge-steps';
 import { EnvironmentStep, type StepProps, StepStatus } from './setup/parts';
-import { DecisionModelStep, LLMStep, RepositoryStep, TestRunStep } from './setup/work-steps';
+import { DecisionModelStep, LLMStep, TestRunStep, WorkflowStep } from './setup/work-steps';
 
 const soleKind = (platforms: readonly { kind: string }[] | undefined) => (platforms?.length === 1 ? platforms[0]?.kind : undefined);
 
@@ -35,7 +35,7 @@ const BODIES: Record<string, React.ComponentType<StepProps>> = {
   forge_access: ForgeAccessStep,
   llm_endpoint: LLMStep,
   decision_model: DecisionModelStep,
-  repository: RepositoryStep,
+  workflow: WorkflowStep,
   test_run: TestRunStep,
 };
 
@@ -195,9 +195,9 @@ function SetupSteps({
           <CircleCheckIcon aria-hidden />
           <AlertTitle>Setup is complete</AlertTitle>
           <AlertDescription>
-            <p>Every step passed. OakAssistant now watches your repositories.</p>
+            <p>Every step passed. Workflows can run now.</p>
             <Button asChild size="sm" variant="outline" className="oas:mt-2">
-              <Link to={path('repositories')}>Go to the repositories</Link>
+              <Link to={path('workflows')}>Go to the workflows</Link>
             </Button>
           </AlertDescription>
         </Alert>
@@ -233,7 +233,7 @@ export function SetupPage() {
   const [pinned, setPinned] = useState<string | null>(null);
 
   return (
-    <Page title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked.">
+    <Page title="Setup" description="Follow the steps from top to bottom. Each one checks itself, so you see right away whether it worked. The code host steps are optional: only the Repository trigger needs them.">
       {returnHandlers.map(({ kind, Return }) => (
         <Return key={kind} admin={admin} />
       ))}

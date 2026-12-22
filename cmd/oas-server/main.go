@@ -12,21 +12,22 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/api"
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
+	"github.com/robertjndw/oakestra-oakassistant/internal/blocks"
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/enrich"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/fixissue"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/prreview"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/triage"
+	"github.com/robertjndw/oakestra-oakassistant/internal/decider"
+	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/github"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/integrations"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
 	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/triggers/schedule"
+	"github.com/robertjndw/oakestra-oakassistant/internal/triggers/webhook"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -86,36 +87,60 @@ func run() error {
 		introspector = auth.NewIntrospector(cfg.AuthURL, nil)
 	}
 	endpoints := llm.NewEndpointStore(db, box)
-	registry := features.Builtin(prreview.New(), triage.New(), enrich.New(), fixissue.New(db))
+	integrationStore := integrations.NewStore(db, box)
+	integrationClient := integrations.NewClient(integrationStore)
 	jobMgr := jobs.New(jobs.Options{
-		DB: db, Repos: forges, Forges: factory, Features: registry, Oakestra: oak, LLM: endpoints,
+		DB: db, Repos: forges, Forges: factory, Oakestra: oak, LLM: endpoints,
 		PublicURL: cfg.PublicURL, AppName: cfg.AppName, AppNS: cfg.AppNS,
 		DefaultRunnerImage: cfg.RunnerImage, Logger: logger,
 	})
-	// The poller is built before the admin API, which triggers a poll when a
-	// setup step is verified; its events become jobs through the job sink.
+	reg, err := blocks.Default()
+	if err != nil {
+		return err
+	}
+	trigs, err := blocks.DefaultTriggers()
+	if err != nil {
+		return err
+	}
+	// The engine owns every job it queues; New registers it with the job
+	// manager before anything runs.
+	eng := engine.New(engine.Options{DB: db, Jobs: jobMgr, Repos: forges, Forges: factory, Steps: reg,
+		Triggers: trigs, Box: box, Integrations: blocks.Integrations(integrationStore, integrationClient),
+		Decider: decider.New(decider.Options{Endpoints: endpoints, Logger: logger}), Logger: logger})
+	// Schedules fire from their own loop; a save that moves a due time
+	// wakes it. Webhooks are served on the public listener below.
+	sched := schedule.NewRunner(eng.TriggerHost(), logger)
+	eng.SetTriggerWaker(sched.Wake)
+	hooks := webhook.NewHandler(eng.TriggerHost(), nil, logger)
+	// The poller's events go to the engine.
 	p := poller.New(poller.Options{DB: db, Repos: forges, Forges: factory,
-		Sink: jobMgr.Sink(), Logger: logger})
+		Sink: eng.Sink(), Logger: logger})
 	admin := api.New(api.Options{
 		DB: db, Forges: forges, Factory: factory,
-		LLM: endpoints, Oakestra: oak, Poller: p, PublicURL: cfg.PublicURL,
-		Features: registry, Jobs: jobMgr, TestRuns: jobMgr,
+		LLM: endpoints, Integrations: integrationStore, IntegrationClient: integrationClient,
+		IntegrationUsers: eng.IntegrationUsers,
+		Oakestra:         oak, PublicURL: cfg.PublicURL, WebhookURL: cfg.WebhookURL,
+		Engine: eng, Jobs: jobMgr,
 		AuthMode: cfg.AdminAuth, Introspector: introspector, Logger: logger,
 	})
 
-	// Both listeners, the poller and the job loop share one context: whichever stops
-	// first (a signal, a listener that cannot bind) stops the others, and each
-	// finishes its bounded shutdown before the database closes.
+	// Both listeners, the poller, the job loop and the engine share one
+	// context: whichever stops first (a signal, a listener that cannot
+	// bind) stops the others, and each finishes its bounded shutdown (the
+	// engine waits for the advances and outcome checks it started) before
+	// the database closes.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errs := make(chan error, 4)
-	go func() { errs <- httpx.Serve(ctx, cfg.Listen, publicHandler(db, jobMgr.Handler(), logger)) }()
+	errs := make(chan error, 6)
+	go func() { errs <- httpx.Serve(ctx, cfg.Listen, publicHandler(db, jobMgr.Handler(), hooks, logger)) }()
 	go func() { errs <- httpx.Serve(ctx, cfg.AdminListen, adminHandler(admin, logger)) }()
 	go func() { errs <- p.Run(ctx) }()
 	go func() { errs <- jobMgr.Run(ctx) }()
+	go func() { errs <- eng.Run(ctx) }()
+	go func() { errs <- sched.Run(ctx) }()
 
 	var all []error
-	for range 4 {
+	for range 6 {
 		if err := <-errs; err != nil {
 			all = append(all, err)
 		}
@@ -134,13 +159,14 @@ func seedSettings(ctx context.Context, db *store.DB, cfg config.Config) error {
 	return store.PutSetting(ctx, db, store.SettingRunnerImage, cfg.RunnerImage)
 }
 
-// publicHandler serves the health probes and the job API for runner
-// containers. Nothing else is routed here, so the admin API cannot be
-// reached on the public port.
-func publicHandler(db *store.DB, jobAPI http.Handler, logger *slog.Logger) http.Handler {
+// publicHandler serves the health probes, the job API for runner
+// containers and the workflows' webhooks. Nothing else is routed here, so
+// the admin API cannot be reached on the public port.
+func publicHandler(db *store.DB, jobAPI, hooks http.Handler, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", httpx.Healthz(version))
 	mux.Handle(jobapi.PathPrefix, jobAPI)
+	mux.Handle(webhook.PathPrefix+"{id}", hooks)
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if err := db.PingContext(r.Context()); err != nil {
 			httpx.WriteError(w, r, httpx.Unavailable("database unavailable").Wrap(err))

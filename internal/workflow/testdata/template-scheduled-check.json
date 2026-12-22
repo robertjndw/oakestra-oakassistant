@@ -1,0 +1,84 @@
+{
+  "name": "Scheduled check",
+  "description": "Calls an HTTP endpoint every hour and tells the team's chat when the answer shows a problem.",
+  "settings": {
+    "service": {
+      "value": "status-api",
+      "type": "text",
+      "label": "HTTP service",
+      "help": "The HTTP service that is called, as it is called under Integrations."
+    },
+    "path": {
+      "value": "/health",
+      "type": "text",
+      "label": "Path",
+      "help": "Added to the service's base address; starts with /."
+    },
+    "chat": {
+      "value": "team-chat",
+      "type": "text",
+      "label": "Chat service",
+      "help": "Where the message goes when there is a problem, as the service is called under Integrations."
+    }
+  },
+  "triggers": [
+    {
+      "id": "hourly",
+      "event": "schedule.due",
+      "with": {
+        "cron": "0 * * * *",
+        "timezone": "UTC"
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "fetch",
+      "uses": "http.request",
+      "with": {
+        "integration": "{{ settings.service }}",
+        "method": "GET",
+        "on_error_status": "continue",
+        "path": "{{ settings.path }}"
+      }
+    },
+    {
+      "id": "assess",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "problem": "boolean",
+          "summary": "string"
+        },
+        "prompt": "An automated check called a service and got this answer. Decide whether it shows a problem a person should look at: an error status, an unhealthy or degraded state, or values that look wrong. If all is well, say so.\n\nStatus: {{ steps.fetch.status }}\nAnswer: {{ steps.fetch.body }}",
+        "workspace": "none"
+      }
+    },
+    {
+      "id": "route",
+      "branch": {
+        "cases": [
+          {
+            "name": "problem",
+            "if": {
+              "field": "steps.assess.output.problem",
+              "is": true
+            },
+            "steps": [
+              {
+                "id": "tell",
+                "uses": "notify.send",
+                "with": {
+                  "integration": "{{ settings.chat }}",
+                  "text": "The scheduled check found a problem: {{ steps.assess.output.summary }}"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

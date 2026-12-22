@@ -1,0 +1,61 @@
+{
+  "name": "Issue digest",
+  "description": "Once a week, posts a digest of a repository's open issues to the team's chat.",
+  "settings": {
+    "repository": {
+      "value": "github:your-org/your-repo",
+      "type": "text",
+      "label": "Repository",
+      "help": "The repository whose open issues the digest covers, as account:owner/name."
+    },
+    "chat": {
+      "value": "team-chat",
+      "type": "text",
+      "label": "Chat service",
+      "help": "Where the digest goes, as the service is called under Integrations."
+    }
+  },
+  "triggers": [
+    {
+      "id": "weekly",
+      "event": "schedule.due",
+      "with": {
+        "cron": "0 7 * * 1",
+        "timezone": "UTC"
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "issues",
+      "uses": "forge.list_items",
+      "with": {
+        "excerpts": true,
+        "kind": "issues",
+        "limit": 50,
+        "repository": "{{ settings.repository }}"
+      }
+    },
+    {
+      "id": "digest",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "digest": "string"
+        },
+        "prompt": "Write a short weekly digest of the open issues of {{ settings.repository }} for its maintainers. Group it under three headings: what is new this week, what looks stuck (no update for a long time or waiting on someone), and what needs an owner (unassigned issues that matter). Name each issue by its number and link, say in a few words why it is listed, and leave out headings with nothing under them. Keep it under half a page and do not invent anything the list does not say.\n\nThe open issues ({{ steps.issues.count }} listed):\n{{ steps.issues.items }}",
+        "workspace": "none"
+      }
+    },
+    {
+      "id": "post",
+      "uses": "notify.send",
+      "with": {
+        "integration": "{{ settings.chat }}",
+        "text": "Weekly issue digest for {{ settings.repository }}\n\n{{ steps.digest.output.digest }}"
+      }
+    }
+  ]
+}

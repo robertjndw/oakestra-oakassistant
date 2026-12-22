@@ -194,7 +194,7 @@ func assertNoSecret(dir, token string) error {
 	return nil
 }
 
-// Git returns the read-only git function featurekit prompts use.
+// Git returns the read-only git function kit prompts use.
 func Git(dir string) func(ctx context.Context, args ...string) (string, error) {
 	g := gitRunner{dir: dir}
 	return func(ctx context.Context, args ...string) (string, error) {

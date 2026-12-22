@@ -119,43 +119,6 @@ func TestRangeInHunk(t *testing.T) {
 	}
 }
 
-func TestSplitReviewComments(t *testing.T) {
-	lines := ChangedLines(Diff{Files: []FilePatch{{Path: "a.go", Patch: "@@ -1,1 +1,2 @@\n x\n+y\n@@ -8,1 +9,2 @@\n p\n+q"}}})
-	tests := []struct {
-		name   string
-		in     ReviewComment
-		inline bool
-		start  int
-	}{
-		{"on line", ReviewComment{Path: "./a.go", Line: 2, Body: " on line "}, true, 0},
-		{"off diff", ReviewComment{Path: "a.go", Line: 8, Body: "off diff"}, false, 0},
-		{"whole file", ReviewComment{Path: "b.go", Body: "file"}, false, 0},
-		{"range in hunk", ReviewComment{Path: "a.go", StartLine: 1, Line: 2, Body: "r"}, true, 1},
-		{"range across hunks", ReviewComment{Path: "a.go", StartLine: 2, Line: 9, Body: "r"}, false, 2},
-		{"range start off diff", ReviewComment{Path: "a.go", StartLine: 5, Line: 9, Body: "r"}, false, 5},
-		{"start not before line", ReviewComment{Path: "a.go", StartLine: 2, Line: 2, Body: "r"}, true, 0},
-		{"start after line", ReviewComment{Path: "a.go", StartLine: 7, Line: 2, Body: "r"}, true, 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			inline, folded := SplitReviewComments([]ReviewComment{tt.in}, lines)
-			got := folded
-			if tt.inline {
-				got = inline
-			}
-			if len(got) != 1 || len(inline)+len(folded) != 1 {
-				t.Fatalf("inline %+v folded %+v", inline, folded)
-			}
-			if c := got[0]; c.StartLine != tt.start || c.Path != CleanPath(tt.in.Path) || c.Body != strings.TrimSpace(tt.in.Body) {
-				t.Errorf("comment = %+v", c)
-			}
-		})
-	}
-	if inline, folded := SplitReviewComments([]ReviewComment{{Path: "a.go", Line: 1, Body: "  "}}, lines); len(inline)+len(folded) != 0 {
-		t.Error("empty comment kept")
-	}
-}
-
 func TestReviewBody(t *testing.T) {
 	folded := []ReviewComment{{Path: "a.go", Line: 9, Body: "off diff"}, {Path: "b.go", Body: "file"},
 		{Path: "a.go", StartLine: 2, Line: 9, Body: "range"}, {Body: "general"}}
@@ -173,7 +136,7 @@ func TestReviewBody(t *testing.T) {
 
 	long := ReviewBody(strings.Repeat("é", MaxReviewBodyRunes), []ReviewComment{{Path: "a.go", Body: "x"}}, "<!-- m -->")
 	head, ok := strings.CutSuffix(long, "\n\n<!-- m -->")
-	if !ok || utf8.RuneCountInString(head) > MaxReviewBodyRunes || !strings.HasSuffix(head, "[review shortened to fit the forge's size limit]") {
+	if !ok || utf8.RuneCountInString(head) > MaxReviewBodyRunes || !strings.HasSuffix(head, "[review shortened to fit the code host's size limit]") {
 		t.Fatalf("long body: %d runes, ends %q", utf8.RuneCountInString(head), long[len(long)-80:])
 	}
 	if exact := strings.Repeat("x", MaxReviewBodyRunes); ReviewBody(exact, nil, "") != exact {
@@ -191,7 +154,7 @@ func TestReviewBodyPathsStayCode(t *testing.T) {
 		{"a.go` @octocat `", 0, "- `` a.go` @octocat ` ``: x"},
 		{"a.go\n\n## Injected\n@octocat", 0, "- `a.go ## Injected @octocat`: x"},
 		{"a\u2028b.go", 0, "- `a b.go`: x"},
-		{"<!-- oakassistant:pr_review:abc -->", 0, "- `<\u200b!-- oakassistant:pr_review:abc -->`: x"},
+		{"<!-- oakassistant:review:abc -->", 0, "- `<\u200b!-- oakassistant:review:abc -->`: x"},
 	}
 	for _, tt := range tests {
 		body := ReviewBody("", []ReviewComment{{Path: tt.path, Line: tt.line, Body: "x"}}, "")
@@ -202,7 +165,7 @@ func TestReviewBodyPathsStayCode(t *testing.T) {
 }
 
 func TestMarker(t *testing.T) {
-	for _, m := range []string{"oakassistant:pr_review", "a/b.c-d"} {
+	for _, m := range []string{"oakassistant:review", "a/b.c-d"} {
 		if err := ValidMarker(m); err != nil {
 			t.Errorf("ValidMarker(%q) = %v", m, err)
 		}

@@ -1,0 +1,48 @@
+# A review written by hand with settings in short form: every pull request
+# is reviewed when it opens, reopens, becomes ready or gets a new head,
+# drafts only when someone asks, and the review may request changes.
+name: Pull request review
+settings:
+  request_changes: true
+  severity: major
+  instructions: |
+    Focus on correctness and on the Oakestra API traps in AGENTS.md.
+  layout: "**{{severity}}: {{title}}**\n\n{{body}}\n\n{{suggestion}}"
+triggers:
+  - repository:
+      repositories: [github:oakestra/oakestra, gitlab:group/subgroup/project]
+      events:
+        - event: pull.review_requested
+        - command: review
+          on: pull
+        - event: pull.opened
+        - event: pull.reopened
+        - event: pull.ready_for_review
+        - event: pull.head_changed
+once_per: head
+if_running: replace
+if:
+  all:
+    - field: item.by_assistant
+      is: false
+    - field: item.state
+      is: open
+    - any:
+        - field: event.name
+          in: [pull.review_requested, comment.created, manual]
+        - field: item.draft
+          is: false
+steps:
+  - id: review
+    uses: review.run
+    with:
+      instructions: "{{ settings.instructions }}"
+      request_changes: "{{ settings.request_changes }}"
+  - id: post
+    uses: review.post
+    with:
+      review: "{{ steps.review.result }}"
+      request_changes: "{{ settings.request_changes }}"
+      inline_min_severity: "{{ settings.severity }}"
+      max_inline_comments: 10
+      comment_template: "{{ settings.layout }}"

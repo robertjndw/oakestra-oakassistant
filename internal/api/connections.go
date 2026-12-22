@@ -10,11 +10,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 const (
@@ -117,7 +117,7 @@ func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
 	c, err := a.opts.Forges.CreateConnection(r.Context(), in)
 	if err != nil {
 		if errors.Is(err, forge.ErrDuplicate) {
-			err = httpx.Conflict("a connection named %q exists already", in.Name)
+			err = httpx.Conflict("An account named %q exists already.", in.Name)
 		}
 		httpx.WriteError(w, r, storeError(err))
 		return
@@ -193,7 +193,7 @@ func (a *API) updateConnection(w http.ResponseWriter, r *http.Request) {
 	c, err := a.opts.Forges.UpdateConnection(r.Context(), cur.ID, patch)
 	if err != nil {
 		if errors.Is(err, forge.ErrDuplicate) {
-			err = httpx.Conflict("a connection named %q exists already", name)
+			err = httpx.Conflict("An account named %q exists already.", name)
 		}
 		httpx.WriteError(w, r, storeError(err))
 		return
@@ -250,8 +250,8 @@ func normalizeConfig(in map[string]string) map[string]string {
 // with withSecret the driver also checks the secret (and the other fields
 // against it). Messages start with the key of the field they are about.
 func (a *API) validateConnection(p forge.Platform, name, baseURL string, cfg map[string]string, secret []byte, withSecret bool) error {
-	if name == "" || utf8.RuneCountInString(name) > maxNameLen {
-		return fieldError("name", "must be 1 to %d characters", maxNameLen)
+	if problem := workflow.ConnectionNameProblem(name); problem != "" {
+		return fieldError("name", "%s", problem)
 	}
 	if !isHTTPURL(baseURL) {
 		if p.DefaultBaseURL != "" {
@@ -275,7 +275,7 @@ func (a *API) validateConnection(p forge.Platform, name, baseURL string, cfg map
 	}
 	for _, k := range slices.Sorted(maps.Keys(cfg)) {
 		if !known[k] {
-			return fieldError(k, "is not a setting of %s connections", p.Name)
+			return fieldError(k, "is not a setting of %s accounts", p.Name)
 		}
 	}
 	if !withSecret {
@@ -313,7 +313,7 @@ func normalizeHandle(s string) string { return strings.TrimPrefix(strings.TrimSp
 
 func validateHandle(p forge.Platform, handle string) error {
 	if handle != "" && !p.Handle {
-		return fieldError("handle", "is not used for %s connections", p.Name)
+		return fieldError("handle", "is not used for %s accounts", p.Name)
 	}
 	if handle != "" && !handleRe.MatchString(handle) {
 		return fieldError("handle", "must be the login of one account, such as OakAssistant")

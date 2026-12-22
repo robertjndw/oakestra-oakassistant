@@ -1,0 +1,67 @@
+# Issue triage: once per issue when it is opened or reopened, and again for
+# every "/oak triage" command. As shipped it posts or updates the triage
+# comment and changes nothing else. A bug starts the Bug enrichment
+# workflow; delete the enrich step to start none.
+#
+# To have it make the changes, add the steps that write them before the
+# comment step, each taking what the triage offers (only what it is confident
+# enough about, min_confidence on the triage step):
+#
+#   - id: issue_type
+#     uses: forge.set_issue_type
+#     with:
+#       issue_type: "{{ steps.triage.issue_type }}"
+#   - id: labels
+#     uses: forge.add_labels
+#     with:
+#       labels: "{{ steps.triage.labels }}"
+#   - id: assign
+#     uses: forge.assign
+#     with:
+#       assignees: ["{{ steps.triage.assignee }}"]
+#
+# The comment reads the issue when it posts, so it only says a label, the
+# assignee or the issue type is set when the issue has it: whichever of these
+# steps the workflow has, and whatever the forge refused. With the steps
+# added, when: when_needed on the comment step leaves the comment out when the
+# issue already shows everything it would say.
+#
+# if_running is replace so that a command is never lost behind the automatic
+# run of the same issue: it takes the automatic run's place (a command
+# always wins; an automatic trigger never replaces a run somebody asked for).
+# An issue that already carries the assistant's triage comment is not
+# triaged again automatically, however it got there: the triage step type
+# checks that before a run starts.
+name: Issue triage
+description: Suggests a type, labels from the repository's own, likely duplicates and an assignee for new issues.
+triggers:
+  - repository:
+      repositories: []
+      events:
+      - event: issue.opened
+      - event: issue.reopened
+      - command: triage
+        on: issue
+        once_per: event
+once_per: item
+if_running: replace
+if:
+  all:
+    - field: item.by_assistant
+      is: false
+    - field: item.state
+      is: open
+steps:
+  - id: triage
+    uses: triage.run
+  - id: comment
+    uses: triage.post
+    with:
+      draft: "{{ steps.triage.draft }}"
+  - id: enrich
+    if:
+      field: steps.triage.type
+      is: bug
+    uses: workflow.start
+    with:
+      workflow: Bug enrichment

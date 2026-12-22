@@ -128,9 +128,10 @@ function ModelField({
 }
 
 /**
- * Picks the server and model that decide labels, issue types and the like, saves them and runs the
- * decision check. The model list comes from the server itself, with the models that serve
- * decisions first. A server that is not an endpoint yet becomes a decisions-only endpoint.
+ * Picks the model server and model that answer workflow conditions and decide labels, issue types
+ * and the like, saves them and runs the decision check. The model list comes from the server
+ * itself, with the models that serve decisions first. A server that is not added yet becomes a
+ * decisions-only model server.
  */
 export function DecisionModelDialog({
   endpoints,
@@ -138,7 +139,7 @@ export function DecisionModelDialog({
   onClose,
 }: {
   endpoints: LLMEndpoint[];
-  /** The endpoint that provides the decision model now, when changing it. */
+  /** The model server that provides the decision model now, when changing it. */
   current?: LLMEndpoint;
   onClose: () => void;
 }) {
@@ -204,10 +205,10 @@ export function DecisionModelDialog({
     setLocalError(undefined);
     setDecision.reset();
     create.reset();
-    if (source === 'existing' && !selected) return fail('endpoint', 'Choose a server.');
+    if (source === 'existing' && !selected) return fail('endpoint', 'Choose a model server.');
     if (source === 'new') {
-      if (!name.trim()) return fail('name', 'Enter a name for the server.');
-      if (!validAddress) return fail('base_url', 'Enter the address of the server, starting with http:// or https://, for example http://10.0.0.5:8095/v1');
+      if (!name.trim()) return fail('name', 'Enter a name for the model server.');
+      if (!validAddress) return fail('base_url', 'Enter the address of the model server, starting with http:// or https://, for example http://10.0.0.5:8095/v1');
     }
     if (!model.trim()) return fail('model', 'Choose a model, or type its name.');
     setBusy(true);
@@ -241,7 +242,8 @@ export function DecisionModelDialog({
         <DialogHeader>
           <DialogTitle>{current ? 'Edit the decision model' : 'Set up a decision model'}</DialogTitle>
           <DialogDescription>
-            A decision model answers short questions fast, such as which labels fit an issue. Saving it also checks that it answers.
+            A decision model answers short questions fast, such as whether a workflow's condition holds or which labels fit an issue. Saving it
+            also checks that it answers.
           </DialogDescription>
         </DialogHeader>
         {showResult ? (
@@ -258,7 +260,7 @@ export function DecisionModelDialog({
                     setDecision.reset();
                     create.reset();
                     verify.reset();
-                    // A server created above is a stored endpoint now.
+                    // A model server created above is stored now.
                     setSource('existing');
                   }}
                   disabled={busy}
@@ -284,11 +286,11 @@ export function DecisionModelDialog({
                   setSource(v as Source);
                   forget();
                 }}
-                aria-label="Server"
+                aria-label="Model server"
               >
                 <div className="oas:flex oas:items-center oas:gap-2">
                   <RadioGroupItem value="existing" id="decision-source-existing" disabled={endpoints.length === 0} />
-                  <Label htmlFor="decision-source-existing">An endpoint I already added</Label>
+                  <Label htmlFor="decision-source-existing">A model server I already added</Label>
                 </div>
                 {source === 'existing' ? (
                   <Field className="oas:pl-6" data-invalid={!!error('endpoint')}>
@@ -299,8 +301,8 @@ export function DecisionModelDialog({
                         setModel('');
                       }}
                     >
-                      <SelectTrigger id="decision-endpoint" className="oas:w-full" aria-label="Endpoint">
-                        <SelectValue placeholder="Choose an endpoint" />
+                      <SelectTrigger id="decision-endpoint" className="oas:w-full" aria-label="Model server">
+                        <SelectValue placeholder="Choose a model server" />
                       </SelectTrigger>
                       <SelectContent>
                         {endpoints.map((e) => (
@@ -315,7 +317,7 @@ export function DecisionModelDialog({
                 ) : null}
                 <div className="oas:flex oas:items-center oas:gap-2">
                   <RadioGroupItem value="new" id="decision-source-new" />
-                  <Label htmlFor="decision-source-new">Another server</Label>
+                  <Label htmlFor="decision-source-new">Another model server</Label>
                 </div>
                 {source === 'new' ? (
                   <div className="oas:space-y-4 oas:pl-6">
@@ -325,7 +327,7 @@ export function DecisionModelDialog({
                       <FieldError>{error('name')}</FieldError>
                     </Field>
                     <Field data-invalid={!!error('base_url')}>
-                      <FieldLabel htmlFor="decision-base_url">Server address</FieldLabel>
+                      <FieldLabel htmlFor="decision-base_url">Address</FieldLabel>
                       <Input
                         id="decision-base_url"
                         value={baseUrl}
@@ -357,7 +359,7 @@ export function DecisionModelDialog({
                         placeholder="sk-ooa-..."
                         aria-invalid={!!error('api_key')}
                       />
-                      <FieldDescription>This server only decides. It cannot write reviews. Leave the key empty if it needs none.</FieldDescription>
+                      <FieldDescription>This model server only answers decisions; it cannot run agent steps. Leave the key empty if it needs none.</FieldDescription>
                       <FieldError>{error('api_key')}</FieldError>
                     </Field>
                   </div>
@@ -377,7 +379,7 @@ export function DecisionModelDialog({
                 error={error('model') ?? error('decision_model') ?? (source === 'existing' ? storedError : undefined)}
               />
               {source === 'new' ? (
-                <DisabledReason className="oas:w-fit" reason={validAddress ? undefined : 'Enter the server address first.'}>
+                <DisabledReason className="oas:w-fit" reason={validAddress ? undefined : 'Enter the address first.'}>
                   <Button type="button" variant="outline" size="sm" className="oas:w-fit" onClick={loadNew} disabled={!validAddress} loading={probe.isPending}>
                     <RefreshCwIcon aria-hidden />
                     Load models

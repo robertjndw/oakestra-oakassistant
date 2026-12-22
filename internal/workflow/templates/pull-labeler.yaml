@@ -1,0 +1,34 @@
+# Pull request labeler: when a pull request is opened, the assistant reads
+# what it changes and picks labels for it, which are added to the pull
+# request. Only labels the repository already lists are added (any other
+# name the model comes up with is dropped, never created), and labels are
+# only ever added, never removed. Nothing else is written.
+#
+# The prompt is plain text you are meant to rewrite: list the labels your
+# repository uses and what each one means, so the model picks from them.
+name: Pull request labeler
+description: Adds labels the repository already has to new pull requests, based on what they change.
+triggers:
+  - repository:
+      repositories: []
+      events:
+        - event: pull.opened
+if:
+  all:
+    - field: item.by_assistant
+      is: false
+    - field: item.state
+      is: open
+steps:
+  - id: pick
+    uses: agent.run
+    with:
+      context: [item, item.diff]
+      prompt: |-
+        Pick labels for this pull request from what it changes, such as its area of the code or its kind (feature, fix, docs, refactor). Use the names the repository's own labels have, as you can see them in its documentation and contribution guide; pick none rather than guess. At most three labels.
+      output:
+        labels: list<string>
+  - id: label
+    uses: forge.add_labels
+    with:
+      labels: "{{ steps.pick.output.labels }}"

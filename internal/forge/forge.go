@@ -14,9 +14,6 @@ import (
 // Errors wrap the sentinels in this package (ErrNotFound, ...) and
 // *RateLimitError, so callers never inspect forge-specific errors.
 type Forge interface {
-	// Kind is the implementation, for logs and the admin API only. Branch
-	// on Capabilities, never on Kind.
-	Kind() Kind
 	Capabilities() Capabilities
 
 	// Self is the account the connection acts as. Its comments, reviews
@@ -24,7 +21,7 @@ type Forge interface {
 	Self(ctx context.Context) (User, error)
 	// Handle is the login of the ordinary account that stands in for Self
 	// where the forge only accepts accounts, "" for none: a review request
-	// or a "@handle" command naming it reaches the bot. The connection
+	// or a "@handle" command naming it reaches the bot. The account
 	// never acts as it.
 	Handle() string
 	// Discover lists the accounts and repositories the connection can see,
@@ -108,9 +105,16 @@ type Forge interface {
 	// request number. It succeeds when login was not requested.
 	RemoveReviewRequest(ctx context.Context, repo Repo, number int, login string) error
 	// UpsertComment edits the bot's comment carrying marker on s, or posts
-	// a new one. marker is a short key such as "oakassistant:pr_review";
+	// a new one. marker is a short key such as "oakassistant:review";
 	// see MarkerText.
 	UpsertComment(ctx context.Context, repo Repo, s Subject, marker, body string) (Comment, error)
+	// CreateIssue opens an issue carrying n.Marker as a hidden line in its
+	// body, unless the bot already opened one with that marker, which is
+	// returned instead (so a retry after a crash never opens a second).
+	// The lookup lists the bot's own issues newest first, a bounded
+	// number of them, and never relies on search. A repository without
+	// issues, or a token without the permission, wraps ErrForbidden.
+	CreateIssue(ctx context.Context, repo Repo, n NewIssue) (Issue, error)
 	AddLabels(ctx context.Context, repo Repo, s Subject, labels []string) error
 	// RemoveLabel succeeds when the label is not set.
 	RemoveLabel(ctx context.Context, repo Repo, s Subject, label string) error
@@ -133,7 +137,8 @@ type Forge interface {
 	// is created; an existing one only moves when its head is c.ParentSHA
 	// (a fast-forward), otherwise the error wraps ErrConflict. It never
 	// forces. A commit that fails NewCommit.Validate, or that names the
-	// repository's default branch, is ErrInvalid and nothing is sent. This
+	// repository's default branch, is ErrInvalid and nothing is sent.
+	// c.Created runs between making the commit and moving the branch. This
 	// is the only call that needs write access to the repository's code;
 	// without it the error wraps ErrForbidden.
 	CommitFiles(ctx context.Context, repo Repo, c NewCommit) (sha string, err error)

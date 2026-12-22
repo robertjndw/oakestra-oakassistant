@@ -1,31 +1,28 @@
-import { usePreference } from '@oakestra/dashboard-sdk';
-import { Alert, AlertDescription, AlertTitle, Button, cn, focusRingClassName, Inline, InlineCode, QueryErrorAlert, Stack } from '@oakestra/ui';
+import { useAddonPath, usePreference } from '@oakestra/dashboard-sdk';
+import { Alert, AlertDescription, AlertTitle, Button, Inline, InlineCode, QueryErrorAlert, Stack } from '@oakestra/ui';
 import { CircleXIcon, ZapIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Link } from 'react-router';
 
-import { isActiveJob, useFeatures, useJob, useLLMEndpoints, useRepositories } from '../../api';
+import { isLiveRun, useLLMEndpoints, useRun, useWorkflows } from '../../api';
 import { BackendErrorAlert } from '../../components/backend-error';
-import { JobPreview } from '../../components/job-preview';
-import { LabelsRepository } from '../../components/label-picker';
 import { decisionHealth } from '../../components/decision-model-card';
 import { DecisionModelDialog } from '../../components/decision-model-dialog';
 import { LLMEndpointForm } from '../../components/llm-endpoint-form';
-import { AddRepositoryForm } from '../../components/repository-form';
-import { RunJobForm } from '../../components/run-job-form';
-import { decisionsOf, formatRelative, JOB_STATE_LABELS, JobStateBadge } from '../../lib';
-import { useRepositoryWording } from '../../platforms/wording';
+import { RunSteps, useRunNamesOf } from '../../components/run-steps';
+import { RunWorkflowForm } from '../../components/run-workflow-form';
+import { formatRelative, RUN_STATE_LABELS, RunStateBadge } from '../../lib';
 import { CheckAgainButton, type StepProps, StepStatus, useStepVerifier } from './parts';
 
 export function LLMStep({ step, admin, onDone }: StepProps) {
   const endpoints = useLLMEndpoints();
   const { verify, pending, error } = useStepVerifier(step, onDone);
-  const features = useFeatures();
   const endpoint = endpoints.data?.find((e) => e.is_default) ?? endpoints.data?.[0];
   return (
     <Stack>
       <StepStatus step={step} checking={pending} />
       <BackendErrorAlert title="Could not run the check" error={error} />
-      {admin && endpoints.isSuccess && features.isSuccess ? (
+      {admin && endpoints.isSuccess ? (
         <LLMEndpointForm
           idPrefix="llm-step"
           endpoint={endpoint}
@@ -96,47 +93,52 @@ export function DecisionModelStep({ step, admin, onDone }: StepProps) {
   );
 }
 
-export function RepositoryStep({ step, admin, onDone }: StepProps) {
-  const repositories = useRepositories();
+/** The first workflow: made from a template, switched on, and opened from the Workflows page. */
+export function WorkflowStep({ step, admin, onDone }: StepProps) {
   const { verify, pending, error } = useStepVerifier(step, onDone);
-  const hasRepositories = (repositories.data?.length ?? 0) > 0;
+  const path = useAddonPath();
   return (
     <Stack>
       <StepStatus step={step} checking={pending} />
       <BackendErrorAlert title="Could not run the check" error={error} />
-      {admin ? (
-        <>
-          {hasRepositories ? (
-            <>
-              <CheckAgainButton pending={pending} onClick={() => void verify()} />
-              <details className="oas:rounded-lg oas:border oas:p-3">
-                <summary className={cn('oas:w-fit oas:cursor-pointer oas:rounded-sm oas:text-sm oas:font-medium', focusRingClassName)}>Add another repository</summary>
-                <div className="oas:mt-4">
-                  <AddRepositoryForm idPrefix="repo-step-more" submitLabel="Add and check" onAdded={() => verify()} />
-                </div>
-              </details>
-            </>
-          ) : (
-            <AddRepositoryForm idPrefix="repo-step" submitLabel="Add and check" onAdded={() => verify()} />
-          )}
-        </>
-      ) : null}
+      <p className="oas:text-sm oas:text-muted-foreground">
+        A workflow is a trigger and the steps that follow it. Start from a template, choose what starts it, and switch the workflow on. A template for
+        code review needs an account under Integrations first.
+      </p>
+      <Inline gap="sm">
+        {admin ? (
+          <Button asChild>
+            <Link to={path('workflows', 'new')}>Create a workflow</Link>
+          </Button>
+        ) : null}
+        <Button asChild variant="outline">
+          <Link to={path('workflows')}>Open the workflows</Link>
+        </Button>
+        {admin ? <CheckAgainButton pending={pending} onClick={() => void verify()} /> : null}
+      </Inline>
     </Stack>
   );
 }
 
 export function TestRunStep({ step, admin, onDone }: StepProps) {
   const { verify, pending, error } = useStepVerifier(step, onDone);
-  const [jobId, setJobId] = useState<string>();
-  const job = useJob(jobId);
-  const detail = job.data;
-  const { name: forge } = useRepositoryWording(detail?.repository_id);
+  const [runId, setRunId] = useState<string>();
+  const run = useRun(runId);
+  const detail = run.data;
   const verifiedFor = useRef<string | undefined>(undefined);
+  const path = useAddonPath();
+  const names = useRunNamesOf(detail);
+  const workflows = useWorkflows();
+  // The form here starts runs on an issue or pull request. A workflow started by a webhook, a
+  // schedule or a form gets its dry run from its own page, which knows its inputs; any finished dry
+  // run completes this step.
+  const onItems = workflows.data?.some((w) => w.enabled && w.repository_ids.length > 0) ?? true;
+  const itemLess = workflows.data?.filter((w) => (w.triggers?.length ?? 0) > 0) ?? [];
 
   // The step turns done on the backend once a dry run finished, so ask it once when this one has.
   const verifyOnce = useEffectEvent(() => void verify());
   useEffect(() => {
-    if (!detail || isActiveJob(detail.state) || verifiedFor.current === detail.id) return;
+    if (!detail || isLiveRun(detail.state) || verifiedFor.current === detail.id) return;
     verifiedFor.current = detail.id;
     verifyOnce();
   }, [detail]);
@@ -146,29 +148,28 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
       <StepStatus step={step} checking={pending} />
       <BackendErrorAlert title="Could not run the check" error={error} />
       {admin ? (
-        jobId ? (
+        runId ? (
           <Stack aria-live="polite">
-            {job.isError ? (
-              <QueryErrorAlert title="Could not load the test run" error={job.error} onRetry={() => void job.refetch()} retrying={job.isFetching} />
+            {run.isError ? (
+              <QueryErrorAlert title="Could not load the test run" error={run.error} onRetry={() => void run.refetch()} retrying={run.isFetching} />
             ) : null}
             {!detail ? (
               <p className="oas:text-sm oas:text-muted-foreground">Starting the test run...</p>
             ) : (
               <>
                 <Inline className="oas:text-sm">
-                  <JobStateBadge state={detail.state} />
+                  <RunStateBadge state={detail.state} />
                   <span className="oas:text-muted-foreground">
-                    {isActiveJob(detail.state)
+                    {isLiveRun(detail.state)
                       ? `The test run takes a minute or two. It started ${formatRelative(detail.created_at)}.`
-                      : (detail.events.at(-1)?.message ?? JOB_STATE_LABELS[detail.state])}
+                      : detail.reason || RUN_STATE_LABELS[detail.state]}
                   </span>
+                  <Link to={path('runs', detail.id)} className="oas:underline oas:underline-offset-2">
+                    Open the run
+                  </Link>
                 </Inline>
-                {detail.state === 'done' && detail.preview ? (
-                  <LabelsRepository value={detail.repository_id}>
-                    <JobPreview preview={detail.preview} dryRun decisions={decisionsOf(detail.result)} headingLevel={3} forge={forge} />
-                  </LabelsRepository>
-                ) : null}
-                {detail.state === 'done' && !detail.preview ? (
+                {detail.steps.some((s) => s.preview) ? <RunSteps steps={detail.steps} repositoryId={detail.repository_id} dryRun runId={detail.id} names={names} /> : null}
+                {detail.state === 'done' && !detail.steps.some((s) => s.preview) ? (
                   <Alert variant="info">
                     <AlertTitle>Nothing was posted</AlertTitle>
                     <AlertDescription>The run finished and had nothing to write for this issue or pull request.</AlertDescription>
@@ -178,24 +179,33 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
                   <Alert variant="destructive">
                     <CircleXIcon aria-hidden />
                     <AlertTitle>The test run did not finish</AlertTitle>
-                    <AlertDescription>{detail.error || 'It was stopped before it could produce a result.'}</AlertDescription>
+                    <AlertDescription>{detail.reason || 'It was stopped before it could produce a result.'}</AlertDescription>
                   </Alert>
                 ) : null}
-                {!isActiveJob(detail.state) ? (
-                  <Button type="button" variant="outline" onClick={() => setJobId(undefined)}>
+                {!isLiveRun(detail.state) ? (
+                  <Button type="button" variant="outline" onClick={() => setRunId(undefined)}>
                     Run another test
                   </Button>
                 ) : null}
               </>
             )}
           </Stack>
+        ) : !onItems && itemLess.length > 0 ? (
+          <Stack gap="sm">
+            <p className="oas:text-sm">Start a dry run from the workflow&apos;s page with Run now, and come back here once it finished.</p>
+            <ul className="oas:list-disc oas:pl-5 oas:text-sm" aria-label="Workflows to try">
+              {itemLess.map((w) => (
+                <li key={w.id}>
+                  <Link to={path('workflows', w.id)} className="oas:underline oas:underline-offset-2">
+                    {w.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <CheckAgainButton pending={pending} onClick={() => void verify()} />
+          </Stack>
         ) : (
-          <RunJobForm
-            idPrefix="test-run"
-            forceDryRun
-            submitLabel="Run test"
-            onStarted={(started) => setJobId(started.id)}
-          />
+          <RunWorkflowForm idPrefix="test-run" forceDryRun submitLabel="Run test" onStarted={(started) => setRunId(started.id)} />
         )
       ) : null}
     </Stack>

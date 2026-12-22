@@ -1,0 +1,41 @@
+{
+  "name": "Webhook to chat",
+  "description": "Summarizes what a service posts to a webhook and sends the summary to the team's chat.",
+  "settings": {
+    "chat": {
+      "value": "team-chat",
+      "type": "text",
+      "label": "Chat service",
+      "help": "Where the summary goes, as the service is called under Integrations."
+    }
+  },
+  "triggers": [
+    {
+      "id": "hook",
+      "event": "webhook.received"
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "summarize",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "summary": "string"
+        },
+        "prompt": "A service posted this to the team's webhook. Summarize what happened in two or three plain sentences for people who read it in a chat. Say what it is about and anything that needs attention. Do not repeat the raw data and do not guess at what it does not say.\n\nThe body: {{ event.body }}",
+        "workspace": "none"
+      }
+    },
+    {
+      "id": "post",
+      "uses": "notify.send",
+      "with": {
+        "integration": "{{ settings.chat }}",
+        "text": "{{ steps.summarize.output.summary }}"
+      }
+    }
+  ]
+}

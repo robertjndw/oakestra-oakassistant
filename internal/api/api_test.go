@@ -19,7 +19,6 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge/github"
@@ -170,12 +169,6 @@ type testEnv struct {
 
 func newEnv(t *testing.T, mode config.AdminAuthMode, in *auth.Introspector) *testEnv {
 	t.Helper()
-	return newEnvWith(t, mode, in, nil)
-}
-
-// newEnvWith is newEnv with a feature registry (features.Builtin when nil).
-func newEnvWith(t *testing.T, mode config.AdminAuthMode, in *auth.Introspector, reg *features.Registry) *testEnv {
-	t.Helper()
 	db, err := store.Open(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +182,7 @@ func newEnvWith(t *testing.T, mode config.AdminAuthMode, in *auth.Introspector, 
 	forges := forge.NewStore(db, box)
 	app := &appDriver{f: fake}
 	factory := forge.NewFactory(forges, nil, nil, app)
-	a := New(Options{DB: db, Forges: forges, Factory: factory, AuthMode: mode, Introspector: in, Features: reg})
+	a := New(Options{DB: db, Forges: forges, Factory: factory, AuthMode: mode, Introspector: in})
 	return &testEnv{t: t, h: a.Handler(), db: db, fake: fake, app: app, forges: forges, factory: factory}
 }
 
@@ -256,30 +249,16 @@ func (e *testEnv) createRepo(connID, fullName string) repositoryJSON {
 	return r
 }
 
-func TestMeAndFeatures(t *testing.T) {
+func TestMe(t *testing.T) {
 	e := newEnv(t, config.AdminAuthNone, nil)
 	var me meJSON
 	e.call(http.MethodGet, Prefix+"/me", "", http.StatusOK, &me)
 	if me.Username != "dev" || !me.Admin {
 		t.Fatalf("me = %+v", me)
 	}
-	var fs []struct {
-		ID          string   `json:"id"`
-		Label       string   `json:"label"`
-		Description string   `json:"description"`
-		Modes       []string `json:"modes"`
-		Steps       int      `json:"default_max_steps"`
-	}
-	e.call(http.MethodGet, Prefix+"/features", "", http.StatusOK, &fs)
-	if len(fs) != 4 || fs[0].ID != "pr_review" || fs[0].Label == "" || strings.Join(fs[0].Modes, ",") != "off,suggest,apply" {
-		t.Fatalf("features = %+v", fs)
-	}
-	for _, f := range fs {
-		// fix_issue's steps depend on the phase; the list shows its kit's
-		// default, which its own tests pin.
-		if want, ok := map[string]int{"pr_review": 80, "issue_triage": 25, "bug_enrichment": 60}[f.ID]; ok && f.Steps != want {
-			t.Errorf("%s default_max_steps = %d, want %d", f.ID, f.Steps, want)
-		}
+	// There is no per-repository feature list.
+	if code, _ := e.do(http.MethodGet, Prefix+"/features", "", ""); code != http.StatusNotFound {
+		t.Errorf("GET /features = %d, want 404", code)
 	}
 }
 

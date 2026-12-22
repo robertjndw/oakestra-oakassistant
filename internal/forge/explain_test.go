@@ -22,10 +22,10 @@ func TestPlainError(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"credentials", fmt.Errorf("issues: %s: %w", rawUpstream, ErrUnauthorized), "rejected the connection's credentials"},
+		{"credentials", fmt.Errorf("issues: %s: %w", rawUpstream, ErrUnauthorized), "rejected the account's credentials"},
 		{"suspended", fmt.Errorf("%s: %w", rawUpstream, ErrSuspended), "suspended"},
 		{"not installed", fmt.Errorf("%s: %w", rawUpstream, ErrNotInstalled), "not installed on the owner"},
-		{"not found", fmt.Errorf("%s: %w", rawUpstream, ErrNotFound), "not found or the connection cannot access"},
+		{"not found", fmt.Errorf("%s: %w", rawUpstream, ErrNotFound), "not found or the account cannot access"},
 		{"forbidden", fmt.Errorf("%s: %w", rawUpstream, ErrForbidden), "lacks a permission"},
 		{"conflict", fmt.Errorf("%s: %w", rawUpstream, ErrConflict), "branch changed"},
 		{"rate limit", fmt.Errorf("pull requests: %w", &RateLimitError{RetryAt: retry}), "rate limiting this server until 2030-01-02 15:04 UTC"},
@@ -87,9 +87,9 @@ func TestObserve(t *testing.T) {
 		err  error
 		want string // substring of the recorded error; "" means none
 	}{
-		{"credentials rejected", fmt.Errorf("poll: %s: %w", rawUpstream, ErrUnauthorized), "rejected the connection's credentials"},
-		{"repository problem keeps it", fmt.Errorf("poll: %w", ErrNotFound), "rejected the connection's credentials"},
-		{"rate limit keeps it", &RateLimitError{}, "rejected the connection's credentials"},
+		{"credentials rejected", fmt.Errorf("poll: %s: %w", rawUpstream, ErrUnauthorized), "rejected the account's credentials"},
+		{"repository problem keeps it", fmt.Errorf("poll: %w", ErrNotFound), "rejected the account's credentials"},
+		{"rate limit keeps it", &RateLimitError{}, "rejected the account's credentials"},
 		{"suspended replaces it", ErrSuspended, "suspended"},
 		{"success clears it", nil, ""},
 		{"repository problem alone records nothing", ErrNotFound, ""},

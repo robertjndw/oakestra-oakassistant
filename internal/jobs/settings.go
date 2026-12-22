@@ -23,17 +23,13 @@ type runtime struct {
 	memoryMB       int
 	runnerImage    string
 	imageOverrides map[string]string
-	// maxAutoJobs and maxAutoPerAuthor are the flood caps on automatic
-	// jobs from public input.
-	maxAutoJobs      int
-	maxAutoPerAuthor int
 }
 
 // runtimeKeys are the settings runtime reads, fetched in one query.
 var runtimeKeys = []string{
 	store.SettingMaxConcurrentJobs, store.SettingMaxConcurrentJobsPerRepo, store.SettingJobTimeout,
 	store.SettingJobLaunchTimeout, store.SettingJobTokenBudget, store.SettingJobMaxSteps,
-	store.SettingJobMemoryMB, store.SettingMaxAutoJobsPerRepo, store.SettingMaxAutoJobsPerAuthorHour,
+	store.SettingJobMemoryMB,
 	store.SettingRunnerImage, store.SettingRunnerImageOverrides,
 }
 
@@ -42,13 +38,11 @@ var runtimeQuery = `SELECT key, value FROM settings WHERE key IN (?` + strings.R
 func (m *Manager) runtime(ctx context.Context) runtime {
 	s := m.loadSettings(ctx)
 	rt := runtime{
-		maxJobs:          intSetting(m, s, store.SettingMaxConcurrentJobs, store.DefaultMaxConcurrentJobs),
-		maxJobsPerRepo:   intSetting(m, s, store.SettingMaxConcurrentJobsPerRepo, store.DefaultMaxConcurrentJobsPerRepo),
-		jobTimeout:       durationSetting(m, s, store.SettingJobTimeout, store.DefaultJobTimeout),
-		launchTimeout:    durationSetting(m, s, store.SettingJobLaunchTimeout, store.DefaultJobLaunchTimeout),
-		memoryMB:         intSetting(m, s, store.SettingJobMemoryMB, store.DefaultJobMemoryMB),
-		maxAutoJobs:      intSetting(m, s, store.SettingMaxAutoJobsPerRepo, store.DefaultMaxAutoJobsPerRepo),
-		maxAutoPerAuthor: intSetting(m, s, store.SettingMaxAutoJobsPerAuthorHour, store.DefaultMaxAutoJobsPerAuthorHour),
+		maxJobs:        intSetting(m, s, store.SettingMaxConcurrentJobs, store.DefaultMaxConcurrentJobs),
+		maxJobsPerRepo: intSetting(m, s, store.SettingMaxConcurrentJobsPerRepo, store.DefaultMaxConcurrentJobsPerRepo),
+		jobTimeout:     durationSetting(m, s, store.SettingJobTimeout, store.DefaultJobTimeout),
+		launchTimeout:  durationSetting(m, s, store.SettingJobLaunchTimeout, store.DefaultJobLaunchTimeout),
+		memoryMB:       intSetting(m, s, store.SettingJobMemoryMB, store.DefaultJobMemoryMB),
 	}
 	rt.runnerImage, _, _ = settingAs[string](s, store.SettingRunnerImage)
 	if rt.runnerImage == "" {

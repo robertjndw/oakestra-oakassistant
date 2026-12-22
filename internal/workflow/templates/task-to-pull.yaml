@@ -1,0 +1,49 @@
+# Task to pull request: an admin describes a task in a form on the
+# workflow's page; an editing agent does it in the repository of the
+# setting and proposes the result as a draft pull request on a branch of
+# its own (oakassistant/run-...). It never merges and never writes the
+# default branch; a task that needs no change opens nothing.
+#
+# The repository is a setting whose value is a placeholder: the workflow
+# cannot be saved until it names a repository the assistant reaches. The
+# connection needs permission to write contents for the commit.
+name: Task to pull request
+description: Does a task from a form in a repository and proposes the result as a draft pull request.
+settings:
+  repository:
+    value: github:your-org/your-repo
+    type: text
+    label: Repository
+    help: The repository the task is done in, as account:owner/name.
+triggers:
+  - id: task
+    event: manual.started
+    with:
+      fields:
+        task:
+          type: longtext
+          label: Task
+          required: true
+          max_length: 4000
+steps:
+  - id: work
+    uses: agent.run
+    with:
+      repository: "{{ settings.repository }}"
+      tools: edit
+      prompt: |-
+        Do this task in the repository, with the smallest change that does it properly, and change nothing else:
+
+        {{ event.inputs.task }}
+
+        Then give a pull request title and a summary of what you changed and why.
+      output:
+        title: string
+        summary: string
+  - id: pull
+    uses: forge.open_pull
+    with:
+      repository: "{{ settings.repository }}"
+      changes: "{{ steps.work.changes }}"
+      title: "{{ steps.work.output.title }}"
+      body: "{{ steps.work.output.summary }}"

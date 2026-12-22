@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { createFakeBackend, type FakeBackend, type FakeCall, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { createMemoryPreferenceStore, preferenceKey } from '@oakestra/dashboard-sdk';
@@ -9,51 +12,58 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   adminMe,
-  backfillPlan,
   connection,
   decisionModel,
   endpoint,
-  features,
   githubPlatform,
   tokenPlatform,
-  job,
   jobDetail,
   memberMe,
   PEM,
   repository,
   repositoryLabels,
+  run,
+  runDetail,
+  runStep,
   setupFixture,
+  workflow,
 } from '../../test/fixtures';
 import addon from '../index';
-import { ConnectionsPage } from './ConnectionsPage';
-import { JobPage } from './JobPage';
-import { JobsPage } from './JobsPage';
-import { LandingPage } from './LandingPage';
+import { AccountPage } from './AccountPage';
+import { IntegrationsPage } from './IntegrationsPage';
 import { LLMEndpointsPage } from './LLMEndpointsPage';
-import { RepositoriesPage } from './RepositoriesPage';
 import { SetupPage } from './SetupPage';
+import { StepPage } from './StepPage';
 
 // The shell provides the tooltip provider (DisabledReason needs one); the test host does not.
 const render = (ui: React.ReactElement, backend: FakeBackend) =>
   renderInHost(<TooltipProvider>{ui}</TooltipProvider>, { addon: { addonId: ADDON_ID }, backend });
 
-/** One job's page at its own URL, so `useParams()` has the id. */
-const renderJob = (backend: FakeBackend, id = 'j1') =>
+/** The detail of one step at its own URL below its run, so `useParams()` has both ids. */
+const renderStep = (backend: FakeBackend, id = 'j1', runId = 'run1') =>
   renderInHost(
     <TooltipProvider>
-      <JobPage />
+      <StepPage />
     </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/jobs/:jobId`, route: `/addons/${ADDON_ID}/jobs/${id}` },
+    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/runs/:runId/jobs/:jobId`, route: `/addons/${ADDON_ID}/runs/${runId}/jobs/${id}` },
   );
+
+/** Waits until the checklist was read again after the step's verification. */
+const settled = (made: readonly FakeCall[]) =>
+  waitFor(() => {
+    const trail = made.map((c) => `${c.method} ${c.path}`);
+    expect(trail.indexOf('GET /v1/setup', trail.indexOf('POST /v1/setup/forge_connection/verify'))).toBeGreaterThan(-1);
+  });
+
+/** Opens a setup step that is optional, so the checklist does not open it by itself. */
+const openStep = async (title: RegExp) => {
+  const button = await screen.findByRole('button', { name: title });
+  if (button.getAttribute('aria-expanded') === 'false') await userEvent.click(button);
+};
 
 /** Shows the query of the address, for pages that clean it up. */
 function Search() {
   return <output aria-label="Search">{useLocation().search}</output>;
-}
-
-/** Shows where the router is, for pages that navigate away. */
-function Location() {
-  return <output aria-label="Location">{useLocation().pathname}</output>;
 }
 
 /** The routes are keyed `METHOD /v1/path`; `calls` is the live list of requests the page sent. */
@@ -66,12 +76,11 @@ const createBackend = (routes: FakeRoutes) => {
 const errorResponse = (status: number, code: string, message: string) => json({ error: { code, message } }, { status });
 
 // The definition's route types are a union of literal shapes; the tests only read these fields.
-const routes = [...addon.routes] as { path?: string; roles?: readonly string[]; children?: { path?: string }[] }[];
+const routes = [...addon.routes] as { path?: string; roles?: readonly string[]; children?: { path?: string; children?: { path?: string }[] }[] }[];
 
 /** The routes every page reads. */
 const common = (admin = true) => ({
   'GET /v1/me': () => (admin ? adminMe() : memberMe()),
-  'GET /v1/features': features,
   'GET /v1/platforms': () => [githubPlatform()],
   'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', forge_connection: 'todo' }),
 });
@@ -88,24 +97,26 @@ const calls = (list: readonly FakeCall[], method: string, path: string) =>
 describe('addon definition', () => {
   it('exposes the pages, with Settings admin only', () => {
     const paths = routes.map((r) => r.path ?? '(index)');
-    expect(paths).toEqual(['(index)', 'setup', 'repositories', 'jobs', 'connections', 'llm-endpoints', 'settings']);
-    // A repository opens as its own page below the list.
-    expect(routes.find((r) => r.path === 'repositories')?.children?.map((r) => r.path ?? '(index)')).toEqual(['(index)', ':repositoryId']);
+    expect(paths).toEqual(['(index)', 'setup', 'workflows', 'runs', 'integrations', 'models', 'llm-endpoints', 'connections', 'repositories', 'jobs', 'settings']);
+    // A workflow opens as its own page below the list; "new" comes first so it is not read as an id.
+    expect(routes.find((r) => r.path === 'workflows')?.children?.map((r) => r.path ?? '(index)')).toEqual(['(index)', 'new', ':workflowId']);
+    // A step opens below its run, so the run is its crumb.
+    const runRoutes = routes.find((r) => r.path === 'runs')?.children;
+    expect(runRoutes?.map((r) => r.path ?? '(index)')).toEqual(['(index)', ':runId']);
+    expect(runRoutes?.find((r) => r.path === ':runId')?.children?.map((r) => r.path ?? '(index)')).toEqual(['(index)', 'jobs/:jobId']);
+    expect(routes.find((r) => r.path === 'integrations')?.children?.map((r) => r.path ?? '(index)')).toEqual([
+      '(index)',
+      'accounts/:connectionId',
+      'repositories/:repositoryId',
+    ]);
     expect(addon.settings).toMatchObject({ path: 'settings', roles: ['Admin'] });
     expect(routes.find((r) => r.path === 'settings')?.roles).toEqual(['Admin']);
     expect(routes.filter((r) => r.roles).length).toBe(1);
   });
 
-  it('lists every page in the nav, Setup included', () => {
+  it('lists the pages in the nav in this order, with no Repositories, Jobs or Connections', () => {
     const [item] = addon.contributions?.['nav.items'] ?? [];
-    expect(item?.children?.map((c) => c.label)).toEqual([
-      'Setup',
-      'Repositories',
-      'Jobs',
-      'Connections',
-      'Models',
-      'Settings',
-    ]);
+    expect(item?.children?.map((c) => c.label)).toEqual(['Workflows', 'Runs', 'Integrations', 'Models', 'Setup', 'Settings']);
     expect(item?.children?.find((c) => c.id === 'settings')?.roles).toEqual(['Admin']);
   });
 });
@@ -116,17 +127,20 @@ describe('SetupPage', () => {
       ...common(),
       'GET /v1/setup': () =>
         setupFixture(
-          { oakestra: 'done', public_url: 'done', forge_connection: 'todo', forge_access: 'blocked' },
+          { oakestra: 'done', public_url: 'done', forge_connection: 'todo', forge_access: 'blocked', llm_endpoint: 'todo' },
           { forge_access: { message: 'Finish the step "Create the GitHub App" first.' } },
         ),
       'GET /v1/connections': () => [],
+      'GET /v1/llm-endpoints': () => [],
     });
     render(<SetupPage />, backend);
 
-    expect(await screen.findByText('2/7 steps done')).toBeTruthy();
+    expect(await screen.findByText('2/5 steps done')).toBeTruthy();
     const open = (await screen.findAllByRole('button', { expanded: true })).map((b) => b.textContent);
     expect(open).toHaveLength(1);
-    expect(open[0]).toContain('Create the GitHub App');
+    // The code host steps are optional, so the first required step is the open one.
+    expect(open[0]).toContain('Connect a language model');
+    expect(within(screen.getByRole('button', { name: /Create the GitHub App/ })).getByText('Optional')).toBeTruthy();
     // Done steps are collapsed with their own message, not hidden.
     expect(screen.getByRole('button', { name: /Connect to Oakestra/, expanded: false })).toBeTruthy();
     // A locked step is no button and shows the backend's words.
@@ -188,12 +202,13 @@ describe('SetupPage', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
 
     await user.type(await screen.findByLabelText('App ID'), '12345');
     await user.upload(screen.getByLabelText('Private key'), new File([PEM], 'app.private-key.pem'));
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
 
-    await waitFor(() => expect(screen.getByText('3/7 steps done')).toBeTruthy());
+    await settled(made);
     const trail = made.map((c) => `${c.method} ${c.path}`);
     const create = trail.indexOf('POST /v1/connections');
     const verify = trail.indexOf('POST /v1/setup/forge_connection/verify');
@@ -223,6 +238,7 @@ describe('SetupPage', () => {
     const user = userEvent.setup();
     try {
       render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
       const create = await screen.findByRole('button', { name: 'Create the GitHub App on GitHub' });
 
       // Nothing to derive a name from for an account we do not know, so the person gives one.
@@ -257,6 +273,7 @@ describe('SetupPage', () => {
     const user = userEvent.setup();
     try {
       render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
       const create = await screen.findByRole('button', { name: 'Create the GitHub App on GitHub' });
       await user.type(screen.getByLabelText('Organization'), 'oakestra');
       const handle = document.getElementById('gh-app-create-handle') as HTMLInputElement;
@@ -280,6 +297,7 @@ describe('SetupPage', () => {
     const user = userEvent.setup();
     try {
       render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
       await user.click(await screen.findByLabelText('A GitHub account made for the assistant'));
       await user.type(screen.getByLabelText('App name'), 'Acme Review Bot');
       // The by-hand form further down has a field of the same name.
@@ -302,13 +320,14 @@ describe('SetupPage', () => {
     const user = userEvent.setup();
     try {
       render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
       const create = await screen.findByRole('button', { name: 'Create the GitHub App on GitHub' });
       // The organization is the default owner, and its name gives the App's.
       expect(screen.getByLabelText('The organization that holds the repositories (recommended)').getAttribute('aria-checked')).toBe('true');
       expect(create.hasAttribute('disabled')).toBe(true);
       await user.type(screen.getByLabelText('Organization'), 'oakestra');
       expect(screen.getByLabelText<HTMLInputElement>('App name').value).toBe('oakestra-oakassistant');
-      await user.type(screen.getAllByLabelText('API address')[0] as HTMLElement, 'https://ghe.example/api/v3');
+      await user.type(screen.getAllByLabelText('Address')[0] as HTMLElement, 'https://ghe.example/api/v3');
       await user.click(create);
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
       expect(calls(made, 'POST', '/v1/connections/registration')[0]?.body).toMatchObject({
@@ -335,6 +354,7 @@ describe('SetupPage', () => {
     const user = userEvent.setup();
     try {
       render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
       await user.type(await screen.findByLabelText('Organization'), 'oakestra');
       await user.click(screen.getByRole('button', { name: 'Create a new GitHub App on GitHub' }));
       await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
@@ -368,7 +388,7 @@ describe('SetupPage', () => {
       { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/setup`, route: `/addons/${ADDON_ID}/setup?code=c0de&state=return-1&tab=x` },
     );
 
-    await waitFor(() => expect(screen.getByText('3/7 steps done')).toBeTruthy());
+    await settled(made);
     expect(calls(made, 'POST', '/v1/connections/registration/complete')).toHaveLength(1);
     expect(calls(made, 'POST', '/v1/connections/registration/complete')[0]?.body).toEqual({ code: 'c0de', state: 'return-1' });
     const trail = made.map((c) => `${c.method} ${c.path}`);
@@ -418,6 +438,7 @@ describe('SetupPage', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
     await user.type(await screen.findByLabelText('Organization'), 'oakestra');
     await user.clear(screen.getByLabelText('App name'));
     await user.type(screen.getByLabelText('App name'), 'Oakestra Review');
@@ -436,6 +457,7 @@ describe('SetupPage', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
     await user.type(await screen.findByLabelText('App ID'), '12345');
     await user.type(screen.getByLabelText('Or paste the content of the file'), 'hello');
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
@@ -443,7 +465,7 @@ describe('SetupPage', () => {
     expect(calls(made, 'POST', '/v1/connections')).toHaveLength(0);
   });
 
-  it('runs the test and shows the preview with the notice that nothing was posted', async () => {
+  it('runs the test as a dry run of a workflow and shows the preview with the notice that nothing was posted', async () => {
     let polled = 0;
     const { backend, calls: made } = createBackend({
       ...common(),
@@ -454,18 +476,22 @@ describe('SetupPage', () => {
           forge_connection: 'done',
           forge_access: 'done',
           llm_endpoint: 'done',
-          repository: 'done',
+          workflow: 'done',
           test_run: 'todo',
         }),
       'GET /v1/repositories': () => [repository()],
-      'POST /v1/jobs': () => new Response(JSON.stringify(job({ id: 'j9', state: 'queued', dry_run: true })), { status: 201 }),
-      'GET /v1/jobs/j9': () => {
+      'GET /v1/workflows': () => [workflow()],
+      'POST /v1/workflows/w1/runs': () => new Response(JSON.stringify(run({ id: 'run9', state: 'running', dry_run: true })), { status: 201 }),
+      'GET /v1/runs/run9': () => {
         polled += 1;
-        return jobDetail({
-          id: 'j9',
+        return runDetail({
+          id: 'run9',
           dry_run: true,
           state: polled > 1 ? 'done' : 'running',
-          preview: polled > 1 ? { kind: 'review', verdict: 'comment', body: 'Looks good, one nit.', posted: false, comments: [{ path: 'main.go', line: 7, body: 'Rename this.' }] } : undefined,
+          steps:
+            polled > 1
+              ? [runStep({ preview: { kind: 'review', verdict: 'comment', body: 'Looks good, one nit.', posted: false, comments: [{ path: 'main.go', line: 7, body: 'Rename this.' }] } })]
+              : [],
         });
       },
       'POST /v1/setup/:step/verify': () => setupFixture({ test_run: 'done' }).steps[6],
@@ -473,20 +499,47 @@ describe('SetupPage', () => {
     const user = userEvent.setup();
     render(<SetupPage />, backend);
 
-    await user.type(await screen.findByLabelText('Issue or pull request number'), '42');
+    await user.type(await screen.findByLabelText('Pull request number'), '42');
     await user.click(screen.getByRole('button', { name: 'Run test' }));
 
     expect(await screen.findByText('Nothing was posted', {}, { timeout: 8000 })).toBeTruthy();
     expect(screen.getByText('Looks good, one nit.')).toBeTruthy();
     expect(screen.getByText('Rename this.')).toBeTruthy();
-    expect(calls(made, 'POST', '/v1/jobs')[0]?.body).toEqual({
+    expect(calls(made, 'POST', '/v1/workflows/w1/runs')[0]?.body).toEqual({
       repository_id: 'r1',
-      feature: 'pr_review',
+      kind: 'pull',
       number: 42,
       dry_run: true,
     });
     await waitFor(() => expect(calls(made, 'POST', '/v1/setup/test_run/verify')).toHaveLength(1));
   }, 15000);
+
+  it('sends a test run of a workflow without an item to its own page', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', llm_endpoint: 'done', workflow: 'done', test_run: 'todo' }),
+      'GET /v1/repositories': () => [],
+      'GET /v1/workflows': () => [
+        workflow({ id: 'w5', name: 'Nightly report', repositories: [], repository_ids: [], triggers: [{ key: 'nightly', event: 'schedule.due', has_secret: false, needs_secret: false }] }),
+      ],
+    });
+    render(<SetupPage />, backend);
+    expect(await screen.findByText(/Start a dry run from the workflow's page/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Nightly report' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows/w5`);
+    expect(screen.queryByRole('button', { name: 'Run test' })).toBeNull();
+  });
+
+  it('has a step that creates the first workflow, linking to the workflows, and no step that adds a repository', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/setup': () => setupFixture({ oakestra: 'done', public_url: 'done', llm_endpoint: 'done', workflow: 'todo' }),
+    });
+    render(<SetupPage />, backend);
+    expect(await screen.findByRole('button', { name: /Switch on a first workflow/, expanded: true })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open the workflows' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows`);
+    expect(screen.getByRole('link', { name: 'Create a workflow' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows/new`);
+    expect(screen.queryByRole('button', { name: /Add a repository/ })).toBeNull();
+  });
 
   it('is read-only for a non-admin', async () => {
     const { backend } = createBackend({
@@ -495,14 +548,14 @@ describe('SetupPage', () => {
     });
     render(<SetupPage />, backend);
     expect(await screen.findByText('Only an administrator can change this')).toBeTruthy();
-    expect(screen.getByText('2/7 steps done')).toBeTruthy();
+    expect(screen.getByText('2/5 steps done')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save and check' })).toBeNull();
     expect(screen.queryByLabelText('App ID')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
   });
 
   it('shows the all-done state when setup is complete', async () => {
-    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
+    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'workflow', 'test_run'].map((id) => [id, 'done' as const]));
     const { backend } = createBackend({ ...common(), 'GET /v1/setup': () => setupFixture(all) });
     const preferences = createMemoryPreferenceStore();
     renderInHost(
@@ -512,226 +565,74 @@ describe('SetupPage', () => {
       { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } },
     );
     expect(await screen.findByText('Setup is complete')).toBeTruthy();
-    expect(screen.getByText('7/7 steps done')).toBeTruthy();
+    expect(screen.getByText('5/5 steps done')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Go to the workflows' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows`);
     expect(screen.queryAllByRole('button', { expanded: true })).toHaveLength(0);
   });
 });
 
-describe('LandingPage', () => {
-  it('opens Repositories once setup is complete', async () => {
-    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
-    const { backend } = createBackend({
-      ...common(),
-      'GET /v1/setup': () => setupFixture(all),
-      'GET /v1/repositories': () => [],
-    });
-    render(<LandingPage />, backend);
-    expect(await screen.findByText('No repositories yet')).toBeTruthy();
-  });
+/** The run the step page reads for the step's name and its workflow. */
+const stepRun = { 'GET /v1/runs/run1': () => runDetail({ steps: [runStep({ job_id: 'j1' }), runStep({ id: 'rs3', path: 'steps[2]', step_id: 'other', job_id: 'j2' })] }) };
+const catalogRoute = { 'GET /v1/workflow-catalog': () => JSON.parse(readFileSync(resolve(process.cwd(), 'test/catalog.json'), 'utf8')) as unknown };
 
-  it('opens the checklist while setup is incomplete', async () => {
-    const { backend } = createBackend({ ...common(), 'GET /v1/connections': () => [] });
-    render(<LandingPage />, backend);
-    expect(await screen.findByText('2/7 steps done')).toBeTruthy();
-  });
-});
-
-describe('RepositoriesPage', () => {
-  it('shows the empty state when nothing is configured', async () => {
-    const { backend } = createBackend({ ...common(), 'GET /v1/repositories': () => [] });
-    render(<RepositoriesPage />, backend);
-    expect(await screen.findByText('No repositories yet')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /Add repository/ }).length).toBeGreaterThan(0);
-  });
-
-  it('shows the backend message when the call fails', async () => {
-    const { backend } = createBackend({
-      ...common(),
-      'GET /v1/repositories': () => errorResponse(500, 'internal', 'database is locked'),
-    });
-    render(<RepositoriesPage />, backend);
-    expect(await screen.findByText(/database is locked/)).toBeTruthy();
-  });
-
-  it('shows the setup banner while the checklist is open', async () => {
-    const { backend } = createBackend({ ...common(), 'GET /v1/repositories': () => [] });
-    render(<RepositoriesPage />, backend);
-    expect(await screen.findByText('Setup: 2/7 steps done')).toBeTruthy();
-  });
-
-  it('lists repositories with their modes and last error, and pauses one with the switch', async () => {
-    const { backend, calls: made } = createBackend({
-      ...common(),
-      'GET /v1/repositories': () => [repository({ last_error: 'GitHub rejected the token.' })],
-      'PATCH /v1/repositories/r1': () => repository({ enabled: false }),
-    });
-    const user = userEvent.setup();
-    render(<RepositoriesPage />, backend);
-    expect(await screen.findByText('oakestra/oakestra')).toBeTruthy();
-    expect(screen.getByText(/Pull request review: Suggest/)).toBeTruthy();
-    expect(screen.getByText(/Issue triage: Off/)).toBeTruthy();
-    expect(screen.getByText('GitHub rejected the token.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'oakestra/oakestra' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/repositories/r1`);
-    await user.click(screen.getByRole('switch', { name: 'Watch oakestra/oakestra' }));
-    await waitFor(() => expect(calls(made, 'PATCH', '/v1/repositories/r1')).toHaveLength(1));
-    expect(calls(made, 'PATCH', '/v1/repositories/r1')[0]?.body).toEqual({ enabled: false });
-  });
-
-  it('adds a repository picked from the ones the App can see', async () => {
-    const { backend, calls: made } = createBackend({
-      ...common(),
-      'GET /v1/repositories': () => [],
-      'GET /v1/connections': () => [connection()],
-      'POST /v1/connections/c1/sync': () => ({
-        accounts: ['oakestra'],
-        repositories: [
-          { full_name: 'oakestra/docs', private: false, added: false },
-          { full_name: 'oakestra/oakestra', private: true, added: false },
-        ],
-      }),
-      'POST /v1/repositories': () => new Response(JSON.stringify(repository({ full_name: 'oakestra/docs' })), { status: 201 }),
-    });
-    const user = userEvent.setup();
-    render(<RepositoriesPage />, backend);
-    await user.click((await screen.findAllByRole('button', { name: /Add repository/ }))[0] as HTMLElement);
-    await user.click(await screen.findByLabelText('oakestra/docs'));
-    await user.click(within(screen.getByRole('radiogroup', { name: 'Pull request review mode' })).getByRole('radio', { name: 'Apply' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add repository' }));
-    await waitFor(() => expect(calls(made, 'POST', '/v1/repositories')).toHaveLength(1));
-    expect(calls(made, 'POST', '/v1/repositories')[0]?.body).toMatchObject({
-      connection_id: 'c1',
-      full_name: 'oakestra/docs',
-      features: { pr_review: { mode: 'apply' }, issue_triage: { mode: 'suggest' } },
-    });
-  });
-});
-
-describe('JobsPage', () => {
-  it('shows the empty state and asks for jobs without a filter', async () => {
-    const { backend, calls: made } = createBackend({ ...common(), 'GET /v1/jobs': () => [] });
-    render(<JobsPage />, backend);
-    expect(await screen.findByText('No jobs yet')).toBeTruthy();
-    expect(calls(made, 'GET', '/v1/jobs')[0]?.query.toString()).toBe('');
-  });
-
-  it('shows the tokens in the row, and a dash that says why while there are none', async () => {
-    const { backend } = createBackend({
-      ...common(),
-      'GET /v1/jobs': () => [
-        job({ id: 'j1', llm_usage: { requests: 2, steps: 0, prompt_tokens: 2000, completion_tokens: 300 }, limits: undefined }),
-        job({ id: 'j2', state: 'queued', started_at: undefined, finished_at: undefined, llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits: undefined }),
-        job({ id: 'j3', state: 'failed', llm_usage: { requests: 0, steps: 0, prompt_tokens: 0, completion_tokens: 0 }, limits: undefined }),
-      ],
-    });
-    render(<JobsPage />, backend);
-    expect(await screen.findByText('2.3K tokens')).toBeTruthy();
-    // Without steps or limits the full line in the title is the tokens alone.
-    expect(screen.getByTitle('2.3K tokens')).toBeTruthy();
-    expect(screen.getByText('No model usage yet')).toBeTruthy();
-    expect(screen.getByText('No model usage')).toBeTruthy();
-    expect(screen.getAllByText('Not started')).toHaveLength(1);
-  });
-
-  it('links every job to its page', async () => {
-    const { backend } = createBackend({ ...common(), 'GET /v1/jobs': () => [job()] });
-    render(<JobsPage />, backend);
-    const link = await screen.findByRole('link', { name: '#42 Fix the scheduler' });
-    expect(link.getAttribute('href')).toBe(`/addons/${ADDON_ID}/jobs/j1`);
-  });
-
-  it('lists jobs by subject with a link to it and starts a dry run from Run now', async () => {
-    const { backend, calls: made } = createBackend({
-      ...common(),
-      'GET /v1/jobs': () => [job({ dry_run: true })],
-      'GET /v1/repositories': () => [repository()],
-      'POST /v1/jobs': () => new Response(JSON.stringify(job({ id: 'j2', state: 'queued' })), { status: 201 }),
-      'GET /v1/jobs/j2': () => jobDetail({ id: 'j2', state: 'queued' }),
-    });
-    const user = userEvent.setup();
-    render(
-      <>
-        <JobsPage />
-        <Location />
-      </>,
-      backend,
-    );
-    expect(await screen.findByRole('link', { name: '#42 Fix the scheduler' })).toBeTruthy();
-    expect(screen.getByText('Pull request review')).toBeTruthy();
-    expect(screen.getByText('Dry run')).toBeTruthy();
-    expect(screen.queryByText('Plan')).toBeNull();
-    expect(screen.getByText('Done')).toBeTruthy();
-    expect(screen.getByText('4.8K tokens').getAttribute('title')).toBe('5/80 steps, 4.8K tokens');
-    expect(screen.getByText(/^1 min 30 s$/)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Actions for #42 Fix the scheduler' }));
-    const link = await screen.findByRole('menuitem', { name: /^Open on GitHub/ });
-    expect(link.getAttribute('href')).toBe('https://github.com/oakestra/oakestra/pull/42');
-    expect(link.getAttribute('target')).toBe('_blank');
-    await user.keyboard('{Escape}');
-
-    await user.click(screen.getByRole('button', { name: /Run now/ }));
-    const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Issue or pull request number'), '7');
-    await user.click(within(dialog).getByRole('button', { name: 'Run now' }));
-    await waitFor(() => expect(calls(made, 'POST', '/v1/jobs')).toHaveLength(1));
-    expect(calls(made, 'POST', '/v1/jobs')[0]?.body).toEqual({
-      repository_id: 'r1',
-      feature: 'pr_review',
-      number: 7,
-      dry_run: true,
-    });
-    // Whoever starts a job by hand lands on it.
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' }).textContent).toBe(`/addons/${ADDON_ID}/jobs/j2`));
-  });
-
-  it('runs on several open issues of a chosen repository and then shows its jobs', async () => {
-    const { backend, calls: made } = createBackend({
-      ...common(),
-      'GET /v1/jobs': () => [],
-      'GET /v1/settings': () => ({ max_concurrent_jobs: '4' }),
-      'GET /v1/repositories': () => [repository(), repository({ id: 'r2', full_name: 'oakestra/docs' })],
-      'GET /v1/repositories/r2/backfill/issue_triage': () => backfillPlan(),
-      'POST /v1/repositories/r2/backfill/issue_triage': () => json({ queued: [job({ id: 'j9', repository_id: 'r2', feature: 'issue_triage', state: 'queued' })], skipped: [] }, { status: 201 }),
-    });
-    const user = userEvent.setup();
-    render(<JobsPage />, backend);
-    // The empty list offers Run now as well; the header's is the first.
-    await user.click((await screen.findAllByRole('button', { name: /Run now/ }))[0] as HTMLElement);
-    const dialog = await screen.findByRole('dialog', { name: 'Run now' });
-    await user.click(within(dialog).getByRole('radio', { name: 'Several open issues' }));
-    expect(within(dialog).getByText('Choose a repository to list its open issues.')).toBeTruthy();
-    await user.click(within(dialog).getByRole('combobox', { name: 'Repository' }));
-    await user.click(await screen.findByRole('option', { name: 'oakestra/docs' }));
-    const list = await within(dialog).findByRole('list', { name: 'Open issues' });
-    await user.click(within(list).getByRole('checkbox', { name: /#12 Crash on start/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Triage 1 issue' }));
-    await waitFor(() => expect(calls(made, 'POST', '/v1/repositories/r2/backfill/issue_triage')).toHaveLength(1));
-    await user.click(await within(dialog).findByRole('button', { name: /View the jobs/ }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(screen.getByRole('combobox', { name: 'Filter by repository' }).textContent).toBe('oakestra/docs');
-  });
-});
-
-describe('JobPage', () => {
-  it('names the job and shows the steps and the token ceiling', async () => {
+describe('StepPage', () => {
+  it('is titled with the step as the run names it, with the item, workflow and repository below, and the turns and token ceiling', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/repositories': () => [repository()],
+      ...stepRun,
+      ...catalogRoute,
       'GET /v1/jobs/j1': () => jobDetail({ llm_usage: { requests: 40, steps: 39, prompt_tokens: 700_000, completion_tokens: 6800 } }),
     });
-    renderJob(backend);
-    expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeTruthy();
-    expect(await screen.findByText('Pull request review on oakestra/oakestra')).toBeTruthy();
-    expect(screen.getByText('39/80 steps, 706.8K/5.8M tokens')).toBeTruthy();
+    renderStep(backend);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Review pull request' })).toBeTruthy();
+    expect(await screen.findByText('#42 Fix the scheduler, Pull request review, oakestra/oakestra')).toBeTruthy();
+    expect(screen.getByText('39/80 turns, 706.8K/5.8M tokens')).toBeTruthy();
+    // The crumb already leads back to the run.
+    expect(screen.queryByRole('link', { name: 'Back to the run' })).toBeNull();
   });
 
-  it('shows the phase of a fix issue job next to its feature', async () => {
+  it('treats a step without an item, or with the old item numbered 0, as about no item', async () => {
+    for (const subject of [null, { kind: 'issue', number: 0, title: '', url: '' }]) {
+      const { backend } = createBackend({
+        ...common(),
+        'GET /v1/repositories': () => [repository()],
+        ...stepRun,
+        'GET /v1/jobs/j1': () => jobDetail({ subject, repository_id: null }),
+      });
+      const { unmount } = renderStep(backend);
+      expect(await screen.findByRole('heading', { level: 1, name: 'review' })).toBeTruthy();
+      expect(await screen.findByText('Pull request review')).toBeTruthy();
+      expect(screen.queryByText(/#0/)).toBeNull();
+      expect(screen.queryByRole('link', { name: /Open on/ })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('asks before it cancels a running step', async () => {
+    const { backend, calls: made } = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository()],
+      ...stepRun,
+      'GET /v1/jobs/j1': () => jobDetail({ state: 'running', finished_at: undefined }),
+      'POST /v1/jobs/j1/cancel': () => jobDetail({ state: 'cancelled' }),
+    });
+    renderStep(backend);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel step' }));
+    expect(calls(made, 'POST', '/v1/jobs/j1/cancel')).toHaveLength(0);
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel step' }));
+    await waitFor(() => expect(calls(made, 'POST', '/v1/jobs/j1/cancel')).toHaveLength(1));
+  });
+
+  it('shows the phase of a fix issue job next to its kit', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/repositories': () => [repository()],
-      'GET /v1/jobs/j1': () => jobDetail({ feature: 'fix_issue', phase: 'implement' }),
+      ...stepRun,
+      'GET /v1/jobs/j1': () => jobDetail({ kit: 'fix', phase: 'implement' }),
     });
-    renderJob(backend);
-    expect(await screen.findByRole('heading', { level: 1, name: '#42 Fix the scheduler' })).toBeTruthy();
+    renderStep(backend);
+    expect(await screen.findByRole('heading', { level: 1, name: 'review' })).toBeTruthy();
     expect(await screen.findByText('Implement')).toBeTruthy();
   });
 
@@ -740,11 +641,12 @@ describe('JobPage', () => {
     const routes = (admin: boolean) => ({
       ...common(admin),
       'GET /v1/repositories': () => [repository()],
+      ...stepRun,
       'GET /v1/repositories/r1/labels': repositoryLabels,
       'GET /v1/jobs/j1': () => jobDetail({ state: 'done', preview }),
     });
     const { backend, calls: made } = createBackend(routes(true));
-    const { unmount } = renderJob(backend);
+    const { unmount } = renderStep(backend);
     const posted = within(await screen.findByRole('region', { name: 'What was posted' }));
     // The colour the label has on the forge, not a theme token.
     // eslint-disable-next-line oakestra/no-inline-color
@@ -755,38 +657,79 @@ describe('JobPage', () => {
     unmount();
 
     const member = createBackend(routes(false));
-    renderJob(member.backend);
+    renderStep(member.backend);
     const plain = within(await screen.findByRole('region', { name: 'What was posted' }));
     expect(plain.getByText('bug').closest('[data-slot="label-chip"]')?.getAttribute('style')).toBeNull();
     expect(calls(member.calls, 'GET', '/v1/repositories/r1/labels')).toHaveLength(0);
     expect(calls(made, 'GET', '/v1/repositories/r1/labels')).toHaveLength(1);
   });
 
-  it('says so when the job does not exist and leads back to the list', async () => {
+  it('says so when the step does not exist and leads back to the run', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/repositories': () => [repository()],
+      ...stepRun,
       'GET /v1/jobs/gone': () => errorResponse(404, 'not_found', 'No such job.'),
     });
-    renderJob(backend, 'gone');
-    expect(await screen.findByText('Job not found')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Back to jobs' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/jobs`);
+    renderStep(backend, 'gone');
+    expect(await screen.findByText('Step not found')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Back to the run' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/runs/run1`);
   });
 
-  it('shows the plain error of a failed job and retries it', async () => {
-    const { backend, calls: made } = createBackend({
+  it('shows the plain error of a failed step and offers no retry, only the way back to the run', async () => {
+    const { backend } = createBackend({
       ...common(),
       'GET /v1/repositories': () => [repository()],
-      'GET /v1/jobs/j1': () => jobDetail({ state: 'failed', error: 'The model did not answer in time.' }),
-      'POST /v1/jobs/j1/retry': () => job({ state: 'queued' }),
+      ...stepRun,
+      'GET /v1/jobs/j1': () => jobDetail({ state: 'failed', error: 'The model did not answer in time.', run_id: 'run1' }),
     });
-    const user = userEvent.setup();
-    renderJob(backend);
-    expect(await screen.findByText('This job failed')).toBeTruthy();
+    renderStep(backend);
+    expect(await screen.findByText('This step failed')).toBeTruthy();
     expect(screen.getAllByText('The model did not answer in time.').length).toBeGreaterThan(0);
     expect(within(screen.getByRole('region', { name: 'Log' })).getByText('The job was queued.')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: /Run again/ }));
-    await waitFor(() => expect(calls(made, 'POST', '/v1/jobs/j1/retry')).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: /Run again/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel step' })).toBeNull();
+  });
+
+  it('shows a step that belongs to another run as not found, so the crumb is never wrong', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository()],
+      ...stepRun,
+      'GET /v1/jobs/j1': () => jobDetail({ run_id: 'run7' }),
+    });
+    renderStep(backend);
+    expect(await screen.findByText('This step does not belong to this run.')).toBeTruthy();
+    // Nothing of the other run's step leaks into the header, and it cannot be stopped from here.
+    expect(screen.queryByRole('heading', { level: 1, name: 'review' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel step' })).toBeNull();
+    expect(screen.queryByText(/Pull request review/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Back to the run' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/runs/run1`);
+  });
+
+  it('words a stopped step as a step, and never as a job', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository()],
+      ...stepRun,
+      'GET /v1/jobs/j1': () => jobDetail({ state: 'cancelled', error: 'Stopped by an administrator.', run_id: 'run1' }),
+    });
+    renderStep(backend);
+    expect(await screen.findByText('This step was cancelled')).toBeTruthy();
+    expect(screen.queryByText(/This job/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /job/i })).toBeNull();
+  });
+
+  it('does not accept a step without a run under an arbitrary run, and offers no way to stop it', async () => {
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/repositories': () => [repository()],
+      ...stepRun,
+      'GET /v1/jobs/j1': () => jobDetail({ kit: 'triage', state: 'running', run_id: undefined }),
+    });
+    renderStep(backend);
+    expect(await screen.findByText('This step does not belong to this run.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel step' })).toBeNull();
   });
 
   it('shows the log with its sources and tool calls on the page', async () => {
@@ -814,23 +757,24 @@ describe('JobPage', () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/repositories': () => [repository()],
+      ...stepRun,
       'GET /v1/jobs/j1': () => detail,
     });
     const user = userEvent.setup();
-    renderJob(backend);
+    renderStep(backend);
     // A running job repeats its latest event above the cards, so it is in view without scrolling.
     expect(await screen.findAllByText('Agent started with model m.')).toHaveLength(2);
     expect(screen.getAllByText('Queued.')).toHaveLength(1);
-    const run = screen.getByRole('region', { name: 'Run' });
+    const run = screen.getByRole('region', { name: 'Step' });
     expect(within(run).getByText(/^Running for/)).toBeTruthy();
-    expect(within(run).getByRole('button', { name: 'Copy job ID' })).toBeTruthy();
+    expect(within(run).getByRole('button', { name: 'Copy step ID' })).toBeTruthy();
     const models = screen.getByRole('region', { name: 'Models' });
-    expect(within(models).getByText((_, el) => el?.tagName === 'DD' && el.textContent?.startsWith('2 steps, 2 tool calls') && el.textContent.endsWith('1 failed'))).toBeTruthy();
+    expect(within(models).getByText((_, el) => el?.tagName === 'DD' && el.textContent?.startsWith('2 turns, 2 tool calls') && el.textContent.endsWith('1 failed'))).toBeTruthy();
     const failed = within(models).getByRole('button', { name: /1 failed/ });
     await user.hover(failed);
     const tip = await screen.findByRole('tooltip');
     expect(tip.textContent).toContain('1 tool call returned an error');
-    expect(tip.textContent).toContain('Step 2 grep TODO');
+    expect(tip.textContent).toContain('Turn 2 grep TODO');
 
     const log = screen.getByRole('region', { name: 'Log' });
     const events = within(within(log).getByRole('region', { name: 'Events' })).getAllByRole('listitem');
@@ -845,53 +789,121 @@ describe('JobPage', () => {
   });
 });
 
-describe('ConnectionsPage', () => {
-  it('lists the descriptor fields of the connection and the accounts it is installed on', async () => {
-    const { backend } = createBackend({ ...common(), 'GET /v1/connections': () => [connection({ accounts: ['oakestra', 'acme'] })] });
-    render(<ConnectionsPage />, backend);
-    expect(await screen.findByText('App ID 12345')).toBeTruthy();
-    expect(screen.getByText('Installed on oakestra, acme')).toBeTruthy();
+/** One account's page at its own URL, so `useParams()` has the id. */
+const renderAccount = (backend: FakeBackend, id = 'c1') =>
+  renderInHost(
+    <TooltipProvider>
+      <AccountPage />
+    </TooltipProvider>,
+    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/integrations/accounts/:connectionId`, route: `/addons/${ADDON_ID}/integrations/accounts/${id}` },
+  );
+
+describe('AccountPage', () => {
+  const routesFor = (over: FakeRoutes = {}): FakeRoutes => ({
+    ...common(),
+    'GET /v1/connections': () => [connection({ accounts: ['oakestra', 'acme'] })],
+    'GET /v1/repositories': () => [repository(), repository({ id: 'r2', connection_id: 'c9', full_name: 'other/elsewhere' })],
+    ...over,
   });
 
-  it('checks a connection and shows each check', async () => {
-    const { backend, calls: made } = createBackend({
-      ...common(),
-      'GET /v1/connections': () => [connection()],
-      'POST /v1/connections/c1/verify': () => ({
-        checks: [
-          { id: 'credentials', ok: true, message: 'GitHub accepted the App.' },
-          { id: 'permissions', ok: false, message: 'The App lacks the Issues permission.', hint: 'Grant it on GitHub.' },
-        ],
+  it('shows the state: the descriptor fields and the accounts it is installed on', async () => {
+    const { backend } = createBackend(routesFor());
+    renderAccount(backend);
+    expect(await screen.findByRole('heading', { level: 1, name: 'GitHub App' })).toBeTruthy();
+    expect(await screen.findByText('12345')).toBeTruthy();
+    expect(screen.getByText('oakestra, acme')).toBeTruthy();
+    expect(screen.getByText('https://api.github.com')).toBeTruthy();
+  });
+
+  it('lists the repositories in use through this account only, each linked to its settings', async () => {
+    const { backend } = createBackend(routesFor());
+    renderAccount(backend);
+    const list = within(await screen.findByRole('list', { name: 'Repositories in use' }));
+    expect(list.getByRole('link', { name: 'oakestra/oakestra' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/integrations/repositories/r1`);
+    expect(list.queryByText('other/elsewhere')).toBeNull();
+    expect(list.getByText('1 workflow')).toBeTruthy();
+  });
+
+  it('says that a trigger adds repositories, and offers no way to add one here', async () => {
+    const { backend } = createBackend(routesFor({ 'GET /v1/repositories': () => [] }));
+    renderAccount(backend);
+    expect(await screen.findByText('No repository in use yet')).toBeTruthy();
+    expect(screen.getByText(/Choose a repository in the Repository trigger of a workflow/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Add repository/ })).toBeNull();
+  });
+
+  it('shows the last error whole', async () => {
+    const message = 'GitHub rejected the App key. Generate a new private key on the App page and upload it under Edit.';
+    const { backend } = createBackend(routesFor({ 'GET /v1/connections': () => [connection({ last_error: message })] }));
+    renderAccount(backend);
+    expect(await screen.findByText(message)).toBeTruthy();
+  });
+
+  it('checks the account and shows each check', async () => {
+    const { backend, calls: made } = createBackend(
+      routesFor({
+        'POST /v1/connections/c1/verify': () => ({
+          checks: [
+            { id: 'credentials', ok: true, message: 'GitHub accepted the App.' },
+            { id: 'permissions', ok: false, message: 'The App lacks the Issues permission.', hint: 'Grant it on GitHub.' },
+          ],
+        }),
       }),
-    });
+    );
     const user = userEvent.setup();
-    render(<ConnectionsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Actions for GitHub App' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Check' }));
+    renderAccount(backend);
+    await user.click(await screen.findByRole('button', { name: 'Check' }));
     expect(await screen.findByText('GitHub accepted the App.')).toBeTruthy();
     expect(screen.getByText(/lacks the Issues permission/)).toBeTruthy();
     expect(screen.getByText(/Grant it on GitHub/)).toBeTruthy();
     expect(calls(made, 'POST', '/v1/connections/c1/verify')).toHaveLength(1);
   });
 
-  it('explains a connection that is still in use when deleting it', async () => {
-    const { backend } = createBackend({
-      ...common(),
-      'GET /v1/connections': () => [connection()],
-      'DELETE /v1/connections/c1': () => errorResponse(409, 'conflict', 'the connection still has repositories; delete them first'),
-    });
+  it('keeps the plain list of what the account can see one click away', async () => {
+    const { backend } = createBackend(
+      routesFor({
+        'POST /v1/connections/c1/sync': () => ({ accounts: ['oakestra'], repositories: [{ full_name: 'oakestra/docs', private: false, added: false }] }),
+      }),
+    );
     const user = userEvent.setup();
-    render(<ConnectionsPage />, backend);
-    await user.click(await screen.findByRole('button', { name: 'Actions for GitHub App' }));
+    renderAccount(backend);
+    await user.click(await screen.findByRole('button', { name: 'More actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Repositories it can see' }));
+    expect(await screen.findByText('oakestra/docs')).toBeTruthy();
+    expect(screen.getByText('Not used yet')).toBeTruthy();
+  });
+
+  it('explains an account that is still in use when deleting it', async () => {
+    const { backend } = createBackend(
+      routesFor({ 'DELETE /v1/connections/c1': () => errorResponse(409, 'conflict', 'the connection still has repositories; delete them first') }),
+    );
+    const user = userEvent.setup();
+    renderAccount(backend);
+    await user.click(await screen.findByRole('button', { name: 'More actions' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
-    await user.click(await screen.findByRole('button', { name: 'Delete connection' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete account' }));
     expect(await screen.findByText(/still has repositories; delete them first/)).toBeTruthy();
+  });
+
+  it('says so when there is no account with this id and leads back to Integrations', async () => {
+    const { backend } = createBackend(routesFor());
+    renderAccount(backend, 'gone');
+    expect(await screen.findByText('Account not found')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Back to integrations' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/integrations`);
+  });
+
+  it('is read-only for a non-admin', async () => {
+    const { backend } = createBackend(routesFor({ ...common(false) }));
+    renderAccount(backend);
+    expect(await screen.findByRole('heading', { level: 1, name: 'GitHub App' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 });
 
-/** The list item of one endpoint; list items have no accessible name, so it is found by its text. */
+/** The list item of one model server; list items have no accessible name, so it is found by its text. */
 const endpointItem = async (name: string) => {
-  const list = await screen.findByRole('list', { name: 'LLM endpoints' });
+  const list = await screen.findByRole('list', { name: 'Model servers' });
   const item = within(list).getByText(name).closest('li');
   if (!item) throw new Error(`No list item for ${name}`);
   return item;
@@ -957,7 +969,8 @@ describe('decision model on the Models page', () => {
     expect(screen.getByText('Bug severity')).toBeTruthy();
     // The badge sits on the endpoint that serves the decision model.
     expect(within(await endpointItem('Local vLLM')).getByText('Decisions')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'More actions for the decision model' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     await user.click(await screen.findByRole('button', { name: 'Delete decision model' }));
     await waitFor(() => expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')).toHaveLength(1));
     expect(calls(made, 'PATCH', '/v1/llm-endpoints/e2')[0]?.body).toEqual({ decision_model: '' });
@@ -975,21 +988,34 @@ describe('decision model on the Models page', () => {
     });
     render(<LLMEndpointsPage />, backend);
     expect(await screen.findByText('Not answering')).toBeTruthy();
-    expect(screen.getByText(/Jobs use your language model until it does/)).toBeTruthy();
+    expect(screen.getByText(/Runs use your language model until it does/)).toBeTruthy();
     expect(screen.getByText('The model did not answer.')).toBeTruthy();
   });
 
-  it('marks a decisions-only server and offers no default for it', async () => {
+  it('keeps a decisions-only server out of the language model list, also when it is the only server', async () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/llm-endpoints': () => [endpoint(), decisionModel({ default_model: '', serves_chat: false })],
     });
+    const view = render(<LLMEndpointsPage />, backend);
+    const list = await screen.findByRole('list', { name: 'Model servers' });
+    expect(within(list).queryByText('Local vLLM')).toBeNull();
+    expect(within(list).getByText('Oakestra OpenAI API')).toBeTruthy();
+    // The decision model card names it instead.
+    expect(screen.getByText('Local vLLM')).toBeTruthy();
+    view.unmount();
+
+    const alone = createBackend({ ...common(), 'GET /v1/llm-endpoints': () => [decisionModel({ default_model: '', serves_chat: false })] });
+    render(<LLMEndpointsPage />, alone.backend);
+    expect(await screen.findByText('No model servers yet')).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Model servers' })).toBeNull();
+  });
+
+  it('says the decision model also answers the conditions of workflows', async () => {
+    const { backend } = createBackend({ ...common(), 'GET /v1/llm-endpoints': () => [endpoint(), decisionModel()] });
     render(<LLMEndpointsPage />, backend);
-    const row = await endpointItem('Local vLLM');
-    expect(within(row).getByText('Decisions only')).toBeTruthy();
-    await userEvent.setup().click(within(row).getByRole('button', { name: 'Actions for Local vLLM' }));
-    await screen.findByRole('menuitem', { name: 'Delete' });
-    expect(screen.queryByRole('menuitem', { name: 'Make default' })).toBeNull();
+    expect(await screen.findByText(/Answers the yes\/no questions of workflow conditions/)).toBeTruthy();
+    expect(screen.getByText('Workflow conditions')).toBeTruthy();
   });
 
   it('lists decision models first, disables chat-only ones, then saves and shows the check', async () => {
@@ -1042,7 +1068,7 @@ describe('decision model on the Models page', () => {
     render(<LLMEndpointsPage />, backend);
     await user.click(await screen.findByRole('button', { name: 'Set up decision model' }));
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Server address'), 'http://10.0.0.9:8095/v1');
+    await user.type(within(dialog).getByLabelText('Address'), 'http://10.0.0.9:8095/v1');
     await user.type(within(dialog).getByLabelText('API key'), 'sk-ooa-x');
     await user.click(within(dialog).getByRole('button', { name: 'Load models' }));
     // No capabilities reported: the model can simply be typed.
@@ -1068,16 +1094,16 @@ describe('optional setup step', () => {
       'GET /v1/connections': () => [],
     });
     render(<SetupPage />, backend);
-    expect(await screen.findByText('2/7 steps done')).toBeTruthy();
+    expect(await screen.findByText('2/5 steps done')).toBeTruthy();
     const step = screen.getByRole('button', { name: /Add a decision model/ });
     expect(within(step).getByText('Optional')).toBeTruthy();
     expect(step.getAttribute('aria-expanded')).toBe('false');
-    // The first required step stays the one that is open.
-    expect((await screen.findAllByRole('button', { expanded: true })).map((b) => b.textContent)).toEqual([expect.stringContaining('Create the GitHub App')]);
+    // The first required step stays the one that is open, never an optional one.
+    expect(screen.queryAllByRole('button', { expanded: true })).toEqual([]);
   });
 
   it('is complete without it, and Skip for now is remembered', async () => {
-    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'repository', 'test_run'].map((id) => [id, 'done' as const]));
+    const all = Object.fromEntries(['oakestra', 'public_url', 'forge_connection', 'forge_access', 'llm_endpoint', 'workflow', 'test_run'].map((id) => [id, 'done' as const]));
     const { backend } = createBackend({ ...common(), 'GET /v1/setup': () => setupFixture(all), 'GET /v1/llm-endpoints': () => [endpoint()] });
     const user = userEvent.setup();
     const preferences = createMemoryPreferenceStore();
@@ -1088,7 +1114,7 @@ describe('optional setup step', () => {
       { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } },
     );
     expect(await screen.findByText('Setup is complete')).toBeTruthy();
-    expect(screen.getByText('7/7 steps done')).toBeTruthy();
+    expect(screen.getByText('5/5 steps done')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /Add a decision model/ }));
     expect(screen.getByRole('button', { name: 'Set up decision model' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Skip for now' }));
@@ -1097,7 +1123,7 @@ describe('optional setup step', () => {
   });
 });
 
-describe('decisions in a job', () => {
+describe('decisions in a step', () => {
   it('shows who decided and the probabilities, with labels below the threshold greyed', async () => {
     const decisions = {
       model: 'judge',
@@ -1110,20 +1136,17 @@ describe('decisions in a job', () => {
     };
     const { backend } = createBackend({
       ...common(),
-      'GET /v1/jobs': () => [job({ id: 'j2', feature: 'issue_triage', decision_model: 'judge' })],
+      ...stepRun,
       'GET /v1/jobs/j2': () =>
         jobDetail({
           id: 'j2',
-          feature: 'issue_triage',
+          kit: 'triage',
           decision_model: 'judge',
           result: { decisions },
           preview: { kind: 'comment', body: 'Looks like a bug.', labels: ['bug'], posted: false },
         }),
     });
-    const list = render(<JobsPage />, backend);
-    expect(await screen.findByTitle('Decision model')).toBeTruthy();
-    list.unmount();
-    renderJob(backend, 'j2');
+    renderStep(backend, 'j2');
     expect(await screen.findByText((_, el) => el?.tagName === 'SPAN' && /^judge decided everything in 800 ms$/.test(el.textContent ?? ''))).toBeTruthy();
     const labels = within(screen.getByRole('list', { name: 'Labels' })).getAllByRole('listitem');
     expect(labels.map((l) => l.textContent)).toEqual(['bug91%', 'docsLeft out (61%, below 70%)']);
@@ -1154,6 +1177,7 @@ describe('a platform without a module of its own', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
+    await openStep(/Connect Fake/);
 
     await user.type(await screen.findByLabelText('Access token'), 'tok-1');
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
@@ -1172,6 +1196,7 @@ describe('a platform without a module of its own', () => {
       'POST /v1/connections/c1/sync': () => ({ accounts: [], repositories: [] }),
     });
     render(<SetupPage />, backend);
+    await openStep(/Install the App on your repositories/);
     const link = await screen.findByRole('link', { name: /Install on Fake/ });
     expect(link.getAttribute('href')).toBe('https://fake.example/install');
     expect(await screen.findByText('The access token can see no repository yet.')).toBeTruthy();
@@ -1191,6 +1216,7 @@ describe('installing the GitHub App', () => {
       'POST /v1/connections/c1/sync': sync,
     });
     render(<SetupPage />, backend);
+    await openStep(/Install the App on your repositories/);
     const link = await screen.findByRole('link', { name: /Install on GitHub/ });
     expect(link.getAttribute('href')).toBe('https://github.com/apps/oak/installations/new');
     expect(link.getAttribute('target')).toBe('_blank');
@@ -1205,6 +1231,7 @@ describe('installing the GitHub App', () => {
       'POST /v1/connections/c1/sync': sync,
     });
     render(<SetupPage />, backend);
+    await openStep(/Install the App on your repositories/);
     const link = await screen.findByRole('link', { name: /Install it now/ });
     expect(link.getAttribute('href')).toBe('https://github.com/apps/other/installations/new');
   });
@@ -1217,6 +1244,7 @@ describe('installing the GitHub App', () => {
       'POST /v1/connections/c1/sync': sync,
     });
     render(<SetupPage />, backend);
+    await openStep(/Install the App on your repositories/);
     const link = await screen.findByRole('link', { name: /Open your GitHub Apps on GitHub/ });
     expect(link.getAttribute('href')).toBe('https://github.com/settings/apps');
   });
@@ -1225,8 +1253,8 @@ describe('installing the GitHub App', () => {
 describe('connection fields and errors', () => {
   it('shows the last error of a connection in the list, whole', async () => {
     const message = 'GitHub rejected the App key. Generate a new private key on the App page and upload it under Edit.';
-    const { backend } = createBackend({ ...common(), 'GET /v1/connections': () => [connection({ last_error: message })] });
-    render(<ConnectionsPage />, backend);
+    const { backend } = createBackend({ ...common(), 'GET /v1/connections': () => [connection({ last_error: message })], 'GET /v1/repositories': () => [], 'GET /v1/integrations': () => [] });
+    render(<IntegrationsPage />, backend);
     expect(await screen.findByText(message)).toBeTruthy();
   });
 
@@ -1238,17 +1266,19 @@ describe('connection fields and errors', () => {
     const { backend } = createBackend({
       ...common(),
       'GET /v1/connections': () => [connection()],
+      'GET /v1/repositories': () => [],
+      'GET /v1/integrations': () => [],
       'PATCH /v1/connections/c1': () => errorResponse(422, 'invalid', `${field}: ${message}`),
     });
     const user = userEvent.setup();
-    render(<ConnectionsPage />, backend);
+    render(<IntegrationsPage />, backend);
     await user.click(await screen.findByRole('button', { name: 'Actions for GitHub App' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
     const text = await within(dialog).findByText(pattern);
     expect(text.closest('[data-invalid="true"]')).toBeTruthy();
-    expect(within(dialog).queryByText('Could not save the connection')).toBeNull();
+    expect(within(dialog).queryByText('Could not save the account')).toBeNull();
   });
 
   it('puts a private_key error at the field in the setup step', async () => {
@@ -1259,6 +1289,7 @@ describe('connection fields and errors', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
+    await openStep(/Create the GitHub App/);
     await user.type(await screen.findByLabelText('App ID'), '12345');
     await user.upload(screen.getByLabelText('Private key'), new File([PEM], 'app.pem'));
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
@@ -1328,9 +1359,9 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<LLMEndpointsPage />, backend);
-    await user.click((await screen.findAllByRole('button', { name: /Add endpoint/ }))[0] as HTMLElement);
+    await user.click((await screen.findAllByRole('button', { name: /Add model server/ }))[0] as HTMLElement);
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(within(dialog).getByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.type(within(dialog).getByLabelText('API key'), 'sk-ooa-secret');
     await user.click(within(dialog).getByRole('button', { name: 'Load models' }));
     await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints/probe-models').length).toBeGreaterThan(0));
@@ -1359,9 +1390,9 @@ describe('loading models before saving an endpoint', () => {
     const { backend, calls: made } = createBackend({ ...common(), 'GET /v1/llm-endpoints': () => [] });
     const user = userEvent.setup();
     render(<LLMEndpointsPage />, backend);
-    await user.click((await screen.findAllByRole('button', { name: /Add endpoint/ }))[0] as HTMLElement);
+    await user.click((await screen.findAllByRole('button', { name: /Add model server/ }))[0] as HTMLElement);
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(within(dialog).getByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.click(within(dialog).getByRole('button', { name: 'Save and check' }));
     expect(await within(dialog).findByText(/Choose a model/)).toBeTruthy();
     expect(calls(made, 'POST', '/v1/llm-endpoints')).toHaveLength(0);
@@ -1378,7 +1409,7 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
-    const address = await screen.findByLabelText('Server address');
+    const address = await screen.findByLabelText('Address');
     await user.type(address, 'http://10.0.0.1:8095/v1');
     await user.click(screen.getByRole('button', { name: 'Load models' }));
     const text = await screen.findByText(/did not answer/);
@@ -1400,7 +1431,7 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
-    await user.type(await screen.findByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(await screen.findByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.click(screen.getByRole('button', { name: 'Load models' }));
     expect(await screen.findByText(/refused the API key/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
@@ -1422,7 +1453,7 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
-    await user.type(await screen.findByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(await screen.findByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.type(screen.getByLabelText('Model'), 'my-model');
     await user.click(screen.getByRole('button', { name: 'Save and check' }));
     expect(await screen.findByText(/too long to be an API key/)).toBeTruthy();
@@ -1441,7 +1472,7 @@ describe('loading models before saving an endpoint', () => {
     });
     const user = userEvent.setup();
     render(<SetupPage />, backend);
-    await user.type(await screen.findByLabelText('Server address'), 'http://10.0.0.1:8095/v1');
+    await user.type(await screen.findByLabelText('Address'), 'http://10.0.0.1:8095/v1');
     await user.type(screen.getByLabelText('API key'), 'sk-ooa-secret');
     await user.tab();
     await waitFor(() => expect(calls(made, 'POST', '/v1/llm-endpoints/probe-models')).toHaveLength(1));

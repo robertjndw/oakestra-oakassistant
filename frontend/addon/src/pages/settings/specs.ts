@@ -1,8 +1,8 @@
 import type { PresetOption } from '@oakestra/ui/form';
 import { z } from 'zod';
 
-import type { Feature, Settings } from '../../api';
-import { formatSeconds, goDuration, parseGoDuration } from '../../lib';
+import type { Settings } from '../../api';
+import { formatSeconds, goDuration, type Kit, parseGoDuration } from '../../lib';
 
 /**
  * How a stored setting is edited. The backend keeps every value as text; durations are Go
@@ -42,7 +42,7 @@ interface Scale {
 }
 
 export const megabytes = (mb: number) => (mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb.toLocaleString('en')} MB`);
-const jobCount = (n: number) => `${n.toLocaleString('en')} ${n === 1 ? 'job' : 'jobs'}`;
+const runCount = (n: number) => `${n.toLocaleString('en')} ${n === 1 ? 'run' : 'runs'}`;
 const minutes = (m: number) => formatSeconds(m * 60);
 
 // Bounds repeat the backend's (internal/api/settings.go); keep them in step.
@@ -69,16 +69,22 @@ export const SPECS: Record<string, Spec> = {
     kind: 'seconds', unit: 'seconds', min: 15, def: 60,
     scale: { steps: [15, 30, 60, 120, 300, 900, 3600], format: formatSeconds },
   },
-  max_auto_jobs_per_repo: {
-    label: 'Automatic jobs waiting per repository',
-    help: 'How many automatic jobs one repository may have waiting or running. Further triggers are skipped and the repository shows a warning.',
-    kind: 'count', unit: 'jobs', min: 1, max: 1000, def: 20,
-    scale: { steps: [5, 10, 20, 50, 100, 250], format: jobCount, tick: String },
+  // The two keys still say jobs; the engine counts runs with them.
+  max_auto_runs_per_repo: {
+    label: 'Automatic runs at once per repository',
+    help: 'How many runs that issues, pull requests and comments started by themselves may be running on one repository at the same time. Runs waiting for something do not count. Further triggers are skipped and the repository shows a warning.',
+    kind: 'count', unit: 'runs', min: 1, max: 1000, def: 20,
+    scale: { steps: [5, 10, 20, 50, 100, 250], format: runCount, tick: String },
   },
-  max_auto_jobs_per_author_hour: {
-    label: 'Automatic jobs per person and hour',
-    help: "How many automatic jobs one person's issues, pull requests and comments may start on a repository within an hour.",
-    kind: 'count', unit: 'jobs', min: 1, max: 1000, def: 10,
+  max_auto_runs_per_author_hour: {
+    label: 'Automatic runs per person and hour',
+    help: "How many runs one person's issues, pull requests and comments may start by themselves on a repository within an hour.",
+    kind: 'count', unit: 'runs', min: 1, max: 1000, def: 10,
+  },
+  max_auto_runs_per_workflow: {
+    label: 'Automatic runs at once per workflow',
+    help: 'How many runs started by a webhook or a schedule one workflow may have running at the same time. Further calls are refused or skipped.',
+    kind: 'count', unit: 'runs', min: 1, max: 1000, def: 10,
   },
   job_launch_timeout: {
     label: 'Longest a job may take to start',
@@ -94,7 +100,7 @@ export const SPECS: Record<string, Spec> = {
   },
   job_token_budget: {
     label: 'Token ceiling',
-    help: 'A safety net against a model going in circles. Automatic sizes it from the steps above, so it cannot run out first. Set a value (1,000 to 50,000,000) only for a hard cost limit.',
+    help: 'A safety net against a model going in circles. Automatic sizes it from the turns above, so it cannot run out first. Set a value (1,000 to 50,000,000) only for a hard cost limit.',
     kind: 'budget', unit: 'tokens', min: 1000, max: 50_000_000,
     presets: [
       { value: null, label: 'Automatic' },
@@ -114,9 +120,12 @@ export const SPECS: Record<string, Spec> = {
   },
 };
 
-/** The backend keeps the steps of every feature in this one JSON setting, only the features off their default. */
+/**
+ * The backend keeps the turns of every step type in this one JSON setting (by runner kit id, under
+ * the old name "steps"), only the ones off their default.
+ */
 export const STEPS_KEY = 'job_max_steps';
-export const STEPS_HELP = 'A step is one turn of the model: it reads some files or writes its result. A job that runs out of steps fails.';
+export const STEPS_HELP = 'A turn is one round of the model in a job: it reads some files, runs a command or writes its result. A job that runs out of turns fails.';
 
 /** Keys some tab edits with a field of its own; every other stored key lands in the Other section. */
 const DESCRIBED = new Set([...Object.keys(SPECS), STEPS_KEY]);
@@ -178,13 +187,13 @@ export const storedKnown = (scope: Scope, saved: Settings) => scope.known.filter
 
 export const otherKeys = (saved: Settings) => Object.keys(saved).filter((key) => !DESCRIBED.has(key)).sort();
 
-export function toValues(saved: Settings, features: readonly Feature[], scope: Scope): Values {
+export function toValues(saved: Settings, kits: readonly Kit[], scope: Scope): Values {
   const stored = parseSteps(saved[STEPS_KEY]);
   return {
     known: Object.fromEntries(storedKnown(scope, saved).map((key) => [key, toField((SPECS[key] as Spec).kind, saved[key] ?? '')])),
     steps: scope.steps
       ? Object.fromEntries(
-          features.map((f) => {
+          kits.map((f) => {
             const value = stored[f.id];
             return [f.id, typeof value === 'number' ? value : typeof value === 'string' ? whole(value) : f.default_max_steps];
           }),
@@ -227,7 +236,7 @@ const jsonObject = z.string().refine((text) => {
   }
 }, 'Enter a JSON object, such as {"acme/app": "ghcr.io/acme/runner:1"}.');
 
-export function schemaFor(saved: Settings, features: readonly Feature[], scope: Scope) {
+export function schemaFor(saved: Settings, kits: readonly Kit[], scope: Scope) {
   const known = Object.fromEntries(
     storedKnown(scope, saved).map((key) => {
       const spec = SPECS[key] as Spec;
@@ -237,7 +246,7 @@ export function schemaFor(saved: Settings, features: readonly Feature[], scope: 
       ];
     }),
   );
-  const steps = scope.steps ? Object.fromEntries(features.map((f) => [f.id, numberSchema({ kind: 'count', min: 5, max: 500, unit: 'steps' })])) : {};
+  const steps = scope.steps ? Object.fromEntries(kits.map((f) => [f.id, numberSchema({ kind: 'count', min: 5, max: 500, unit: 'turns' })])) : {};
   return z.object({
     known: z.object(known),
     steps: z.object(steps),
@@ -246,18 +255,18 @@ export function schemaFor(saved: Settings, features: readonly Feature[], scope: 
 }
 
 /** Only what differs from what is stored, as the backend's texts; durations compare by length, so "1m" equals "1m0s". */
-export function changes(values: Values, saved: Settings, features: readonly Feature[], scope: Scope): Settings {
-  const base = toValues(saved, features, scope);
+export function changes(values: Values, saved: Settings, kits: readonly Kit[], scope: Scope): Settings {
+  const base = toValues(saved, kits, scope);
   const body: Settings = {};
   for (const [key, value] of Object.entries(values.known)) {
     const spec = SPECS[key];
     if (spec && value !== base.known[key]) body[key] = toText(spec.kind, value);
   }
   for (const [key, value] of Object.entries(values.other)) if (value !== saved[key]) body[key] = value;
-  if (scope.steps && features.some((f) => values.steps[f.id] !== base.steps[f.id])) {
-    // Features at their default leave the map; ones this page does not know stay as stored.
+  if (scope.steps && kits.some((f) => values.steps[f.id] !== base.steps[f.id])) {
+    // Kits at their default leave the map; ones this page does not know stay as stored.
     const map = parseSteps(saved[STEPS_KEY]);
-    for (const f of features) {
+    for (const f of kits) {
       if (values.steps[f.id] === f.default_max_steps) delete map[f.id];
       else map[f.id] = values.steps[f.id];
     }

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/agent"
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 )
 
@@ -65,18 +65,18 @@ func Run(ctx context.Context, c Config) error {
 		return api.PostResult(ctx, jobapi.ResultEnvelope{Status: jobapi.StatusIncomplete, Stop: kind, ErrorKind: kind, Detail: detail})
 	}
 
-	kit, ok := featurekit.Lookup(spec.Feature)
+	k, ok := kit.Lookup(spec.Kit)
 	if !ok {
-		return incomplete(jobapi.ErrorAgent, "this runner image does not know the feature "+spec.Feature+"; update the runner image")
+		return incomplete(jobapi.ErrorAgent, "this runner image does not know the kit "+spec.Kit+"; update the runner image")
 	}
 
 	schema := spec.ResultSchema
 	if len(schema) == 0 {
-		schema = kit.Schema()
+		schema = k.Schema()
 	}
 	// The decision model goes first and needs no checkout: when it settles
 	// the whole result, the job is done in seconds.
-	dec := decide(ctx, api, spec, kit, event)
+	dec := decide(ctx, api, spec, k, event)
 	if dec != nil && dec.Complete {
 		res, err := dec.result(nil, schema)
 		if err == nil {
@@ -94,25 +94,38 @@ func Run(ctx context.Context, c Config) error {
 		dec = nil
 	}
 
-	dir := filepath.Join(c.WorkDir, "repo")
-	start := time.Now()
-	err = Checkout(ctx, spec.Repo, dir)
-	// The token was only needed for the fetch; nothing later may see it.
-	spec.Repo.CloneToken = ""
-	if err != nil {
-		return incomplete(jobapi.ErrorWorkspace, "checkout failed: "+err.Error())
-	}
-	event(fmt.Sprintf("Checked out %s at %s in %s.", spec.Repo.FullName, featurekit.ShortSHA(spec.Repo.HeadSHA), time.Since(start).Round(time.Second)))
+	var (
+		dir   string
+		tools []agent.Tool
+		run   runInfo
+		ws    kit.Workspace
+	)
+	if spec.Workspace == jobapi.WorkspaceNone {
+		// Nothing to check out and nothing to read: the agent gets only its
+		// finish tool, whatever tool set the spec names.
+		spec.Repo = jobapi.Repo{}
+		event("No workspace: the agent works on its prompt alone.")
+	} else {
+		dir = filepath.Join(c.WorkDir, "repo")
+		start := time.Now()
+		err = Checkout(ctx, spec.Repo, dir)
+		// The token was only needed for the fetch; nothing later may see it.
+		spec.Repo.CloneToken = ""
+		if err != nil {
+			return incomplete(jobapi.ErrorWorkspace, "checkout failed: "+err.Error())
+		}
+		event(fmt.Sprintf("Checked out %s at %s in %s.", spec.Repo.FullName, kit.ShortSHA12(spec.Repo.HeadSHA), time.Since(start).Round(time.Second)))
 
-	tools, run, err := buildTools(ctx, spec, dir, c, api.Token(), event)
-	if err != nil {
-		return incomplete(jobapi.ErrorWorkspace, "preparing the tools failed: "+err.Error())
+		tools, run, err = buildTools(ctx, spec, dir, c, api.Token(), event)
+		if err != nil {
+			return incomplete(jobapi.ErrorWorkspace, "preparing the tools failed: "+err.Error())
+		}
+		defer agent.CloseAll(tools)
+		ws = kit.Workspace{Dir: dir, Git: Git(dir), RunTool: run.offered, RunNetwork: run.network, Setup: run.setup}
 	}
-	defer agent.CloseAll(tools)
 	runTool := run.offered
 
-	prompt, err := kit.Prompt(ctx, spec, featurekit.Workspace{Dir: dir, Git: Git(dir), RunTool: runTool,
-		RunNetwork: run.network, Setup: run.setup})
+	prompt, err := k.Prompt(ctx, spec, ws)
 	if err != nil {
 		return incomplete(jobapi.ErrorAgent, "building the prompt failed: "+err.Error())
 	}
@@ -122,7 +135,7 @@ func Run(ctx context.Context, c Config) error {
 	client := llm.New(llm.Config{BaseURL: api.LLMBaseURL(), APIKey: api.Token(), Model: spec.Model, HTTPClient: c.HTTPClient})
 	loop := &agent.Loop{
 		Client: client, Model: spec.Model, System: prompt.System, User: prompt.User,
-		Tools: tools, ResultSchema: featurekit.AgentSchema(schema), Logger: log,
+		Tools: tools, ResultSchema: kit.AgentSchema(schema), Logger: log,
 		Limits: agent.Limits{
 			MaxSteps: spec.Limits.MaxSteps, ContextTokens: spec.Limits.ContextTokens,
 			MaxCompletionTokens: spec.Limits.MaxCompletionTokens, MaxTotalTokens: spec.Limits.MaxTotalTokens,
@@ -138,7 +151,7 @@ func Run(ctx context.Context, c Config) error {
 	env.Transcript.RunTool = runTool
 	event(fmt.Sprintf("Agent ended: %s after %d steps.", out.Stop, out.Transcript.Steps))
 	if env.Status == jobapi.StatusCompleted {
-		env.Result = featurekit.StripDecisions(env.Result)
+		env.Result = kit.StripDecisions(env.Result)
 		if dec != nil {
 			// The decision model wins over the agent for what it decided,
 			// whatever the agent returned for those fields.
@@ -250,10 +263,10 @@ type runInfo struct {
 	edits *workTree
 	// offered is true when the run tool is among the tools.
 	offered bool
-	// network is featurekit.RunNetworkLoopback or RunNetworkNone.
+	// network is kit.RunNetworkLoopback or RunNetworkNone.
 	network string
 	// setup is the setup command's result, nil without one.
-	setup *featurekit.SetupRun
+	setup *kit.SetupRun
 }
 
 // buildTools maps the spec's tool set onto agent tools. The run tool is
@@ -309,9 +322,9 @@ func buildTools(ctx context.Context, spec jobapi.Spec, dir string, c Config, ses
 	// Commands never see either token (their environment is built from
 	// scratch), but output that quotes one is scrubbed all the same.
 	lim.Secrets = append(lim.Secrets, session)
-	info := runInfo{offered: true, network: featurekit.RunNetworkNone}
+	info := runInfo{offered: true, network: kit.RunNetworkNone}
 	if conf.Loopback() {
-		info.network = featurekit.RunNetworkLoopback
+		info.network = kit.RunNetworkLoopback
 	}
 	if r := spec.Reproduction; r != nil && strings.TrimSpace(r.SetupCommand) != "" {
 		setup, used, err := runSetup(ctx, dir, lim, conf, r.SetupCommand)
@@ -341,7 +354,7 @@ func buildTools(ctx context.Context, spec jobapi.Spec, dir string, c Config, ses
 // runSetup runs the repository's setup command once through the run tool,
 // with the container's network, and returns its output and the time it
 // took. It only fails when the job itself is cancelled.
-func runSetup(ctx context.Context, dir string, lim agent.RunLimits, conf *Confinement, command string) (*featurekit.SetupRun, time.Duration, error) {
+func runSetup(ctx context.Context, dir string, lim agent.RunLimits, conf *Confinement, command string) (*kit.SetupRun, time.Duration, error) {
 	lim.Launcher = conf.Argv(NetworkHost)
 	tools, err := agent.WithRun(dir, lim)
 	if err != nil {
@@ -365,7 +378,7 @@ func runSetup(ctx context.Context, dir string, lim agent.RunLimits, conf *Confin
 		}
 		out = "[the setup command could not be run: " + err.Error() + "]"
 	}
-	return &featurekit.SetupRun{Output: out, Seconds: int(used.Round(time.Second) / time.Second)}, used, nil
+	return &kit.SetupRun{Output: out, Seconds: int(used.Round(time.Second) / time.Second)}, used, nil
 }
 
 func findTool(tools []agent.Tool, name string) agent.Tool {

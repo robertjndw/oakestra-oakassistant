@@ -1,0 +1,60 @@
+# Pull request review: a review when someone asks for one, through a review
+# request for the assistant's handle or "/oak review" on a pull request, at
+# most once per head commit. Only open pull requests are reviewed. It never
+# approves; with request_changes off (the default) it never requests changes
+# either.
+#
+# To review every pull request without being asked, add these events to the
+# repository trigger:
+#
+#   - event: pull.opened
+#   - event: pull.reopened
+#   - event: pull.ready_for_review
+#   - event: pull.head_changed
+#
+# A draft is then only reviewed when somebody asked (a review request, the
+# command or a manual run). That is the any part of the condition; it has no
+# effect while only those events start the workflow. Delete it to review
+# drafts automatically too.
+#
+# request_changes is a setting because the review step and review.post share
+# it: the model is told what its verdict does.
+name: Pull request review
+description: Reviews a pull request at its head commit when someone asks, with inline comments. Never approves.
+settings:
+  request_changes:
+    value: false
+    type: boolean
+    label: Allow "Request changes"
+    help: Lets the assistant mark a review as "Request changes" when it finds problems. Switched off, it only comments.
+    group: Review
+triggers:
+  - repository:
+      repositories: []
+      events:
+      - event: pull.review_requested
+      - command: review
+        on: pull
+once_per: head
+if_running: replace
+if:
+  all:
+    - field: item.by_assistant
+      is: false
+    - field: item.state
+      is: open
+    - any:
+        - field: event.name
+          in: [pull.review_requested, comment.created, manual]
+        - field: item.draft
+          is: false
+steps:
+  - id: review
+    uses: review.run
+    with:
+      request_changes: "{{ settings.request_changes }}"
+  - id: post
+    uses: review.post
+    with:
+      review: "{{ steps.review.result }}"
+      request_changes: "{{ settings.request_changes }}"

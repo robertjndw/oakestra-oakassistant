@@ -1,28 +1,10 @@
-// Shapes of the admin API (internal/api). Where this file and the backend differ, the backend wins.
+// Shapes of the admin API, copied from the Go handlers in internal/api: the handlers are the reference, so
+// change them first and this file after.
 
 export interface Me {
   username: string;
   admin: boolean;
 }
-
-export type Mode = 'off' | 'suggest' | 'apply';
-
-export interface Feature {
-  /** Known ids are listed for convenience; the backend registry may add more. */
-  id: 'pr_review' | 'issue_triage' | 'bug_enrichment' | 'fix_issue' | (string & {});
-  label: string;
-  description: string;
-  modes: Mode[];
-  /** Every option at its default; empty for a feature without options. */
-  default_options?: FeatureOptions;
-  /** Steps (model turns) a job of this feature may take unless the settings say otherwise. */
-  default_max_steps: number;
-  /** The feature can run on what a repository had before it was watched (`/backfill/{feature}`). */
-  backfill?: boolean;
-}
-
-/** A feature's options object. An absent key means the feature's default. */
-export type FeatureOptions = Record<string, unknown>;
 
 /** One line of a verification: what was looked at and, when it failed, how to fix it. */
 export interface Check {
@@ -59,8 +41,6 @@ export interface Platform {
   secret: PlatformSecret;
   /** Whether the stand-in account field is offered. */
   handle: boolean;
-  /** Whether the registration routes work for this platform. */
-  registration: boolean;
 }
 
 export interface Connection {
@@ -147,8 +127,8 @@ export interface Repository {
   owner: string;
   name: string;
   enabled: boolean;
-  /** Keyed by Feature.id. `options` is `{}` while nothing is stored: every key is at its default. */
-  features: Record<string, { mode: Mode; options: FeatureOptions }>;
+  /** The workflows whose current version listens here. */
+  workflows: WorkflowRef[];
   poll_interval_seconds?: number;
   reproduction_enabled: boolean;
   setup_command: string;
@@ -158,7 +138,7 @@ export interface Repository {
   placement_node: string;
   /** Empty means the default endpoint. */
   llm_endpoint_id?: string;
-  /** Empty means the endpoint's model for the feature. */
+  /** Empty means the endpoint's model for the step type. */
   model: string;
   /** Unix milliseconds. */
   last_polled_at?: number;
@@ -167,18 +147,9 @@ export interface Repository {
   updated_at: number;
 }
 
-export interface RepositoryCreate {
-  connection_id: string;
-  full_name: string;
-  features?: Record<string, { mode: Mode }>;
-  enabled?: boolean;
-}
-
 /** PATCH body; `null` for the two nullable fields clears them back to the default. */
 export interface RepositoryPatch {
   enabled?: boolean;
-  /** Either field alone is fine; `options: null` resets the options to the defaults. */
-  features?: Record<string, { mode?: Mode; options?: FeatureOptions | null }>;
   poll_interval_seconds?: number | null;
   /** An empty string selects the default endpoint. */
   llm_endpoint_id?: string | null;
@@ -196,8 +167,8 @@ export interface LLMEndpoint {
   name: string;
   base_url: string;
   default_model: string;
-  /** Model override per feature id. */
-  feature_models: Record<string, string>;
+  /** Model override per runner kit id (the step type's kit, such as review). */
+  kit_models: Record<string, string>;
   is_default: boolean;
   /** The key itself is never returned. */
   has_api_key: boolean;
@@ -249,7 +220,7 @@ export interface LLMEndpointInput {
   api_key?: string;
   /** Empty only together with a decision model (a decisions-only server). */
   default_model: string;
-  feature_models?: Record<string, string>;
+  kit_models?: Record<string, string>;
   is_default?: boolean;
   /** Empty clears it. */
   decision_model?: string;
@@ -266,7 +237,6 @@ export type JobState =
   | 'queued'
   | 'launching'
   | 'running'
-  | 'publishing'
   | 'done'
   | 'failed'
   | 'cancelled';
@@ -303,12 +273,16 @@ export type JobPhase = 'plan' | 'implement' | 'feedback' | '';
 
 export interface Job {
   id: string;
-  repository_id: string;
-  /** Feature.id. */
-  feature: string;
-  /** fix_issue only: which step of the fix this job is. */
+  /** Null for a job of a run that has no repository. */
+  repository_id: string | null;
+  /** The runner kit: review, triage, enrich, fix or agent. */
+  kit: string;
+  /** The run of a workflow this job belongs to; absent on old jobs of the removed features. */
+  run_id?: string;
+  /** fix only: which step of the fix this job is. */
   phase?: JobPhase;
-  subject: JobSubject;
+  /** Null for a job of a run that has no item. */
+  subject: JobSubject | null;
   state: JobState;
   error?: string;
   error_kind?: JobErrorKind;
@@ -318,7 +292,6 @@ export interface Job {
   started_at?: number;
   finished_at?: number;
   dry_run: boolean;
-  mode?: Mode;
   head_sha?: string;
   attempt: number;
   model?: string;
@@ -371,8 +344,6 @@ export interface Preview {
   posted: boolean;
   already_posted?: boolean;
   url?: string;
-  /** The body was rendered but left out on purpose by the repository's options; other changes were still made. */
-  no_comment?: boolean;
   notes?: string[];
   /** Pull request and feedback: what the change touches. */
   files?: PreviewFile[];
@@ -410,63 +381,12 @@ export interface JobDetail extends Job {
   events: JobEvent[];
 }
 
-export interface JobFilter {
-  repositoryId?: string;
-  state?: JobState;
-}
-
 /** A label of a repository as the forge has it now. */
 export interface RepositoryLabel {
   name: string;
   /** Six hex digits without "#", or empty when the forge gave none. */
   color: string;
   description: string;
-}
-
-/** Where an existing issue stands for a backfill: only `new` and `failed` can be queued. */
-export type BackfillStatus = 'new' | 'failed' | 'active' | 'done';
-
-export interface BackfillItem {
-  number: number;
-  title: string;
-  url: string;
-  author: string;
-  labels: string[];
-  created_at: number;
-  status: BackfillStatus;
-  /** The job behind the status, absent for `new`. */
-  job_id?: string;
-}
-
-export interface BackfillPlan {
-  feature: string;
-  /** The repository's mode of the feature; `off` only takes dry runs. */
-  mode: Mode;
-  /** The forge's listing stopped at its cap, so older issues are missing. */
-  truncated: boolean;
-  /** The most numbers one request may queue. */
-  max_batch: number;
-  /** Newest first. */
-  items: BackfillItem[];
-}
-
-export interface BackfillInput {
-  repositoryId: string;
-  feature: string;
-  numbers: number[];
-  dry_run: boolean;
-}
-
-export interface BackfillResult {
-  queued: Job[];
-  skipped: { number: number; reason: string }[];
-}
-
-export interface RunJobInput {
-  repository_id: string;
-  feature: string;
-  number: number;
-  dry_run: boolean;
 }
 
 export type SetupStepId =
@@ -476,7 +396,7 @@ export type SetupStepId =
   | 'forge_access'
   | 'llm_endpoint'
   | 'decision_model'
-  | 'repository'
+  | 'workflow'
   | 'test_run'
   | (string & {});
 
@@ -485,8 +405,6 @@ export type SetupStatus = 'done' | 'todo' | 'failing' | 'blocked';
 export interface SetupAction {
   kind: string;
   label?: string;
-  method?: string;
-  route?: string;
   /** The platform the action belongs to. */
   platform?: string;
   /** For `install`: the page on the forge where the installation happens. */
@@ -552,8 +470,8 @@ export interface TriageOutcomeSummary {
   by_depth: { fast?: TriageDepthOutcomes; thorough?: TriageDepthOutcomes };
 }
 
+/** What the triage panel shows: one window of a workflow's outcomes with the period it covers. */
 export interface TriageOutcomes {
-  feature: string;
   days: number;
   /** Each triage is checked once, this many days after it was posted. */
   delay_days: number;
@@ -563,7 +481,544 @@ export interface TriageOutcomes {
   summary: TriageOutcomeSummary | null;
 }
 
-/** The backend's error envelope. */
-export interface ErrorBody {
-  error?: { code?: string; message?: string; details?: Record<string, unknown> };
+// Workflows. A definition is edited as the backend's canonical JSON; only the parts the settings form
+// and the pickers read are typed, the rest passes through untouched.
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+export interface Match {
+  /** Names a trigger so its webhook address or schedule survives edits. */
+  id?: string;
+  event?: string;
+  command?: string;
+  on?: string;
+  of?: string;
+  from?: string[];
+  early?: boolean;
+  once_per?: string;
+  /** What an event type with inputs needs (cron, secret, form fields). */
+  with?: Record<string, Json>;
+  [key: string]: Json | undefined;
+}
+
+export type Cases = Record<string, Match[]>;
+
+/** Where a repository trigger listens and what it listens for. */
+export interface RepositoryTrigger {
+  /** `connection:owner/name`; empty in a draft or a template. */
+  repositories: string[];
+  /** The events and commands that start a run, as matchers without id and with. */
+  events: Match[];
+}
+
+/**
+ * One trigger node: either `repository` (repositories and the events inside them) or `event` (an
+ * event without an item: webhook, schedule, manual). `id` and `if` may stand next to either.
+ */
+export interface Trigger {
+  id?: string;
+  repository?: RepositoryTrigger;
+  event?: string;
+  /** What an event type with inputs needs (cron, secret, form fields). */
+  with?: Record<string, Json>;
+  [key: string]: unknown;
+}
+
+export interface Condition {
+  all?: Condition[];
+  any?: Condition[];
+  not?: Condition;
+  field?: string;
+  is?: Json;
+  in?: Json[];
+  contains?: Json;
+  ask?: string;
+  [key: string]: Json | Condition | Condition[] | undefined;
+}
+
+/** One arm of a branch: the first whose `if` holds runs. */
+export interface BranchCase {
+  name: string;
+  if?: Condition;
+  steps: WorkflowStep[];
+}
+
+/** One lane of a parallel block; all lanes must finish. */
+export interface ParallelLane {
+  name: string;
+  steps: WorkflowStep[];
+}
+
+export interface WorkflowStep {
+  id?: string;
+  uses?: string;
+  with?: Record<string, Json>;
+  if?: Condition;
+  wait?: { for: Cases; timeout: string; on_timeout?: string; message?: string };
+  /** A pause: a whole number plus m, h or d (`2h`), or a template built from settings (`{{ settings.hours }}h`). */
+  delay?: string;
+  repeat?: { max: number; until?: Condition; cancel_on?: Cases; steps: WorkflowStep[] };
+  end?: { state: string; outcome?: string; reason?: string };
+  branch?: { cases: BranchCase[]; else?: WorkflowStep[] };
+  parallel?: { lanes: ParallelLane[] };
+  on_failure?: string;
+  [key: string]: unknown;
+}
+
+export interface WorkflowDefinition {
+  name: string;
+  description?: string;
+  triggers: Trigger[];
+  once_per?: string;
+  if_running?: string;
+  cancel_on?: Cases;
+  if?: Condition;
+  steps: WorkflowStep[];
+  finally?: WorkflowStep[];
+  allow_private_to_public?: boolean;
+  [key: string]: unknown;
+}
+
+export interface WorkflowRef {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+/** A trigger without an item as the workflow page shows it. The secret itself is never returned. */
+export interface TriggerInfo {
+  /** The trigger's id, else its event and place (`webhook.received#0`). It may hold `#`. */
+  key: string;
+  event: string;
+  /** The address a webhook is called at; absent for other triggers or when the server knows no public address. */
+  url?: string;
+  has_secret: boolean;
+  needs_secret: boolean;
+  min_secret?: number;
+  next_due_at?: number;
+  last_error?: string;
+  last_fired_at?: number;
+}
+
+export interface Workflow {
+  id: string;
+  /** Only the triggers without an item (webhook, schedule, manual); empty or absent otherwise. */
+  triggers?: TriggerInfo[];
+  name: string;
+  description: string;
+  enabled: boolean;
+  version: number;
+  definition: WorkflowDefinition;
+  /** As written in the definition: `connection:owner/name`. */
+  repositories: string[];
+  /** What the references resolved to. */
+  repository_ids: string[];
+  created_at: number;
+  updated_at: number;
+}
+
+/** What a save answers: the workflow as stored, with what the server found worth saying. */
+export interface WorkflowSaved extends Workflow {
+  warnings: string[];
+}
+
+export interface WorkflowVersion {
+  version: number;
+  definition: WorkflowDefinition;
+  created_by: string;
+  created_at: number;
+}
+
+export interface WorkflowTemplate {
+  id: string;
+  name: string;
+  description: string;
+  /** The domain it is listed under (Code, Issues, ...); absent from older servers. */
+  category?: string;
+  yaml: string;
+  definition: WorkflowDefinition;
+}
+
+export interface Problem {
+  path: string;
+  message: string;
+}
+
+export interface Validation {
+  problems: Problem[];
+  warnings: string[];
+  /** The canonical definition, present whenever the text could be decoded, even with problems. */
+  definition?: WorkflowDefinition;
+  /** The same as YAML, under the same condition. */
+  yaml?: string;
+}
+
+export interface AssistMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** Oldest first, the last one the user's. The server keeps no conversation, so every turn carries all of it. */
+export interface AssistRequest {
+  messages: AssistMessage[];
+  /** The draft or the last proposal, which a follow-up changes. */
+  definition?: WorkflowDefinition;
+}
+
+export interface AssistQuestion {
+  topic?: string;
+  question: string;
+  /** What the assistant went with in its draft; leaving the question alone keeps it. */
+  assumption?: string;
+  options?: string[];
+  /** The trigger or step the question is about, such as `steps[1]`. */
+  path?: string;
+}
+
+export interface AssistReply {
+  message: string;
+  /** Missing when the assistant only asked. May still have problems after its last repair round. */
+  definition?: WorkflowDefinition;
+  yaml?: string;
+  questions: AssistQuestion[];
+  problems: Problem[];
+  warnings: string[];
+  attempts: number;
+  model: string;
+}
+
+export interface CatalogInput {
+  name: string;
+  type: string;
+  description: string;
+  required?: boolean;
+  default?: Json;
+  literal?: boolean;
+  fenced?: boolean;
+  verbatim?: boolean;
+  enum?: string[];
+  min?: number;
+  max?: number;
+  max_length?: number;
+  max_items?: number;
+  format?: string;
+  /** A key of what the step writes: two steps in different lanes of one parallel may not give it the same value. */
+  exclusive?: boolean;
+}
+
+/** One typed output of a step type or field of an object type, read as `steps.<id>.<name>`. */
+export interface CatalogOutput {
+  name: string;
+  type: string;
+  description: string;
+  enum?: string[];
+  rendered?: boolean;
+}
+
+export interface CatalogStep {
+  id: string;
+  kind: 'agent' | 'action' | (string & {});
+  title?: string;
+  /** Groups the palette. */
+  category: string;
+  /** A lucide icon name. */
+  icon?: string;
+  description: string;
+  /** What the step needs to run: an `item`, a `repository`, or nothing. */
+  needs?: 'item' | 'repository' | (string & {});
+  kit?: string;
+  reads?: boolean;
+  writes?: boolean;
+  /** Does more on the forge than write comments: adds labels, assigns, opens pull requests. */
+  changes?: boolean;
+  inputs: CatalogInput[];
+  outputs?: CatalogOutput[];
+  outcomes?: string[];
+  dynamic_output?: string;
+  /** Ready-made ways to use the step type, each a set of inputs the author then edits. */
+  presets?: CatalogPreset[];
+}
+
+export interface CatalogPreset {
+  id: string;
+  title: string;
+  description: string;
+  icon?: string;
+  with: Record<string, Json>;
+}
+
+/** A tab of the step palette: the step categories it holds, in order. */
+export interface CatalogGroup {
+  id: string;
+  title: string;
+  categories: string[];
+}
+
+export interface CatalogEvent {
+  name: string;
+  title?: string;
+  category?: string;
+  icon?: string;
+  description: string;
+  forge_event?: string;
+  item?: string;
+  sender?: boolean;
+  watched?: boolean;
+  target?: string;
+  rerun?: boolean;
+  /** Where it comes from: repository, workflow, webhook, schedule, manual or dashboard. Only the first two have an issue or pull request. */
+  source?: string;
+  inputs?: CatalogInput[];
+  /** What event.* holds in a run of an event without an item. */
+  fields?: CatalogOutput[];
+  /** A trigger on it must have an id, because something outside the definition belongs to it. */
+  needs_id?: boolean;
+  /** Answered with a button on the run's page: only in a wait's cases, without of or from. */
+  dashboard?: boolean;
+}
+
+/** What a builder offers as a trigger node: Repository first, then one per trigger without an item. */
+export interface CatalogTrigger {
+  id: string;
+  title: string;
+  description: string;
+  icon?: string;
+  category: string;
+  /** The event types this node starts runs on. */
+  events: string[];
+  /** What has to exist before it can be used. */
+  requires?: 'connection' | (string & {});
+}
+
+export interface Catalog {
+  triggers: CatalogTrigger[];
+  events: CatalogEvent[];
+  steps: CatalogStep[];
+  groups: CatalogGroup[];
+  types: { name: string; description: string; fields?: CatalogOutput[] }[];
+  settings?: { name: string; description: string; max_length?: number; max_items?: number }[];
+}
+
+export type RunState = 'running' | 'waiting' | 'done' | 'skipped' | 'failed' | 'cancelled';
+
+export interface RunItem {
+  kind: 'issue' | 'pull' | (string & {});
+  number: number;
+  title: string;
+  url: string;
+}
+
+/** What the model that decided a condition answered, kept before anything acted on it. */
+export interface RunDecision {
+  yes: boolean;
+  probability: number;
+  reason?: string;
+  source?: string;
+  model?: string;
+  fallback?: boolean;
+}
+
+/** What started a run; the server always says. */
+export interface RunStartedBy {
+  kind: 'event' | 'command' | 'webhook' | 'schedule' | 'manual' | 'workflow' | 'backfill' | (string & {});
+  name: string;
+  /** The id of the webhook, schedule or manual trigger of the workflow, for those kinds. */
+  trigger?: string;
+}
+
+export interface Run {
+  id: string;
+  workflow_id: string;
+  workflow_name: string;
+  version: number;
+  /** Empty for a run of a workflow without an item. */
+  repository_id: string;
+  item: RunItem | null;
+  /** The event that started the run; for a run without an item, the one thing that says what it was about. */
+  trigger_event?: string;
+  started_by: RunStartedBy;
+  state: RunState;
+  finally_state?: string;
+  outcome?: string;
+  reason?: string;
+  end_step?: string;
+  note?: string;
+  problem?: string;
+  problem_since?: number;
+  decisions: Record<string, RunDecision>;
+  automatic: boolean;
+  author?: string;
+  dry_run: boolean;
+  parent_run_id?: string;
+  created_at: number;
+  updated_at: number;
+  ended_at?: number;
+}
+
+export type RunStepState = 'pending' | 'running' | 'waiting' | 'done' | 'skipped' | 'failed' | 'cancelled' | (string & {});
+
+export interface RunWait {
+  cases: Cases;
+  timeout: string;
+  on_timeout: string;
+  /** The wait's message, rendered when it opened. Plain text that may carry what a model or a webhook wrote. */
+  message?: string;
+  /** The cases an admin answers with a button on the run's page, sorted. */
+  answers?: string[];
+}
+
+/** An admin's answer to an open wait from the run's page. */
+export interface RunAnswer {
+  /** The wait's step id. */
+  step: string;
+  case: string;
+  note?: string;
+}
+
+export interface RunStep {
+  id: string;
+  /** `steps[2].repeat.steps[0]` or `finally[1]`. */
+  path: string;
+  /** Which round of a repeat, as text; absent outside repeats. */
+  iteration?: string;
+  step_id?: string;
+  kind: string;
+  uses?: string;
+  state: RunStepState;
+  outcome?: string;
+  outputs: Record<string, unknown>;
+  event?: Record<string, unknown>;
+  preview?: Preview;
+  inputs?: Record<string, unknown>;
+  error?: string;
+  note?: string;
+  attempt: number;
+  job_id?: string;
+  deadline?: number;
+  waits_for?: RunWait;
+  started_at: number;
+  finished_at?: number;
+}
+
+export interface RunDetail extends Run {
+  steps: RunStep[];
+}
+
+export interface RunFilter {
+  repositoryId?: string;
+  workflowId?: string;
+  state?: RunState;
+}
+
+export interface StartRunInput {
+  workflowId: string;
+  repository_id: string;
+  kind: 'issue' | 'pull';
+  number: number;
+  dry_run: boolean;
+}
+
+/** A run of a workflow without an item: from a trigger's key, a form's inputs or a sample webhook body. */
+export interface StartItemLessRunInput {
+  workflowId: string;
+  trigger?: string;
+  inputs?: Record<string, Json>;
+  body?: Json;
+  dry_run: boolean;
+}
+
+/** One refused field of a manual run: `inputs.<name>`, `body` or `trigger`. */
+export interface FieldProblem {
+  field: string;
+  message: string;
+}
+
+/** Where an existing issue stands for a backfill: only `new` and `failed` can be started. */
+export type BackfillStatus = 'new' | 'failed' | 'active' | 'done';
+
+export interface BackfillItem {
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  labels: string[];
+  created_at: number;
+  status: BackfillStatus;
+  /** The run behind the status, absent for `new`. */
+  run_id?: string;
+}
+
+export interface BackfillPlan {
+  workflow_id: string;
+  repository_id: string;
+  /** The forge's listing stopped at its cap, so older issues are missing. */
+  truncated: boolean;
+  /** The most numbers one request may start. */
+  max_batch: number;
+  /** Newest first. */
+  items: BackfillItem[];
+}
+
+export interface BackfillInput {
+  workflowId: string;
+  repository_id: string;
+  numbers: number[];
+  dry_run: boolean;
+}
+
+export interface BackfillResult {
+  started: Run[];
+  skipped: { number: number; reason: string }[];
+}
+
+export interface OutcomeWindow {
+  step_id: string;
+  uses: string;
+  checked: number;
+  pending: number;
+  /** The step type's aggregate; null when nothing counts. For triage it is a TriageOutcomeSummary. */
+  summary: unknown;
+}
+
+export interface WorkflowOutcomes {
+  workflow_id: string;
+  repository_id: string;
+  days: number;
+  delay_days: number;
+  windows: OutcomeWindow[];
+}
+
+export type IntegrationKind = 'http' | 'slack' | 'mattermost' | 'discord';
+export type IntegrationAuth = 'none' | 'bearer' | 'basic' | 'header';
+
+/** The secret itself is never returned; for a chat kind base_url is only the webhook's scheme and host. */
+export interface Integration {
+  id: string;
+  name: string;
+  kind: IntegrationKind;
+  base_url: string;
+  auth: IntegrationAuth;
+  username: string;
+  header_name: string;
+  has_secret: boolean;
+  allow_private_network: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface IntegrationInput {
+  name: string;
+  kind: IntegrationKind;
+  base_url?: string;
+  auth?: IntegrationAuth;
+  username?: string;
+  header_name?: string;
+  secret?: string;
+  allow_private_network?: boolean;
+}
+
+export interface IntegrationTestResult {
+  ok: boolean;
+  status?: number;
+  message: string;
 }

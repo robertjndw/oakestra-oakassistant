@@ -1,0 +1,55 @@
+{
+  "name": "Task to pull request",
+  "description": "Does a task from a form in a repository and proposes the result as a draft pull request.",
+  "settings": {
+    "repository": {
+      "value": "github:your-org/your-repo",
+      "type": "text",
+      "label": "Repository",
+      "help": "The repository the task is done in, as account:owner/name."
+    }
+  },
+  "triggers": [
+    {
+      "id": "task",
+      "event": "manual.started",
+      "with": {
+        "fields": {
+          "task": {
+            "label": "Task",
+            "max_length": 4000,
+            "required": true,
+            "type": "longtext"
+          }
+        }
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "work",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "summary": "string",
+          "title": "string"
+        },
+        "prompt": "Do this task in the repository, with the smallest change that does it properly, and change nothing else:\n\n{{ event.inputs.task }}\n\nThen give a pull request title and a summary of what you changed and why.",
+        "repository": "{{ settings.repository }}",
+        "tools": "edit"
+      }
+    },
+    {
+      "id": "pull",
+      "uses": "forge.open_pull",
+      "with": {
+        "body": "{{ steps.work.output.summary }}",
+        "changes": "{{ steps.work.changes }}",
+        "repository": "{{ settings.repository }}",
+        "title": "{{ steps.work.output.title }}"
+      }
+    }
+  ]
+}

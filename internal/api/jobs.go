@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
@@ -20,23 +18,12 @@ type JobService interface {
 	List(ctx context.Context, f jobs.Filter) ([]jobs.Job, error)
 	Get(ctx context.Context, id string) (jobs.Job, error)
 	Events(ctx context.Context, id string) ([]jobs.Event, error)
-	Trigger(ctx context.Context, req jobs.ManualRequest) (jobs.Job, bool, error)
-	Retry(ctx context.Context, id string) (jobs.Job, error)
 	Cancel(ctx context.Context, id, reason string) (jobs.Job, error)
-	// Outcomes reads the checked outcomes of a repository's feature jobs
-	// published since a time; it never calls the forge.
-	Outcomes(ctx context.Context, repoID, feature string, since time.Time) (jobs.OutcomeWindow, error)
-	// PlanBackfill and Backfill run a feature on a repository's existing
-	// items; the plan reads the forge, Backfill queues jobs.
-	PlanBackfill(ctx context.Context, repositoryID, feature string) (jobs.BackfillPlan, error)
-	Backfill(ctx context.Context, req jobs.BackfillRequest) (jobs.BackfillResult, error)
 }
 
 func (a *API) jobRoutes(mux *http.ServeMux, write func(string, http.HandlerFunc)) {
 	mux.HandleFunc("GET "+Prefix+"/jobs", a.listJobs)
 	mux.HandleFunc("GET "+Prefix+"/jobs/{id}", a.getJob)
-	write("POST "+Prefix+"/jobs", a.triggerJob)
-	write("POST "+Prefix+"/jobs/{id}/retry", a.retryJob)
 	write("POST "+Prefix+"/jobs/{id}/cancel", a.cancelJob)
 }
 
@@ -56,27 +43,28 @@ type llmUsageJSON struct {
 	Steps int `json:"steps"`
 }
 
-// jobJSON follows the frontend's Job type; the fields after finished_at
-// are extras the type does not declare yet.
+// jobJSON is a job in the list and, with jobDetailJSON, on its own page.
 type jobJSON struct {
 	ID           string `json:"id"`
 	RepositoryID string `json:"repository_id"`
-	Feature      string `json:"feature"`
-	// Phase names the kind of job of a feature whose jobs come in several
-	// (fix_issue: plan, implement, feedback), so the UI can label it.
-	Phase      string         `json:"phase,omitempty"`
-	Subject    jobSubjectJSON `json:"subject"`
-	State      jobs.State     `json:"state"`
-	Error      string         `json:"error,omitempty"`
-	CreatedAt  int64          `json:"created_at"`
-	StartedAt  *int64         `json:"started_at,omitempty"`
-	FinishedAt *int64         `json:"finished_at,omitempty"`
+	// RunID is the workflow run whose step queued the job.
+	RunID string `json:"run_id,omitempty"`
+	Kit   string `json:"kit"`
+	// Phase names the kind of job of a kit whose jobs come in several
+	// (fix: plan, implement, feedback), so the UI can label it.
+	Phase string `json:"phase,omitempty"`
+	// Subject is null for a job of a run without an item.
+	Subject    *jobSubjectJSON `json:"subject"`
+	State      jobs.State      `json:"state"`
+	Error      string          `json:"error,omitempty"`
+	CreatedAt  int64           `json:"created_at"`
+	StartedAt  *int64          `json:"started_at,omitempty"`
+	FinishedAt *int64          `json:"finished_at,omitempty"`
 
-	DryRun  bool          `json:"dry_run"`
-	Mode    features.Mode `json:"mode,omitempty"`
-	HeadSHA string        `json:"head_sha,omitempty"`
-	Attempt int           `json:"attempt"`
-	Model   string        `json:"model,omitempty"`
+	DryRun  bool   `json:"dry_run"`
+	HeadSHA string `json:"head_sha,omitempty"`
+	Attempt int    `json:"attempt"`
+	Model   string `json:"model,omitempty"`
 	// DecisionModel is the decision model the job was given at launch; it
 	// may still have fallen back to the language model (see the events).
 	DecisionModel string       `json:"decision_model,omitempty"`
@@ -95,13 +83,12 @@ type jobEventJSON struct {
 	Message string `json:"message"`
 }
 
-// jobDetailJSON adds what only the detail view shows. result, preview and
+// jobDetailJSON adds what only the detail view shows. result and
 // transcript are stored JSON documents passed through as they are.
 type jobDetailJSON struct {
 	jobJSON
 	Outcome    string          `json:"outcome,omitempty"`
 	Result     json.RawMessage `json:"result,omitempty"`
-	Preview    json.RawMessage `json:"preview,omitempty"`
 	Transcript json.RawMessage `json:"transcript,omitempty"`
 	Events     []jobEventJSON  `json:"events"`
 }
@@ -111,12 +98,16 @@ func jobView(j jobs.Job) jobJSON {
 	if j.Limits.Set() {
 		lim = &j.Limits
 	}
+	var subject *jobSubjectJSON
+	if j.Number != 0 {
+		subject = &jobSubjectJSON{Kind: j.SubjectKind, Number: j.Number, Title: j.SubjectTitle, URL: j.SubjectURL}
+	}
 	return jobJSON{
-		ID: j.ID, RepositoryID: j.RepositoryID, Feature: j.Feature, Phase: j.Phase,
-		Subject: jobSubjectJSON{Kind: j.SubjectKind, Number: j.Number, Title: j.SubjectTitle, URL: j.SubjectURL},
+		ID: j.ID, RepositoryID: j.RepositoryID, Kit: j.Kit, Phase: j.Phase,
+		Subject: subject,
 		State:   j.State, Error: j.Error, CreatedAt: store.Millis(j.CreatedAt),
 		StartedAt: optMillis(j.StartedAt), FinishedAt: optMillis(j.FinishedAt),
-		DryRun: j.DryRun, Mode: j.Mode, HeadSHA: j.HeadSHA, Attempt: j.Attempt, Model: j.Model,
+		DryRun: j.DryRun, HeadSHA: j.HeadSHA, Attempt: j.Attempt, Model: j.Model,
 		DecisionModel: j.DecisionModel,
 		LLMUsage: llmUsageJSON{Requests: j.LLMRequests, PromptTokens: j.LLMPromptTokens, CompletionTokens: j.LLMCompletionTokens,
 			Steps: j.Steps()},
@@ -124,9 +115,28 @@ func jobView(j jobs.Job) jobJSON {
 	}
 }
 
+// withRuns fills in the run of each job that has one.
+func (a *API) withRuns(ctx context.Context, list []jobJSON) error {
+	if a.opts.Engine == nil {
+		return nil
+	}
+	ids := make([]string, len(list))
+	for i := range list {
+		ids[i] = list[i].ID
+	}
+	runs, err := a.opts.Engine.RunsOfJobs(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		list[i].RunID = runs[list[i].ID]
+	}
+	return nil
+}
+
 func (a *API) jobs(w http.ResponseWriter, r *http.Request) (JobService, bool) {
 	if a.opts.Jobs == nil {
-		httpx.WriteError(w, r, httpx.Unavailable("the job system is not running"))
+		httpx.WriteError(w, r, httpx.Unavailable("The job system is not running."))
 		return nil, false
 	}
 	return a.opts.Jobs, true
@@ -139,7 +149,7 @@ func (a *API) listJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	f := jobs.Filter{RepositoryID: r.URL.Query().Get("repository_id"), State: jobs.State(r.URL.Query().Get("state"))}
 	if f.State != "" && !f.State.Valid() {
-		httpx.WriteError(w, r, fieldError("state", "must be one of queued, launching, running, publishing, done, failed, cancelled"))
+		httpx.WriteError(w, r, fieldError("state", "must be one of queued, launching, running, done, failed, cancelled"))
 		return
 	}
 	list, err := js.List(r.Context(), f)
@@ -150,6 +160,10 @@ func (a *API) listJobs(w http.ResponseWriter, r *http.Request) {
 	out := make([]jobJSON, 0, len(list))
 	for _, j := range list {
 		out = append(out, jobView(j))
+	}
+	if err := a.withRuns(r.Context(), out); err != nil {
+		httpx.WriteError(w, r, err)
+		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
@@ -169,67 +183,17 @@ func (a *API) getJob(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	d := jobDetailJSON{jobJSON: jobView(j), Outcome: j.Outcome, Result: j.Result, Preview: j.Preview,
+	view := []jobJSON{jobView(j)}
+	if err := a.withRuns(r.Context(), view); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	d := jobDetailJSON{jobJSON: view[0], Outcome: j.Outcome, Result: j.Result,
 		Transcript: j.Transcript, Events: make([]jobEventJSON, 0, len(evs))}
 	for _, e := range evs {
 		d.Events = append(d.Events, jobEventJSON{Seq: e.Seq, At: store.Millis(e.At), Message: e.Message})
 	}
 	httpx.WriteJSON(w, http.StatusOK, d)
-}
-
-type triggerJobBody struct {
-	RepositoryID string `json:"repository_id"`
-	Feature      string `json:"feature"`
-	Number       int    `json:"number"`
-	DryRun       bool   `json:"dry_run"`
-}
-
-func (a *API) triggerJob(w http.ResponseWriter, r *http.Request) {
-	js, ok := a.jobs(w, r)
-	if !ok {
-		return
-	}
-	var b triggerJobBody
-	if err := httpx.ReadJSON(r, &b); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	switch {
-	case b.RepositoryID == "":
-		httpx.WriteError(w, r, fieldError("repository_id", "is required"))
-		return
-	case b.Feature == "":
-		httpx.WriteError(w, r, fieldError("feature", "is required"))
-		return
-	case b.Number <= 0:
-		httpx.WriteError(w, r, fieldError("number", "must be the number of an issue or pull request"))
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
-	defer cancel()
-	j, created, err := js.Trigger(ctx, jobs.ManualRequest{RepositoryID: b.RepositoryID, Feature: b.Feature, Number: b.Number, DryRun: b.DryRun})
-	if err != nil {
-		httpx.WriteError(w, r, jobError(err))
-		return
-	}
-	status := http.StatusOK
-	if created {
-		status = http.StatusCreated
-	}
-	httpx.WriteJSON(w, status, jobView(j))
-}
-
-func (a *API) retryJob(w http.ResponseWriter, r *http.Request) {
-	js, ok := a.jobs(w, r)
-	if !ok {
-		return
-	}
-	j, err := js.Retry(r.Context(), r.PathValue("id"))
-	if err != nil {
-		httpx.WriteError(w, r, jobError(err))
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, jobView(j))
 }
 
 func (a *API) cancelJob(w http.ResponseWriter, r *http.Request) {
@@ -246,11 +210,16 @@ func (a *API) cancelJob(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, jobError(err))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, jobView(j))
+	view := []jobJSON{jobView(j)}
+	if err := a.withRuns(r.Context(), view); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view[0])
 }
 
-// jobError maps job and trigger errors to HTTP errors; forge failures get
-// the same plain messages as the connection routes.
+// jobError maps job errors to HTTP errors; forge failures get the same
+// plain messages as the connection routes.
 func jobError(err error) error {
 	switch {
 	case errors.Is(err, jobs.ErrNotFound):
@@ -261,16 +230,12 @@ func jobError(err error) error {
 			msg = se.Msg
 		}
 		return httpx.InvalidState("%s", msg)
-	case errors.Is(err, jobs.ErrUnknownFeature), errors.Is(err, features.ErrNotImplemented):
-		return fieldError("feature", "names no feature that can run jobs yet")
-	case errors.Is(err, jobs.ErrFeatureOff):
-		return httpx.InvalidState("the feature is off for this repository; turn it on or ask for a dry run")
 	case errors.Is(err, forge.ErrRepositoryNotFound):
-		return httpx.NotFound("repository not found")
+		return httpx.NotFound("That repository does not exist.")
 	case errors.Is(err, forge.ErrNotFound):
-		return httpx.NotFound("no such issue or pull request for this feature on the forge")
+		return httpx.NotFound("There is no such issue or pull request on the code host.")
 	case errors.Is(err, forge.ErrConnectionNotFound):
-		return httpx.NotFound("the repository's connection does not exist")
+		return httpx.NotFound("The repository's account does not exist.")
 	}
 	if _, ok := forge.AsRateLimit(err); ok {
 		return forgeError(err)

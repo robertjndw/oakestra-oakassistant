@@ -130,6 +130,7 @@ func (c *Client) do(ctx context.Context, method, route string, in, out any) erro
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token())
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set(HeaderCapabilities, strings.Join(Capabilities, ","))
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

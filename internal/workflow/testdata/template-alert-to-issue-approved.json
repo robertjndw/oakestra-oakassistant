@@ -1,0 +1,98 @@
+{
+  "name": "Alert to issue, approved",
+  "description": "Drafts an issue from each alert posted to a webhook and opens it once an admin approves it on the run's page.",
+  "settings": {
+    "repository": {
+      "value": "github:your-org/your-repo",
+      "type": "text",
+      "label": "Repository for the issues",
+      "help": "Where the issues are opened, as account:owner/name."
+    },
+    "chat": {
+      "value": "team-chat",
+      "type": "text",
+      "label": "Chat service",
+      "help": "The Slack, Mattermost or Discord service that hears about each issue, as it is called under Integrations."
+    }
+  },
+  "triggers": [
+    {
+      "id": "alert",
+      "event": "webhook.received"
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "assess",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "actionable": "boolean",
+          "description": "string",
+          "title": "string"
+        },
+        "prompt": "An alert was posted to the team's webhook. Decide whether a person needs to act on it. If so, write a short issue title and a description that says what happened, what is affected and what to look at first.\n\nThe alert: {{ event.body }}",
+        "workspace": "none"
+      }
+    },
+    {
+      "id": "route",
+      "branch": {
+        "cases": [
+          {
+            "name": "actionable",
+            "if": {
+              "field": "steps.assess.output.actionable",
+              "is": true
+            },
+            "steps": [
+              {
+                "id": "approve",
+                "wait": {
+                  "for": {
+                    "approved": [
+                      {
+                        "event": "dashboard.answered"
+                      }
+                    ],
+                    "rejected": [
+                      {
+                        "event": "dashboard.answered"
+                      }
+                    ]
+                  },
+                  "timeout": "2d",
+                  "on_timeout": "end",
+                  "message": "Open an issue titled: {{ steps.assess.output.title }}"
+                }
+              },
+              {
+                "id": "issue",
+                "if": {
+                  "field": "steps.approve.outcome",
+                  "is": "approved"
+                },
+                "uses": "forge.open_issue",
+                "with": {
+                  "body": "{{ steps.assess.output.description }}",
+                  "repository": "{{ settings.repository }}",
+                  "title": "{{ steps.assess.output.title }}"
+                }
+              },
+              {
+                "id": "tell",
+                "uses": "notify.send",
+                "with": {
+                  "integration": "{{ settings.chat }}",
+                  "text": "An alert needs someone: {{ steps.issue.url }} (approved by {{ steps.approve.event.by }})"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

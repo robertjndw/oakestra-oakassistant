@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/featurekit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
@@ -39,7 +41,7 @@ func hashToken(token string) string {
 }
 
 // stepQueued claims a queued job: it deletes the previous attempt's
-// service if one is left, resolves the LLM endpoint and moves the job to
+// service if one is left, resolves the model server and moves the job to
 // launching with the next attempt's service name. A job without limits
 // (its first launch, or after a manual retry) gets them now; an automatic
 // retry keeps the ones it had. It reports whether the job now counts
@@ -53,19 +55,18 @@ func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
 	}
 	if strings.TrimSpace(m.o.PublicURL) == "" {
 		m.setState(ctx, j, StateFailed, `error = ?`,
-			"OAS_PUBLIC_URL is not set, so a job container could not reach the server. Set it to the address worker nodes use for the public listener, restart the server and retry the job.")
+			"OAS_PUBLIC_URL is not set, so a job container could not reach the server. Set it to the address worker nodes use for the public listener, restart the server and retry the step.")
 		return false
 	}
-	repo, err := m.o.Repos.GetRepository(ctx, j.RepositoryID)
+	repo, err := m.jobRepository(ctx, j)
 	if err != nil {
 		m.log.Warn("jobs: repository of queued job unreadable", "job", j.ID, "err", err)
 		return false
 	}
-	res, err := m.o.LLM.Resolve(ctx, repo.LLMEndpointID, repo.Model, j.Feature)
+	res, err := m.o.LLM.Resolve(ctx, repo.LLMEndpointID, repo.Model, j.Kit)
 	if err != nil {
 		if errors.Is(err, llm.ErrNoEndpoint) {
-			m.setState(ctx, j, StateFailed, `error = ?`,
-				"No LLM endpoint is configured for this repository. Add one under LLM endpoints (or pick one on the repository) and retry the job.")
+			m.setState(ctx, j, StateFailed, `error = ?`, noEndpoint(j))
 			return false
 		}
 		m.log.Warn("jobs: cannot resolve LLM endpoint; will try again", "job", j.ID, "err", err)
@@ -77,7 +78,7 @@ func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
 		cfg := res.Config
 		cfg.Model = res.Model
 		facts := m.modelFacts(ctx, cfg)
-		limits = jobLimits(j.Feature, j.Phase, rt.limits, facts.tokens, facts.reasoning)
+		limits = jobLimits(j.Kit, j.Phase, rt.limits, facts.tokens, facts.reasoning)
 	}
 	// The files of an earlier attempt must never be published as this
 	// one's, and nothing can upload while the job is queued, so they go
@@ -95,19 +96,19 @@ func (m *Manager) stepQueued(ctx context.Context, j Job, rt runtime) bool {
 		attempt, name, res.EndpointID, res.Model, decisionModel, decisionEndpoint, encodeLimits(limits), now)
 }
 
-// noDecisionModel is the job event when a feature that can use a decision
+// noDecisionModel is the job event when a kit that can use a decision
 // model gets none.
 const noDecisionModel = "No decision model is available; the language model decides."
 
-// resolveDecision picks the decision model of a job whose feature can use
+// resolveDecision picks the decision model of a job whose kit can use
 // one. Not having one is never a reason to hold a job back: the language
 // model decides instead, and the event says so.
 func (m *Manager) resolveDecision(ctx context.Context, j Job) (model, endpointID string) {
-	kit, ok := featurekit.Lookup(j.Feature)
+	k, ok := kit.Lookup(j.Kit)
 	if !ok {
 		return "", ""
 	}
-	if _, ok := kit.(featurekit.Decider); !ok {
+	if _, ok := k.(kit.Decider); !ok {
 		return "", ""
 	}
 	dr, ok := m.o.LLM.(DecisionResolver)
@@ -200,7 +201,7 @@ func (m *Manager) createOrAdopt(ctx context.Context, j Job, rt runtime) (string,
 		m.note(ctx, j.ID, "Adopted the job service created before a server restart.")
 		return svc.ID, m.recordServiceID(ctx, j, svc.ID)
 	}
-	repo, err := m.o.Repos.GetRepository(ctx, j.RepositoryID)
+	repo, err := m.jobRepository(ctx, j)
 	if err != nil {
 		return "", err
 	}
@@ -215,7 +216,7 @@ func (m *Manager) createOrAdopt(ctx context.Context, j Job, rt runtime) (string,
 		return "", errors.New("job changed while launching")
 	}
 	image := rt.runnerImage
-	if o := rt.imageOverrides[repo.Repo.FullName()]; o != "" {
+	if o := rt.imageOverrides[repo.Repo.FullName()]; o != "" && repo.ID != "" {
 		image = o
 	}
 	ms, err := oakestra.BuildJobService(oakestra.JobSpec{
@@ -228,7 +229,7 @@ func (m *Manager) createOrAdopt(ctx context.Context, j Job, rt runtime) (string,
 		MemoryMB: rt.memoryMB, Cluster: repo.PlacementCluster, Node: repo.PlacementNode,
 	})
 	if err != nil {
-		return "", &permanent{msg: "The job service definition is invalid: check the runner image and placement settings of the repository."}
+		return "", &permanent{msg: "The job service definition is invalid: check the runner image and the placement settings."}
 	}
 	appID, err := m.appID(ctx)
 	if err != nil {
@@ -303,9 +304,9 @@ func (m *Manager) launchError(ctx context.Context, j Job, err error) {
 	m.log.Warn("jobs: launching failed", "job", j.ID, "err", err)
 	switch {
 	case errors.Is(err, oakestra.ErrUnauthorized), errors.Is(err, oakestra.ErrForbidden):
-		m.failure(ctx, j, "Oakestra rejected the addon's account (OAS_OAKESTRA_USER). Check the credentials and retry the job.", false)
+		m.failure(ctx, j, "Oakestra rejected the addon's account (OAS_OAKESTRA_USER). Check the credentials and retry the step.", false)
 	case errors.Is(err, oakestra.ErrInvalid), errors.Is(err, oakestra.ErrConflict):
-		m.failure(ctx, j, "Oakestra refused to create the job service. Check the runner image and the repository's placement settings.", true)
+		m.failure(ctx, j, "Oakestra refused to create the job service. Check the runner image and the placement settings.", true)
 	default:
 		// Unreachable or answering 5xx: stay in launching; the launch
 		// timeout bounds how long that can go on.
@@ -329,4 +330,21 @@ func detailSuffix(d string) string {
 		return ""
 	}
 	return ": " + truncate(d, 200)
+}
+
+// jobRepository is the repository a job belongs to, the zero repository
+// for a job of a run without one: such a job takes the default LLM
+// endpoint and model, the default runner image and no placement.
+func (m *Manager) jobRepository(ctx context.Context, j Job) (forge.Repository, error) {
+	if j.RepositoryID == "" {
+		return forge.Repository{}, nil
+	}
+	return m.o.Repos.GetRepository(ctx, j.RepositoryID)
+}
+
+func noEndpoint(j Job) string {
+	if j.RepositoryID == "" {
+		return "No default model server is configured. Add one on the Models page and retry the step."
+	}
+	return "No model server is configured for this step. Add one on the Models page and retry the step."
 }

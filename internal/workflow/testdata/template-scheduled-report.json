@@ -1,0 +1,52 @@
+{
+  "name": "Scheduled report",
+  "description": "Once a week, reads a repository and posts a report to the team's chat.",
+  "settings": {
+    "repository": {
+      "value": "github:your-org/your-repo",
+      "type": "text",
+      "label": "Repository",
+      "help": "The repository the report is about, as account:owner/name."
+    },
+    "chat": {
+      "value": "team-chat",
+      "type": "text",
+      "label": "Chat service",
+      "help": "Where the report goes, as the service is called under Integrations."
+    }
+  },
+  "triggers": [
+    {
+      "id": "weekly",
+      "event": "schedule.due",
+      "with": {
+        "cron": "0 7 * * 1",
+        "timezone": "UTC"
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "report",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "report": "string",
+          "title": "string"
+        },
+        "prompt": "Write a short weekly report on this repository for its maintainers. Read the code, the documentation and the recent structure of the project, and cover what looks risky, outdated or unfinished, and what deserves attention this week. Be specific: name files and say why. Keep it under a page and do not invent anything you cannot see in the code.",
+        "repository": "{{ settings.repository }}"
+      }
+    },
+    {
+      "id": "post",
+      "uses": "notify.send",
+      "with": {
+        "integration": "{{ settings.chat }}",
+        "text": "{{ steps.report.output.title }}\n\n{{ steps.report.output.report }}"
+      }
+    }
+  ]
+}

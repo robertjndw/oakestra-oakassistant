@@ -22,21 +22,22 @@ const maxAPIKeyLen = 4096
 var errKeyForOtherHost = fieldError("api_key", "is required when base_url points to another host, port or scheme: "+
 	"the stored key is only ever sent to the server it was entered for, so enter the API key again")
 
-// featureIDRe is the shape of a feature id. Whether the feature exists is
-// the feature registry's business: the registry is still changing, and an
-// override for a feature that does not exist is never read.
-var featureIDRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
+// kitIDRe is the shape of a model override key: a runner kit id such
+// as review, workflow_condition for the language model that decides
+// ask conditions, or assistant for the workflow assistant. Whether anything reads the key is not checked: an
+// override nobody reads does no harm.
+var kitIDRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 
 // llmEndpointJSON is an endpoint as the UI sees it. The API key is never
 // part of it; has_api_key says whether one is stored.
 type llmEndpointJSON struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	BaseURL       string            `json:"base_url"`
-	DefaultModel  string            `json:"default_model"`
-	FeatureModels map[string]string `json:"feature_models"`
-	IsDefault     bool              `json:"is_default"`
-	HasAPIKey     bool              `json:"has_api_key"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	BaseURL      string            `json:"base_url"`
+	DefaultModel string            `json:"default_model"`
+	KitModels    map[string]string `json:"kit_models"`
+	IsDefault    bool              `json:"is_default"`
+	HasAPIKey    bool              `json:"has_api_key"`
 	// ServesChat is false for a decisions-only endpoint (no default_model).
 	ServesChat    bool   `json:"serves_chat"`
 	DecisionModel string `json:"decision_model"`
@@ -55,12 +56,12 @@ type verificationJSON struct {
 }
 
 func endpointView(e llm.Endpoint, dv *llm.Verification) llmEndpointJSON {
-	fm := e.FeatureModels
+	fm := e.KitModels
 	if fm == nil {
 		fm = map[string]string{}
 	}
 	out := llmEndpointJSON{
-		ID: e.ID, Name: e.Name, BaseURL: e.BaseURL, DefaultModel: e.DefaultModel, FeatureModels: fm,
+		ID: e.ID, Name: e.Name, BaseURL: e.BaseURL, DefaultModel: e.DefaultModel, KitModels: fm,
 		IsDefault: e.IsDefault, HasAPIKey: e.HasAPIKey, ServesChat: e.ServesChat(),
 		DecisionModel: e.DecisionModel, DecisionAPI: e.DecisionAPI,
 		CreatedAt: store.Millis(e.CreatedAt), UpdatedAt: store.Millis(e.UpdatedAt),
@@ -97,19 +98,19 @@ func (a *API) writeEndpoint(w http.ResponseWriter, r *http.Request, status int, 
 func llmError(err error) error {
 	switch {
 	case errors.Is(err, llm.ErrEndpointNotFound):
-		return httpx.NotFound("LLM endpoint not found")
+		return httpx.NotFound("That model server does not exist.")
 	case errors.Is(err, llm.ErrEndpointExists):
-		return httpx.Conflict("an LLM endpoint with this name exists already")
+		return httpx.Conflict("A model server with this name exists already.")
 	case errors.Is(err, llm.ErrEndpointInUse):
-		return httpx.Conflict("repositories still use this LLM endpoint; point them to another endpoint or the default first")
+		return httpx.Conflict("Repositories still use this model server. Point them to another model server or the default first.")
 	case errors.Is(err, llm.ErrDecisionsOnlyDefault):
 		return errDecisionsOnlyDefault
 	case errors.Is(err, llm.ErrDecisionsOnlyInUse):
-		return fieldError("default_model", "is required while repositories use this endpoint; point them to another endpoint first")
+		return fieldError("default_model", "is required while repositories use this model server; point them to another model server first")
 	case errors.Is(err, llm.ErrNoModel):
 		return errNoModel
 	case errors.Is(err, llm.ErrNoDecisionModel):
-		return fieldError("decision_model", "this endpoint has no decision model to check; set one first")
+		return fieldError("decision_model", "this model server has no decision model to check; set one first")
 	case errors.Is(err, store.ErrUnseal):
 		return httpx.Unprocessable("the stored API key cannot be decrypted (was OAS_SECRET_KEY changed?); enter the API key again")
 	}
@@ -117,8 +118,8 @@ func llmError(err error) error {
 }
 
 var (
-	errDecisionsOnlyDefault = fieldError("is_default", "an endpoint without a chat model (default_model) only serves decisions and cannot be the default")
-	errNoModel              = fieldError("default_model", "is required (at most %d characters) unless the endpoint serves a decision model; the model name as the server lists it", maxModelLen)
+	errDecisionsOnlyDefault = fieldError("is_default", "a model server without a language model (default_model) only serves decisions and cannot be the default")
+	errNoModel              = fieldError("default_model", "is required (at most %d characters) unless the model server serves a decision model; the model name as the server lists it", maxModelLen)
 )
 
 func (a *API) llmRoutes(mux *http.ServeMux, write func(string, http.HandlerFunc)) {
@@ -168,7 +169,7 @@ type createLLMEndpointBody struct {
 	BaseURL       string            `json:"base_url"`
 	APIKey        string            `json:"api_key"`
 	DefaultModel  string            `json:"default_model"`
-	FeatureModels map[string]string `json:"feature_models"`
+	KitModels     map[string]string `json:"kit_models"`
 	IsDefault     bool              `json:"is_default"`
 	DecisionModel string            `json:"decision_model"`
 }
@@ -185,7 +186,7 @@ func (a *API) createLLMEndpoint(w http.ResponseWriter, r *http.Request) {
 		DecisionModel: strings.TrimSpace(b.DecisionModel), MakeDefault: b.IsDefault,
 	}
 	var err error
-	if in.FeatureModels, err = cleanFeatureModels(b.FeatureModels); err == nil {
+	if in.KitModels, err = cleanKitModels(b.KitModels); err == nil {
 		err = validateEndpoint(in.Name, in.BaseURL, in.DefaultModel, in.DecisionModel, in.APIKey)
 	}
 	if err == nil && in.MakeDefault && in.DefaultModel == "" {
@@ -208,7 +209,7 @@ type updateLLMEndpointBody struct {
 	BaseURL       *string           `json:"base_url"`
 	APIKey        *string           `json:"api_key"`
 	DefaultModel  *string           `json:"default_model"`
-	FeatureModels map[string]string `json:"feature_models"`
+	KitModels     map[string]string `json:"kit_models"`
 	IsDefault     *bool             `json:"is_default"`
 	DecisionModel *string           `json:"decision_model"`
 }
@@ -247,16 +248,16 @@ func (a *API) updateLLMEndpoint(w http.ResponseWriter, r *http.Request) {
 		key = strings.TrimSpace(*b.APIKey)
 		p.APIKey = &key
 	}
-	if b.FeatureModels != nil {
-		if p.FeatureModels, err = cleanFeatureModels(b.FeatureModels); err != nil {
+	if b.KitModels != nil {
+		if p.KitModels, err = cleanKitModels(b.KitModels); err != nil {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		p.SetFeatureModels = true
+		p.SetKitModels = true
 	}
 	if b.IsDefault != nil {
 		if !*b.IsDefault {
-			httpx.WriteError(w, r, fieldError("is_default", "cannot be switched off; make another endpoint the default instead"))
+			httpx.WriteError(w, r, fieldError("is_default", "cannot be switched off; make another model server the default instead"))
 			return
 		}
 		p.MakeDefault = true
@@ -265,7 +266,7 @@ func (a *API) updateLLMEndpoint(w http.ResponseWriter, r *http.Request) {
 	case model == "" && decision == "" && cur.DefaultModel == "" && b.DecisionModel != nil:
 		// Removing the decision model of a decisions-only endpoint would
 		// leave it serving nothing.
-		err = fieldError("decision_model", "is all this endpoint serves; delete the endpoint instead of removing its decision model")
+		err = fieldError("decision_model", "is all this model server serves; delete the model server instead of removing its decision model")
 	case model == "" && decision != "" && (cur.IsDefault || p.MakeDefault):
 		err = errDecisionsOnlyDefault
 	default:
@@ -313,18 +314,18 @@ func validateEndpoint(name, baseURL, model, decision, key string) error {
 	return nil
 }
 
-// cleanFeatureModels validates the override map: known feature ids, real
+// cleanKitModels validates the override map: known kit ids, real
 // model names. Empty values are dropped so a cleared field falls back to
 // the default model.
-func cleanFeatureModels(in map[string]string) (map[string]string, error) {
+func cleanKitModels(in map[string]string) (map[string]string, error) {
 	out := make(map[string]string, len(in))
 	for id, m := range in {
-		if !featureIDRe.MatchString(id) {
-			return nil, fieldError("feature_models", "%q is not a feature id such as pr_review", id)
+		if !kitIDRe.MatchString(id) {
+			return nil, fieldError("kit_models", "%q is not a kit id such as review", id)
 		}
 		m = strings.TrimSpace(m)
 		if utf8.RuneCountInString(m) > maxModelLen {
-			return nil, fieldError("feature_models."+id, "must be at most %d characters", maxModelLen)
+			return nil, fieldError("kit_models."+id, "must be at most %d characters", maxModelLen)
 		}
 		if m != "" {
 			out[id] = m

@@ -1,0 +1,119 @@
+import { Alert, AlertDescription, Button, Input } from '@oakestra/ui';
+import { Trash2Icon } from 'lucide-react';
+
+import type { Json, Trigger, WorkflowDefinition } from '../../api/types';
+import { eventOf, ITEMLESS_SOURCES } from '../catalog';
+import { useDesigner } from '../context';
+import { settingsGroup } from '../data';
+import { savedTrigger } from '../live';
+import { removeTrigger, updateTrigger, withKey } from '../model';
+import { fieldProblem } from '../problems';
+import { FieldRow, UnknownKeys } from './controls';
+import { FieldsEditor } from './fields-editor';
+import { InputControl } from './input-control';
+import { ScheduleForm } from './schedule-form';
+
+const KNOWN = ['id', 'event', 'with'];
+
+/** The settings as the one group of values a trigger input may take. */
+const settingsOf = (def: WorkflowDefinition) => {
+  const g = settingsGroup(def);
+  return g ? [g] : [];
+};
+
+/** An event trigger: a webhook, a schedule or a form. Events with an item live inside a Repository trigger. */
+export function TriggerInspector({ index }: { index: number }) {
+  const { def, catalog, readOnly, actions, problems, live, triggerExtra } = useDesigner();
+  const trigger = def.triggers?.[index];
+  if (!trigger) return null;
+  const key = `triggers[${index}]`;
+  const saved = savedTrigger(live, trigger, index);
+  const placed = problems.byNode.get(key);
+  const event = eventOf(catalog, trigger.event);
+  const set = (fn: (m: Trigger) => Trigger, edit?: string) => {
+    const next = updateTrigger(def, index, fn);
+    if (next) actions.change(next, edit);
+  };
+  const unknown = Object.keys(trigger).filter((k) => !KNOWN.includes(k));
+  const withValues = trigger.with ?? {};
+  const itemless = event !== undefined && ITEMLESS_SOURCES.has(event.source ?? '');
+  const setWith = (name: string, v: Json | undefined, edit?: string) =>
+    set((m) => {
+      const { [name]: _old, ...rest } = withValues;
+      const next = v === undefined ? rest : { ...withValues, [name]: v };
+      return withKey(m, 'with', Object.keys(next).length === 0 ? undefined : next);
+    }, edit);
+  return (
+    <div className="oas:flex oas:flex-col oas:gap-4">
+      <p className="oas:text-sm oas:text-muted-foreground">{event?.description ?? 'This server does not know this event.'}</p>
+      {(placed ?? [])
+        .filter((p) => p.field === '')
+        .map((p, i) => (
+          <Alert key={i} variant="destructive">
+            <AlertDescription>{p.message}</AlertDescription>
+          </Alert>
+        ))}
+      {saved && triggerExtra ? triggerExtra(saved, trigger) : null}
+      {event?.source === 'webhook' && !saved ? (
+        <p className="oas:text-sm oas:text-muted-foreground">Save the workflow to get this webhook&apos;s address and set its secret.</p>
+      ) : null}
+      {event?.source === 'schedule' ? (
+        <ScheduleForm
+          cron={typeof withValues.cron === 'string' ? withValues.cron : ''}
+          timezone={typeof withValues.timezone === 'string' ? withValues.timezone : ''}
+          readOnly={readOnly}
+          cronError={fieldProblem(placed, 'with.cron')}
+          timezoneError={fieldProblem(placed, 'with.timezone')}
+          onCron={(c) => setWith('cron', c, `cron:${key}`)}
+          onTimezone={(z) => setWith('timezone', z === '' ? undefined : z, `timezone:${key}`)}
+        />
+      ) : event?.source === 'manual' ? (
+        <FieldsEditor value={withValues.fields} readOnly={readOnly} onChange={(f) => setWith('fields', f)} />
+      ) : (
+        (event?.inputs ?? []).map((input) => (
+          <InputControl
+            key={input.name}
+            idPrefix={`trigger-${index}`}
+            input={input}
+            value={withValues[input.name]}
+            readOnly={readOnly}
+            data={settingsOf(def)}
+            error={fieldProblem(placed, `with.${input.name}`)}
+            onChange={(v) => setWith(input.name, v, `with:${key}:${input.name}`)}
+          />
+        ))
+      )}
+      {event && !itemless ? (
+        <Alert variant="warning">
+          <AlertDescription>This event is about an issue or pull request, so it belongs inside a Repository trigger. Add a Repository trigger and choose it there.</AlertDescription>
+        </Alert>
+      ) : null}
+      <FieldRow
+        label={event?.needs_id ? 'Id' : 'Id (optional)'}
+        htmlFor="trigger-id"
+        description={event?.needs_id ? 'Required: the webhook address and secret belong to this id, so they survive edits.' : 'Names the trigger so its address or schedule survives edits.'}
+        error={event?.needs_id && !trigger.id ? 'This trigger needs an id.' : fieldProblem(placed, 'id')}
+      >
+        <Input id="trigger-id" value={trigger.id ?? ''} readOnly={readOnly} onChange={(e) => set((m) => withKey(m, 'id', e.target.value === '' ? undefined : e.target.value), `id:${key}`)} />
+      </FieldRow>
+      <UnknownKeys keys={unknown} />
+      {readOnly ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="oas:self-start"
+          onClick={() => {
+            const next = removeTrigger(def, index);
+            if (next) {
+              actions.change(next);
+              actions.select(undefined);
+            }
+          }}
+        >
+          <Trash2Icon aria-hidden /> Delete this trigger
+        </Button>
+      )}
+    </div>
+  );
+}

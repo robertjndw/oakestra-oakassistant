@@ -12,9 +12,9 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
 	"github.com/robertjndw/oakestra-oakassistant/internal/config"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/integrations"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
@@ -40,20 +40,27 @@ type Options struct {
 	// for each driver's default.
 	RegistrationClient *http.Client
 
-	// LLM stores the LLM endpoints.
+	// Integrations and IntegrationClient serve the integration routes,
+	// which answer 503 while either is nil.
+	Integrations      *integrations.Store
+	IntegrationClient *integrations.Client
+	// IntegrationUsers names the workflows that use the integration called
+	// name; deleting or renaming one that is used is refused with their
+	// names. Nil means none (nothing counts uses yet).
+	IntegrationUsers func(ctx context.Context, name string) ([]string, error)
+
+	// LLM stores the model servers.
 	LLM *llm.EndpointStore
 	// Oakestra is the client the setup checklist verifies.
 	Oakestra oakestra.Client
-	// Poller polls a repository on demand when its setup step is verified;
-	// nil skips that.
-	Poller RepositoryPoller
 	// PublicURL is OAS_PUBLIC_URL, which the setup checklist verifies.
 	PublicURL string
+	// WebhookURL is OAS_WEBHOOK_URL, the base of webhook addresses shown
+	// for triggers; PublicURL when empty.
+	WebhookURL string
 	// HTTPClient makes the public URL probe; a client with a 10 second
 	// timeout when nil.
 	HTTPClient *http.Client
-	// TestRuns feeds the last setup step, which stays todo when nil.
-	TestRuns TestRunSource
 	// SetupCacheTTL is how long setup verifications are reused;
 	// DefaultSetupCacheTTL when zero.
 	SetupCacheTTL time.Duration
@@ -61,10 +68,11 @@ type Options struct {
 	// time.Now when nil.
 	Now func() time.Time
 
-	// Features is the feature registry; features.Builtin() when nil.
-	Features *features.Registry
 	// Jobs serves the job routes; they answer 503 when nil.
 	Jobs JobService
+	// Engine stores and runs workflows; the workflow and run routes
+	// answer 503 when nil.
+	Engine Engine
 
 	AuthMode     config.AdminAuthMode
 	Introspector *auth.Introspector
@@ -76,19 +84,15 @@ type API struct {
 	opts  Options
 	log   *slog.Logger
 	setup *setupState
-	reg   *features.Registry
 	// registrations are the registrations waiting to come back.
 	registrations registrationStates
 }
 
 // New returns the admin API.
 func New(o Options) *API {
-	a := &API{opts: o, log: o.Logger, setup: &setupState{}, reg: o.Features}
+	a := &API{opts: o, log: o.Logger, setup: &setupState{}}
 	if a.log == nil {
 		a.log = slog.Default()
-	}
-	if a.reg == nil {
-		a.reg = features.Builtin()
 	}
 	return a
 }
@@ -106,7 +110,6 @@ func (a *API) Handler() http.Handler {
 	}
 
 	mux.HandleFunc("GET "+Prefix+"/me", a.me)
-	mux.HandleFunc("GET "+Prefix+"/features", a.listFeatures)
 
 	mux.HandleFunc("GET "+Prefix+"/platforms", a.listPlatforms)
 	mux.HandleFunc("GET "+Prefix+"/connections", a.listConnections)
@@ -126,6 +129,8 @@ func (a *API) Handler() http.Handler {
 	write("POST "+Prefix+"/connections/{id}/verify", a.verifyConnection)
 
 	a.jobRoutes(mux, write)
+	a.workflowRoutes(mux, write)
+	a.runRoutes(mux, write)
 
 	mux.HandleFunc("GET "+Prefix+"/repositories", a.listRepositories)
 	write("POST "+Prefix+"/repositories", a.createRepository)
@@ -133,13 +138,12 @@ func (a *API) Handler() http.Handler {
 	write("PATCH "+Prefix+"/repositories/{id}", a.updateRepository)
 	write("DELETE "+Prefix+"/repositories/{id}", a.deleteRepository)
 	write("POST "+Prefix+"/repositories/{id}/verify", a.verifyRepository)
-	mux.HandleFunc("GET "+Prefix+"/repositories/{id}/outcomes/{feature}", a.repositoryOutcomes)
 	// Admin only although it changes nothing: it reads the forge with the
 	// connection's credentials, for pickers only admins can use.
 	write("GET "+Prefix+"/repositories/{id}/labels", a.repositoryLabels)
-	a.backfillRoutes(write)
 
 	a.llmRoutes(mux, write)
+	a.integrationRoutes(mux, write)
 	mux.HandleFunc("GET "+Prefix+"/settings", a.getSettings)
 	write("PATCH "+Prefix+"/settings", a.patchSettings)
 	a.setupRoutes(mux, func(h http.HandlerFunc) http.Handler { return auth.RequireAdmin(h) })
@@ -162,24 +166,20 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, meJSON{Username: u.Name, Admin: u.Admin})
 }
 
-func (a *API) listFeatures(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, a.reg.List())
-}
-
 // storeError maps the forge.Store errors to HTTP errors. Anything else is a
 // 500 whose cause is logged, not sent.
 func storeError(err error) error {
 	switch {
 	case errors.Is(err, forge.ErrConnectionNotFound):
-		return httpx.NotFound("connection not found")
+		return httpx.NotFound("That account does not exist.")
 	case errors.Is(err, forge.ErrRepositoryNotFound):
-		return httpx.NotFound("repository not found")
+		return httpx.NotFound("That repository does not exist.")
 	case errors.Is(err, forge.ErrDuplicate):
-		return httpx.Conflict("it exists already")
+		return httpx.Conflict("That already exists.")
 	case errors.Is(err, forge.ErrInUse):
-		return httpx.Conflict("the connection still has repositories; delete them first")
+		return httpx.Conflict("The account still has repositories. Delete them first.")
 	case errors.Is(err, forge.ErrUnknownLLMEndpoint):
-		return httpx.Unprocessable("llm_endpoint_id names no LLM endpoint")
+		return httpx.Unprocessable("llm_endpoint_id names no model server.")
 	}
 	return err
 }
@@ -213,25 +213,25 @@ func forgeErrorHint(err error, hint string) error {
 		return msg + " " + cmp.Or(hint, fallback)
 	}
 	if rl, ok := forge.AsRateLimit(err); ok {
-		return httpx.Unavailable("the forge asked us to slow down; try again after %s", rl.RetryAt.UTC().Format(time.RFC3339)).Wrap(err)
+		return httpx.Unavailable("The code host asked us to slow down. Try again after %s.", rl.RetryAt.UTC().Format(time.RFC3339)).Wrap(err)
 	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		return err
 	case errors.Is(err, context.DeadlineExceeded):
-		return httpx.Errorf(http.StatusGatewayTimeout, httpx.CodeUnavailable, "the forge did not answer in time; try again").Wrap(err)
+		return httpx.Errorf(http.StatusGatewayTimeout, httpx.CodeUnavailable, "The code host did not answer in time. Try again.").Wrap(err)
 	case errors.Is(err, store.ErrUnseal):
-		return httpx.Unprocessable("the connection's stored credentials cannot be decrypted (was OAS_SECRET_KEY changed?); open the connection and enter them again")
+		return httpx.Unprocessable("The account's stored credentials cannot be decrypted (was OAS_SECRET_KEY changed?). Open the account and enter them again.")
 	case errors.Is(err, forge.ErrUnauthorized):
-		return badGateway(err, with("The forge rejected the connection's credentials.", "Open the connection and check them."))
+		return badGateway(err, with("The code host rejected the account's credentials.", "Open the account and check them."))
 	case errors.Is(err, forge.ErrForbidden):
-		return badGateway(err, with("The connection lacks a permission it needs.", "Check its permissions on the forge."))
+		return badGateway(err, with("The account lacks a permission it needs.", "Check its permissions on the code host."))
 	case errors.Is(err, forge.ErrNotInstalled):
-		return httpx.Conflict("%s", with("The connection is not installed on any account yet.", "Install it on the account that holds your repositories."))
+		return httpx.Conflict("%s", with("The account is not installed on any organization or user yet.", "Install it where your repositories live."))
 	case errors.Is(err, forge.ErrNotFound):
-		return badGateway(err, "The forge answered not found. Check the base URL of the connection.")
+		return badGateway(err, "The code host answered not found. Check the account's base URL.")
 	}
-	return badGateway(err, "The forge could not be reached or answered with an error. Check the base URL and try again later.")
+	return badGateway(err, "The code host could not be reached or answered with an error. Check the account's base URL and try again later.")
 }
 
 func badGateway(err error, msg string) error {
@@ -251,13 +251,13 @@ func (a *API) buildFailure(ctx context.Context, connID string, err error) forge.
 	}
 	if errors.Is(err, store.ErrUnseal) {
 		return forge.Check{ID: forge.CheckCredentials,
-			Message: "The connection's stored " + secret + " cannot be decrypted, most likely because OAS_SECRET_KEY changed.",
-			Hint:    "Open the connection and enter the " + secret + " again."}
+			Message: "The account's stored " + secret + " cannot be decrypted, most likely because OAS_SECRET_KEY changed.",
+			Hint:    "Open the account and enter the " + secret + " again."}
 	}
 	return forge.Check{ID: forge.CheckCredentials,
-		Message: "The connection's settings or " + secret + " cannot be used.",
+		Message: "The account's settings or " + secret + " cannot be used.",
 		Hint: cmp.Or(a.hint(ctx, connID, forge.ErrUnusable),
-			"Open the connection and enter its settings and "+secret+" again.")}
+			"Open the account and enter its settings and "+secret+" again.")}
 }
 
 func optMillis(t time.Time) *int64 {

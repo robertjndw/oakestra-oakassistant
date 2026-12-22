@@ -28,9 +28,9 @@
 //	                     and OnBranch), under the SHA the API reports
 //	/v1/models, /v1/chat/completions
 //	                     agenttest.Server with agenttest.Demo: a few real
-//	                     tool calls (fix issue edits calc.go and adds
+//	                     tool calls (the fix steps edit calc.go and adds
 //	                     fakefix_test.go), then a schema-valid finish for
-//	                     the feature it recognises; the API key is
+//	                     the step type it recognises; the API key is
 //	                     generated at start
 //	/v1/systemone, /v1/decisions
 //	                     with Options.DecisionModel: agenttest.DemoDecide,
@@ -62,6 +62,16 @@
 //	POST /__fake/decisions           {enabled} switches the decision routes on,
 //	                                 or off (501), to show the fallback
 //	POST /__fake/issues              {title, body, user} -> {number}
+//	GET  /__fake/issues              {issues: [{number, title, body, user, pull}]}
+//	                                 of the repository, pull requests included
+//	ANY  /__fake/recorder/...        an outside service for integrations: any
+//	                                 method answers 200 {"ok": true} and the call
+//	                                 is kept (an HTTP integration's base_url or a
+//	                                 Mattermost webhook URL can point here)
+//	GET  /__fake/calls               {calls: [{method, path, query, body,
+//	                                 bearer}]} in order; bearer says whether an
+//	                                 Authorization: Bearer came, never its value
+//	DELETE /__fake/calls             forgets them
 //	GET  /__fake/issues/{n}          {number, title, state, labels, assignees,
 //	                                 type (omitted for none),
 //	                                 comments: [{id, user, body}], reactions}

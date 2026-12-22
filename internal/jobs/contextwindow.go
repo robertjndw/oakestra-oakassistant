@@ -40,7 +40,7 @@ var windowErrors = []*regexp.Regexp{
 type windowEntry struct {
 	tokens int64 // 0: unknown
 	// reasoning is set when /models lists the model with the reasoning
-	// feature.
+	// capability.
 	reasoning bool
 	until     time.Time
 }

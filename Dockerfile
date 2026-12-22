@@ -3,8 +3,9 @@
 # One Dockerfile, one image per --target:
 #
 #   docker buildx build --target server  -t oas-server .
-#   docker buildx build --target fakeoak -t oas-fakeoak .
 #   docker buildx build --target runner  -t oas-runner .
+#   docker buildx build --target fakeoak -t oas-fakeoak .
+#   docker buildx build --target fakeoak-exec -t oas-fakeoak-exec .
 #   docker buildx build --target fakeforge -t oas-fakeforge .
 
 ARG GO_VERSION=1.27
@@ -46,8 +47,9 @@ FROM golang:${GO_VERSION} AS gotoolchain
 
 # The job container. It must start as root: oas-runner creates /work for the runner user
 # (10001) and /sandbox for the sandbox user (10002), then drops to 10001 keeping only
-# CAP_SETUID, CAP_SETGID and CAP_KILL, and runs the agent's `run` commands as 10002
-# (internal/runner). `docker run --rm -e OAS_JOB_TOKEN=selfcheck-secret oas-runner oas-runner -selfcheck`
+# CAP_SETUID, CAP_SETGID and CAP_KILL, and runs the agent's `run` commands as a sandbox uid of
+# its own per job (20000 to 59999, SandboxUIDFor in internal/runner/harden.go; 10002 is only the
+# fixed fallback when no job id is known). `docker run --rm -e OAS_JOB_TOKEN=selfcheck-secret oas-runner oas-runner -selfcheck`
 # verifies that, together with the run tool's hard limits and disk guard.
 #
 # The toolchains cover the common cases of the `run` tool (C/C++, Go, Python, Node). A

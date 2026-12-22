@@ -23,7 +23,7 @@ linters:
     - exhaustive
     - usetesting
   settings:
-    # A switch over an enum (job state, feature mode, ...) must name every
+    # A switch over an enum (job state, run state, ...) must name every
     # value or have a default, so adding a value fails lint at each switch
     # that would silently drop it.
     exhaustive:

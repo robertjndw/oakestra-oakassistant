@@ -28,9 +28,9 @@
 // (store.SecretBox, aad "llm_endpoints.api_key:<id>"), at most one default
 // (the first endpoint created becomes it, setting another clears the old one
 // in the same transaction, deleting the default promotes the oldest
-// remaining one) and per-feature model overrides. A repository that names an
+// remaining one) and per-kit model overrides. A repository that names an
 // endpoint blocks its deletion (ErrEndpointInUse). Resolve turns "endpoint
-// id or default, model override, feature" into the Config a job runs with;
+// id or default, model override, kit" into the Config a job runs with;
 // the opened key travels only inside Resolved.
 //
 // Verify and VerifyConfig are the endpoint's self-checks for the setup

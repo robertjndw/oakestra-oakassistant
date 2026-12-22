@@ -1,0 +1,51 @@
+{
+  "name": "Question to chat",
+  "description": "Answers a question from a form and posts the answer to the team's chat.",
+  "settings": {
+    "chat": {
+      "value": "team-chat",
+      "type": "text",
+      "label": "Chat service",
+      "help": "Where the answer goes, as the service is called under Integrations."
+    }
+  },
+  "triggers": [
+    {
+      "id": "ask",
+      "event": "manual.started",
+      "with": {
+        "fields": {
+          "question": {
+            "label": "Question",
+            "max_length": 4000,
+            "required": true,
+            "type": "longtext"
+          }
+        }
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "answer",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "answer": "string"
+        },
+        "prompt": "Answer this question for the team in a few short paragraphs, plainly and without guessing:\n\n{{ event.inputs.question }}",
+        "workspace": "none"
+      }
+    },
+    {
+      "id": "post",
+      "uses": "notify.send",
+      "with": {
+        "integration": "{{ settings.chat }}",
+        "text": "{{ steps.answer.output.answer }}"
+      }
+    }
+  ]
+}

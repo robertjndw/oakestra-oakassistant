@@ -1,0 +1,202 @@
+package httpreq
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
+)
+
+// fake is an HTTP integration "api" whose answers the test scripts.
+type fake struct {
+	calls []steps.HTTPRequest
+	next  func() (steps.HTTPResponse, error)
+}
+
+func (f *fake) Lookup(_ context.Context, name string) (steps.IntegrationInfo, error) {
+	switch name {
+	case "api":
+		return steps.IntegrationInfo{Name: "api", Kind: "http"}, nil
+	case "chat":
+		return steps.IntegrationInfo{Name: "chat", Kind: "slack", Chat: true}, nil
+	}
+	return steps.IntegrationInfo{}, steps.ErrNoIntegration
+}
+
+func (f *fake) Request(_ context.Context, _ string, req steps.HTTPRequest) (steps.HTTPResponse, error) {
+	f.calls = append(f.calls, req)
+	if f.next != nil {
+		return f.next()
+	}
+	return steps.HTTPResponse{Status: 200, ContentType: "application/json", Body: []byte(`{"id":7}`), JSON: map[string]any{"id": float64(7)}}, nil
+}
+
+func (f *fake) Send(context.Context, string, string) error { return errors.New("not a chat") }
+
+type memClaim struct{ raw json.RawMessage }
+
+func (m *memClaim) claim() *steps.Claim {
+	return steps.NewClaim(m.raw, func(_ context.Context, raw json.RawMessage) error { m.raw = raw; return nil })
+}
+
+func env(f *fake, in map[string]any) steps.Env {
+	return steps.Env{Run: steps.Run{ID: "run1"}, Step: steps.Info{ID: "s", Path: "steps[0]", Attempt: 1}, Integrations: f, Inputs: in,
+		Now: func() time.Time { return time.Unix(1000, 0) }}
+}
+
+func post() map[string]any {
+	return map[string]any{"integration": "api", "method": "POST", "path": "/alerts", "body": map[string]any{"n": float64(1)},
+		"query": map[string]any{"token": "secret-value"}}
+}
+
+func TestRequestSendsOnceAndKeepsTheResult(t *testing.T) {
+	f := &fake{}
+	m := &memClaim{}
+	res, err := Request{}.Run(t.Context(), env(f, post()), m.claim())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outputs["status"] != 200 || res.Outputs["ok"] != true || res.Outputs["body"] == nil {
+		t.Errorf("outputs %v", res.Outputs)
+	}
+	if len(f.calls) != 1 || !strings.HasPrefix(f.calls[0].IdempotencyKey, "oas-") || f.calls[0].JSON == nil {
+		t.Fatalf("calls %+v", f.calls)
+	}
+	if strings.Contains(res.Preview.Title, "secret-value") {
+		t.Errorf("the preview shows a query value: %s", res.Preview.Title)
+	}
+	// A replay (a crash after the claim kept the answer) returns it.
+	again, err := Request{}.Run(t.Context(), env(f, post()), m.claim())
+	if err != nil || len(f.calls) != 1 || again.Outputs["status"] != 200 {
+		t.Fatalf("replay: %v, %d calls, %v", err, len(f.calls), again.Outputs)
+	}
+	// A person's retry is a new attempt with its own key.
+	e := env(f, post())
+	e.Step.Attempt = 2
+	if _, err := (Request{}).Run(t.Context(), e, m.claim()); err != nil || len(f.calls) != 2 {
+		t.Fatalf("new attempt: %v, %d calls", err, len(f.calls))
+	}
+	if f.calls[0].IdempotencyKey == f.calls[1].IdempotencyKey {
+		t.Error("two attempts share an idempotency key")
+	}
+}
+
+// A claim that says a write may be on its way, with no answer, is what a
+// crash during the call leaves: a POST is never sent again, a GET is.
+func TestPendingAfterACrash(t *testing.T) {
+	pending := func() *memClaim {
+		raw, _ := json.Marshal(map[string]any{"attempt": 1, "pending": true})
+		return &memClaim{raw: raw}
+	}
+	f := &fake{}
+	_, err := Request{}.Run(t.Context(), env(f, post()), pending().claim())
+	if _, ok := errors.AsType[*steps.FailError](err); !ok || len(f.calls) != 0 {
+		t.Fatalf("POST: %v, %d calls", err, len(f.calls))
+	}
+	if _, err := (Request{}).Run(t.Context(), env(f, map[string]any{"integration": "api", "method": "GET", "path": "/"}), pending().claim()); err != nil || len(f.calls) != 1 {
+		t.Fatalf("GET: %v, %d calls", err, len(f.calls))
+	}
+}
+
+func TestRequestErrors(t *testing.T) {
+	answered := func(status int, after time.Duration) func() (steps.HTTPResponse, error) {
+		return func() (steps.HTTPResponse, error) {
+			return steps.HTTPResponse{Status: status}, &steps.IntegrationError{Outcome: steps.Answered, Status: status, RetryAfter: after, Msg: "api answered"}
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		in      map[string]any
+		next    func() (steps.HTTPResponse, error)
+		want    string // fail, retry, rate, ok
+		pending bool
+	}{
+		// An answer that fails the step leaves the call pending: a 500 may
+		// have done part of the work, so a replay never sends it again.
+		{"not sent", post(), func() (steps.HTTPResponse, error) {
+			return steps.HTTPResponse{}, &steps.IntegrationError{Outcome: steps.NotSent, Msg: "unreachable"}
+		}, "retry", false},
+		{"unknown post", post(), func() (steps.HTTPResponse, error) {
+			return steps.HTTPResponse{}, &steps.IntegrationError{Outcome: steps.Unknown, Msg: "timed out"}
+		}, "fail", true},
+		{"unknown get", map[string]any{"integration": "api", "path": "/"}, func() (steps.HTTPResponse, error) {
+			return steps.HTTPResponse{}, &steps.IntegrationError{Outcome: steps.Unknown, Msg: "timed out"}
+		}, "retry", true},
+		{"429 with retry-after", post(), answered(429, time.Minute), "rate", false},
+		{"429 without retry-after", post(), answered(429, 0), "fail", true},
+		{"500", post(), answered(500, 0), "fail", true},
+		{"500 continue", func() map[string]any { m := post(); m["on_error_status"] = "continue"; return m }(), answered(500, 0), "ok", false},
+		{"503 continue with retry-after", func() map[string]any { m := post(); m["on_error_status"] = "continue"; return m }(), answered(503, time.Second), "rate", false},
+		{"chat integration", map[string]any{"integration": "chat", "path": "/"}, nil, "fail", false},
+		{"unknown integration", map[string]any{"integration": "nobody", "path": "/"}, nil, "fail", false},
+		{"get with body", map[string]any{"integration": "api", "path": "/", "body": "x"}, nil, "fail", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fake{next: tc.next}
+			m := &memClaim{}
+			res, err := Request{}.Run(t.Context(), env(f, tc.in), m.claim())
+			var got string
+			_, fail := errors.AsType[*steps.FailError](err)
+			re, retry := errors.AsType[*steps.RetryError](err)
+			switch {
+			case err == nil:
+				got = "ok"
+				if res.Outputs["ok"] != false {
+					t.Errorf("outputs %v", res.Outputs)
+				}
+			case fail:
+				got = "fail"
+			case retry:
+				got = "retry"
+				if _, ok := errors.AsType[*forge.RateLimitError](re); ok {
+					got = "rate"
+				}
+			}
+			if got != tc.want {
+				t.Errorf("got %s (%v), want %s", got, err, tc.want)
+			}
+			var st struct {
+				Pending bool `json:"pending"`
+			}
+			_ = json.Unmarshal(m.raw, &st)
+			if st.Pending != tc.pending {
+				t.Errorf("pending = %v, want %v", st.Pending, tc.pending)
+			}
+		})
+	}
+}
+
+func TestRequestDryRun(t *testing.T) {
+	f := &fake{}
+	e := env(f, post())
+	e.Run.DryRun = true
+	e.Integrations = steps.ReadOnlyIntegrations(f)
+	res, err := Request{}.Run(t.Context(), e, (&memClaim{}).claim())
+	if err != nil || len(f.calls) != 0 || res.Preview == nil || res.Preview.Title != "POST api /alerts?token=..." {
+		t.Fatalf("dry run: %v, %d calls, %+v", err, len(f.calls), res.Preview)
+	}
+}
+
+func TestBodyOutput(t *testing.T) {
+	big := strings.Repeat("x", MaxBodyOutput+1)
+	for _, tc := range []struct {
+		resp steps.HTTPResponse
+		body bool
+		note bool
+	}{
+		{steps.HTTPResponse{Body: []byte(`{}`), JSON: map[string]any{}}, true, false},
+		{steps.HTTPResponse{Body: []byte(`<html>`)}, false, true},
+		{steps.HTTPResponse{Body: []byte(`"` + big + `"`), JSON: big}, false, true},
+		{steps.HTTPResponse{}, false, false},
+	} {
+		b, note := bodyOutput(tc.resp)
+		if (b != nil) != tc.body || (note != "") != tc.note {
+			t.Errorf("%q: body %v, note %q", tc.resp.Body[:min(len(tc.resp.Body), 10)], b, note)
+		}
+	}
+}

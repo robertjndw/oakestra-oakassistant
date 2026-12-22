@@ -1,6 +1,7 @@
 import {
   Button,
   cn,
+  DialogFooter,
   Field,
   FieldDescription,
   FieldError,
@@ -28,8 +29,8 @@ import { BackendErrorAlert } from './backend-error';
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
- * The fields of a connection, drawn from the backend's description of its platform. Used by the
- * first-start checklist and the Connections page. A stored secret is never sent back by the
+ * The fields of an account, drawn from the backend's description of its platform. Used by the
+ * first-start checklist and the Integrations page. A stored secret is never sent back by the
  * backend, so editing leaves the secret field empty and an empty one keeps the stored secret.
  */
 export function ConnectionForm({
@@ -41,12 +42,13 @@ export function ConnectionForm({
   onCancel,
 }: {
   connection?: Connection;
-  /** The platform to start on when adding; an edit keeps the connection's own. */
+  /** The platform to start on when adding; an edit keeps the account's own. */
   kind?: string;
   idPrefix: string;
   submitLabel?: string;
   /** Called after the save; the button keeps spinning until the returned promise settles. */
   onSaved: (connection: Connection) => void | Promise<unknown>;
+  /** Given inside a dialog, which then gets the dialog's footer with Cancel next to the submit button. */
   onCancel?: () => void;
 }) {
   const platforms = usePlatforms();
@@ -183,7 +185,7 @@ function PlatformFields({
 
   const baseUrlField = (
     <Field className={hasDefaultAddress ? 'oas:mt-3' : undefined} data-invalid={!!error('base_url')}>
-      <FieldLabel htmlFor={id('base_url')}>API address</FieldLabel>
+      <FieldLabel htmlFor={id('base_url')}>Address</FieldLabel>
       <Input
         id={id('base_url')}
         value={baseUrl}
@@ -201,9 +203,9 @@ function PlatformFields({
   return (
     <form onSubmit={(event) => void submit(event)} noValidate className="oas:space-y-4">
       <FieldGroup className="oas:gap-4">
-        <BackendErrorAlert title="Could not save the connection" error={formLevelError(save.error, ...fieldKeys)} />
+        <BackendErrorAlert title="Could not save the account" error={formLevelError(save.error, ...fieldKeys)} />
         <Field data-invalid={!!error('name')}>
-          <FieldLabel htmlFor={id('name')}>Connection name</FieldLabel>
+          <FieldLabel htmlFor={id('name')}>Name</FieldLabel>
           <Input
             id={id('name')}
             value={name}
@@ -212,7 +214,7 @@ function PlatformFields({
             aria-invalid={!!error('name')}
             aria-describedby={id('name-hint')}
           />
-          <FieldDescription id={id('name-hint')}>Only a label for you, so you can tell several connections apart.</FieldDescription>
+          <FieldDescription id={id('name-hint')}>Only a label for you, so you can tell several accounts apart.</FieldDescription>
           <FieldError>{error('name')}</FieldError>
         </Field>
         {platform.fields.map((field) => (
@@ -300,22 +302,26 @@ function PlatformFields({
           baseUrlField
         )}
       </FieldGroup>
-      <div className="oas:flex oas:gap-2">
-        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
-          {submitLabel}
-        </SubmitButton>
-        {onCancel ? (
+      {onCancel ? (
+        <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-        ) : null}
-      </div>
+          <SubmitButton pending={busy} pendingLabel="Saving and checking...">
+            {submitLabel}
+          </SubmitButton>
+        </DialogFooter>
+      ) : (
+        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
+          {submitLabel}
+        </SubmitButton>
+      )}
     </form>
   );
 }
 
 /**
- * The optional account that stands in for the assistant's bot. Where a forge lets nobody request
+ * The optional login that stands in for the assistant's bot. Where a forge lets nobody request
  * a review from an app, people request (or mention) this account instead.
  */
 export function HandleField({
@@ -335,7 +341,7 @@ export function HandleField({
 }) {
   return (
     <Field data-invalid={!!error}>
-      <FieldLabel htmlFor={id}>Assistant account (optional)</FieldLabel>
+      <FieldLabel htmlFor={id}>Reviewer login (optional)</FieldLabel>
       <Input
         id={id}
         value={value}

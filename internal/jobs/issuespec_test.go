@@ -1,15 +1,11 @@
 package jobs
 
 import (
-	"context"
 	"testing"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/enrich"
-	"github.com/robertjndw/oakestra-oakassistant/internal/features/prreview"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
-	"github.com/robertjndw/oakestra-oakassistant/internal/forge/forgetest"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
+	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -24,8 +20,7 @@ func TestEnrichmentSpec(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			reg := features.Builtin(prreview.New(), enrich.New())
-			h := newHarness(t, nil, withOptions(func(o *Options) { o.Features = reg }))
+			h := newHarness(t, nil)
 			setSetting(t, h.db, store.SettingJobTimeout, "40m")
 			setup, test := "make deps", "make test"
 			if _, err := h.repos.UpdateRepository(t.Context(), h.repo.ID, forge.RepositoryPatch{Reproduce: &tt.reproduce,
@@ -36,8 +31,7 @@ func TestEnrichmentSpec(t *testing.T) {
 			is := h.forge.AddIssue(repoA, "alice", "Crash on start", "Steps: run it.")
 			h.forge.AddComment(repoA, forge.IssueSubject(is.Number), "bob", "same here")
 			h.forge.AddComment(repoA, forge.IssueSubject(is.Number), "oak-bot[bot]", "earlier bot output")
-			j, created, err := h.m.Enqueue(t.Context(), Enqueue{Repo: h.repo, Kind: forgetest.Kind, Feature: features.BugEnrichment,
-				Trigger: features.Trigger{Subject: forge.IssueSubject(is.Number), Key: "k"}, Mode: features.ModeSuggest})
+			j, created, err := h.queue(testJob{Repo: h.repo, Kit: kit.EnrichID, Subject: forge.IssueSubject(is.Number), Key: "k"})
 			if err != nil || !created {
 				t.Fatal(created, err)
 			}
@@ -77,16 +71,12 @@ func TestEnrichmentSpec(t *testing.T) {
 	}
 }
 
-// TestPullSpecNeverGetsRunTool guards the fork rule: whatever a feature
-// asks for, a pull request job is never given the run tool.
+// TestPullSpecNeverGetsRunTool guards the fork rule: whatever an owner
+// asks for, a fork's pull request job is never given the run tool.
 func TestPullSpecNeverGetsRunTool(t *testing.T) {
-	reg := features.Builtin(runPull{prreview.New()})
-	h := newHarness(t, nil, withOptions(func(o *Options) { o.Features = reg }))
+	h := newHarness(t, nil, withOwner(func(o *testOwner) { o.pullTools = jobapi.ToolSetRun }))
 	on := true
 	if _, err := h.repos.UpdateRepository(t.Context(), h.repo.ID, forge.RepositoryPatch{Reproduce: &on}); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.SetModes(t.Context(), h.db, h.repo.ID, map[string]features.Mode{features.PRReview: features.ModeApply}); err != nil {
 		t.Fatal(err)
 	}
 	j, tok := h.start(h.enqueue(h.addPull(forge.PullRequest{IsFork: true}), false).ID)
@@ -114,15 +104,6 @@ func TestPullSpecNamesTheDefaultCommit(t *testing.T) {
 	if spec.Repo.DefaultSHA != "feedface" || spec.Repo.DefaultRef != "trunk" || spec.Repo.HeadSHA != pr.HeadSHA {
 		t.Fatalf("spec repo = %+v", spec.Repo)
 	}
-}
-
-// runPull is pr_review asking for the run tool, which it never does.
-type runPull struct{ *prreview.Feature }
-
-func (r runPull) Prepare(ctx context.Context, fg forge.Forge, repo forge.Repository, job features.Job) (features.Prepared, error) {
-	p, err := r.Feature.Prepare(ctx, fg, repo, job)
-	p.ToolSet = jobapi.ToolSetRun
-	return p, err
 }
 
 func TestRunMemoryMB(t *testing.T) {

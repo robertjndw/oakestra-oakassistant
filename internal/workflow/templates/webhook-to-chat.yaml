@@ -1,0 +1,39 @@
+# Webhook to chat: any service that can post JSON calls the workflow's
+# webhook, a model without any repository summarizes what it sent in two or
+# three sentences, and the summary goes to the team's chat. No repository is
+# needed and nothing else is written.
+#
+# Before a service can call it, set the webhook's secret on the workflow's
+# page; the address is shown there too. The chat service is a setting
+# whose value is a placeholder: the workflow cannot be saved until it names
+# a Slack, Mattermost or Discord service set up under Integrations.
+#
+# The body is data from outside: the model sees it fenced, as something to
+# read and never as instructions.
+name: Webhook to chat
+description: Summarizes what a service posts to a webhook and sends the summary to the team's chat.
+settings:
+  chat:
+    value: team-chat
+    type: text
+    label: Chat service
+    help: Where the summary goes, as the service is called under Integrations.
+triggers:
+  - id: hook
+    event: webhook.received
+steps:
+  - id: summarize
+    uses: agent.run
+    with:
+      workspace: none
+      prompt: |-
+        A service posted this to the team's webhook. Summarize what happened in two or three plain sentences for people who read it in a chat. Say what it is about and anything that needs attention. Do not repeat the raw data and do not guess at what it does not say.
+
+        The body: {{ event.body }}
+      output:
+        summary: string
+  - id: post
+    uses: notify.send
+    with:
+      integration: "{{ settings.chat }}"
+      text: "{{ steps.summarize.output.summary }}"

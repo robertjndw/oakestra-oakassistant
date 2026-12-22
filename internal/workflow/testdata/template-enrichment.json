@@ -1,0 +1,78 @@
+{
+  "name": "Bug enrichment",
+  "description": "Comments on bug reports with missing information, suspected files and commits, and a reproduction verdict when reproduction is on.",
+  "triggers": [
+    {
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "issue.opened"
+          },
+          {
+            "event": "issue.reopened"
+          },
+          {
+            "event": "issue.updated"
+          },
+          {
+            "event": "workflow.started"
+          },
+          {
+            "command": "enrich",
+            "on": "issue",
+            "once_per": "event"
+          }
+        ]
+      }
+    }
+  ],
+  "once_per": "item",
+  "if_running": "replace",
+  "if": {
+    "all": [
+      {
+        "field": "item.by_assistant",
+        "is": false
+      },
+      {
+        "field": "item.state",
+        "is": "open"
+      },
+      {
+        "field": "item.kind",
+        "is": "issue"
+      },
+      {
+        "any": [
+          {
+            "field": "event.name",
+            "in": [
+              "comment.created",
+              "workflow.started",
+              "manual"
+            ]
+          },
+          {
+            "field": "item.labels",
+            "contains": "bug"
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "enrich",
+      "uses": "enrich.run"
+    },
+    {
+      "id": "comment",
+      "uses": "forge.comment",
+      "with": {
+        "body": "{{ steps.enrich.comment }}",
+        "marker": "enrich"
+      }
+    }
+  ]
+}

@@ -33,7 +33,8 @@ const SecretKeyLen = 32
 
 // Config is the server's configuration.
 type Config struct {
-	// Listen is the public listener (job API for runners, /healthz).
+	// Listen is the public listener: the job API for runners, the workflows'
+	// webhooks (POST /hooks/{id}) and the probes.
 	Listen string `env:"OAS_LISTEN" envDefault:":8080"`
 	// AdminListen is the admin listener (/admin/v1). Only the UI container
 	// should be able to reach it.
@@ -41,6 +42,10 @@ type Config struct {
 	// PublicURL is the base URL job containers on worker nodes use to reach
 	// the public listener. It is not a Docker-internal name.
 	PublicURL string `env:"OAS_PUBLIC_URL"`
+	// WebhookURL is the base URL outside services call webhooks at
+	// (POST <url>/hooks/<id>), when the public listener is reached there
+	// under another address than the workers use; PublicURL when empty.
+	WebhookURL string `env:"OAS_WEBHOOK_URL"`
 	// DataDir holds the SQLite database.
 	DataDir string `env:"OAS_DATA_DIR" envDefault:"/data"`
 	// LogLevel is debug, info, warn or error.
@@ -65,8 +70,9 @@ type Config struct {
 	// setting; the Settings page wins after the first start.
 	RunnerImage string `env:"OAS_RUNNER_IMAGE" envDefault:"ghcr.io/robertjndw/oakestra-oakassistant-runner:latest"`
 
-	// SecretKey encrypts secrets stored in the database (connection
-	// secrets such as GitHub App private keys, LLM API keys). Losing it makes them unreadable; changing it
+	// SecretKey encrypts secrets stored in the database (account secrets such
+	// as GitHub App private keys, model server API keys, services' credentials
+	// and webhook secrets). Losing it makes them unreadable; changing it
 	// requires entering them again.
 	SecretKey SecretKey `env:"OAS_SECRET_KEY"`
 
@@ -132,6 +138,11 @@ func (c Config) Validate() error {
 	if c.PublicURL != "" {
 		if err := checkHTTPURL(c.PublicURL); err != nil {
 			add("OAS_PUBLIC_URL: %v", err)
+		}
+	}
+	if c.WebhookURL != "" {
+		if err := checkHTTPURL(c.WebhookURL); err != nil {
+			add("OAS_WEBHOOK_URL: %v", err)
 		}
 	}
 	if c.DataDir == "" {

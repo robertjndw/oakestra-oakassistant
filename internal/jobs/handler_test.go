@@ -104,7 +104,7 @@ func TestStartTokenIsSingleUse(t *testing.T) {
 				t.Errorf("error = %q", got.Error)
 			}
 			evs, _ := h.m.Events(t.Context(), j.ID)
-			if len(evs) == 0 || !strings.Contains(evs[len(evs)-1].Message, "the job was stopped as a precaution") {
+			if len(evs) == 0 || !strings.Contains(evs[len(evs)-1].Message, "the step was stopped as a precaution") {
 				t.Errorf("events = %+v", evs)
 			}
 			if err := first.PostEvent(t.Context(), "still here"); err == nil {

@@ -1,0 +1,55 @@
+{
+  "name": "Weekly docs pull request",
+  "description": "Once a week, proposes fixes to a repository's documentation as a draft pull request.",
+  "settings": {
+    "repository": {
+      "value": "github:your-org/your-repo",
+      "type": "text",
+      "label": "Repository",
+      "help": "The repository whose documentation is looked after, as account:owner/name."
+    },
+    "focus": {
+      "value": "The README and everything under docs/.",
+      "type": "longtext",
+      "label": "What to look at",
+      "help": "Which documentation the assistant reads and fixes."
+    }
+  },
+  "triggers": [
+    {
+      "id": "weekly",
+      "event": "schedule.due",
+      "with": {
+        "cron": "0 6 * * 1",
+        "timezone": "UTC"
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "write",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "summary": "string",
+          "title": "string"
+        },
+        "prompt": "Look after this repository's documentation: {{ settings.focus }}\n\nCompare it with the code and fix what is out of date, wrong or unclear. Keep every change small and factual, and change nothing else. Then give a pull request title and a summary of what you changed and why.",
+        "repository": "{{ settings.repository }}",
+        "tools": "edit"
+      }
+    },
+    {
+      "id": "pull",
+      "uses": "forge.open_pull",
+      "with": {
+        "body": "{{ steps.write.output.summary }}",
+        "changes": "{{ steps.write.changes }}",
+        "repository": "{{ settings.repository }}",
+        "title": "{{ steps.write.output.title }}"
+      }
+    }
+  ]
+}

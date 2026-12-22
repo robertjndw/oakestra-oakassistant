@@ -123,13 +123,13 @@ export function FailedCalls({ calls, total, onShow }: { calls: TranscriptCall[];
         <ol className="oas:space-y-0.5 oas:font-mono">
           {failed.slice(0, TOOLTIP_CALLS).map((call, i) => (
             <li key={`${call.step}-${i}`} className="oas:truncate">
-              <span className="oas:opacity-70">Step {call.step}</span> {call.tool}
+              <span className="oas:opacity-70">Turn {call.step}</span> {call.tool}
               {call.args ? <span className="oas:opacity-70"> {shorten(call.args, 60)}</span> : null}
             </li>
           ))}
         </ol>
         {failed.length > TOOLTIP_CALLS ? <p>and {failed.length - TOOLTIP_CALLS} more</p> : null}
-        <p className="oas:opacity-70">The model gets the error back and can retry, so this doesn't fail the job. Click to see them in the log.</p>
+        <p className="oas:opacity-70">The model gets the error back and can retry, so this doesn't fail the step. Click to see them in the log.</p>
       </TooltipContent>
     </Tooltip>
   );
@@ -148,7 +148,7 @@ function CallList({ calls }: { calls: TranscriptCall[] }) {
             id={i === firstFailed ? FIRST_FAILED_ID : undefined}
             className={`oas:col-span-3 oas:grid oas:grid-cols-subgrid oas:items-baseline${call.error ? ' oas:text-destructive' : ''}`}
           >
-            <span className="oas:text-muted-foreground oas:tabular-nums" title="Step">
+            <span className="oas:text-muted-foreground oas:tabular-nums" title="Turn">
               {call.step}.
             </span>
             <span className="oas:font-medium">{call.tool}</span>
@@ -178,7 +178,7 @@ export function JobLog({ job, calls, tab, onTabChange }: { job: JobDetail; calls
     </>
   );
   return (
-    <SectionCard id={LOG_ID} className="oas:scroll-mt-4" title="Log" description={`Times count from when the job was created (${formatTime(job.created_at)}).`} actions={tools}>
+    <SectionCard id={LOG_ID} className="oas:scroll-mt-4" title="Log" description={`Times count from when the step was queued (${formatTime(job.created_at)}).`} actions={tools}>
       {calls.length > 0 ? (
         <Tabs value={tab} onValueChange={(value) => onTabChange(value as LogTab)} className="oas:min-w-0">
           <TabsList>

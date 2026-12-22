@@ -1,0 +1,62 @@
+{
+  "name": "Issue triage",
+  "description": "Suggests a type, labels from the repository's own, likely duplicates and an assignee for new issues.",
+  "triggers": [
+    {
+      "repository": {
+        "repositories": [],
+        "events": [
+          {
+            "event": "issue.opened"
+          },
+          {
+            "event": "issue.reopened"
+          },
+          {
+            "command": "triage",
+            "on": "issue",
+            "once_per": "event"
+          }
+        ]
+      }
+    }
+  ],
+  "once_per": "item",
+  "if_running": "replace",
+  "if": {
+    "all": [
+      {
+        "field": "item.by_assistant",
+        "is": false
+      },
+      {
+        "field": "item.state",
+        "is": "open"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "triage",
+      "uses": "triage.run"
+    },
+    {
+      "id": "comment",
+      "uses": "triage.post",
+      "with": {
+        "draft": "{{ steps.triage.draft }}"
+      }
+    },
+    {
+      "id": "enrich",
+      "if": {
+        "field": "steps.triage.type",
+        "is": "bug"
+      },
+      "uses": "workflow.start",
+      "with": {
+        "workflow": "Bug enrichment"
+      }
+    }
+  ]
+}

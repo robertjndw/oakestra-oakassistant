@@ -1,0 +1,39 @@
+# Example: a pull request that changes documented
+# behaviour gets a docs pull request in another repository and a link to it.
+name: Docs follow-up
+triggers:
+  - repository:
+      repositories: [github:oakestra/oakestra]
+      events:
+        - event: pull.opened
+once_per: item
+if_running: skip
+if:
+  all:
+    - field: item.draft
+      is: false
+    - ask: Does this pull request change behaviour that the Oakestra docs describe?
+steps:
+  - id: write
+    uses: agent.run
+    with:
+      repository: github:oakestra/docs
+      tools: edit
+      context: [item, item.diff]
+      prompt: |
+        Update the docs for the pull request {{ item.url }} titled "{{ item.title }}".
+        Keep the existing structure.
+      output:
+        title: string
+        summary: string
+  - id: docs_pr
+    uses: forge.open_pull
+    with:
+      repository: github:oakestra/docs
+      changes: "{{ steps.write.changes }}"
+      title: "{{ steps.write.output.title }}"
+      body: "{{ steps.write.output.summary }}"
+  - id: link
+    uses: forge.comment
+    with:
+      body: "Docs update: {{ steps.docs_pr.url }}"

@@ -32,10 +32,7 @@
 // issues are never pruned and every change after the baseline puts one in
 // the state, so an unknown one was untouched since the baseline and finding
 // the bot assigned means it was assigned now (or before the repository was
-// watched). States saved before assignments were tracked are upgraded in
-// place instead of being baselined again, which would lose every change
-// since their last poll: their issue entries are marked legacy
-// (markLegacy), and a legacy entry's next sighting only records the flag.
+// watched).
 //
 // Events go to the Sink in order; the
 // cursor moves past an item only after the Sink accepted all of its
@@ -44,12 +41,11 @@
 // MaxRedeliveries attempts (rate limits do not count) with a warning, and
 // a *forge.SkippedEvent from the Sink (a flood cap) is accepted with its
 // reason as a warning, so no single item wedges a stream. Polls of one
-// repository never overlap: PollRepository (the setup checklist) waits
-// for a running scheduled poll and the other way round.
+// repository never overlap: each holds the repository's poll lock.
 //
 // A Sink that implements PollObserver hears about every successful poll
 // that was not a baseline (Polled, inside the repository's poll lock), also
-// when nothing changed; features use it for what the forge reports through
+// when nothing changed; the engine uses it for what the forge reports through
 // no event. Its error never moves a cursor or backs off: a
 // *forge.SkippedEvent in it joins the poll's warning, anything else is
 // logged.

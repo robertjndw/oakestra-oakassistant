@@ -1,0 +1,115 @@
+# Plan a fix: assigning the assistant to an open issue, or "/oak fix [note]"
+# on it, starts a run. The plan step writes a plan and the plan comment
+# shows it, as a suggestion: this workflow never writes code. "/oak fix
+# <change>" while the run waits revises it (the previous plan and the
+# change go into the prompt), also when it came while the plan was being
+# written (early). An assignment on an issue the assistant opened starts
+# nothing; a command on one does.
+#
+# The run ends, done, once nobody revised the plan for 14 days (the timeout
+# of the waiting step). "/oak stop" on the issue stops it and takes the
+# assistant off the assignees; closing the issue ends it silently. The
+# status step in finally says on the plan comment how the run ended.
+#
+# To have the assistant build the plan, start from the Fix with approval or
+# Fix right away template instead.
+#
+# approvers narrow every command; the assignment trigger stays open to
+# whoever may assign.
+name: Plan a fix
+description: Posts a plan for fixing an issue for people to build, and revises it on request.
+settings:
+  approvers:
+    value: []
+    type: logins
+    label: Who can ask
+    help: Logins that may start a plan, ask for changes and stop it. Empty means everyone with write access.
+    group: Approval
+triggers:
+  - repository:
+      repositories: []
+      events:
+      - event: issue.assigned_to_assistant
+      - command: fix
+        on: issue
+        from: ["{{ settings.approvers }}"]
+once_per: event
+if_running: skip
+cancel_on:
+  stopped:
+    - command: stop
+      from: ["{{ settings.approvers }}"]
+# An assignment on an issue the assistant opened starts nothing; a
+# command on one does.
+if:
+  all:
+    - field: item.state
+      is: open
+    - any:
+        - field: event.name
+          in: [comment.created, manual]
+        - field: item.by_assistant
+          is: false
+steps:
+  - id: planning
+    repeat:
+      max: 20
+      until:
+        field: steps.waiting.outcome
+        is: timeout
+      cancel_on:
+        issue_closed:
+          - event: issue.closed
+      steps:
+        - id: plan
+          uses: fix.plan
+          with:
+            note: "{{ event.command.note }}"
+            note_author: "{{ event.author }}"
+            change_request: "{{ loop.previous.waiting.event.command.note }}"
+            change_request_author: "{{ loop.previous.waiting.event.author }}"
+            previous_plan: "{{ loop.previous.plan.plan }}"
+        # The plan step skips only when the issue was closed before its
+        # job started; an issue.closed event that came before this repeat
+        # began cannot cancel it, so this ends the run as the event would.
+        - id: gone
+          if:
+            field: steps.plan.state
+            is: skipped
+          end:
+            state: cancelled
+            outcome: issue_closed
+            reason: The issue was closed before the plan was written.
+        - id: post
+          uses: fix.post_plan
+          with:
+            plan: "{{ steps.plan.plan }}"
+        - id: cannot_plan
+          if:
+            field: steps.plan.outcome
+            is: cannot_plan
+          end:
+            state: done
+            outcome: cannot_plan
+            reason: "{{ steps.plan.reason }}"
+        - id: waiting
+          wait:
+            for:
+              revise:
+                - command: fix
+                  early: true
+                  from: ["{{ settings.approvers }}"]
+            timeout: 14d
+            on_timeout: continue
+# The status works out from how the run ended what the plan comment's last
+# line says: stopped, no plan, or nothing. Being stopped also takes the
+# assistant off the assignees.
+finally:
+  - uses: fix.post_status
+    with:
+      status: run_ended
+      posted: "{{ steps.post.state }}"
+  - uses: forge.unassign_assistant
+    if:
+      field: run.outcome
+      is: stopped

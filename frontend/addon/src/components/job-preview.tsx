@@ -12,10 +12,10 @@ import {
   Stack,
   Subsection,
 } from '@oakestra/ui';
-import { CircleCheckIcon, ExternalLinkIcon, MessageSquareOffIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
+import { CircleCheckIcon, ExternalLinkIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
 
 import type { Decisions, Preview } from '../api';
-import { PREVIEW_TITLES, formatPercent, inlineLinkClassName, safeHref } from '../lib';
+import { PREVIEW_TITLES, formatPercent, inlineLinkClassName, isSent, safeHref } from '../lib';
 import { upperFirst } from '../platforms/wording';
 import { LabelChip } from './label-chip';
 import { LabelNames } from './label-picker';
@@ -73,8 +73,11 @@ function DecisionProbabilities({ decisions, headingLevel }: { decisions: Decisio
   );
 }
 
+/** The sentence a writing step adds to its result in a dry run, which the dry-run notice already covers. */
+export const isDryRunNote = (note: string) => note.startsWith('Dry run:');
+
 /**
- * What a job wrote to the forge, or would have written on a dry run, laid out the way it appears
+ * What a job wrote to the code host, or would have written on a dry run, laid out the way it appears
  * there. The notice on top says which of the two it is, because that is the first thing to know.
  * Labels take the repository's colours when a `LabelsRepository` above names it.
  */
@@ -83,7 +86,7 @@ export function JobPreview({
   dryRun,
   decisions,
   headingLevel,
-  forge = 'the forge',
+  forge = 'the code host',
 }: {
   preview: Preview;
   dryRun: boolean;
@@ -94,26 +97,29 @@ export function JobPreview({
   forge?: string;
 }) {
   const href = safeHref(preview.url);
+  // The notice on top already says a dry run wrote nothing; the step's own "Dry run: ..." note would say it again.
+  const notes = (preview.notes ?? []).filter((n) => !(dryRun && isDryRunNote(n)));
   return (
     <Stack>
-      {dryRun ? (
+      {/* An agent writes nothing itself; a later step may, and has a preview of its own. */}
+      {preview.kind === 'agent' ? null : isSent(preview) ? (
+        <Alert variant={dryRun ? 'info' : 'success'}>
+          {dryRun ? <ShieldCheckIcon aria-hidden /> : <CircleCheckIcon aria-hidden />}
+          <AlertTitle>{dryRun ? 'Nothing was sent' : 'Sent'}</AlertTitle>
+          <AlertDescription>
+            {dryRun
+              ? 'This is only a preview of what OakAssistant would send.'
+              : preview.kind === 'message'
+                ? `The message below went to ${preview.title ?? 'the chat'}.`
+                : 'The service answered the request below.'}
+          </AlertDescription>
+        </Alert>
+      ) : dryRun ? (
         <Alert variant="info">
           <ShieldCheckIcon aria-hidden />
           <AlertTitle>Nothing was posted</AlertTitle>
           <AlertDescription>
             This is only a preview of what OakAssistant would write. {upperFirst(forge)} was not changed.
-            {preview.no_comment ? " The repository's comment setting would leave the comment out." : null}
-          </AlertDescription>
-        </Alert>
-      ) : preview.no_comment ? (
-        <Alert variant={preview.posted ? 'success' : 'info'}>
-          <MessageSquareOffIcon aria-hidden />
-          <AlertTitle>No comment, on purpose</AlertTitle>
-          <AlertDescription>
-            {preview.posted
-              ? `The repository's comment setting left the comment out. The labels, assignee and issue type below were still set on ${forge}.`
-              : `The repository's comment setting left the comment out, and there was nothing else to change. ${upperFirst(forge)} was not changed.`}{' '}
-            Below is what the comment would have said.
           </AlertDescription>
         </Alert>
       ) : !preview.posted ? (
@@ -144,14 +150,13 @@ export function JobPreview({
         </Alert>
       )}
 
-      <Subsection
+      {preview.kind === 'agent' && !preview.body ? null : <Subsection
         headingLevel={headingLevel}
         title={
           <Inline gap="sm" align="baseline">
             {PREVIEW_TITLES[preview.kind] ?? 'Comment'}
             <MetaList className="oas:font-normal">
               {preview.verdict ? <span>{VERDICTS[preview.verdict] ?? preview.verdict}</span> : null}
-              {preview.no_comment ? <span>Not posted</span> : null}
             </MetaList>
           </Inline>
         }
@@ -160,7 +165,7 @@ export function JobPreview({
           {preview.title ? <p className="oas:mb-2 oas:font-semibold oas:break-words">{preview.title}</p> : null}
           <div className="oas:whitespace-pre-wrap">{preview.body}</div>
         </div>
-      </Subsection>
+      </Subsection>}
 
       {preview.comments && preview.comments.length > 0 ? (
         <Subsection title="Inline comments" headingLevel={headingLevel}>
@@ -218,9 +223,9 @@ export function JobPreview({
         </Fact>
       </FactList>
       {decisions ? <DecisionProbabilities decisions={decisions} headingLevel={headingLevel} /> : null}
-      {preview.notes && preview.notes.length > 0 ? (
+      {notes.length > 0 ? (
         <ul className="oas:list-disc oas:space-y-1 oas:pl-5 oas:text-sm oas:text-muted-foreground" aria-label="Notes">
-          {preview.notes.map((n) => (
+          {notes.map((n) => (
             <li key={n}>{n}</li>
           ))}
         </ul>

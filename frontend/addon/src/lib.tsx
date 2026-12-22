@@ -1,6 +1,6 @@
 import { cn, focusRingClassName, formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
 
-import { type Decisions, fieldOf, type Job, type JobState, type Mode, type Preview } from './api';
+import { type Cases, type Decisions, fieldOf, type Job, type JobState, type Match, type Preview, type RunState, type RunStepState } from './api';
 
 export { fieldOf };
 
@@ -9,6 +9,23 @@ export { fieldOf };
  * because alerts tint their text, so the underline is what marks it as a link.
  */
 export const inlineLinkClassName = cn('oas:rounded-sm oas:font-medium oas:underline oas:underline-offset-2', focusRingClassName);
+
+type Subject = { number: number; title: string } | null | undefined;
+
+/** A job of a run without an item has no subject; number 0 means the same. */
+export const hasSubject = (subject: Subject): subject is { number: number; title: string } => !!subject && subject.number > 0;
+
+/** What a run or job is about: the item's number and title, or the fallback (the workflow or kit) where nothing started it on an item. */
+export function SubjectTitle({ subject, fallback }: { subject: Subject; fallback: string }) {
+  if (!hasSubject(subject)) return <>{fallback}</>;
+  return (
+    <>
+      <span className="oas:font-normal oas:text-muted-foreground oas:tabular-nums">#{subject.number}</span> {subject.title}
+    </>
+  );
+}
+
+export const subjectName = (subject: Subject, fallback: string): string => (hasSubject(subject) ? `#${subject.number} ${subject.title}` : fallback);
 
 export function formatRelative(ms: number | null | undefined): string {
   return ms == null ? 'never' : formatRelativeTime(ms);
@@ -31,9 +48,10 @@ const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFracti
 export const formatCount = (n: number): string => (n < 1000 ? String(n) : compact.format(n));
 
 /**
- * "39/80 steps, 706.8K tokens", or with `ceiling` "706.8K/5.8M tokens". Null while nothing is
- * known, so callers pick their own placeholder. Steps stay 0 until the runner delivered a result, and
- * a job that never launched has no limits; each part is left out then rather than shown as "0/80".
+ * "39/80 turns, 706.8K tokens", or with `ceiling` "706.8K/5.8M tokens". A turn is one model call of
+ * the agent (`llm_usage.steps` on the wire). Null while nothing is known, so callers pick their own
+ * placeholder. Turns stay 0 until the runner delivered a result, and a job that never launched has no
+ * limits; each part is left out then rather than shown as "0/80".
  */
 export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = false): string | null {
   const { steps, prompt_tokens, completion_tokens } = job.llm_usage;
@@ -41,7 +59,7 @@ export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = fals
   const parts: string[] = [];
   if (steps > 0) {
     const limit = job.limits?.max_steps;
-    parts.push(limit ? `${steps}/${limit} ${limit === 1 ? 'step' : 'steps'}` : `${steps} ${steps === 1 ? 'step' : 'steps'}`);
+    parts.push(limit ? `${steps}/${limit} ${limit === 1 ? 'turn' : 'turns'}` : `${steps} ${steps === 1 ? 'turn' : 'turns'}`);
   }
   if (tokens > 0) {
     const max = job.limits?.token_ceiling;
@@ -50,31 +68,39 @@ export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = fals
   return parts.length > 0 ? parts.join(', ') : null;
 }
 
-export const MODE_LABELS: Record<Mode, string> = {
-  off: 'Off',
-  suggest: 'Suggest',
-  apply: 'Apply',
-};
+/**
+ * The runner kits behind the agent step types, named by the step types that use them for the Models
+ * and Settings pages. The kit ids are the keys of `job_max_steps` and `kit_models`;
+ * `default_max_steps` is the turns a job of the kit may take unless the settings say otherwise
+ * (internal/kit).
+ */
+export interface Kit {
+  id: string;
+  label: string;
+  default_max_steps: number;
+}
 
-/** One line per mode, in words a maintainer who never read the docs understands. */
-export const MODE_HELP: Record<Mode, string> = {
-  off: 'Does nothing for this repository.',
-  suggest: 'Posts its findings as a comment or review. Changes nothing else.',
-  apply: 'Posts its findings and also makes the changes it suggests, such as setting labels or an assignee.',
-};
+export const KITS: readonly Kit[] = [
+  { id: 'review', label: 'Review steps', default_max_steps: 80 },
+  { id: 'triage', label: 'Triage steps', default_max_steps: 25 },
+  { id: 'enrich', label: 'Enrichment steps', default_max_steps: 60 },
+  { id: 'fix', label: 'Fix steps (plan, implement, feedback)', default_max_steps: 100 },
+  { id: 'agent', label: 'Agent steps', default_max_steps: 80 },
+];
 
-/** The step of a fix_issue job; other features have no phase. */
+export const kitLabel = (id: string): string => KITS.find((k) => k.id === id)?.label ?? id;
+
+/** The step of a fix job; other kits have no phase. */
 export const JOB_PHASE_LABELS: Record<string, string> = {
   plan: 'Plan',
   implement: 'Implement',
   feedback: 'Feedback',
 };
 
-export const JOB_STATE_LABELS: Record<JobState, string> = {
+const JOB_STATE_LABELS: Record<JobState, string> = {
   queued: 'Waiting',
   launching: 'Starting',
   running: 'Running',
-  publishing: 'Posting the result',
   done: 'Done',
   failed: 'Failed',
   cancelled: 'Cancelled',
@@ -84,14 +110,13 @@ const JOB_STATE_TONES: Record<JobState, StatusTone> = {
   queued: 'neutral',
   launching: 'info',
   running: 'info',
-  publishing: 'info',
   done: 'success',
   failed: 'destructive',
   cancelled: 'neutral',
 };
 
 export function JobStateBadge({ state }: { state: JobState }) {
-  const active = state === 'launching' || state === 'running' || state === 'publishing';
+  const active = state === 'launching' || state === 'running';
   return (
     <StatusBadge tone={JOB_STATE_TONES[state] ?? 'neutral'} pulse={active}>
       {JOB_STATE_LABELS[state] ?? state}
@@ -219,7 +244,7 @@ export function decisionTime(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
-export type EventSource = 'server' | 'runner';
+type EventSource = 'server' | 'runner';
 
 /**
  * The server stores every job event with a "server: " or "runner: " prefix. The log shows the
@@ -249,10 +274,16 @@ export const PREVIEW_TITLES: Record<string, string> = {
   plan: 'Plan',
   pull: 'Pull request',
   feedback: 'Feedback',
+  issue: 'Issue',
+  message: 'Message',
+  request: 'Request',
 };
 
+/** Previews of what goes to an integration: the forge has no part in them. */
+export const isSent = (preview: Pick<Preview, 'kind'>) => preview.kind === 'message' || preview.kind === 'request';
+
 /** What a job wrote, in one line: "Review, 3 inline comments, posted". */
-export function previewSummary(preview: Preview, dryRun: boolean, forge = 'the forge'): string {
+export function previewSummary(preview: Preview, dryRun: boolean, forge = 'the code host'): string {
   const parts = [PREVIEW_TITLES[preview.kind] ?? 'Comment'];
   if (preview.files?.length) parts.push(plural(preview.files.length, 'file'));
   if (preview.comments?.length) parts.push(plural(preview.comments.length, 'inline comment'));
@@ -271,4 +302,110 @@ export function jobDuration(job: Pick<Job, 'created_at' | 'started_at' | 'finish
   const waited = started - created >= 1000 ? `, after waiting ${formatDuration(started - created)}` : '';
   if (!finished) return `Running for ${formatDuration(now - started)}${waited}`;
   return `${formatDuration(finished - started)}${waited}`;
+}
+
+export const RUN_STATE_LABELS: Record<RunState, string> = {
+  running: 'Running',
+  waiting: 'Waiting',
+  done: 'Done',
+  skipped: 'Skipped',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+const RUN_STATE_TONES: Record<RunState, StatusTone> = {
+  running: 'info',
+  waiting: 'warning',
+  done: 'success',
+  skipped: 'neutral',
+  failed: 'destructive',
+  cancelled: 'neutral',
+};
+
+export function RunStateBadge({ state }: { state: RunState }) {
+  return (
+    <StatusBadge tone={RUN_STATE_TONES[state] ?? 'neutral'} pulse={state === 'running'}>
+      {RUN_STATE_LABELS[state] ?? state}
+    </StatusBadge>
+  );
+}
+
+const STEP_STATE_TONES: Record<string, StatusTone> = {
+  running: 'info',
+  waiting: 'warning',
+  done: 'success',
+  failed: 'destructive',
+};
+
+export function StepStateBadge({ state }: { state: RunStepState }) {
+  const text = state.charAt(0).toUpperCase() + state.slice(1);
+  return (
+    <StatusBadge tone={STEP_STATE_TONES[state] ?? 'neutral'} pulse={state === 'running'}>
+      {text}
+    </StatusBadge>
+  );
+}
+
+/** "14d" as the backend writes a wait's timeout, in words. */
+export function formatTimeout(text: string): string {
+  const m = /^(\d+)([mhd])$/.exec(text);
+  if (!m) return text;
+  const unit = { m: 'minute', h: 'hour', d: 'day' }[m[2] ?? ''] ?? '';
+  return plural(Number(m[1]), unit);
+}
+
+/** What one matcher of a wait or a trigger means, for someone who never read the definition. `title` names the events not worded here. */
+export function describeMatch(m: Match, title: (event: string) => string = (event) => event): string {
+  const by = m.from && m.from.length > 0 ? ` by ${m.from.join(' or ')}` : '';
+  if (m.command) return `the "/oak ${m.command}" command${m.of ? ` on the ${m.of === 'pr' ? 'pull request' : `result of ${m.of}`}` : ''}${by}`;
+  switch (m.event) {
+    case 'comment.thumbs_up':
+      return `a thumbs-up${m.of ? ` on the comment of the step ${m.of}` : ''}${by}`;
+    case 'pull.feedback':
+      return `review feedback on the pull request${by}`;
+    case 'pull.closed':
+      return 'the pull request being closed or merged';
+    case 'issue.closed':
+      return 'the issue being closed';
+    case 'dashboard.answered':
+      return "an answer on the run's page";
+    default:
+      return `${m.event ? title(m.event) : 'an event'}${by}`;
+  }
+}
+
+/** Every case of an open wait on its own line: "approved: a thumbs-up or the approve command". */
+export function describeCases(cases: Cases, title?: (event: string) => string): string[] {
+  return Object.entries(cases).map(([name, matchers]) => `${name}: ${matchers.map((m) => describeMatch(m, title)).join(' or ')}`);
+}
+
+/**
+ * How a run started, worded to follow "started": "by hand by dev", "by the command /oak review from
+ * alice", "by a schedule (nightly)". `title` names an event the way the catalog does.
+ */
+export function startedByText(
+  run: { started_by: { kind: string; name: string; trigger?: string }; author?: string },
+  title: (event: string) => string = (event) => event,
+): string {
+  const { kind, name, trigger } = run.started_by;
+  const from = run.author ? ` from ${run.author}` : '';
+  const which = trigger || name ? ` (${trigger || name})` : '';
+  switch (kind) {
+    case 'manual':
+      return run.author ? `by hand by ${run.author}` : 'by hand';
+    case 'backfill':
+      return run.author ? `by a backfill by ${run.author}` : 'by a backfill';
+    case 'command':
+      return `by the command /oak ${name}${from}`;
+    case 'event':
+      return name ? `by the event ${title(name)}${from}` : `by an event${from}`;
+    case 'webhook':
+      return `by a webhook${which}`;
+    case 'schedule':
+      return `by a schedule${which}`;
+    case 'workflow':
+      return `by another workflow${which}`;
+    default:
+      return `by ${kind}${which}`;
+  }
 }

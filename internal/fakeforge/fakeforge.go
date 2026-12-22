@@ -82,6 +82,7 @@ type Server struct {
 	git      *repoGit
 	http     *gitHTTP
 	modelKey string
+	calls    recorder
 	tempDir  string
 
 	// mu serializes changes to the repository, which go through one
@@ -221,9 +222,6 @@ func (s *Server) Close() {
 		_ = os.RemoveAll(s.tempDir)
 	}
 }
-
-// GitHub is the API fake, for tests that inspect it directly.
-func (s *Server) GitHub() *forgetest.GitHub { return s.gh }
 
 // PrivateKeyPEM is the App's private key.
 func (s *Server) PrivateKeyPEM() []byte { return s.gh.PrivateKeyPEM() }

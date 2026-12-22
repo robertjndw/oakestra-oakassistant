@@ -162,15 +162,11 @@ func defaultHTTPClient() *http.Client {
 	}
 }
 
-// Kind implements forge.Forge.
-func (c *Client) Kind() forge.Kind { return Kind }
-
 // Capabilities implements forge.Forge. GitHub does not let anyone request
 // a review from an App's bot account, so review requests only work through
 // the handle, an ordinary account people can request.
 func (c *Client) Capabilities() forge.Capabilities {
-	return forge.Capabilities{InlineReviews: true, RequestChanges: true, HTMLMarkers: true,
-		RepoScopedTokens: true, ConditionalRequests: true, Reactions: true, ReviewRequests: c.handle != "",
+	return forge.Capabilities{InlineReviews: true, RequestChanges: true, ConditionalRequests: true, Reactions: true,
 		Suggestions: true, ReactionUsers: true, Commits: true, ReviewReplies: true, MaxCommentRunes: maxCommentRunes}
 }
 

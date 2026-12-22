@@ -1,0 +1,41 @@
+# Issue assistant: when an issue is opened, and whenever someone writes
+# "/oak ask" on one, the assistant reads the issue and the code and
+# answers in a comment. The step is the generic agent: its prompt is plain
+# text you are meant to rewrite, for example to answer only from the docs,
+# to ask for missing details or to point at the right owner.
+#
+# It posts a new comment every time and changes nothing else. Issues the
+# assistant opened itself are left alone, so it never answers its own
+# reports. The model's text goes through the same defusing as every
+# comment (no mentions that notify).
+name: Issue assistant
+description: Reads a new issue and the code, then answers or points to the relevant code.
+triggers:
+  - repository:
+      repositories: []
+      events:
+        - event: issue.opened
+        - command: ask
+          on: issue
+          once_per: event
+if:
+  all:
+    - field: item.by_assistant
+      is: false
+    - field: item.state
+      is: open
+steps:
+  - id: answer
+    uses: agent.run
+    with:
+      context: [item, item.comments]
+      prompt: |-
+        You help the maintainers of this repository with its issues. Read the issue and its comments, then look through the code for what is relevant.
+
+        Write a short, friendly reply. If the issue is a question, answer it and say where in the code or docs the answer comes from. If it reports a problem, point to the files and functions that are most likely involved and say what else would help to narrow it down. If you cannot tell, say so instead of guessing. Do not promise a fix.
+      output:
+        answer: string
+  - id: reply
+    uses: forge.comment
+    with:
+      body: "{{ steps.answer.output.answer }}"

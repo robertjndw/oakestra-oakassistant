@@ -452,15 +452,15 @@ func TestHandle(t *testing.T) {
 	g := fakeWithRepo()
 	pr := g.AddPull("acme/widgets", forgetest.GHPull{Title: "fix", User: "eve", HeadSHA: "h", Reviewers: []string{"dave", "OakAssistant"}})
 	e := newEnv(t, g)
-	if e.c.Handle() != "" || e.c.Capabilities().ReviewRequests {
-		t.Fatalf("without a handle: handle %q, review requests %v", e.c.Handle(), e.c.Capabilities().ReviewRequests)
+	if e.c.Handle() != "" {
+		t.Fatalf("without a handle: handle %q", e.c.Handle())
 	}
 	c, err := New(withHandle(conn(e.url, "42", driverState{}), " OakAssistant "), g.PrivateKeyPEM(), forge.Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Handle() != "OakAssistant" || !c.Capabilities().ReviewRequests {
-		t.Fatalf("with a handle: handle %q, review requests %v", c.Handle(), c.Capabilities().ReviewRequests)
+	if c.Handle() != "OakAssistant" {
+		t.Fatalf("with a handle: handle %q", c.Handle())
 	}
 	// A login that cannot exist on GitHub matches nobody but keeps the
 	// connection usable.
@@ -543,16 +543,16 @@ func TestUpsertCommentCreatesThenEdits(t *testing.T) {
 	g := fakeWithRepo()
 	is := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "bug", User: "dave"})
 	// Someone quoting the marker must not have their comment edited.
-	g.AddComment("acme/widgets", is, "dave", forge.MarkerText("oakassistant:issue_triage")+" quoted")
+	g.AddComment("acme/widgets", is, "dave", forge.MarkerText("oakassistant:triage")+" quoted")
 	e := newEnv(t, g)
 	ctx := t.Context()
 	s := forge.IssueSubject(is)
 
-	first, err := e.c.UpsertComment(ctx, repo, s, "oakassistant:issue_triage", "v1")
+	first, err := e.c.UpsertComment(ctx, repo, s, "oakassistant:triage", "v1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := e.c.UpsertComment(ctx, repo, s, "oakassistant:issue_triage", "v2")
+	second, err := e.c.UpsertComment(ctx, repo, s, "oakassistant:triage", "v2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ func TestUpsertCommentCreatesThenEdits(t *testing.T) {
 	if len(cs) != 2 || first.ID != second.ID || cs[1].ID != first.ID {
 		t.Fatalf("comments = %+v (first %d, second %d)", cs, first.ID, second.ID)
 	}
-	if cs[1].Body != forge.WithMarker("oakassistant:issue_triage", "v2") || !strings.HasSuffix(cs[0].Body, "quoted") {
+	if cs[1].Body != forge.WithMarker("oakassistant:triage", "v2") || !strings.HasSuffix(cs[0].Body, "quoted") {
 		t.Fatalf("bodies = %q / %q", cs[0].Body, cs[1].Body)
 	}
 	if second.Subject != s || second.Author.Login != "oak[bot]" {
@@ -568,6 +568,79 @@ func TestUpsertCommentCreatesThenEdits(t *testing.T) {
 	}
 	if _, err := e.c.UpsertComment(ctx, repo, s, "bad -- marker", "x"); err == nil {
 		t.Error("marker that breaks out of an HTML comment accepted")
+	}
+}
+
+func TestCreateIssueRetryAfterCrash(t *testing.T) {
+	const marker = "oakassistant:wf_issue"
+	g := fakeWithRepo()
+	// The first attempt created the issue and crashed before saving it. A
+	// newer issue by a person and a pull request quoting the marker are
+	// not it.
+	crashed := g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "report", User: "oak[bot]", Body: forge.WithMarker(marker, "text")})
+	g.AddIssue("acme/widgets", forgetest.GHIssue{Title: "copy", User: "mallory", Body: forge.WithMarker(marker, "text")})
+	e := newEnv(t, g)
+	got, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "report", Body: "text", Marker: marker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Number != crashed {
+		t.Fatalf("issue %d, want the first attempt's %d", got.Number, crashed)
+	}
+	for _, r := range g.Requests() {
+		if strings.HasPrefix(r, "POST") && strings.HasSuffix(r, "/issues") {
+			t.Errorf("request %s created a second issue", r)
+		}
+		if strings.Contains(r, "/search/") {
+			t.Errorf("request %s used the lagging search API", r)
+		}
+	}
+	made, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "other", Body: "b", Labels: []string{"bug"}, Marker: "oakassistant:next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Number == crashed || made.Author.Login != "oak[bot]" || !forge.HasMarker(made.Body, "oakassistant:next") || !slices.Equal(made.Labels, []string{"bug"}) {
+		t.Errorf("created = %+v", made)
+	}
+	if _, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "x", Body: forge.MarkerText(marker), Marker: marker}); !errors.Is(err, forge.ErrInvalid) {
+		t.Errorf("body with a marker: %v, want forge.ErrInvalid", err)
+	}
+}
+
+func TestCreateIssueRefusals(t *testing.T) {
+	n := forge.NewIssue{Title: "t", Marker: "oakassistant:x"}
+	tests := []struct {
+		name  string
+		setup func(g *forgetest.GitHub, inst int64)
+	}{
+		{"app lacks issues write", func(g *forgetest.GitHub, _ int64) { g.Permissions["issues"] = "read" }},
+		{"installation lacks issues write", func(g *forgetest.GitHub, inst int64) {
+			g.SetInstallationPermissions(inst, map[string]string{"issues": "read", "pull_requests": "write", "contents": "write", "metadata": "read"})
+		}},
+		{"issues disabled", func(g *forgetest.GitHub, _ int64) { g.DisableIssues("acme/widgets") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := fakeWithRepo()
+			tt.setup(g, g.AddInstallation("acme"))
+			e := newEnv(t, g)
+			if _, err := e.c.CreateIssue(t.Context(), repo, n); !errors.Is(err, forge.ErrForbidden) {
+				t.Fatalf("CreateIssue = %v, want forge.ErrForbidden", err)
+			}
+		})
+	}
+}
+
+func TestCreateIssueRateLimit(t *testing.T) {
+	g := fakeWithRepo()
+	e := newEnv(t, g)
+	if _, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "t", Marker: "oakassistant:warm"}); err != nil {
+		t.Fatal(err)
+	}
+	g.RateLimitNext(false, 10*time.Minute)
+	_, err := e.c.CreateIssue(t.Context(), repo, forge.NewIssue{Title: "t", Marker: "oakassistant:y"})
+	if rl, ok := forge.AsRateLimit(err); !ok || rl.RetryAt.Before(base.Add(10*time.Minute)) {
+		t.Fatalf("CreateIssue = %v, want a rate limit from %s on", err, base.Add(10*time.Minute))
 	}
 }
 
@@ -849,7 +922,7 @@ func TestVerifyConnection(t *testing.T) {
 		}, false, map[string]bool{forge.CheckCredentials: true, forge.CheckPermissions: false, forge.CheckInstallations: true},
 			"Issues: Read and write, Contents: Read and write"},
 		// Apps registered before fixing issues have contents read-only;
-		// the other features keep working, so the check passes with a note.
+		// the other step types keep working, so the check passes with a note.
 		{"contents read-only", func(g *forgetest.GitHub) { g.Permissions["contents"] = "read" }, false,
 			map[string]bool{forge.CheckCredentials: true, forge.CheckPermissions: true, forge.CheckInstallations: true},
 			"Fixing issues also needs Contents: Read and write"},
@@ -1478,6 +1551,31 @@ func TestCommitFilesWithoutWriteAccess(t *testing.T) {
 				t.Errorf("read-only clone without write access: %v", err)
 			}
 		})
+	}
+}
+
+// TestCommitFilesCreated checks that the caller learns the commit's id
+// before the branch moves, and that its error leaves the branch alone.
+func TestCommitFilesCreated(t *testing.T) {
+	g := fakeWithRepo()
+	const head = "5555555555555555555555555555555555555555"
+	g.SetBranch("acme/widgets", "main", head, true)
+	e := newEnv(t, g)
+	var told string
+	stop := errors.New("stop")
+	nc := forge.NewCommit{Branch: "oakassistant/issue-9", ParentSHA: head, Message: "m",
+		Files:   []forge.FileChange{{Path: "a.txt", Mode: forge.ModeFile, Content: []byte("a")}},
+		Created: func(_ context.Context, sha string) error { told = sha; return stop }}
+	if _, err := e.c.CommitFiles(t.Context(), repo, nc); !errors.Is(err, stop) || told == "" {
+		t.Fatalf("CommitFiles = %v, told %q", err, told)
+	}
+	if _, err := e.c.GetBranch(t.Context(), repo, nc.Branch); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("the branch exists after the caller refused: %v", err)
+	}
+	nc.Created = func(_ context.Context, sha string) error { told = sha; return nil }
+	sha, err := e.c.CommitFiles(t.Context(), repo, nc)
+	if err != nil || sha != told {
+		t.Errorf("CommitFiles = %q, %v, told %q", sha, err, told)
 	}
 }
 

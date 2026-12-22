@@ -1,0 +1,53 @@
+{
+  "name": "Note to issue",
+  "description": "Turns a rough note from a form into a clear issue in a repository.",
+  "settings": {
+    "repository": {
+      "value": "github:your-org/your-repo",
+      "type": "text",
+      "label": "Repository for the issues",
+      "help": "Where the issues are opened, as account:owner/name."
+    }
+  },
+  "triggers": [
+    {
+      "id": "note",
+      "event": "manual.started",
+      "with": {
+        "fields": {
+          "note": {
+            "label": "Note",
+            "max_length": 4000,
+            "required": true,
+            "type": "longtext"
+          }
+        }
+      }
+    }
+  ],
+  "once_per": "event",
+  "if_running": "allow",
+  "steps": [
+    {
+      "id": "shape",
+      "uses": "agent.run",
+      "with": {
+        "output": {
+          "description": "string",
+          "title": "string"
+        },
+        "prompt": "Turn this rough note into an issue. Write a short, specific title and a description that says what is wanted or wrong, what is known, and what is still open. Keep the author's meaning and do not add facts that are not in the note.\n\n{{ event.inputs.note }}",
+        "workspace": "none"
+      }
+    },
+    {
+      "id": "issue",
+      "uses": "forge.open_issue",
+      "with": {
+        "body": "{{ steps.shape.output.description }}",
+        "repository": "{{ settings.repository }}",
+        "title": "{{ steps.shape.output.title }}"
+      }
+    }
+  ]
+}

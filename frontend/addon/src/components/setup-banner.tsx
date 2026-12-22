@@ -10,7 +10,9 @@ import { useSetup } from '../api';
  * complete and when it cannot be read: the banner must never be the reason a page looks broken.
  */
 export function SetupBanner() {
-  const setup = useSetup();
+  // An errored checklist is not asked again each time a page with the banner mounts: with a backend
+  // that keeps failing, that would be one request per page change on top of the page's own.
+  const setup = useSetup({ retryOnMount: false });
   const path = useAddonPath();
   if (!setup.data || setup.data.complete) return null;
   const required = setup.data.steps.filter((s) => !s.optional);

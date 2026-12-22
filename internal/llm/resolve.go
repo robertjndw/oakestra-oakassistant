@@ -23,9 +23,9 @@ type Resolved struct {
 // Resolve picks the endpoint and model for a job. endpointID "" means the
 // default endpoint. A decisions-only endpoint never resolves (ErrNoEndpoint).
 // The model is modelOverride when set, else the endpoint's
-// feature_models[feature], else its default model. Config.Model equals
+// kit_models[kit], else its default model. Config.Model equals
 // Model.
-func (s *EndpointStore) Resolve(ctx context.Context, endpointID, modelOverride, feature string) (Resolved, error) {
+func (s *EndpointStore) Resolve(ctx context.Context, endpointID, modelOverride, kit string) (Resolved, error) {
 	var (
 		e      Endpoint
 		sealed string
@@ -50,7 +50,7 @@ func (s *EndpointStore) Resolve(ctx context.Context, endpointID, modelOverride, 
 	}
 	model := modelOverride
 	if model == "" {
-		model = e.FeatureModels[feature]
+		model = e.KitModels[kit]
 	}
 	if model == "" {
 		model = e.DefaultModel

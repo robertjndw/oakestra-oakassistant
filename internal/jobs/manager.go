@@ -4,13 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/features"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
 	"github.com/robertjndw/oakestra-oakassistant/internal/oakestra"
@@ -34,7 +33,7 @@ type Repositories interface {
 // implements it. It must return an error matching llm.ErrNoEndpoint when
 // nothing is configured.
 type LLMResolver interface {
-	Resolve(ctx context.Context, endpointID, modelOverride, feature string) (llm.Resolved, error)
+	Resolve(ctx context.Context, endpointID, modelOverride, kit string) (llm.Resolved, error)
 }
 
 // DecisionResolver is the optional part of an LLMResolver that hands out
@@ -49,8 +48,8 @@ type DecisionResolver interface {
 	DecisionTargetFor(ctx context.Context, endpointID, model string) (*llm.DecisionTarget, error)
 }
 
-// noLLM is the resolver for a server without LLM endpoint support: every
-// job fails at launch with "no LLM endpoint configured".
+// noLLM is the resolver for a server without model server support: every
+// job fails at launch with "no model server configured".
 type noLLM struct{}
 
 // Resolve implements LLMResolver.
@@ -60,11 +59,10 @@ func (noLLM) Resolve(context.Context, string, string, string) (llm.Resolved, err
 
 // Defaults.
 const (
-	DefaultTick            = 2 * time.Second
-	DefaultMaxAttempts     = 3
-	DefaultRetryBackoff    = 30 * time.Second
-	DefaultOrphanScan      = 5 * time.Minute
-	DefaultMaxPublishTries = 5
+	DefaultTick         = 2 * time.Second
+	DefaultMaxAttempts  = 3
+	DefaultRetryBackoff = 30 * time.Second
+	DefaultOrphanScan   = 5 * time.Minute
 	// ServicePrefix starts every job service name, so the orphan scan never
 	// touches other services of the application.
 	ServicePrefix = "oasjob"
@@ -75,7 +73,6 @@ type Options struct {
 	DB       *store.DB
 	Repos    Repositories
 	Forges   Forges
-	Features *features.Registry
 	Oakestra oakestra.Client
 	LLM      LLMResolver
 	// PublicURL is OAS_PUBLIC_URL; jobs fail at launch while it is empty.
@@ -101,12 +98,6 @@ type Options struct {
 	// OrphanScan is how often services of the application that no job
 	// owns are looked for (and at the first tick).
 	OrphanScan time.Duration
-	// OutcomeDelay is how long after publishing a job's outcome is
-	// checked; OutcomeDelay when zero.
-	OutcomeDelay time.Duration
-	// OutcomeInterval is how often the outcome step runs beside the tick;
-	// DefaultOutcomeInterval when zero, never when negative.
-	OutcomeInterval time.Duration
 }
 
 // Manager is the job queue and state machine. It is safe for concurrent
@@ -118,21 +109,17 @@ type Manager struct {
 
 	wakeCh chan struct{}
 
+	// owners are the registered owners by name (AddOwner).
+	owners map[string]Owner
+
 	mu       sync.Mutex
 	lastScan time.Time
 	scanSoon bool
-	// lastOutcome is when the outcome step was last started.
-	lastOutcome time.Time
 
-	// outcomeBusy is set while an outcome step runs; bg tracks it so Run
-	// returns only after it ended.
-	outcomeBusy atomic.Bool
-	bg          sync.WaitGroup
-
-	// schemas holds each feature's compiled result schema by feature id.
+	// schemas holds compiled result schemas by the SHA-256 of their text.
 	schemas sync.Map
 
-	// windows caches the context window of each LLM endpoint's model for
+	// windows caches the context window of each model server's model for
 	// the proxy's output cap.
 	windows windowCache
 }
@@ -157,17 +144,8 @@ func New(o Options) *Manager {
 	if o.OrphanScan <= 0 {
 		o.OrphanScan = DefaultOrphanScan
 	}
-	if o.OutcomeDelay <= 0 {
-		o.OutcomeDelay = OutcomeDelay
-	}
-	if o.OutcomeInterval == 0 {
-		o.OutcomeInterval = DefaultOutcomeInterval
-	}
 	if o.LLM == nil {
 		o.LLM = noLLM{}
-	}
-	if o.Features == nil {
-		o.Features = features.Builtin()
 	}
 	if len(o.RunnerCommand) == 0 {
 		o.RunnerCommand = []string{"oas-runner"}
@@ -181,7 +159,7 @@ func New(o Options) *Manager {
 	if o.LLMClient == nil {
 		o.LLMClient = &http.Client{Timeout: 10 * time.Minute}
 	}
-	return &Manager{o: o, log: o.Logger, wakeCh: make(chan struct{}, 1)}
+	return &Manager{o: o, log: o.Logger, wakeCh: make(chan struct{}, 1), owners: map[string]Owner{}}
 }
 
 func (m *Manager) now() time.Time { return m.o.Now() }
@@ -202,7 +180,6 @@ func (m *Manager) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			m.bg.Wait()
 			return nil
 		case <-t.C:
 		case <-m.wakeCh:
@@ -216,12 +193,10 @@ func (m *Manager) Run(ctx context.Context) error {
 
 // Tick takes one step for every job that needs one: claim queued jobs
 // within the concurrency caps, launch, watch, publish, and delete the
-// services of ended jobs. It also starts the outcome step (outcome.go)
-// when that is due, which runs on its own. Each step is idempotent, so a crash anywhere is
+// services of ended jobs. Each step is idempotent, so a crash anywhere is
 // picked up by the next Tick (also after a restart).
 func (m *Manager) Tick(ctx context.Context) error {
 	m.maybeScanOrphans(ctx)
-	m.maybeCheckOutcomes(ctx)
 	jobs, err := workList(ctx, m.o.DB)
 	if err != nil {
 		return err
@@ -254,8 +229,6 @@ func (m *Manager) Tick(ctx context.Context) error {
 			m.stepLaunching(ctx, j, rt)
 		case StateRunning:
 			m.stepRunning(ctx, j, rt)
-		case StatePublishing:
-			m.stepPublishing(ctx, j)
 		case StateDone, StateFailed, StateCancelled:
 			m.cleanup(ctx, j)
 		}
@@ -266,21 +239,28 @@ func (m *Manager) Tick(ctx context.Context) error {
 // Get returns one job.
 func (m *Manager) Get(ctx context.Context, id string) (Job, error) { return getJob(ctx, m.o.DB, id) }
 
-// List returns jobs, newest first, without their event, result, preview
-// and transcript; Get has them.
+// GetByKey returns the job queued under dedupe key, ErrNotFound when
+// there is none. An owner that crashed between Enqueue and recording the
+// job's id finds it this way without queuing it.
+func (m *Manager) GetByKey(ctx context.Context, key string) (Job, error) {
+	var id string
+	err := m.o.DB.QueryRowContext(ctx, `SELECT id FROM jobs WHERE dedupe_key = ?`, key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, ErrNotFound
+	}
+	if err != nil {
+		return Job{}, fmt.Errorf("jobs: get by key: %w", err)
+	}
+	return getJob(ctx, m.o.DB, id)
+}
+
+// List returns jobs, newest first, without their event, result and
+// transcript; Get has them.
 func (m *Manager) List(ctx context.Context, f Filter) ([]Job, error) { return listJobs(ctx, m.o.DB, f) }
 
 // Events returns a job's progress lines.
 func (m *Manager) Events(ctx context.Context, id string) ([]Event, error) {
 	return listEvents(ctx, m.o.DB, id)
-}
-
-// SuccessfulDryRun reports whether any dry run finished, for the setup
-// checklist.
-func (m *Manager) SuccessfulDryRun(ctx context.Context) (bool, error) {
-	var n int
-	err := m.o.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE dry_run = 1 AND state = 'done'`).Scan(&n)
-	return n > 0, err
 }
 
 // note records a line on the job for the UI. Failing to record it is not
@@ -346,7 +326,7 @@ func (m *Manager) setStateIf(ctx context.Context, j Job, to State, cond string, 
 // runner delivered after that read (the job API writes it at any time)
 // must not be wiped by a timeout or an exit the tick decided on before.
 func (m *Manager) failure(ctx context.Context, j Job, reason string, retryable bool) {
-	used := j.Attempt - j.RetryBase
+	used := j.Attempt
 	guard, guardArgs := `outcome = ?`, []any{j.Outcome}
 	if retryable && used < m.o.MaxAttempts {
 		wait := m.o.RetryBackoff << max(0, used-1)

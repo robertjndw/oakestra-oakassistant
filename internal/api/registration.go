@@ -12,10 +12,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 const (
@@ -104,7 +104,7 @@ func (a *API) registrar(kind forge.Kind) (forge.Platform, forge.Registrar, error
 	}
 	reg, ok := a.opts.Factory.Registrar(p.Kind)
 	if !ok {
-		return p, nil, httpx.Unavailable("%s connections cannot be registered from here; enter them on the Connections page", p.Name)
+		return p, nil, httpx.Unavailable("%s accounts cannot be registered from here. Add them under Integrations.", p.Name)
 	}
 	return p, reg, nil
 }
@@ -185,7 +185,7 @@ func (a *API) startRegistration(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if kind != "" && kind != cur.Kind {
-			httpx.WriteError(w, r, fieldError("kind", "must be the kind of the connection it replaces the credentials of"))
+			httpx.WriteError(w, r, fieldError("kind", "must be the kind of the account it replaces the credentials of"))
 			return
 		}
 		kind = cur.Kind
@@ -312,7 +312,7 @@ func (a *API) completeRegistration(w http.ResponseWriter, r *http.Request) {
 // is gone.
 func (a *API) storeRegistered(ctx context.Context, p forge.Platform, pend pendingRegistration, got forge.Registered) (c forge.Connection, created bool, err error) {
 	name := strings.TrimSpace(got.Name)
-	if name == "" || utf8.RuneCountInString(name) > maxNameLen {
+	if workflow.ConnectionNameProblem(name) != "" {
 		name = cmp.Or(p.Identity, p.Name)
 	}
 	cfg := normalizeConfig(got.Config)
