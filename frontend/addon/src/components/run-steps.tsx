@@ -9,6 +9,7 @@ import { eventOf, titleOf } from '../designer/catalog';
 import { formatPath, listSteps, parsePath, stepAt } from '../designer/model';
 import { describeCases, formatCount, formatDuration, formatTime, formatTimeout, isSent, StepStateBadge, usageLine } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
+import { StepData } from '../designer/value-view';
 import { isDryRunNote, JobPreview } from './job-preview';
 import { LabelsRepository } from './label-picker';
 
@@ -313,6 +314,8 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
           </CollapsibleContent>
         </Collapsible>
       ) : null}
+      {/* The timeline lists every step, so the data starts folded there. */}
+      <StepData row={step} name={label(step)} open={bare ? ['outputs', 'event'] : []} />
       {!bare && node.arms.length > 0 ? (
         <ol className="oas:ml-3 oas:space-y-2 oas:border-l oas:pl-4" aria-label={`Arms of ${label(step)}`}>
           {node.arms.map((arm) => (

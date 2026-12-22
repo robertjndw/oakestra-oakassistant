@@ -486,14 +486,14 @@ const pinned = (): WorkflowDefinition => ({
   repositories: [],
   triggers: [{ command: 'review', on: 'pull' }],
   steps: [
-    { id: 'plan', uses: 'agent.run', with: { prompt: 'Plan' } },
+    { id: 'plan', uses: 'agent.run', with: { prompt: 'Plan', output: { summary: 'string', risky: 'boolean' } } },
     { id: 'loop', repeat: { max: 3, steps: [{ id: 'attempt', uses: 'agent.run', with: { prompt: 'Try' } }] } },
     { id: 'fork', branch: { cases: [{ name: 'big', if: { field: 'item.state', is: 'open' }, steps: [{ id: 'inside', uses: 'agent.run', with: { prompt: 'Big' } }] }], else: [{ id: 'other', uses: 'agent.run', with: { prompt: 'Other' } }] } },
   ],
 });
 
 const diagramSteps = () => [
-  runStep({ id: 'a', path: 'steps[0]', step_id: 'plan', uses: 'agent.run' }),
+  runStep({ id: 'a', path: 'steps[0]', step_id: 'plan', uses: 'agent.run', inputs: { prompt: 'Plan the work for #7' }, outputs: { output: { summary: 'First line of the plan.\nSecond line, <b>not markup</b>.', risky: false } } }),
   runStep({ id: 'b', path: 'steps[1]', step_id: 'loop', kind: 'repeat', uses: undefined }),
   runStep({ id: 'c', path: 'steps[1].repeat.steps[0]', iteration: '0', step_id: 'attempt', uses: 'agent.run', note: 'The first round went fine.' }),
   runStep({ id: 'd', path: 'steps[1].repeat.steps[0]', iteration: '1', step_id: 'attempt', uses: 'agent.run', state: 'failed', error: 'The model gave up.' }),
@@ -534,6 +534,29 @@ describe('RunPage diagram', () => {
     await user.click(await screen.findByRole('option', { name: 'Round 1 of 2' }));
     expect(await screen.findByRole('group', { name: 'Agent attempt, runs in its own container, Done' })).toBeInTheDocument();
     expect(await screen.findByText('The first round went fine.')).toBeInTheDocument();
+  });
+
+  it('shows the inputs and outputs of the selected step as plain text', async () => {
+    const { user } = open();
+    await user.click(await screen.findByRole('tab', { name: 'Diagram' }));
+    fireEvent.click(await screen.findByRole('group', { name: 'Agent plan, runs in its own container, Done' }));
+    const data = await screen.findByRole('group', { name: /^Data of / });
+    const summary = within(data).getByText(/First line of the plan\./);
+    expect(summary.textContent).toBe('First line of the plan.\nSecond line, <b>not markup</b>.');
+    expect(within(data).getByText('false')).toBeInTheDocument();
+    expect(within(data).queryByText('Plan the work for #7')).toBeNull();
+    await user.click(within(data).getByRole('button', { name: /^Inputs/ }));
+    expect(within(data).getByText('Plan the work for #7')).toBeInTheDocument();
+  });
+
+  it('opens the output of a step from the edge below it', async () => {
+    const { user } = open();
+    await user.click(await screen.findByRole('tab', { name: 'Diagram' }));
+    await user.click(await screen.findByRole('button', { name: /^Data from .*\(plan\)/ }));
+    const pop = await screen.findByRole('dialog', { name: /^Data from .*\(plan\)/ });
+    expect(within(pop).getByText(/^Output of /)).toBeInTheDocument();
+    expect(within(pop).getByText(/Second line/)).toBeInTheDocument();
+    expect(within(pop).queryByRole('textbox', { name: 'Search fields' })).toBeNull();
   });
 
   it('says which arm a branch took', async () => {
