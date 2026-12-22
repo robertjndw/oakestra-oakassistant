@@ -141,6 +141,8 @@ func TestRunRoutes(t *testing.T) {
 		{"unknown run", http.MethodGet, "/runs/u_missing", "", "", 404},
 		{"retry an unknown run", http.MethodPost, "/runs/u_missing/retry", "", "", 404},
 		{"cancel an unknown run", http.MethodPost, "/runs/u_missing/cancel", "", "", 404},
+		{"limit too large", http.MethodGet, "/runs?limit=201", "", "limit", 422},
+		{"limit not a number", http.MethodGet, "/runs?limit=ten", "", "limit", 422},
 		{"bad state", http.MethodGet, "/runs?state=sleeping", "", "state", 422},
 		{"kind without number", http.MethodGet, "/runs?kind=issue", "", "number", 422},
 		{"number without kind", http.MethodGet, "/runs?number=3", "", "kind", 422},

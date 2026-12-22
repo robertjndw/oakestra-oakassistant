@@ -1,6 +1,7 @@
 package assist
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -248,7 +249,7 @@ func (a *Assistant) Turn(ctx context.Context, req Request) (Reply, error) {
 			}
 			return Reply{}, modelError(err, res.Model)
 		}
-		model = cmpOr(out.Model, res.Model)
+		model = cmp.Or(out.Model, res.Model)
 		msgs = append(msgs, llm.Message{Role: RoleAssistant, Content: clip(out.Content, maxEcho)})
 		p, perr := parseReply(out.Content)
 		if perr != nil {
@@ -320,13 +321,6 @@ func (a *Assistant) reply(r Reply, modelQs []Question, names Names) Reply {
 		r.Warnings = []string{}
 	}
 	return r
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // modelError words a failed model call by its kind, never with the

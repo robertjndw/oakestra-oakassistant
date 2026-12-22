@@ -32,9 +32,6 @@ type Written struct {
 // Check is the rest an outcome check needs besides the result and what was
 // written.
 type Check struct {
-	// Mode is stored in Outcome.Mode: the mode a triage was published
-	// in, "apply" or "suggest" for a workflow.
-	Mode string
 	// PublishedAt is when the last write finished; only label changes by
 	// people after it count as someone acting on the triage.
 	PublishedAt time.Time
@@ -66,15 +63,13 @@ const (
 // MaxPerLabel caps Summary.PerLabel.
 const MaxPerLabel = 20
 
-// Outcome is what became of one published triage, as stored on the job.
+// Outcome is what became of one published triage.
 type Outcome struct {
 	// Depth is kit.DepthFast when the decision model made the
 	// whole result, DepthThorough otherwise.
 	Depth string `json:"depth"`
-	// Mode is the mode the result was published in.
-	Mode string `json:"mode"`
-	// Gone marks an issue that could not be read any more; the jobs
-	// package stores it on its own and everything else is zero.
+	// Gone marks an issue that could not be read any more; the
+	// engine stores it on its own and everything else is zero.
 	Gone   bool           `json:"gone"`
 	Labels []LabelOutcome `json:"labels"`
 	// Missed are labels a person added after the triage that it did not
@@ -100,7 +95,7 @@ type LabelOutcome struct {
 // count as someone acting on the triage.
 func OutcomeOf(res kit.TriageResult, w Written, is forge.Issue, events []forge.LabelEvent,
 	repoLabels []forge.Label, comments []forge.Comment, self string, c Check) Outcome {
-	o := Outcome{Depth: kit.DepthThorough, Mode: c.Mode, Labels: []LabelOutcome{}, Missed: []string{},
+	o := Outcome{Depth: kit.DepthThorough, Labels: []LabelOutcome{}, Missed: []string{},
 		Duplicates: len(res.Duplicates)}
 	if res.Decisions != nil && res.Decisions.Depth == kit.DepthFast {
 		o.Depth = kit.DepthFast

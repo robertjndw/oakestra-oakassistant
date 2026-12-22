@@ -5,6 +5,7 @@ import { type DragEvent, type MouseEvent, type PointerEvent, type ReactNode, use
 
 import type { Condition, Trigger, WorkflowStep } from '../api/types';
 import type { Mark } from '../assistant/changes';
+import { upperFirst } from '../values';
 import { CONTAINER_TEXT, conditionWords, eventOf, isFilter, matchWords, runsInContainer, titleOf, triggerTitle } from './catalog';
 import { DRAG_TYPE, useDesigner } from './context';
 import { EdgeData } from './edge-data';
@@ -267,8 +268,7 @@ export function TriggerNode({ data }: NodeProps<FlowNode>) {
 }
 
 function summary(c: Condition): string {
-  const words = conditionWords(c);
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return upperFirst(conditionWords(c));
 }
 
 export function ConditionNode({ data }: NodeProps<FlowNode>) {

@@ -159,7 +159,7 @@
 //	                                        [{step_id, uses, checked, pending, summary}]}; reads
 //	                                        only the database
 //	GET    /runs                            bare array, newest first, at most 200;
-//	                                        ?repository_id=, workflow_id=, state=, and kind
+//	                                        ?repository_id=, workflow_id=, state=, limit=, and kind
 //	                                        with number for one item
 //	GET    /runs/{id}                       the run with its steps
 //	POST   /runs/{id}/retry                 admin; a failed or cancelled run again
@@ -288,7 +288,7 @@
 // parallel; a branch's outcome is the arm it took), uses?, state, outcome?, outputs,
 // event?, preview?, inputs?, error?, note?, attempt, job_id?, usage?,
 // deadline?, waits_for?, started_at, finished_at?}], where usage sums up an
-// agent step's job ({model?, tokens_used, token_ceiling, turns_used,
+// agent step's job ({model?, decision_model?, tokens_used, token_ceiling, turns_used,
 // max_turns, duration_ms}; ceilings 0 before its first launch, duration_ms
 // 0 until it started and finished; all jobs of a run read in one query) and an open wait carries its
 // deadline and waits_for {cases, timeout, on_timeout, message?, answers?}

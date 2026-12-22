@@ -32,7 +32,6 @@ const busyTimeout = 10 * time.Second
 // method is available directly.
 type DB struct {
 	*sql.DB
-	path string
 }
 
 // Open creates dir if needed, opens (or creates) dir/oas.db and applies all
@@ -55,16 +54,13 @@ func Open(ctx context.Context, dir string) (*DB, error) {
 		return nil, fmt.Errorf("store: ping %s: %w", path, err)
 	}
 
-	db := &DB{DB: sqlDB, path: path}
+	db := &DB{DB: sqlDB}
 	if err := db.migrate(ctx); err != nil {
 		_ = sqlDB.Close()
 		return nil, err
 	}
 	return db, nil
 }
-
-// Path returns the database file path.
-func (db *DB) Path() string { return db.path }
 
 // dsn builds the modernc.org/sqlite connection string. Pragmas are set per
 // connection by the driver, so every pooled connection gets them, not just

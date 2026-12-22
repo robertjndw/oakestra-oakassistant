@@ -185,27 +185,6 @@ func checkWebhookURL(s string) (*url.URL, error) {
 	return u, nil
 }
 
-// sameOrigin reports whether two URLs share scheme, host and port, the
-// unit a stored secret is bound to. A missing port is the scheme's default.
-func sameOrigin(a, b string) bool {
-	ua, errA := url.Parse(a)
-	ub, errB := url.Parse(b)
-	if errA != nil || errB != nil {
-		return false
-	}
-	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub)
-}
-
-func port(u *url.URL) string {
-	if p := u.Port(); p != "" {
-		return p
-	}
-	if strings.EqualFold(u.Scheme, "https") {
-		return "443"
-	}
-	return "80"
-}
-
 // hasControl reports ASCII control characters and DEL, tab included.
 func hasControl(s string) bool {
 	for i := range len(s) {

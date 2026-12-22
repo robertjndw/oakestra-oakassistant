@@ -62,6 +62,13 @@ func Code(s string) string {
 // CodeBlock renders s as a fenced block whose fence no backtick run in s
 // can close.
 func CodeBlock(s, lang string) string {
+	fence := Fence(s)
+	return fence + lang + "\n" + strings.TrimRight(s, "\n") + "\n" + fence
+}
+
+// Fence returns a backtick fence longer than any backtick run in s, so the
+// text cannot close the fence it is quoted in.
+func Fence(s string) string {
 	longest, run := 0, 0
 	for _, r := range s {
 		if r == '`' {
@@ -71,8 +78,7 @@ func CodeBlock(s, lang string) string {
 			run = 0
 		}
 	}
-	fence := strings.Repeat("`", max(3, longest+1))
-	return fence + lang + "\n" + strings.TrimRight(s, "\n") + "\n" + fence
+	return strings.Repeat("`", max(3, longest+1))
 }
 
 // Clip cuts s to n runes and reports whether it did.

@@ -6,6 +6,7 @@ import { useWatch } from 'react-hook-form';
 import { type Settings, useIsAdmin, useSaveSettings, useSettings } from '../../api';
 import { DefaultNumberField } from '../../components/default-field';
 import { KITS, type Kit } from '../../lib';
+import { wordsOf } from '../../workflows/settings';
 import {
   changes,
   megabytes,
@@ -83,11 +84,6 @@ function KnownField({ name, spec }: { name: string; spec: Spec }) {
   return <DefaultNumberField name={path} label={spec.label} description={description} unit={spec.unit} def={spec.def} />;
 }
 
-const humanize = (key: string) => {
-  const text = key.replaceAll('_', ' ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
-};
-
 interface EditorProps {
   saved: Settings;
   kits: readonly Kit[];
@@ -146,7 +142,7 @@ function SettingsEditor({ saved, kits, sections, other, admin }: EditorProps) {
       ))}
       {extra.length > 0 ? (
         <FormSection id="other" title="Other" description="Settings of this backend that no page describes yet. They are saved as entered.">
-          {extra.map((key) => <TextField key={key} name={`other.${key}`} label={humanize(key)} mono />)}
+          {extra.map((key) => <TextField key={key} name={`other.${key}`} label={wordsOf(key)} mono />)}
         </FormSection>
       ) : null}
     </SettingsForm>

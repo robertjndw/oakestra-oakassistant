@@ -93,14 +93,7 @@ func (s *EndpointStore) DecisionEndpoint(ctx context.Context) (Endpoint, error) 
 }
 
 func (s *EndpointStore) decisionSealed(ctx context.Context) (Endpoint, string, error) {
-	e, sealed, err := scanEndpoint(s.db.QueryRowContext(ctx, `SELECT `+endpointColumns+` FROM llm_endpoints WHERE decision_model != ''`))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Endpoint{}, "", ErrNoDecisionModel
-	}
-	if err != nil {
-		return Endpoint{}, "", fmt.Errorf("llm: get decision endpoint: %w", err)
-	}
-	return e, sealed, nil
+	return endpointWhere(ctx, s.db, "decision endpoint", ErrNoDecisionModel, `decision_model != ''`)
 }
 
 func allOK(checks []Check) bool {

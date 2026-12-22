@@ -158,7 +158,7 @@ func (x *expander) steps(list []Step, base string) {
 		}
 		if s.Uses != "" && s.With != nil {
 			st, _ := x.c.Step(s.Uses)
-			for _, k := range sortedKeys(s.With) {
+			for _, k := range slices.Sorted(maps.Keys(s.With)) {
 				verbatim := false
 				if in, ok := st.Input(k); ok {
 					verbatim = in.Verbatim
@@ -263,11 +263,11 @@ func (x *expander) matcher(m *Match, p string) {
 		}
 	}
 	if m.From != nil {
-		m.From = x.logins(m.From, p+".from", p+".from")
+		m.From = x.logins(m.From, p+".from")
 	}
 	if m.With != nil {
 		et, _ := x.c.Event(m.Event)
-		for _, k := range sortedKeys(m.With) {
+		for _, k := range slices.Sorted(maps.Keys(m.With)) {
 			verbatim := false
 			if in, ok := et.Input(k); ok {
 				verbatim = in.Verbatim
@@ -277,17 +277,17 @@ func (x *expander) matcher(m *Match, p string) {
 	}
 }
 
-func (x *expander) logins(from []string, op, ep string) []string {
+func (x *expander) logins(from []string, p string) []string {
 	in := make([]any, len(from))
 	for i, s := range from {
 		in[i] = s
 	}
-	l, _ := x.list(in, op, ep, false).([]any)
+	l, _ := x.list(in, p, p, false).([]any)
 	out := make([]string, 0, len(l))
 	for i, v := range l {
 		s, ok := v.(string)
 		if !ok {
-			x.ps.add(fmt.Sprintf("%s[%d]", op, i), "from lists logins, so a setting placed here must be logins or text.")
+			x.ps.add(fmt.Sprintf("%s[%d]", p, i), "from lists logins, so a setting placed here must be logins or text.")
 			continue
 		}
 		out = append(out, s)
@@ -296,7 +296,7 @@ func (x *expander) logins(from []string, op, ep string) []string {
 }
 
 func (x *expander) cases(cs Cases, p string) {
-	for _, name := range sortedCaseNames(cs) {
+	for _, name := range slices.Sorted(maps.Keys(cs)) {
 		for j := range cs[name] {
 			x.matcher(&cs[name][j], fmt.Sprintf("%s.%s[%d]", p, name, j))
 		}
@@ -484,18 +484,18 @@ func (x *expander) cond(c *Condition, p string) {
 			x.ps.add(p+".field", "%s", SettingConditionProblem)
 			return
 		}
-		x.condValues(c, p, p)
+		x.condValues(c, p)
 	}
 }
 
 // condValues expands settings in the values a field is compared with.
-func (x *expander) condValues(c *Condition, op, ep string) {
+func (x *expander) condValues(c *Condition, path string) {
 	isScalar := func(v any, p string) bool {
 		switch v.(type) {
 		case nil, string, bool, int64, float64:
 			return true
 		}
-		x.ps.add(op+p, "A field is compared with text, a number, a boolean or null, so a setting placed here must be one of them.")
+		x.ps.add(path+p, "A field is compared with text, a number, a boolean or null, so a setting placed here must be one of them.")
 		return false
 	}
 	scalar := func(v any, p string) any {
@@ -503,7 +503,7 @@ func (x *expander) condValues(c *Condition, op, ep string) {
 		if !ok {
 			return v
 		}
-		if r := x.str(s, op+p, ep+p, false); isScalar(r, p) {
+		if r := x.str(s, path+p, path+p, false); isScalar(r, p) {
 			return r
 		}
 		return v
@@ -516,7 +516,7 @@ func (x *expander) condValues(c *Condition, op, ep string) {
 	}
 	if c.In != nil {
 		// list has expanded every entry once already, splicing included.
-		l, _ := x.list(c.In, op+".in", ep+".in", false).([]any)
+		l, _ := x.list(c.In, path+".in", path+".in", false).([]any)
 		kept := make([]any, 0, len(l))
 		for i, v := range l {
 			if isScalar(v, fmt.Sprintf(".in[%d]", i)) {

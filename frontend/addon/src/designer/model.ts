@@ -1,6 +1,7 @@
 import type { Match, RepositoryTrigger, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
 import type { FlowEdge, Slot } from './layout';
 import { definitionReads, rewriteDefinition, rewriteStep, stepReads } from './refs';
+import { isRecord } from '../values';
 
 // Every function here is pure: it returns a new definition that shares what it did not touch, and
 // `undefined` when the request does not make sense (a path that is not there, a move into itself, an
@@ -24,8 +25,6 @@ type StepKind = 'step' | 'repeat' | 'branch' | 'parallel' | 'wait' | 'delay' | '
 export const ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 
 type Obj = Record<string, unknown>;
-
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export function parsePath(path: string): Seg[] | undefined {
   const segs: Seg[] = [];
@@ -65,7 +64,7 @@ function replaceAt(node: unknown, segs: readonly Seg[], fn: (old: unknown) => un
     copy[head] = replaceAt(copy[head], rest, fn);
     return copy;
   }
-  if (!isObj(node)) throw new PathError();
+  if (!isRecord(node)) throw new PathError();
   return { ...node, [head]: replaceAt(node[head], rest, fn) };
 }
 
@@ -73,7 +72,7 @@ function valueAt(node: unknown, segs: readonly Seg[]): unknown {
   let cur = node;
   for (const s of segs) {
     if (typeof s === 'number') cur = Array.isArray(cur) ? (cur as unknown[])[s] : undefined;
-    else cur = isObj(cur) ? cur[s] : undefined;
+    else cur = isRecord(cur) ? cur[s] : undefined;
   }
   return cur;
 }
@@ -102,7 +101,7 @@ function listSegs(path: string): Seg[] | undefined {
 export function stepAt(def: WorkflowDefinition, path: string): WorkflowStep | undefined {
   const segs = stepSegs(path);
   const v = segs && valueAt(def, segs);
-  return isObj(v) ? (v) : undefined;
+  return isRecord(v) ? (v) : undefined;
 }
 
 /** The steps of a list, `[]` for a top-level `finally` that is not there, undefined for a path that names no list. */
@@ -167,7 +166,7 @@ export function listSteps(def: WorkflowDefinition): Visited[] {
 
 export function updateStep(def: WorkflowDefinition, path: string, fn: (step: WorkflowStep) => WorkflowStep): WorkflowDefinition | undefined {
   const segs = stepSegs(path);
-  return segs && edit(def, segs, (old) => (isObj(old) ? fn(old) : fail()));
+  return segs && edit(def, segs, (old) => (isRecord(old) ? fn(old) : fail()));
 }
 
 function fail(): never {
@@ -470,7 +469,7 @@ export const repositoryName = (ref: string): string => ref.slice(ref.lastIndexOf
 
 export function repositoryOf(trigger: Trigger | undefined): RepositoryTrigger | undefined {
   const r = trigger?.repository;
-  if (!isObj(r)) return undefined;
+  if (!isRecord(r)) return undefined;
   return { ...r, repositories: Array.isArray(r.repositories) ? r.repositories : [], events: Array.isArray(r.events) ? r.events : [] };
 }
 

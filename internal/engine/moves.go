@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -51,19 +52,16 @@ type newRow struct {
 	deadline time.Time
 }
 
-// insertRow inserts a step row while the run is live. It reports the new
-// row's id, "" when the run moved on or the row exists already (another
-// advance won).
-func (e *Engine) insertRow(ctx context.Context, st *state, finally bool, r newRow) (string, error) {
-	var id string
-	err := e.tx(ctx, "insert-step", func(tx *sql.Tx) error {
-		var err error
-		id, err = insertRowTx(ctx, tx, e.now(), st.run.ID, finally, r)
+// insertRow inserts a step row while the run is live.
+func (e *Engine) insertRow(ctx context.Context, st *state, finally bool, r newRow) error {
+	return e.tx(ctx, "insert-step", func(tx *sql.Tx) error {
+		_, err := insertRowTx(ctx, tx, e.now(), st.run.ID, finally, r)
 		return err
 	})
-	return id, err
 }
 
+// insertRowTx is insertRow in tx. It reports the new row's id, "" when the
+// run moved on or the row exists already (another advance won).
 func insertRowTx(ctx context.Context, tx *sql.Tx, now time.Time, runID string, finally bool, r newRow) (string, error) {
 	id := store.NewIDAt(store.PrefixRunStep, now)
 	key := ""
@@ -129,9 +127,8 @@ func (e *Engine) tx(ctx context.Context, name string, fn func(tx *sql.Tx) error)
 // pass, an agent's job is queued then (checkAgent), so the row with its job
 // key exists before anything leaves the server.
 func (e *Engine) startUses(ctx context.Context, st *state, s *workflow.Step, p, iter string, typ workflow.StepType, inputs map[string]any, finally bool) error {
-	_, err := e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: kindUses, state: StateRunning,
+	return e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: kindUses, state: StateRunning,
 		inputs: boundedJSON(inputs, maxInputsBytes), jobKey: typ.Kind == workflow.KindAgent})
-	return err
 }
 
 // boundedJSON is v as JSON for people to read, or a note when it is
@@ -635,7 +632,7 @@ var errLost = errors.New("engine: the run moved on")
 // nothing to wait for in a run that writes nothing.
 func (e *Engine) dryRunWait(ctx context.Context, st *state, s *workflow.Step) error {
 	var parts []string
-	for _, name := range sortedCases(s.Wait.For) {
+	for _, name := range slices.Sorted(maps.Keys(s.Wait.For)) {
 		parts = append(parts, fmt.Sprintf("%s (%s)", name, describeMatchers(s.Wait.For[name])))
 	}
 	note := fmt.Sprintf("This dry run ends at the wait %s. A real run would wait up to %s for: %s.", s.ID,
@@ -648,9 +645,8 @@ func (e *Engine) dryRunWait(ctx context.Context, st *state, s *workflow.Step) er
 // no worker and survives a restart: the deadline is the row's, never
 // memory's.
 func (e *Engine) openDelay(ctx context.Context, st *state, s *workflow.Step, p, iter string) error {
-	_, err := e.insertRow(ctx, st, false, newRow{step: s, path: p, iter: iter, kind: kindDelay, state: StateWaiting,
+	return e.insertRow(ctx, st, false, newRow{step: s, path: p, iter: iter, kind: kindDelay, state: StateWaiting,
 		deadline: e.now().Add(time.Duration(s.Delay.Duration))})
-	return err
 }
 
 // finishDelay ends a delay whose deadline passed, only while the run is
@@ -675,9 +671,8 @@ func (e *Engine) finishDelay(ctx context.Context, st *state, row *stepRow) error
 // waited for, and the steps after it still show what they would do.
 func (e *Engine) dryRunDelay(ctx context.Context, st *state, s *workflow.Step, p, iter string) error {
 	note := fmt.Sprintf("Dry run: a real run would pause here for %s.", s.Delay.Duration.String())
-	_, err := e.insertRow(ctx, st, false, newRow{step: s, path: p, iter: iter, kind: kindDelay, state: StateDone,
+	return e.insertRow(ctx, st, false, newRow{step: s, path: p, iter: iter, kind: kindDelay, state: StateDone,
 		outcome: workflow.OutcomeElapsed, note: note})
-	return err
 }
 
 // SkipArm is why a step of a branch arm that was not taken is skipped.

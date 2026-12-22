@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
-	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 )
@@ -156,7 +155,7 @@ func Render(res kit.EnrichResult, repro *kit.ReproductionAttempt, mode string) s
 	if sev == "" {
 		sev = "unknown"
 	}
-	fmt.Fprintf(&b, "\n\n**Severity estimate:** %s (confidence %s)\n", sev, issuekit.Percent(res.Confidence))
+	fmt.Fprintf(&b, "\n\n**Severity estimate:** %s (confidence %s)\n", sev, kit.Percent(res.Confidence))
 
 	if len(res.MissingInformation) > 0 {
 		b.WriteString("\n**Missing information.** It would help if the reporter added:\n")

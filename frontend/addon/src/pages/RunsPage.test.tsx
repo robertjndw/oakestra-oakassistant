@@ -383,8 +383,12 @@ describe('RunPage', () => {
 
   it('shows what an agent step cost, the duration, tokens and models, so the run needs no job list', async () => {
     renderRun({
-      'GET /v1/runs/run1': () => runDetail({ steps: [runStep({ job_id: 'j1' }), runStep({ id: 'rs2', path: 'steps[1]', step_id: 'post' })] }),
-      'GET /v1/jobs/j1': () => jobDetail({ model: 'qwen-7b', decision_model: 'judge', llm_usage: { requests: 2, steps: 5, prompt_tokens: 2000, completion_tokens: 300 } }),
+      'GET /v1/runs/run1': () => runDetail({
+          steps: [
+            runStep({ job_id: 'j1', usage: { model: 'qwen-7b', decision_model: 'judge', tokens_used: 2300, token_ceiling: 0, turns_used: 5, max_turns: 0, duration_ms: 90_000 } }),
+            runStep({ id: 'rs2', path: 'steps[1]', step_id: 'post' }),
+          ],
+        }),
     });
     const usage = await screen.findByText(/2\.3K tokens/);
     expect(usage).toHaveTextContent('took 1 min 30 s');

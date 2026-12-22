@@ -1,8 +1,9 @@
-import { Button, Field, FieldDescription, FieldError, FieldLabel, InlineCode, Input, OptionSelect } from '@oakestra/ui';
+import { Alert, AlertDescription, Button, Field, FieldDescription, FieldError, FieldLabel, InlineCode, Input, OptionSelect } from '@oakestra/ui';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ChangeEvent, type KeyboardEvent, type ReactNode, useState } from 'react';
 
 import type { Json } from '../../api/types';
+import type { Placed } from '../problems';
 
 export function FieldRow({ label, htmlFor, labelId, description, error, children, action }: { label: string; htmlFor?: string; /** For a control that is named with aria-labelledby rather than a for attribute. */ labelId?: string; description?: string; error?: string; children: ReactNode; action?: ReactNode }) {
   return (
@@ -18,6 +19,52 @@ export function FieldRow({ label, htmlFor, labelId, description, error, children
       {error ? <FieldError>{error}</FieldError> : null}
     </Field>
   );
+}
+
+/**
+ * The text of a name that others refer to. Renaming rewrites those references, so it happens once the name is
+ * finished (blur or Enter), not per keystroke; Escape puts the current name back. `rename` returns why it refused.
+ */
+export function useNameDraft(current: string, rename: (text: string) => string | undefined) {
+  const [text, setText] = useState(current);
+  const [error, setError] = useState<string>();
+  // Undo or the YAML can change the name under the field; then it shows the new one.
+  const [seen, setSeen] = useState(current);
+  if (current !== seen) {
+    setSeen(current);
+    setText(current);
+    setError(undefined);
+  }
+  const commit = () => setError(text === current ? undefined : rename(text));
+  return {
+    error,
+    field: {
+      value: text,
+      'aria-invalid': error ? true : undefined,
+      onChange: (e: ChangeEvent<HTMLInputElement>) => setText(e.target.value),
+      onBlur: commit,
+      onKeyDown: (e: KeyboardEvent) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        } else if (e.key === 'Escape') {
+          setText(current);
+          setError(undefined);
+        }
+      },
+    },
+  };
+}
+
+/** The problems about a node as a whole; those of one field show at the field. */
+export function NodeProblems({ placed }: { placed: readonly Placed[] | undefined }) {
+  return (placed ?? [])
+    .filter((p) => p.field === '')
+    .map((p, i) => (
+      <Alert key={i} variant="destructive">
+        <AlertDescription>{p.message}</AlertDescription>
+      </Alert>
+    ));
 }
 
 /** What a form cannot show: the value as it is, with the way out. Nothing here changes it. */

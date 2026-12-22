@@ -15,6 +15,7 @@ import {
   ItemTitle,
   MetaList,
   Page,
+  plural,
   QueryState,
   RelativeTime,
   RowMenu,
@@ -92,7 +93,7 @@ function RepositoryItem({ repository }: { repository: Repository }) {
           <span>
             Last checked <RelativeTime value={repository.last_polled_at} fallback="never" />
           </span>
-          <span>{repository.workflows.length === 1 ? '1 workflow' : `${repository.workflows.length} workflows`}</span>
+          <span>{plural(repository.workflows.length, 'workflow')}</span>
         </MetaList>
         {repository.last_error ? (
           <p className="oas:truncate oas:text-xs oas:text-destructive" title={repository.last_error}>

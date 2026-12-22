@@ -2,13 +2,10 @@ import {
   captionClassName,
   EmptyState,
   Inline,
+  OptionSelect,
+  plural,
   QueryState,
   SectionCard,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Stack,
   StatCard,
   StatGroup,
@@ -39,8 +36,6 @@ const WINDOWS = [30, 90] as const;
 const WORST_LABELS = 5;
 
 const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
-const plural = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
 
 function Headlines({ summary }: { summary: TriageOutcomeSummary }) {
   const {
@@ -249,18 +244,13 @@ export function TriageOutcomesSection({
       actions={
         <Inline gap="sm">
           {repositories.length > 1 ? (
-            <Select value={repositoryId} onValueChange={setPicked}>
-              <SelectTrigger className="oas:w-48" aria-label="Repository of the results">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {repositories.map((r) => (
-                  <SelectItem key={r.id} value={r.id}>
-                    {r.full_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <OptionSelect
+              className="oas:w-48"
+              aria-label="Repository of the results"
+              value={repositoryId}
+              options={repositories.map((r) => ({ value: r.id, label: r.full_name }))}
+              onValueChange={setPicked}
+            />
           ) : null}
           <ToggleGroup
             type="single"

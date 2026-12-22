@@ -228,24 +228,9 @@ func (e *Engine) triggerNoteTx(ctx context.Context, tx *sql.Tx, workflowID, key,
 }
 
 // liveItemLessRuns lists the live runs of a workflow without an item.
-func liveItemLessRuns(ctx context.Context, q interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, workflowID string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id FROM runs WHERE workflow_id = ? AND repository_id IS NULL
+func liveItemLessRuns(ctx context.Context, q store.Querier, workflowID string) ([]string, error) {
+	return queryIDs(ctx, q, `SELECT id FROM runs WHERE workflow_id = ? AND repository_id IS NULL
 		AND state IN ('running', 'waiting') AND dry_run = 0`, workflowID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
 }
 
 func (e *Engine) maxAutoRunsPerWorkflow(ctx context.Context) int {
@@ -444,7 +429,7 @@ func (e *Engine) TriggerInfos(ctx context.Context, workflowID string) ([]Trigger
 			return nil, err
 		}
 		info.HasSecret = secret != ""
-		info.NextDueAt, info.LastFiredAt = optTime(due), optTime(fired)
+		info.NextDueAt, info.LastFiredAt = store.OptTime(due), store.OptTime(fired)
 		if impl, ok := e.o.Triggers.Lookup(t.Event); ok {
 			if a, ok := impl.(triggers.Addressed); ok && id != "" {
 				info.Path = a.Path(id)
@@ -549,7 +534,7 @@ func (e *Engine) StartItemLess(ctx context.Context, req ManualTriggerStart) (Run
 		k := workflow.TriggerKey(x, i)
 		switch {
 		case req.Trigger != "" && k == req.Trigger,
-			req.Trigger == "" && (len(w.run.Triggers) == 1 || x.Event == "manual.started"):
+			req.Trigger == "" && (len(w.run.Triggers) == 1 || x.Event == workflow.EventManualStarted):
 			if key == "" {
 				t, key = x.Match, k
 			}

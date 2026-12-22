@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,22 +29,10 @@ const maxWatchedPerPoll = 10
 // finds is consumed like any event, under a trigger id that makes it count
 // once.
 func (e *Engine) polled(ctx context.Context, repo forge.Repository) error {
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT r.id FROM runs r WHERE r.state = 'waiting' AND EXISTS (SELECT 1 FROM run_steps s
+	ids, err := queryIDs(ctx, e.o.DB, `SELECT r.id FROM runs r WHERE r.state = 'waiting' AND EXISTS (SELECT 1 FROM run_steps s
 		WHERE s.run_id = r.id AND s.state = 'done' AND json_extract(s.watch, '$.repository_id') = ?)
 		ORDER BY r.watched_at, r.created_at LIMIT ?`, repo.ID, maxWatchedPerPoll)
 	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	if len(ids) == 0 {
@@ -55,10 +45,11 @@ func (e *Engine) polled(ctx context.Context, repo forge.Repository) error {
 		}
 		return err
 	}
+	perms := permissions{}
 	var errs []error
 	for _, id := range ids {
 		cctx, cancel := e.callCtx(ctx)
-		err := e.watchRun(cctx, fg, repo, id)
+		err := e.watchRun(cctx, fg, repo, id, perms)
 		cancel()
 		if err != nil {
 			if forge.Transient(err) || !isForgeError(err) {
@@ -75,7 +66,7 @@ func (e *Engine) polled(ctx context.Context, repo forge.Repository) error {
 }
 
 // watchRun checks the open wait of one run for watched events.
-func (e *Engine) watchRun(ctx context.Context, fg forge.Forge, repo forge.Repository, runID string) error {
+func (e *Engine) watchRun(ctx context.Context, fg forge.Forge, repo forge.Repository, runID string, perms permissions) error {
 	st, err := e.loadState(ctx, runID)
 	if err != nil || st.run.State != StateWaiting {
 		return err
@@ -89,14 +80,14 @@ func (e *Engine) watchRun(ctx context.Context, fg forge.Forge, repo forge.Reposi
 		if s == nil || s.Wait == nil {
 			continue
 		}
-		for _, name := range sortedCases(s.Wait.For) {
+		for _, name := range slices.Sorted(maps.Keys(s.Wait.For)) {
 			for _, m := range s.Wait.For[name] {
 				var ok bool
 				switch m.Event {
 				case "comment.thumbs_up":
-					ok, err = e.watchThumbsUp(ctx, fg, repo, st, r, name, m)
+					ok, err = e.watchThumbsUp(ctx, fg, repo, st, r, name, m, perms)
 				case "pull.feedback":
-					ok, err = e.watchFeedback(ctx, fg, repo, st, r, name, m)
+					ok, err = e.watchFeedback(ctx, fg, repo, st, r, name, m, perms)
 				case "pull.closed":
 					ok, err = e.watchClosed(ctx, fg, repo, st, r, name, m)
 				default:
@@ -152,16 +143,29 @@ func iterationLess(a, b string) bool {
 	return len(pa) < len(pb)
 }
 
+// permissions caches who has write access, by lower-cased login. It lives for
+// one poll of one repository: without it a bot that leaves 20 comments costs
+// 20 requests on every poll, and keeping it longer would miss access changes.
+type permissions map[string]bool
+
 // fromOK applies a matcher's from and write access to a watched event's
 // author.
-func fromOK(ctx context.Context, fg forge.Forge, repo forge.Repository, m workflow.Match, me self, login string) (bool, error) {
+func (p permissions) fromOK(ctx context.Context, fg forge.Forge, repo forge.Repository, m workflow.Match, me self, login string) (bool, error) {
 	if login == "" || me.is(login) {
 		return false, nil
 	}
 	if len(m.From) > 0 && !containsFold(m.From, login) {
 		return false, nil
 	}
-	return forge.CanCommand(ctx, fg, repo.Repo, forge.Comment{Author: forge.User{Login: login}})
+	key := strings.ToLower(login)
+	if ok, known := p[key]; known {
+		return ok, nil
+	}
+	ok, err := forge.CanCommand(ctx, fg, repo.Repo, forge.Comment{Author: forge.User{Login: login}})
+	if err == nil {
+		p[key] = ok
+	}
+	return ok, err
 }
 
 func containsFold(list []string, s string) bool {
@@ -176,7 +180,7 @@ func containsFold(list []string, s string) bool {
 // watchThumbsUp consumes a thumbs-up on the watched comment, given after
 // its current text was posted (Watch.Since): a revised plan makes older
 // reactions void.
-func (e *Engine) watchThumbsUp(ctx context.Context, fg forge.Forge, repo forge.Repository, st *state, row *stepRow, outcome string, m workflow.Match) (bool, error) {
+func (e *Engine) watchThumbsUp(ctx context.Context, fg forge.Forge, repo forge.Repository, st *state, row *stepRow, outcome string, m workflow.Match, perms permissions) (bool, error) {
 	w := watched(st, m.Of, repo)
 	if w == nil || w.Watch.CommentID == 0 || !fg.Capabilities().ReactionUsers {
 		return false, nil
@@ -204,7 +208,7 @@ func (e *Engine) watchThumbsUp(ctx context.Context, fg forge.Forge, repo forge.R
 		if re.Reaction != forge.ReactionThumbsUp || re.At.IsZero() || re.At.Before(w.Watch.Since) {
 			continue
 		}
-		ok, err := fromOK(ctx, fg, repo, m, me, re.Login)
+		ok, err := perms.fromOK(ctx, fg, repo, m, me, re.Login)
 		if err != nil {
 			return false, err
 		}
@@ -223,7 +227,7 @@ func (e *Engine) watchThumbsUp(ctx context.Context, fg forge.Forge, repo forge.R
 // with write access (narrowed by from), not the assistant's own, not
 // empty, not an approving review. The trigger id holds the head and the
 // newest item, and every item is recorded as seen with it.
-func (e *Engine) watchFeedback(ctx context.Context, fg forge.Forge, repo forge.Repository, st *state, row *stepRow, outcome string, m workflow.Match) (bool, error) {
+func (e *Engine) watchFeedback(ctx context.Context, fg forge.Forge, repo forge.Repository, st *state, row *stepRow, outcome string, m workflow.Match, perms permissions) (bool, error) {
 	w := watched(st, m.Of, repo)
 	if w == nil || w.Watch.Pull == 0 || !fg.Capabilities().ReviewReplies {
 		return false, nil
@@ -249,7 +253,7 @@ func (e *Engine) watchFeedback(ctx context.Context, fg forge.Forge, repo forge.R
 		if seen[key] || strings.TrimSpace(fb.Body) == "" || (fb.Kind == forge.FeedbackReview && fb.State == forge.ReviewApproved) {
 			continue
 		}
-		ok, err := fromOK(ctx, fg, repo, m, me, fb.Author)
+		ok, err := perms.fromOK(ctx, fg, repo, m, me, fb.Author)
 		if err != nil {
 			return false, err
 		}

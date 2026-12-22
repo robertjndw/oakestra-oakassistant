@@ -75,3 +75,12 @@ func TestCapCommentFollowsTheForgeLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestFenceOutlastsBackticks(t *testing.T) {
+	if got := Fence("a ```` b"); got != "`````" {
+		t.Errorf("fence = %q", got)
+	}
+	if got := Fence("plain"); got != "```" {
+		t.Errorf("fence = %q", got)
+	}
+}

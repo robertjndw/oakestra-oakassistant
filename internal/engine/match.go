@@ -1,10 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -143,15 +143,6 @@ func writerCheck(fg forge.Forge, repo forge.Repo, login string) func(ctx context
 	}
 }
 
-func sortedCases(cs workflow.Cases) []string {
-	names := make([]string, 0, len(cs))
-	for k := range cs {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	return names
-}
-
 // describeMatchers renders matchers for a sentence: "command approve,
 // comment.thumbs_up on post".
 func describeMatchers(ms []workflow.Match) string {
@@ -167,6 +158,20 @@ func describeMatchers(ms []workflow.Match) string {
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// onceScope is the once_per part of a run's dedupe key. The matcher's setting
+// wins over the definition's; eventID identifies the trigger.
+func onceScope(m *workflow.Match, def *workflow.Definition, item map[string]any, eventID string) string {
+	switch cmp.Or(m.OncePer, def.OncePer) {
+	case workflow.OncePerHead:
+		head, _ := item["head_sha"].(string)
+		return "head:" + head
+	case workflow.OncePerEvent:
+		return "event:" + eventID
+	default:
+		return "item"
+	}
 }
 
 // dedupeKey is a run's key: workflow, repository, item and the trigger's

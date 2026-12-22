@@ -1,11 +1,10 @@
 import { Button, Input, OptionSelect, Switch } from '@oakestra/ui';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import { useState } from 'react';
 
 import type { Cases, Catalog, Match, WorkflowDefinition } from '../../api/types';
 import { DASHBOARD_EVENT, eventOf, ITEMLESS_SOURCES, lacksItem } from '../catalog';
 import { listSteps, stepsBefore, withKey } from '../model';
-import { FieldRow, ListRows, UnknownKeys } from './controls';
+import { FieldRow, ListRows, UnknownKeys, useNameDraft } from './controls';
 
 const CASE_NAME = /^[a-z][a-z0-9_]*$/;
 const KNOWN = ['event', 'command', 'of', 'from', 'early'];
@@ -124,23 +123,12 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id }: { ctx: Context; m
 }
 
 function CaseEditor({ ctx, name, matchers, cases, onCases }: { ctx: Context; name: string; matchers: Match[]; cases: Cases; onCases: (next: Cases) => void }) {
-  const [text, setText] = useState(name);
-  const [error, setError] = useState<string>();
-  // Undo or the YAML can rename the case under the field; then it shows the new name.
-  const [seen, setSeen] = useState(name);
-  if (name !== seen) {
-    setSeen(name);
-    setText(name);
-    setError(undefined);
-  }
-  const commit = () => {
-    if (text === name) return setError(undefined);
-    if (!CASE_NAME.test(text)) return setError('Use lowercase letters, digits and underscores, starting with a letter.');
-    if (text in cases) return setError('Another case has this name.');
-    if (text === 'timeout' && ctx.kind === 'wait') return setError('timeout is the outcome of the wait running out; use another name.');
-    setError(undefined);
+  const { error, field } = useNameDraft(name, (text) => {
+    if (!CASE_NAME.test(text)) return 'Use lowercase letters, digits and underscores, starting with a letter.';
+    if (text in cases) return 'Another case has this name.';
+    if (text === 'timeout' && ctx.kind === 'wait') return 'timeout is the outcome of the wait running out; use another name.';
     onCases(rename(cases, name, text));
-  };
+  });
   const setMatchers = (next: Match[]) => onCases({ ...cases, [name]: next });
   return (
     <div className="oas:flex oas:flex-col oas:gap-3 oas:rounded-md oas:border oas:bg-muted/30 oas:p-3" role="group" aria-label={`Case ${name}`}>
@@ -151,23 +139,7 @@ function CaseEditor({ ctx, name, matchers, cases, onCases }: { ctx: Context; nam
         error={error}
       >
         <div className="oas:flex oas:gap-1.5">
-          <Input
-            id={`case-${name}`}
-            value={text}
-            readOnly={ctx.readOnly}
-            aria-invalid={error ? true : undefined}
-            onChange={(e) => setText(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                commit();
-              } else if (e.key === 'Escape') {
-                setText(name);
-                setError(undefined);
-              }
-            }}
-          />
+          <Input id={`case-${name}`} readOnly={ctx.readOnly} {...field} />
           {ctx.readOnly ? null : (
             <Button type="button" variant="ghost" size="icon" aria-label={`Remove case ${name}`} onClick={() => onCases(Object.fromEntries(Object.entries(cases).filter(([k]) => k !== name)))}>
               <Trash2Icon aria-hidden />

@@ -875,6 +875,20 @@ export interface RunAnswer {
   note?: string;
 }
 
+/** What an agent step's job used against its limits. */
+export interface StepUsage {
+  model?: string;
+  /** Set when the job was given a decision model at launch. */
+  decision_model?: string;
+  tokens_used: number;
+  /** 0 before the job's first launch, as `max_turns`. */
+  token_ceiling: number;
+  turns_used: number;
+  max_turns: number;
+  /** 0 until the job has started and finished. */
+  duration_ms: number;
+}
+
 export interface RunStep {
   id: string;
   /** `steps[2].repeat.steps[0]` or `finally[1]`. */
@@ -894,6 +908,8 @@ export interface RunStep {
   note?: string;
   attempt: number;
   job_id?: string;
+  /** What the step's agent used; set once the step has a job. */
+  usage?: StepUsage;
   deadline?: number;
   waits_for?: RunWait;
   started_at: number;
@@ -908,6 +924,8 @@ export interface RunFilter {
   repositoryId?: string;
   workflowId?: string;
   state?: RunState;
+  /** The most runs to list, newest first; the backend's own bound without it. */
+  limit?: number;
 }
 
 export interface StartRunInput {

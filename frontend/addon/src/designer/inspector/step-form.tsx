@@ -1,6 +1,5 @@
 import { Alert, AlertDescription, Input, OptionSelect, Switch } from '@oakestra/ui';
 import { ContainerIcon, ServerIcon } from 'lucide-react';
-import { useState } from 'react';
 
 import type { Cases, WorkflowStep } from '../../api/types';
 import { CONTAINER_TEXT, isFilter, runsInContainer, stepType } from '../catalog';
@@ -11,7 +10,7 @@ import { fieldProblem } from '../problems';
 import { BranchForm, ParallelForm } from './container-forms';
 import { casesEditable, CasesEditor } from './cases-editor';
 import { ConditionEditor } from './condition-editor';
-import { FieldRow, ReadOnlyValue, UnknownKeys } from './controls';
+import { FieldRow, NodeProblems, ReadOnlyValue, UnknownKeys, useNameDraft } from './controls';
 import { DelayField } from './delay-field';
 import { InputsForm } from './inputs-form';
 import { InputControl } from './input-control';
@@ -39,44 +38,16 @@ const END_STATES = [
 function IdField({ path, step }: { path: string; step: WorkflowStep }) {
   const { def, readOnly, actions, problems } = useDesigner();
   const current = step.id ?? '';
-  const [text, setText] = useState(current);
-  const [error, setError] = useState<string>();
-  // Undo or the YAML can change the id under the field; then it shows the new one.
-  const [seen, setSeen] = useState(current);
-  if (current !== seen) {
-    setSeen(current);
-    setText(current);
-    setError(undefined);
-  }
   // Renaming rewrites every reference to the step, so it happens once the id is finished, not per keystroke.
-  const commit = () => {
-    if (text === current) return setError(undefined);
-    if (!ID_PATTERN.test(text)) return setError('Use lowercase letters, digits and underscores, starting with a letter (at most 64).');
+  const { error, field } = useNameDraft(current, (text) => {
+    if (!ID_PATTERN.test(text)) return 'Use lowercase letters, digits and underscores, starting with a letter (at most 64).';
     const renamed = renameStep(def, path, text);
-    if (!renamed) return setError('Another step or trigger already has this id.');
-    setError(undefined);
+    if (!renamed) return 'Another step or trigger already has this id.';
     actions.change(renamed, `id:${path}`);
-  };
+  });
   return (
     <FieldRow label="Id" htmlFor="step-id" description="Other steps read this one as steps.<id>. Renaming rewrites those references." error={error ?? fieldProblem(problems.byNode.get(path), 'id')}>
-      <Input
-        id="step-id"
-        value={text}
-        readOnly={readOnly}
-        aria-invalid={error ? true : undefined}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            commit();
-          } else if (e.key === 'Escape') {
-            setText(current);
-            setError(undefined);
-          }
-        }}
-        autoComplete="off"
-      />
+      <Input id="step-id" readOnly={readOnly} autoComplete="off" {...field} />
     </FieldRow>
   );
 }
@@ -110,13 +81,7 @@ export function StepInspector({ path }: { path: string }) {
           <AlertDescription>This server has no step type {step.uses}. It is kept as it is.</AlertDescription>
         </Alert>
       ) : null}
-      {(placed ?? [])
-        .filter((p) => p.field === '')
-        .map((p, i) => (
-          <Alert key={i} variant="destructive">
-            <AlertDescription>{p.message}</AlertDescription>
-          </Alert>
-        ))}
+      <NodeProblems placed={placed} />
       <IdField path={path} step={step} />
       {kind === 'step' && type ? (
         <InputsForm type={type} step={step} readOnly={readOnly} placed={placed} data={data} onWith={(w) => set((s) => withKey(s, 'with', w), `with:${path}`)} />

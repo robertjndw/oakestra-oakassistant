@@ -10,6 +10,7 @@ import {
   FactList,
   InlineCode,
   Page,
+  plural,
   QueryState,
   RelativeTime,
   SectionCard,
@@ -18,15 +19,16 @@ import {
   TabsList,
   TabsTrigger,
 } from '@oakestra/ui';
-import { CircleXIcon, ExternalLinkIcon, InfoIcon, RotateCcwIcon, SquareIcon, TriangleAlertIcon } from 'lucide-react';
+import { CircleXIcon, InfoIcon, RotateCcwIcon, SquareIcon, TriangleAlertIcon } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { errorText, isLiveRun, type RunDecision, type RunDetail, useCancelRun, useIsAdmin, useRepositories, useRetryRun, useRun } from '../api';
 import { canCancel, canRetry, CancelRunDialog } from '../components/run-row';
+import { OpenOnForge } from '../components/open-on-forge';
 import { type RunNames, RunSteps, useRunNamesOf } from '../components/run-steps';
 import { WaitAnswers } from '../components/wait-answer';
-import { formatPercent, formatTime, plural, RunStateBadge, safeHref, startedByText, SubjectTitle, subjectName } from '../lib';
+import { formatPercent, formatTime, RunStateBadge, safeHref, startedByText, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
 // Shares the page's query, so the crumb costs no extra request.
@@ -224,14 +226,7 @@ export function RunPage() {
       actions={
         run ? (
           <>
-            {href ? (
-              <Button asChild variant="outline">
-                <a href={href} target="_blank" rel="noreferrer">
-                  <ExternalLinkIcon aria-hidden /> Open on {forge}
-                  <span className="oas:sr-only"> (opens in a new tab)</span>
-                </a>
-              </Button>
-            ) : null}
+            <OpenOnForge href={href} forge={forge} />
             {admin && canCancel(run) ? (
               <Button type="button" variant="outline" onClick={() => setConfirmCancel(true)}>
                 <SquareIcon aria-hidden /> Cancel run

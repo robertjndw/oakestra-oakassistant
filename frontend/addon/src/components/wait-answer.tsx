@@ -2,7 +2,7 @@ import { Alert, AlertDescription, Button, Field, FieldDescription, FieldLabel, S
 import { CircleXIcon, InfoIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 
-import { errorText, type RunDetail, type RunStep, useAnswerRun, useIsAdmin, useRefreshRun } from '../api';
+import { errorText, isConflict, type RunDetail, type RunStep, useAnswerRun, useIsAdmin, useRefreshRun } from '../api';
 import { formatTime } from '../lib';
 
 /** The server's bound on an answer's note, in characters. */
@@ -13,8 +13,6 @@ export const answerableWaits = (run: RunDetail): RunStep[] =>
   run.state === 'waiting' || run.state === 'running'
     ? run.steps.filter((s) => s.kind === 'wait' && s.state === 'waiting' && !!s.step_id && (s.waits_for?.answers?.length ?? 0) > 0)
     : [];
-
-const isConflict = (error: unknown) => (error as { status?: number } | null)?.status === 409;
 
 function WaitAnswer({ run, step }: { run: RunDetail; step: RunStep }) {
   const admin = useIsAdmin();

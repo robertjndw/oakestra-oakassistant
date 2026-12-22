@@ -70,19 +70,7 @@ func (s startWorkflow) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (
 			Notes: []string{fmt.Sprintf("A real run would start the workflow %q on this item.", name)}}}, nil
 	}
 	item, _ := st.run.Data["item"].(map[string]any)
-	scope := trig.OncePer
-	if scope == "" {
-		scope = t.run.OncePer
-	}
-	switch scope {
-	case workflow.OncePerHead:
-		head, _ := item["head_sha"].(string)
-		scope = "head:" + head
-	case workflow.OncePerEvent:
-		scope = "event:" + workflowStarted + ":" + st.run.ID
-	default:
-		scope = "item"
-	}
+	scope := onceScope(trig, t.run, item, workflowStarted+":"+st.run.ID)
 	repo := env.Repository
 	nr := newRun{workflow: *t, repo: repo, subject: st.run.Subject, key: dedupeKey(t.ID, repo.ID, st.run.Subject, scope),
 		item: item, event: normalizeMap(eventData(workflowStarted, "", item, nil, nil)), parent: st.run.ID,

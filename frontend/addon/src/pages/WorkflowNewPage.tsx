@@ -4,7 +4,7 @@ import { CircleAlertIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { useConnections, useCreateWorkflow, useIntegrations, useIsAdmin, useRepositories, useValidateWorkflow, useWorkflowCatalog, useWorkflows, useWorkflowTemplates, type WorkflowDefinition } from '../api';
+import { type Catalog, useConnections, useCreateWorkflow, useIntegrations, useIsAdmin, useRepositories, useValidateWorkflow, useWorkflowCatalog, useWorkflows, useWorkflowTemplates, type WorkflowDefinition } from '../api';
 import { BackendErrorAlert } from '../components/backend-error';
 import { BLANK_TEMPLATE } from '../components/new-workflow-dialog';
 import { EditorFrame, useWorkflowEditor, type View } from '../components/workflow-editor';
@@ -30,7 +30,7 @@ function NeedsCard({ base, definition, needs, missing, onChoose }: { base: Workf
         {needs.map((n) => {
           const key = needKey(n);
           const options = choicesFor(n, integrations.data ?? [], repositories.data ?? [], connections.data ?? []);
-          const noun = n.input === 'integration' ? 'service' : 'repository';
+          const noun = n.kind === 'integration' ? 'service' : 'repository';
           const article = 'a';
           const label = n.setting ? (labels.get(n.setting) ?? n.setting) : `The ${noun} for ${n.stepId}`;
           const current = needValue(definition, n);
@@ -41,9 +41,9 @@ function NeedsCard({ base, definition, needs, missing, onChoose }: { base: Workf
               <OptionSelect id={`need-${key}`} aria-label={label} value={value} options={options} placeholder={`Choose ${article} ${noun}`} disabled={options.length === 0} onValueChange={(v) => onChoose(n, v)} />
               {options.length === 0 ? (
                 <FieldDescription>
-                  {n.input === 'integration' ? 'There is no fitting service yet. ' : 'No repository is added yet. '}
+                  {n.kind === 'integration' ? 'There is no fitting service yet. ' : 'No repository is added yet. '}
                   <Link to={path('integrations')} className="oas:underline oas:underline-offset-2">
-                    {n.input === 'integration' ? 'Add one under Integrations' : 'Set up an account under Integrations'}
+                    {n.kind === 'integration' ? 'Add one under Integrations' : 'Set up an account under Integrations'}
                   </Link>
                   .
                 </FieldDescription>
@@ -58,7 +58,7 @@ function NeedsCard({ base, definition, needs, missing, onChoose }: { base: Workf
 }
 
 /** The editor on a workflow that does not exist yet. The first save creates it and the page moves to it. */
-function Draft({ base, admin, startInAssistant }: { base: WorkflowDefinition; admin: boolean; startInAssistant: boolean }) {
+function Draft({ base, catalog, admin, startInAssistant }: { base: WorkflowDefinition; catalog: Catalog; admin: boolean; startInAssistant: boolean }) {
   const path = useAddonPath();
   const navigate = useNavigate();
   const [view, setView] = useState<View>(admin && startInAssistant ? 'assistant' : 'designer');
@@ -66,7 +66,7 @@ function Draft({ base, admin, startInAssistant }: { base: WorkflowDefinition; ad
   const read = useValidateWorkflow();
   const connections = useConnections();
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
-  const needs = useMemo(() => needsOf(base), [base]);
+  const needs = useMemo(() => needsOf(base, catalog), [base, catalog]);
   const unchosen = (def: WorkflowDefinition) =>
     needs.filter((n) => {
       const v = needValue(def, n);
@@ -207,5 +207,5 @@ export function NewWorkflowPage() {
       </Page>
     );
   }
-  return <Draft key={id} base={base.definition} admin={admin} startInAssistant={startInAssistant} />;
+  return <Draft key={id} base={base.definition} catalog={catalog.data} admin={admin} startInAssistant={startInAssistant} />;
 }

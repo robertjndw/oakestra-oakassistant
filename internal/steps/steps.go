@@ -31,9 +31,6 @@ type Env struct {
 	Target      forge.Repository
 	TargetForge forge.Forge
 	Item        Item
-	// Event is the forge event that started the run, nil for runs an admin
-	// started, a workflow.start step started or the watcher found.
-	Event *forge.Event
 	// Inputs are the step's inputs resolved by workflow.ResolveInputs:
 	// defaults filled in, fenced inputs as []workflow.Part (a fenced input
 	// left out to its default stays that plain string), verbatim ones as
@@ -135,11 +132,9 @@ type Item struct {
 
 // Previous is a step's output from an earlier run.
 type Previous struct {
-	RunID      string
-	Outputs    map[string]any
-	Outcome    string
-	Preview    *Preview
-	FinishedAt time.Time
+	RunID   string
+	Outputs map[string]any
+	Outcome string
 }
 
 // Earlier is one finished row of a step earlier in the same run.

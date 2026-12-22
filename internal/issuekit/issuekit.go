@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -122,9 +120,6 @@ func HasBotComment(ctx context.Context, fg forge.Forge, repo forge.Repo, s forge
 	return false, nil
 }
 
-// Percent renders a confidence between 0 and 1.
-func Percent(f float64) string { return strconv.Itoa(int(math.Round(f*100))) + "%" }
-
 // DecodeResult decodes a job result strictly. The result schema forbids
 // extra fields, so one here means the result did not come through the
 // validated path. what names the result in errors ("the review result").
@@ -139,4 +134,15 @@ func DecodeResult[T any](raw json.RawMessage, what string) (T, error) {
 		return r, fmt.Errorf("%s has data after the JSON object", what)
 	}
 	return r, nil
+}
+
+// DecodeValue is DecodeResult for a step input or output that is already
+// decoded, as maps or as a typed value.
+func DecodeValue[T any](v any, what string) (T, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return DecodeResult[T](raw, what)
 }

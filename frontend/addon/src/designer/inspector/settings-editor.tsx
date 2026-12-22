@@ -3,20 +3,19 @@ import { PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Json, WorkflowDefinition } from '../../api/types';
+import { isRecord } from '../../values';
 import { EDITABLE_TYPES, inferType, readSettings, type Setting, TYPE_WORDS } from '../../workflows/settings';
 import { renameSetting, settingHome } from '../../workflows/setting-uses';
 import { titleOf } from '../catalog';
 import { useDesigner } from '../context';
 import { stepAt, withKey } from '../model';
-import { FieldRow, ListRows, MapRows, ReadOnlyValue } from './controls';
+import { FieldRow, ListRows, MapRows, ReadOnlyValue, useNameDraft } from './controls';
 import { SettingField } from './setting-field';
 
 const NAME = /^[a-z][a-z0-9_]*$/;
 const NUMBER_TYPES = ['number', 'integer'];
 const TEXT_TYPES = ['text', 'longtext', 'label', 'labels', 'list', 'logins', 'map'];
 const LIST_TYPES = ['labels', 'list', 'logins', 'map'];
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** What a new value of a type starts as. */
 export function defaultOf(type: string): Json {
@@ -107,25 +106,14 @@ export function numberField(label: string, id: string, value: unknown, readOnly:
 
 function SettingEditor({ setting, raw, block, readOnly, onBlock, onRename }: { setting: Setting; raw: unknown; block: Block; readOnly: boolean; onBlock: (next: Block) => void; onRename: (from: string, to: string) => void }) {
   const { name } = setting;
-  const [text, setText] = useState(name);
-  const [error, setError] = useState<string>();
-  // Undo or the YAML can rename the setting under the field; then the field shows the new name.
-  const [seen, setSeen] = useState(name);
-  if (name !== seen) {
-    setSeen(name);
-    setText(name);
-    setError(undefined);
-  }
   const id = `setting-${name}`;
   const entry = longOf(raw, setting.type);
   const patch = (key: string, value: unknown) => onBlock({ ...block, [name]: tidy(put(entry, key, value)) });
-  const commit = () => {
-    if (text === name) return setError(undefined);
-    if (!NAME.test(text)) return setError('Use lowercase letters, digits and underscores, starting with a letter.');
-    if (text in block) return setError('Another setting has this name.');
-    setError(undefined);
+  const { error, field } = useNameDraft(name, (text) => {
+    if (!NAME.test(text)) return 'Use lowercase letters, digits and underscores, starting with a letter.';
+    if (text in block) return 'Another setting has this name.';
     onRename(name, text);
-  };
+  });
   const meta = isRecord(raw) ? raw : {};
   const options = Array.isArray(meta.options) ? (meta.options as { value: string; label?: string }[]) : [];
 
@@ -144,23 +132,7 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock, onRename }: { s
   return (
     <div className="oas:flex oas:flex-col oas:gap-3">
       <FieldRow label="Setting name" htmlFor={`${id}-name`} description={`Read as {{ settings.${name} }}. Renaming it rewrites those references too.`} error={error}>
-        <Input
-          id={`${id}-name`}
-          value={text}
-          readOnly={readOnly}
-          aria-invalid={error ? true : undefined}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              commit();
-            } else if (e.key === 'Escape') {
-              setText(name);
-              setError(undefined);
-            }
-          }}
-        />
+        <Input id={`${id}-name`} readOnly={readOnly} {...field} />
       </FieldRow>
       <FieldRow label="Setting type" htmlFor={`${id}-type`}>
         <OptionSelect

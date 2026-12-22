@@ -4,7 +4,7 @@ import type { PlatformModule } from './types';
 
 export type { PlatformModule, PlatformUi } from './types';
 export { uiFor } from './ui';
-export { NEUTRAL_WORDING, useConnectionWording, useRepositoryWording, upperFirst, useWording, type Wording, wordingOf } from './wording';
+export { NEUTRAL_WORDING, useConnectionWording, useRepositoryWording, useWording, type Wording, wordingOf } from './wording';
 
 /**
  * The platforms that bring components of their own. A platform without an entry works from the

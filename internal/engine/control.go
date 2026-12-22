@@ -385,7 +385,6 @@ type newRun struct {
 	key       string
 	item      map[string]any
 	event     map[string]any
-	forgeEv   *forge.Event
 	triggerID string
 	automatic bool
 	author    string
@@ -396,11 +395,7 @@ type newRun struct {
 func (e *Engine) insertRunTx(ctx context.Context, tx *sql.Tx, nr newRun) (string, error) {
 	now := e.now()
 	id := store.NewIDAt(store.PrefixRun, now)
-	data := map[string]any{"item": nr.item, "event": nr.event}
-	if nr.forgeEv != nil {
-		data["forge_event"] = nr.forgeEv
-	}
-	raw, err := encodeJSON(data)
+	raw, err := encodeJSON(map[string]any{"item": nr.item, "event": nr.event})
 	if err != nil {
 		return "", err
 	}
@@ -426,21 +421,8 @@ func (e *Engine) insertRunTx(ctx context.Context, tx *sql.Tx, nr newRun) (string
 
 // liveRunsOf lists the live runs of a workflow on one item.
 func liveRunsOf(ctx context.Context, q store.Querier, workflowID, repoID string, s forge.Subject) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id FROM runs WHERE workflow_id = ? AND repository_id = ? AND item_kind = ?
+	return queryIDs(ctx, q, `SELECT id FROM runs WHERE workflow_id = ? AND repository_id = ? AND item_kind = ?
 		AND item_number = ? AND state IN ('running', 'waiting')`, workflowID, repoID, kindOf(s), s.Number)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
 }
 
 // livePeopleRunsOf reports whether one of the live runs of a workflow on an
@@ -565,6 +547,16 @@ func (e *Engine) RunSteps(ctx context.Context, id string) ([]RunStep, error) {
 	return out, nil
 }
 
+// WaitMessage is the text an open wait shows above its cases, as openWait
+// stored it; "" when it has none.
+func (s RunStep) WaitMessage() string {
+	var in struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(s.Inputs, &in)
+	return in.Message
+}
+
 // RunFilter narrows ListRuns.
 type RunFilter struct {
 	WorkflowID   string
@@ -577,7 +569,8 @@ type RunFilter struct {
 	Limit int
 }
 
-// ListRuns returns runs, newest first.
+// ListRuns returns runs, newest first. Their Data holds only what a list
+// shows (runListCols); GetRun reads a run in full.
 func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 	where, args := []string{"1 = 1"}, []any{}
 	if f.WorkflowID != "" {
@@ -597,7 +590,7 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 		limit = 200
 	}
 	args = append(args, limit)
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE `+strings.Join(where, " AND ")+
+	rows, err := e.o.DB.QueryContext(ctx, `SELECT `+runListCols+` FROM runs WHERE `+strings.Join(where, " AND ")+
 		` ORDER BY created_at DESC, id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err

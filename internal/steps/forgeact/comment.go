@@ -120,7 +120,7 @@ func markerOf(env steps.Env) (string, error) {
 		}
 		return MarkerPrefix + m, nil
 	}
-	m := fmt.Sprintf("%srun/%s/%s/%s", MarkerPrefix, env.Run.ID, sanitize(env.Step.Path), sanitize(iterationOf(env)))
+	m := fmt.Sprintf("%srun/%s/%s/%s", MarkerPrefix, env.Run.ID, steps.MarkerSafe(env.Step.Path), steps.MarkerSafe(iterationOf(env)))
 	if err := forge.ValidMarker(m); err != nil {
 		return "", steps.Fail("The comment's marker is not valid.", err)
 	}
@@ -128,21 +128,6 @@ func markerOf(env steps.Env) (string, error) {
 }
 
 func iterationOf(env steps.Env) string { return fmt.Sprint(env.Step.Iteration) }
-
-// sanitize keeps what a marker may hold and turns the rest (the brackets
-// of a step path) into underscores; two hyphens in a row never come out.
-func sanitize(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	return b.String()
-}
 
 // CommentBlock is the catalog entry and implementation of the step type forge.comment.
 func CommentBlock() steps.Block {

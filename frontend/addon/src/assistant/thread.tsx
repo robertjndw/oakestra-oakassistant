@@ -1,4 +1,4 @@
-import { Alert, AlertDescription, Button } from '@oakestra/ui';
+import { Alert, AlertDescription, Button, plural } from '@oakestra/ui';
 import { CircleAlertIcon } from 'lucide-react';
 import { type Ref, useEffect, useRef, useState } from 'react';
 
@@ -47,7 +47,7 @@ function Reply({ round }: { round: Round }) {
       {reply.definition ? (
         <p className="oas:text-sm">
           {describeProposal(reply.definition)}
-          {problems > 0 ? <span className="oas:text-destructive">. It still has {problems === 1 ? '1 problem' : `${problems} problems`}</span> : null}
+          {problems > 0 ? <span className="oas:text-destructive">. It still has {plural(problems, 'problem')}</span> : null}
         </p>
       ) : null}
       <p className="oas:text-xs oas:text-muted-foreground">

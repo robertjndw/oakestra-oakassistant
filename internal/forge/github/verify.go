@@ -191,7 +191,7 @@ func (c *Client) VerifyRepository(ctx context.Context, repo forge.Repo) ([]forge
 			strings.Join(fix, ", ") + ". " + hintFixPermission
 	}
 	out := []forge.Check{installed}
-	_, err = c.do(ctx, request{method: http.MethodGet, url: repoPath(repo), auth: "Bearer " + tok, scope: id}, nil)
+	err = c.do(ctx, request{method: http.MethodGet, url: repoPath(repo), auth: "Bearer " + tok, scope: id}, nil)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -332,7 +333,7 @@ func (d *decoder) cases(m map[string]any, key, path string) Cases {
 		return nil
 	}
 	out := Cases{}
-	for _, name := range sortedKeys(cm) {
+	for _, name := range slices.Sorted(maps.Keys(cm)) {
 		cp := join(p, clip(name, 60))
 		l, ok := cm[name].([]any)
 		if !ok {
@@ -349,15 +350,6 @@ func (d *decoder) cases(m map[string]any, key, path string) Cases {
 		return nil
 	}
 	return out
-}
-
-func sortedKeys(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 func (d *decoder) steps(m map[string]any, key, path string) []Step {

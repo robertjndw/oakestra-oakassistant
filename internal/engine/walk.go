@@ -120,7 +120,7 @@ func (w *walker) list(list []workflow.Step, base, iter string, loop *loopCtx) mo
 			w.stopped = true
 			return move{done: true}
 		case row != nil:
-			return w.live(s, p, iter, row, loop)
+			return w.live(s, p, row, loop)
 		}
 		return w.start(s, p, iter, loop)
 	}
@@ -219,7 +219,7 @@ func (w *walker) childRecords(l workflow.StepList) map[string]any {
 	return out
 }
 
-func (w *walker) live(s *workflow.Step, p, iter string, row *stepRow, loop *loopCtx) move {
+func (w *walker) live(s *workflow.Step, p string, row *stepRow, loop *loopCtx) move {
 	st := w.st
 	finally := w.finally
 	switch row.Kind {
@@ -298,8 +298,7 @@ func (w *walker) start(s *workflow.Step, p, iter string, loop *loopCtx) move {
 		return move{fn: func(ctx context.Context) error { return w.e.openDelay(ctx, st, s, p, iter) }}
 	case s.Repeat != nil:
 		return move{fn: func(ctx context.Context) error {
-			_, err := w.e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: kindRepeat, state: StateRunning})
-			return err
+			return w.e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: kindRepeat, state: StateRunning})
 		}}
 	case s.End != nil:
 		end := w.endOf(s, nil)
@@ -313,8 +312,7 @@ func (w *walker) start(s *workflow.Step, p, iter string, loop *loopCtx) move {
 		return move{fn: func(ctx context.Context) error { return w.e.startBranch(ctx, st, s, p, iter, arm, finally) }}
 	case s.Parallel != nil:
 		return move{fn: func(ctx context.Context) error {
-			_, err := w.e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: kindParallel, state: StateRunning})
-			return err
+			return w.e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: kindParallel, state: StateRunning})
 		}}
 	}
 	return w.failMove(s, p, iter, fmt.Sprintf("The step %s has nothing to do.", label))
@@ -326,8 +324,7 @@ const SkipCondition = "Its condition did not hold."
 func (w *walker) skipMove(s *workflow.Step, p, iter, reason string) move {
 	st, finally := w.st, w.finally
 	return move{fn: func(ctx context.Context) error {
-		_, err := w.e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: rowKind(s), state: StateSkipped, err: reason})
-		return err
+		return w.e.insertRow(ctx, st, finally, newRow{step: s, path: p, iter: iter, kind: rowKind(s), state: StateSkipped, err: reason})
 	}}
 }
 

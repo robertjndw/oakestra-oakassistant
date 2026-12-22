@@ -72,6 +72,9 @@ function liftFieldError(error: unknown): never {
   throw error;
 }
 
+/** A 409: what the action was about changed since it was read. */
+export const isConflict = (error: unknown): boolean => (error as { status?: number } | null)?.status === 409;
+
 /** `{ field, message }` of a 422 worded "field: message", else undefined. */
 export function fieldOf(error: unknown): { field: string; message: string } | undefined {
   if (typeof error !== 'object' || error === null || (error as { status?: unknown }).status !== 422) return undefined;
@@ -168,11 +171,10 @@ export function createClient(json: AddonClient) {
     deleteWorkflow: (id: string) => del(`/v1/workflows/${enc(id)}`),
     setWorkflowEnabled: (id: string, enabled: boolean) =>
       post<Workflow>(`/v1/workflows/${enc(id)}/${enabled ? 'enable' : 'disable'}`),
-    startItemLessRun: ({ workflowId, ...body }: StartItemLessRunInput) => post<RunDetail>(`/v1/workflows/${enc(workflowId)}/runs`, body),
     /** The key may hold `#`, which would otherwise start a URL fragment. The secret goes in the body, never the URL. */
     setTriggerSecret: (workflowId: string, key: string, secret: string) =>
       put<void>(`/v1/workflows/${enc(workflowId)}/triggers/${enc(key)}/secret`, { secret }),
-    startRun: ({ workflowId, ...body }: StartRunInput) => post<RunDetail>(`/v1/workflows/${enc(workflowId)}/runs`, body),
+    startRun: ({ workflowId, ...body }: StartRunInput | StartItemLessRunInput) => post<RunDetail>(`/v1/workflows/${enc(workflowId)}/runs`, body),
     backfillPlan: (workflowId: string, repositoryId: string, signal?: AbortSignal) =>
       get<BackfillPlan>(`/v1/workflows/${enc(workflowId)}/backfill`, signal, { repository_id: repositoryId }),
     backfill: ({ workflowId, ...body }: BackfillInput) =>
@@ -181,7 +183,7 @@ export function createClient(json: AddonClient) {
       get<WorkflowOutcomes>(`/v1/workflows/${enc(workflowId)}/outcomes`, signal, { repository_id: repositoryId, days }),
 
     runs: (filter: RunFilter, signal?: AbortSignal) =>
-      get<Run[]>('/v1/runs', signal, { repository_id: filter.repositoryId, workflow_id: filter.workflowId, state: filter.state }),
+      get<Run[]>('/v1/runs', signal, { repository_id: filter.repositoryId, workflow_id: filter.workflowId, state: filter.state, limit: filter.limit }),
     run: (id: string, signal?: AbortSignal) => get<RunDetail>(`/v1/runs/${enc(id)}`, signal),
     retryRun: (id: string) => post<RunDetail>(`/v1/runs/${enc(id)}/retry`),
     cancelRun: (id: string) => post<RunDetail>(`/v1/runs/${enc(id)}/cancel`),
@@ -302,13 +304,14 @@ const ACTIVE_RUN_STATES = new Set(['running', 'waiting']);
 /** Runs that can still change: a waiting one is polled too, since events end its wait. */
 export const isLiveRun = (state: string) => ACTIVE_RUN_STATES.has(state);
 
-export const useRuns = (filter: RunFilter = {}) => {
+/** Pass `poll: false` to fetch the list without refreshing it on a timer. */
+export const useRuns = (filter: RunFilter = {}, { poll = true }: { poll?: boolean } = {}) => {
   const client = useClient();
   return useQuery({
-    queryKey: key('runs', filter.repositoryId ?? '', filter.workflowId ?? '', filter.state ?? ''),
+    queryKey: key('runs', filter.repositoryId ?? '', filter.workflowId ?? '', filter.state ?? '', String(filter.limit ?? '')),
     queryFn: ({ signal }) => client.runs(filter, signal),
     placeholderData: keepPreviousData,
-    refetchInterval: (query) => (query.state.data?.some((r) => r.state === 'running') ? ACTIVE_JOB_POLL_MS : POLL_MS),
+    refetchInterval: (query) => (!poll ? false : query.state.data?.some((r) => r.state === 'running') ? ACTIVE_JOB_POLL_MS : POLL_MS),
   });
 };
 
@@ -358,33 +361,33 @@ export const useWorkflow = (id: string | undefined) => {
   });
 };
 
-export const useWorkflowVersions = (id: string | undefined, enabled = true) => {
+export const useWorkflowVersions = (id: string | undefined) => {
   const client = useClient();
   return useQuery({
     queryKey: key('workflow-versions', id ?? ''),
     queryFn: ({ signal }) => client.workflowVersions(id as string, signal),
-    enabled: enabled && !!id,
+    enabled: !!id,
   });
 };
 
 /** One version of a workflow, also of a deleted one: what a run pinned. Versions never change, so it is never refetched. */
-export const useWorkflowVersion = (id: string | undefined, version: number | undefined, enabled = true) => {
+export const useWorkflowVersion = (id: string | undefined, version: number | undefined) => {
   const client = useClient();
   return useQuery({
     queryKey: key('workflow-version', id ?? '', String(version ?? '')),
     queryFn: ({ signal }) => client.workflowVersion(id as string, version as number, signal),
-    enabled: enabled && !!id && version !== undefined,
+    enabled: !!id && version !== undefined,
     staleTime: Infinity,
   });
 };
 
 /** The YAML of one version. Not refetched on focus, so the text and the version it was read at stay a pair. */
-export const useWorkflowExport = (id: string | undefined, version?: number, enabled = true) => {
+export const useWorkflowExport = (id: string | undefined, version?: number) => {
   const client = useClient();
   return useQuery({
     queryKey: key('workflow-export', id ?? '', String(version ?? 'current')),
     queryFn: ({ signal }) => client.exportWorkflow(id as string, version, signal),
-    enabled: enabled && !!id,
+    enabled: !!id,
     refetchOnWindowFocus: false,
     staleTime: 0,
   });
@@ -408,12 +411,12 @@ export const useBackfillPlan = (workflowId: string, repositoryId: string, enable
 };
 
 /** Outcomes are checked once a day at most, so there is no polling and no refetch on focus. */
-export const useWorkflowOutcomes = (workflowId: string, repositoryId: string, days: number, enabled = true) => {
+export const useWorkflowOutcomes = (workflowId: string, repositoryId: string, days: number) => {
   const client = useClient();
   return useQuery({
     queryKey: key('outcomes', workflowId, repositoryId, String(days)),
     queryFn: ({ signal }) => client.workflowOutcomes(workflowId, repositoryId, days, signal),
-    enabled: enabled && !!repositoryId,
+    enabled: !!repositoryId,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
@@ -421,12 +424,12 @@ export const useWorkflowOutcomes = (workflowId: string, repositoryId: string, da
 };
 
 /** `poll: false` reads the record once, for a summary that does not follow a live step. */
-export const useJob = (id: string | undefined, { enabled = true, poll = true }: { enabled?: boolean; poll?: boolean } = {}) => {
+export const useJob = (id: string | undefined, { poll = true }: { poll?: boolean } = {}) => {
   const client = useClient();
   return useQuery({
     queryKey: key('job', id ?? ''),
     queryFn: ({ signal }) => client.job(id as string, signal),
-    enabled: enabled && !!id,
+    enabled: !!id,
     refetchInterval: (query) => {
       // A failed fetch (gone, forbidden) would otherwise be retried every two seconds forever.
       if (!poll || query.state.status === 'error') return false;
@@ -674,11 +677,6 @@ export const useSetWorkflowEnabled = () =>
     errorMessage: 'Could not change the workflow',
   });
 
-export const useStartItemLessRun = () =>
-  useApiMutation((c, input: StartItemLessRunInput) => c.startItemLessRun(input), {
-    invalidate: ['runs', 'run', 'job', 'workflow'],
-  });
-
 /** The refused fields of a manual run, from the 422's details; empty for any other error. */
 export function fieldProblemsOf(error: unknown): FieldProblem[] {
   // The SDK keeps the response's JSON on `body`; `details` is read too for errors built by hand.
@@ -717,8 +715,9 @@ export function useSetTriggerSecret() {
 }
 
 export const useStartRun = () =>
-  useApiMutation((c, input: StartRunInput) => c.startRun(input), {
-    invalidate: ['runs', 'run', 'job'],
+  useApiMutation((c, input: StartRunInput | StartItemLessRunInput) => c.startRun(input), {
+    // A trigger's last firing is part of the workflow.
+    invalidate: ['runs', 'run', 'job', 'workflow'],
   });
 
 export const useBackfill = () =>

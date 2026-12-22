@@ -8,7 +8,7 @@ import (
 )
 
 // Event is the name of the trigger's event.
-const Event = "manual.started"
+const Event = workflow.EventManualStarted
 
 // Manual is the trigger an admin fires from the workflow's page, filling in
 // the form its fields input declares.

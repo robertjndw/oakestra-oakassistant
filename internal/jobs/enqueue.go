@@ -3,7 +3,6 @@ package jobs
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"unicode/utf8"
@@ -30,9 +29,7 @@ type Enqueue struct {
 	HeadSHA string
 	// Title and URL are shown in the job list.
 	Title, URL string
-	// Event is stored with the job; nil when no event caused it.
-	Event  *forge.Event
-	DryRun bool
+	DryRun     bool
 	// Author is who triggered the job when that is known.
 	Author string
 }
@@ -42,12 +39,6 @@ type Enqueue struct {
 func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool, err error) {
 	if e.Owner == "" || e.Key == "" {
 		return Job{}, false, errors.New("jobs: enqueue needs an owner and a key")
-	}
-	event := json.RawMessage(`{}`)
-	if e.Event != nil {
-		if event, err = json.Marshal(e.Event); err != nil {
-			return Job{}, false, fmt.Errorf("jobs: encode event: %w", err)
-		}
 	}
 	// A job of a run without an item has no subject, and no repository
 	// when its agent checks nothing out.
@@ -68,11 +59,11 @@ func (m *Manager) Enqueue(ctx context.Context, e Enqueue) (job Job, created bool
 		id = store.NewIDAt(store.PrefixJob, now)
 		created = true
 		_, err = tx.ExecContext(ctx, `INSERT INTO jobs (id, repository_id, kit, dedupe_key, number, head_sha,
-			subject_kind, subject_title, subject_url, event, state, dry_run, state_since,
+			subject_kind, subject_title, subject_url, state, dry_run, state_since,
 			created_at, updated_at, author, phase, owner)
-			VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
 			id, e.RepositoryID, e.Kit, e.Key, e.Subject.Number, e.HeadSHA, kind,
-			truncate(e.Title, 300), truncate(e.URL, 500), string(event), e.DryRun,
+			truncate(e.Title, 300), truncate(e.URL, 500), e.DryRun,
 			store.Millis(now), store.Millis(now), store.Millis(now), truncate(e.Author, 100),
 			truncate(e.Phase, 32), e.Owner)
 		return err

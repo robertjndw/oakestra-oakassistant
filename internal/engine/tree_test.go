@@ -206,7 +206,8 @@ func TestPreviousOutputOfAnEarlierRun(t *testing.T) {
 	if env.Previous == nil || env.Previous.RunID != first.ID || env.Previous.Outcome != "planned" {
 		t.Fatalf("previous %+v", env.Previous)
 	}
-	if env.Event == nil || env.Event.Comment == nil {
-		t.Error("the step does not see the triggering forge event")
+	ev, _ := env.Data["event"].(map[string]any)
+	if cmd, _ := ev["command"].(map[string]any); cmd["name"] != "fix" {
+		t.Errorf("the step does not see the command that started the run: %v", ev)
 	}
 }

@@ -8,15 +8,6 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
 )
 
-func TestCodeFenceOutlastsBackticks(t *testing.T) {
-	if got := codeFence("a ```` b"); got != "`````" {
-		t.Errorf("fence = %q", got)
-	}
-	if got := codeFence("plain"); got != "```" {
-		t.Errorf("fence = %q", got)
-	}
-}
-
 func TestStats(t *testing.T) {
 	got := stats([]kit.ReviewFinding{{Severity: "nit"}, {Severity: "critical"}, {Severity: "nit"}, {Severity: "odd"}})
 	if got != "Findings: 1 critical, 2 nit, 1 other" {

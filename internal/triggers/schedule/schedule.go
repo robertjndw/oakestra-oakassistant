@@ -20,7 +20,7 @@ import (
 )
 
 // Event is the name of the trigger's event.
-const Event = "schedule.due"
+const Event = workflow.EventScheduleDue
 
 // MinSpacing is the least time between two due times of one schedule. A
 // schedule is judged over a whole year in its time zone, daylight saving

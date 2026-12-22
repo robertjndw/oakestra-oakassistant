@@ -1,6 +1,5 @@
 import {
   Button,
-  DialogFooter,
   DisabledReason,
   Field,
   FieldDescription,
@@ -10,13 +9,8 @@ import {
   FieldLegend,
   FieldSet,
   Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  OptionSelect,
   InlineCode,
-  SubmitButton,
 } from '@oakestra/ui';
 import { RefreshCwIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -24,6 +18,7 @@ import { useRef, useState } from 'react';
 import { errorText, type LLMEndpoint, useProbeModels, useSaveLLMEndpoint } from '../api';
 import { errorFor, formLevelError } from '../lib';
 import { BackendErrorAlert } from './backend-error';
+import { SaveAndCheckFooter } from './save-and-check-footer';
 
 function ModelSelect({
   id,
@@ -42,19 +37,15 @@ function ModelSelect({
 }) {
   const options = value && !models.includes(value) ? [value, ...models] : models;
   return (
-    <Select value={value || (allowEmpty ? '__default' : '')} onValueChange={(v) => onChange(v === '__default' ? '' : v)}>
-      <SelectTrigger id={id} className="oas:w-full">
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent>
-        {allowEmpty ? <SelectItem value="__default">{placeholder}</SelectItem> : null}
-        {options.map((m) => (
-          <SelectItem key={m} value={m}>
-            {m}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <OptionSelect
+      id={id}
+      className="oas:w-full"
+      value={value}
+      options={options.map((m) => ({ value: m, label: m }))}
+      placeholder={placeholder}
+      emptyOption={allowEmpty ? { label: placeholder } : undefined}
+      onValueChange={onChange}
+    />
   );
 }
 
@@ -334,20 +325,7 @@ export function LLMEndpointForm({
           </FieldSet>
         ) : null}
       </FieldGroup>
-      {onCancel ? (
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-          <SubmitButton pending={busy} pendingLabel="Saving and checking...">
-            {submitLabel}
-          </SubmitButton>
-        </DialogFooter>
-      ) : (
-        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
-          {submitLabel}
-        </SubmitButton>
-      )}
+      <SaveAndCheckFooter busy={busy} submitLabel={submitLabel} onCancel={onCancel} />
     </form>
   );
 }

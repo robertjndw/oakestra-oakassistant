@@ -213,7 +213,7 @@ func (a *API) startRegistration(w http.ResponseWriter, r *http.Request) {
 	// Whoever receives the redirect receives the code, and the code alone
 	// buys the connection's secret. A browser names the page that sent the
 	// request, so a page can only ask for a redirect to its own origin.
-	if origin := r.Header.Get("Origin"); origin != "" && !sameOrigin(origin, redirect) {
+	if origin := r.Header.Get("Origin"); origin != "" && !httpx.SameOrigin(origin, redirect) {
 		httpx.WriteError(w, r, fieldError("redirect_url", "must be on the address the dashboard is open at"))
 		return
 	}

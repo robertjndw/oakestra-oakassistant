@@ -104,7 +104,7 @@ func (g *GitHub) AddReviewComment(full string, n int, c GHPullComment) int64 {
 		panic(fmt.Sprintf("forgetest: no pull request %d in %s", n, full))
 	}
 	c.Number = n
-	c.CommitID = cmpOr(c.CommitID, p.HeadSHA)
+	c.CommitID = cmp.Or(c.CommitID, p.HeadSHA)
 	c.CreatedAt = g.tick()
 	return g.addReviewComment(r, c).ID
 }
@@ -210,7 +210,7 @@ func (g *GitHub) commitOf(r *ghRepo, sha string) (*ghCommit, bool) {
 	if c, ok := r.commits[sha]; ok {
 		return c, true
 	}
-	def := cmpOr(r.defaultBranch, "main")
+	def := cmp.Or(r.defaultBranch, "main")
 	isHead := false
 	for name, head := range r.branches {
 		if head == sha {
@@ -272,7 +272,7 @@ func (g *GitHub) branchHook(c *ghCtx, r *ghRepo, name, sha string) bool {
 func (g *GitHub) moveBranch(r *ghRepo, name, sha string) {
 	r.branches[name] = sha
 	for _, p := range r.pulls {
-		if p.State == "open" && !p.Fork && cmpOr(p.HeadRef, "feature") == name {
+		if p.State == "open" && !p.Fork && cmp.Or(p.HeadRef, "feature") == name {
 			p.HeadSHA = sha
 			p.UpdatedAt = g.tick()
 			r.issues[p.Number].UpdatedAt = p.UpdatedAt
@@ -620,7 +620,7 @@ func (g *GitHub) createPull(c *ghCtx, r *ghRepo) {
 	}
 	headSHA, okHead := r.branches[head]
 	baseSHA, okBase := r.branches[body.Base]
-	if body.Base == cmpOr(r.defaultBranch, "main") {
+	if body.Base == cmp.Or(r.defaultBranch, "main") {
 		okBase = true
 	}
 	if !okHead || !okBase || body.Title == "" || head == body.Base {
@@ -628,7 +628,7 @@ func (g *GitHub) createPull(c *ghCtx, r *ghRepo) {
 		return
 	}
 	for _, p := range r.pulls {
-		if p.State == "open" && !p.Fork && cmpOr(p.HeadRef, "feature") == head && cmpOr(p.BaseRef, "main") == body.Base {
+		if p.State == "open" && !p.Fork && cmp.Or(p.HeadRef, "feature") == head && cmp.Or(p.BaseRef, "main") == body.Base {
 			g.fail(c.w, http.StatusUnprocessableEntity, "A pull request already exists for "+r.owner+":"+head+".")
 			return
 		}

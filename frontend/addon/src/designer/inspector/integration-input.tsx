@@ -7,23 +7,17 @@ import type { CatalogInput } from '../../api/types';
 
 const CHAT: readonly IntegrationKind[] = ['slack', 'mattermost', 'discord'];
 
-/** Whether an input names an integration, by its format (what the server checks) or, failing that, by the name `integration`. */
-export const isIntegrationInput = (input: CatalogInput): boolean => input.format === 'integration' || input.format === 'chat_integration' || input.name === 'integration';
+/** Whether an input names an integration, by its format, which is what the server checks. */
+export const isIntegrationInput = (input: CatalogInput): boolean => input.format === 'integration' || input.format === 'chat_integration';
 
-/**
- * Which kinds of service an integration input accepts: chat services where its format or the step says so, else
- * the HTTP ones. Without the input (a template's open choice) the step alone decides.
- */
-export function integrationKinds(uses: string | undefined, format?: string): readonly IntegrationKind[] {
-  const chat = format === 'chat_integration' || (format !== 'integration' && (uses ?? '').startsWith('notify.'));
-  return chat ? CHAT : ['http'];
-}
+/** Which kinds of service an integration input accepts, by its format. */
+export const integrationKinds = (format: string | undefined): readonly IntegrationKind[] => (format === 'chat_integration' ? CHAT : ['http']);
 
 /** An integration by name, chosen from the ones that exist and fit the step; a name that matches none stays visible as a problem. */
-export function IntegrationSelect({ id, input, uses, value, readOnly, onChange }: { id: string; input: CatalogInput; uses?: string; value: string; readOnly: boolean; onChange: (next: string | undefined) => void }) {
+export function IntegrationSelect({ id, input, value, readOnly, onChange }: { id: string; input: CatalogInput; value: string; readOnly: boolean; onChange: (next: string | undefined) => void }) {
   const integrations = useIntegrations();
   const path = useAddonPath();
-  const kinds = integrationKinds(uses, input.format);
+  const kinds = integrationKinds(input.format);
   const fitting = (integrations.data ?? []).filter((i) => kinds.includes(i.kind));
   const known = fitting.some((i) => i.name === value);
   const options = [...fitting.map((i) => ({ value: i.name, label: `${i.name} (${i.kind})` })), ...(value !== '' && !known ? [{ value, label: `${value} (not found)` }] : [])];

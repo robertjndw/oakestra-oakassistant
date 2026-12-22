@@ -1,7 +1,5 @@
 import {
-  Button,
   cn,
-  DialogFooter,
   Field,
   FieldDescription,
   FieldError,
@@ -9,13 +7,8 @@ import {
   FieldLabel,
   focusRingClassName,
   Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  OptionSelect,
   Skeleton,
-  SubmitButton,
   Textarea,
 } from '@oakestra/ui';
 import { useRef, useState } from 'react';
@@ -24,9 +17,9 @@ import { type Connection, type Platform, usePlatforms, useSaveConnection } from 
 import { errorFor, formLevelError, readFileText } from '../lib';
 import { uiFor } from '../platforms/ui';
 import { type Wording } from '../platforms/wording';
+import { upperFirst } from '../values';
 import { BackendErrorAlert } from './backend-error';
-
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+import { SaveAndCheckFooter } from './save-and-check-footer';
 
 /**
  * The fields of an account, drawn from the backend's description of its platform. Used by the
@@ -65,18 +58,7 @@ export function ConnectionForm({
       {pickable ? (
         <Field>
           <FieldLabel htmlFor={`${idPrefix}-kind`}>Platform</FieldLabel>
-          <Select value={platform.kind} onValueChange={setPicked}>
-            <SelectTrigger id={`${idPrefix}-kind`} className="oas:w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {kinds.map((p) => (
-                <SelectItem key={p.kind} value={p.kind}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <OptionSelect id={`${idPrefix}-kind`} className="oas:w-full" value={platform.kind} options={kinds.map((p) => ({ value: p.kind, label: p.name }))} onValueChange={setPicked} />
         </Field>
       ) : null}
       {/* Keyed by kind so that switching the platform starts its form from scratch. */}
@@ -110,7 +92,7 @@ function PlatformFields({
 }) {
   const extras = uiFor(platform.kind);
   const secret = platform.secret;
-  const [name, setName] = useState(connection?.name ?? capitalize(platform.identity));
+  const [name, setName] = useState(connection?.name ?? upperFirst(platform.identity));
   const [config, setConfig] = useState<Record<string, string>>(() =>
     Object.fromEntries(platform.fields.map((f) => [f.key, connection?.config[f.key] ?? ''])),
   );
@@ -144,7 +126,7 @@ function PlatformFields({
     event.preventDefault();
     setLocalError(undefined);
     const trimmedSecret = secretText.trim();
-    if (!name.trim()) return fail('name', `Enter a name, for example "${capitalize(platform.identity)}".`);
+    if (!name.trim()) return fail('name', `Enter a name, for example "${upperFirst(platform.identity)}".`);
     for (const field of platform.fields) {
       if (field.required && !config[field.key]?.trim()) return fail(field.key, `Enter the ${field.label}.`);
     }
@@ -302,20 +284,7 @@ function PlatformFields({
           baseUrlField
         )}
       </FieldGroup>
-      {onCancel ? (
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-          <SubmitButton pending={busy} pendingLabel="Saving and checking...">
-            {submitLabel}
-          </SubmitButton>
-        </DialogFooter>
-      ) : (
-        <SubmitButton pending={busy} pendingLabel="Saving and checking...">
-          {submitLabel}
-        </SubmitButton>
-      )}
+      <SaveAndCheckFooter busy={busy} submitLabel={submitLabel} onCancel={onCancel} />
     </form>
   );
 }

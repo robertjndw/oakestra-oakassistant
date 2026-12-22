@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { type TriggerInfo, useSetTriggerSecret, type Workflow } from '../api';
 import { errorFor, formatRelative, formatTime } from '../lib';
+import { TRIGGER_EVENTS } from '../designer/catalog';
 import { definitionTrigger } from '../designer/live';
 import { curlExample, formatInZone, generateSecret } from '../workflows/secret';
 import { BackendErrorAlert } from './backend-error';
@@ -176,9 +177,9 @@ export function TriggerFacts({ workflow, trigger, admin }: { workflow: Workflow;
   const t = trigger;
   return (
     <div className="oas:space-y-3" aria-label="Live facts of this trigger" role="group">
-      {t.event === 'webhook.received' ? <Webhook workflow={workflow} trigger={t} admin={admin} /> : null}
-      {t.event === 'schedule.due' ? <Schedule workflow={workflow} trigger={t} /> : null}
-      {t.event === 'manual.started' ? <p className="oas:text-sm oas:text-muted-foreground">Fill in the form with Run now.</p> : null}
+      {t.event === TRIGGER_EVENTS.webhook ? <Webhook workflow={workflow} trigger={t} admin={admin} /> : null}
+      {t.event === TRIGGER_EVENTS.schedule ? <Schedule workflow={workflow} trigger={t} /> : null}
+      {t.event === TRIGGER_EVENTS.manual ? <p className="oas:text-sm oas:text-muted-foreground">Fill in the form with Run now.</p> : null}
       <p className="oas:text-sm oas:text-muted-foreground">{t.last_fired_at === undefined ? 'Never fired.' : `Last fired ${formatRelative(t.last_fired_at)}.`}</p>
       {t.last_error ? (
         <Alert variant="destructive">

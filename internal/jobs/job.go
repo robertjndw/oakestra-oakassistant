@@ -65,10 +65,8 @@ type Job struct {
 	SubjectKind  string
 	SubjectTitle string
 	SubjectURL   string
-	// Event is the triggering event as JSON ({} for manual jobs).
-	Event   json.RawMessage
-	State   State
-	Attempt int
+	State        State
+	Attempt      int
 	// Owner names the Owner that queued the job (see AddOwner).
 	Owner  string
 	DryRun bool
@@ -131,7 +129,7 @@ func (j Job) Subject() forge.Subject {
 }
 
 const jobCols = `id, COALESCE(repository_id, '') AS repository_id, kit, dedupe_key, number, head_sha, subject_kind, subject_title, subject_url,
-	event, state, attempt, dry_run, service_name, service_id, service_deleted, deployed_at, token_hash,
+	state, attempt, dry_run, service_name, service_id, service_deleted, deployed_at, token_hash,
 	llm_endpoint_id, model, outcome, error_kind, result, transcript, error,
 	llm_requests, llm_prompt_tokens, llm_completion_tokens, next_attempt_at,
 	state_since, created_at, started_at, finished_at, updated_at, bootstrap_hash, author,
@@ -139,12 +137,12 @@ const jobCols = `id, COALESCE(repository_id, '') AS repository_id, kit, dedupe_k
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
-	var event, state, limits string
+	var state, limits string
 	var result, transcript sql.NullString
 	var deployed, next, started, finished sql.NullInt64
 	var since, created, updated int64
 	err := row.Scan(&j.ID, &j.RepositoryID, &j.Kit, &j.DedupeKey, &j.Number, &j.HeadSHA, &j.SubjectKind,
-		&j.SubjectTitle, &j.SubjectURL, &event, &state, &j.Attempt, &j.DryRun, &j.ServiceName, &j.ServiceID,
+		&j.SubjectTitle, &j.SubjectURL, &state, &j.Attempt, &j.DryRun, &j.ServiceName, &j.ServiceID,
 		&j.ServiceDeleted, &deployed, &j.TokenHash, &j.LLMEndpointID, &j.Model, &j.Outcome, &j.ErrorKind,
 		&result, &transcript, &j.Error, &j.LLMRequests, &j.LLMPromptTokens, &j.LLMCompletionTokens,
 		&next, &since, &created, &started, &finished, &updated,
@@ -156,24 +154,17 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	// Unreadable limits read as none; the job API then derives them anew
 	// rather than failing the job.
 	j.Limits, _ = decodeLimits(limits)
-	j.Event, j.State = json.RawMessage(event), State(state)
+	j.State = State(state)
 	if result.Valid {
 		j.Result = json.RawMessage(result.String)
 	}
 	if transcript.Valid {
 		j.Transcript = json.RawMessage(transcript.String)
 	}
-	j.DeployedAt, j.NextAttemptAt = optTime(deployed), optTime(next)
-	j.StartedAt, j.FinishedAt = optTime(started), optTime(finished)
+	j.DeployedAt, j.NextAttemptAt = store.OptTime(deployed), store.OptTime(next)
+	j.StartedAt, j.FinishedAt = store.OptTime(started), store.OptTime(finished)
 	j.StateSince, j.CreatedAt, j.UpdatedAt = store.FromMillis(since), store.FromMillis(created), store.FromMillis(updated)
 	return j, nil
-}
-
-func optTime(v sql.NullInt64) time.Time {
-	if !v.Valid {
-		return time.Time{}
-	}
-	return store.FromMillis(v.Int64)
 }
 
 func nullJSON(raw json.RawMessage) any {
@@ -249,12 +240,11 @@ func collect(rows *sql.Rows) ([]Job, error) {
 	return out, rows.Err()
 }
 
-// listCols leave out the documents (event, result, transcript):
+// listCols leave out the documents (result, transcript):
 // the job list is polled every few seconds by the UI and each of them can
 // be up to a megabyte. Of the transcript only the steps are kept, for
 // Steps; Get reads a job in full.
 var listCols = strings.NewReplacer(
-	"event,", "'' AS event,",
 	"result,", "NULL AS result,",
 	"transcript,", "CASE WHEN json_valid(transcript) THEN json_object('steps', json_extract(transcript, '$.steps')) END AS transcript,",
 ).Replace(jobCols)
@@ -263,12 +253,13 @@ var listCols = strings.NewReplacer(
 // and the ended ones whose service still has to be deleted. It runs every
 // tick, so it is two indexed selects (jobs_state, jobs_service_pending)
 // instead of one OR that scans the whole table; the second excludes the
-// live states, so no row comes twice.
+// live states, so no row comes twice. An ended job is only cleaned up, and stays listed
+// while Oakestra is down, so it comes without its documents.
 func workList(ctx context.Context, q store.Querier) ([]Job, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+jobCols+` FROM jobs
 		WHERE state IN ('queued', 'launching', 'running')
 		UNION ALL
-		SELECT `+jobCols+` FROM jobs
+		SELECT `+listCols+` FROM jobs
 		WHERE service_name != '' AND service_deleted = 0
 		  AND state NOT IN ('queued', 'launching', 'running')
 		ORDER BY created_at, id`)

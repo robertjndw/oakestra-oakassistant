@@ -514,7 +514,7 @@ func (r *renderer) suggestion(p placed, applicable bool) string {
 	// Only the bot's own marker is broken: the code stays applicable, but
 	// cannot pose as the review of another head.
 	sugg = strings.ReplaceAll(sugg, markerOpener, "<\u200b!-- oakassistant:")
-	fence := codeFence(sugg)
+	fence := safetext.Fence(sugg)
 	if cut {
 		r.notes = append(r.notes, fmt.Sprintf("The suggestion of the finding %q was cut at the length limit, so it is shown as text instead of a suggestion to apply.", title))
 		label = strings.TrimSuffix(label, ":") + " (shortened to the length limit):"
@@ -538,19 +538,4 @@ var fenceLineRe = regexp.MustCompile("^[ \t>]*(?:`{3,}|~{3,})[ \t]*$")
 func quotable(s string) bool {
 	lines := strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' })
 	return !slices.ContainsFunc(lines, fenceLineRe.MatchString)
-}
-
-// codeFence returns a backtick fence longer than any backtick run in s, so
-// the text cannot close the fence it is quoted in.
-func codeFence(s string) string {
-	longest, run := 0, 0
-	for _, r := range s {
-		if r == '`' {
-			run++
-			longest = max(longest, run)
-		} else {
-			run = 0
-		}
-	}
-	return strings.Repeat("`", max(3, longest+1))
 }

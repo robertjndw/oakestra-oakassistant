@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { WorkflowDefinition } from '../api/types';
 import { listSteps } from '../designer/model';
+import { upperFirst } from '../values';
 import { type Changes, changeSummary, removedSummary } from './changes';
 import { Composer } from './composer';
 import { Thread } from './thread';
@@ -20,7 +21,7 @@ function ProposalBar({ definition, problems, warnings, changes, onUse, onDiscard
             {problems > 0 ? <span className="oas:font-normal oas:text-destructive">, {plural(problems, 'problem')}</span> : null}
           </p>
           <p className="oas:text-xs oas:text-muted-foreground">{changeSummary(changes)}</p>
-          {removed ? <p className="oas:text-xs oas:text-muted-foreground">{removed.charAt(0).toUpperCase() + removed.slice(1)}</p> : null}
+          {removed ? <p className="oas:text-xs oas:text-muted-foreground">{upperFirst(removed)}</p> : null}
         </div>
         <div className="oas:flex oas:shrink-0 oas:gap-1.5">
           <Button type="button" variant="outline" size="sm" onClick={onDiscard}>

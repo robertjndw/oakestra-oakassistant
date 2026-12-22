@@ -1,4 +1,4 @@
-import { Alert, AlertDescription, Button, EmptyState, Inline, Page, QueryState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Stack } from '@oakestra/ui';
+import { Alert, AlertDescription, Button, EmptyState, Inline, OptionSelect, Page, QueryState, Stack } from '@oakestra/ui';
 import { DataList, type DataListSortOption } from '@oakestra/ui/data-table';
 import { InfoIcon, ListChecksIcon, RefreshCwIcon } from 'lucide-react';
 import { useSearchParams } from 'react-router';
@@ -38,9 +38,6 @@ export function RunsPage() {
       },
       { replace: true },
     );
-  const setRepositoryId = setFilter('repository');
-  const setWorkflowId = setFilter('workflow');
-  const setState = setFilter('state');
   const query = useRuns({
     repositoryId: repositoryId === ALL ? undefined : repositoryId,
     workflowId: workflowId === ALL ? undefined : workflowId,
@@ -54,45 +51,27 @@ export function RunsPage() {
 
   const toolbar = (
     <Inline gap="sm">
-      <Select value={repositoryId} onValueChange={setRepositoryId}>
-        <SelectTrigger className="oas:w-48" aria-label="Filter by repository">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL}>All repositories</SelectItem>
-          {repositories.data?.map((r) => (
-            <SelectItem key={r.id} value={r.id}>
-              {r.full_name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select value={workflowId} onValueChange={setWorkflowId}>
-        <SelectTrigger className="oas:w-48" aria-label="Filter by workflow">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL}>All workflows</SelectItem>
-          {workflows.data?.map((w) => (
-            <SelectItem key={w.id} value={w.id}>
-              {w.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select value={state} onValueChange={setState}>
-        <SelectTrigger className="oas:w-36" aria-label="Filter by state">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL}>All states</SelectItem>
-          {(Object.keys(RUN_STATE_LABELS) as RunState[]).map((s) => (
-            <SelectItem key={s} value={s}>
-              {RUN_STATE_LABELS[s]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <OptionSelect
+        className="oas:w-48"
+        aria-label="Filter by repository"
+        value={repositoryId}
+        options={[{ value: ALL, label: 'All repositories' }, ...(repositories.data ?? []).map((r) => ({ value: r.id, label: r.full_name }))]}
+        onValueChange={setFilter('repository')}
+      />
+      <OptionSelect
+        className="oas:w-48"
+        aria-label="Filter by workflow"
+        value={workflowId}
+        options={[{ value: ALL, label: 'All workflows' }, ...(workflows.data ?? []).map((w) => ({ value: w.id, label: w.name }))]}
+        onValueChange={setFilter('workflow')}
+      />
+      <OptionSelect
+        className="oas:w-36"
+        aria-label="Filter by state"
+        value={state}
+        options={[{ value: ALL, label: 'All states' }, ...Object.entries(RUN_STATE_LABELS).map(([value, label]) => ({ value, label }))]}
+        onValueChange={setFilter('state')}
+      />
       {/* The list polls by itself; this is for when someone does not want to wait. */}
       <Button variant="ghost" size="icon" aria-label="Refresh" title="Refresh" onClick={() => void query.refetch()} loading={query.isFetching}>
         <RefreshCwIcon aria-hidden />

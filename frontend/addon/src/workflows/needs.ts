@@ -1,5 +1,6 @@
-import type { Connection, Integration, Repository, WorkflowDefinition } from '../api';
-import { integrationKinds } from '../designer/inspector/integration-input';
+import type { Catalog, Connection, Integration, Repository, WorkflowDefinition } from '../api';
+import { integrationKinds, isIntegrationInput } from '../designer/inspector/integration-input';
+import { stepType } from '../designer/catalog';
 import { listSteps, stepAt, updateStep } from '../designer/model';
 import { setSetting, settingValue } from './settings';
 
@@ -8,27 +9,30 @@ export interface Need {
   path: string;
   stepId: string;
   uses: string;
-  input: 'integration' | 'repository';
+  /** The step's input that takes the value. */
+  input: string;
+  kind: 'integration' | 'repository';
+  /** The input's format, which says which kinds of service fit. */
+  format?: string;
   /** Set when the step reads the value from this setting, which is then what gets the choice. */
   setting?: string;
 }
 
 const SETTING = /^\{\{\s*settings\.([a-z][a-z0-9_]*)\s*\}\}$/;
 
-
 /** Where a template names an integration or a repository, whatever it names: it is the creator's to choose, never preset. */
-export function needsOf(definition: WorkflowDefinition): Need[] {
+export function needsOf(definition: WorkflowDefinition, catalog: Catalog): Need[] {
   return listSteps(definition).flatMap(({ step, path }): Need[] => {
-    const uses = step.uses ?? '';
-    const withValues = step.with ?? {};
     const out: Need[] = [];
-    for (const input of ['integration', 'repository'] as const) {
-      const value = withValues[input];
-      if (uses === '' || typeof value !== 'string') continue;
+    const type = stepType(catalog, step);
+    for (const input of type?.inputs ?? []) {
+      const kind = isIntegrationInput(input) ? 'integration' : input.type === 'repository' ? 'repository' : undefined;
+      const value = step.with?.[input.name];
+      if (!type || !kind || typeof value !== 'string') continue;
       const setting = SETTING.exec(value)?.[1];
       // A template that is anything but a bare setting is the author's own wiring, not a placeholder.
       if (value.includes('{{') && !setting) continue;
-      out.push({ path, stepId: step.id ?? path, uses, input, setting });
+      out.push({ path, stepId: step.id ?? path, uses: type.id, input: input.name, kind, format: input.format, setting });
     }
     return out;
   });
@@ -36,7 +40,7 @@ export function needsOf(definition: WorkflowDefinition): Need[] {
 
 /** The choices for a need: integrations of a fitting kind by name, or repositories as `connection:owner/name`. */
 export function choicesFor(need: Need, integrations: readonly Integration[], repositories: readonly Repository[], connections: readonly Connection[]): { value: string; label: string }[] {
-  if (need.input === 'integration') return integrations.filter((i) => integrationKinds(need.uses).includes(i.kind)).map((i) => ({ value: i.name, label: `${i.name} (${i.kind})` }));
+  if (need.kind === 'integration') return integrations.filter((i) => integrationKinds(need.format).includes(i.kind)).map((i) => ({ value: i.name, label: `${i.name} (${i.kind})` }));
   return repositories.flatMap((r) => {
     const c = connections.find((x) => x.id === r.connection_id);
     return c ? [{ value: `${c.name}:${r.full_name}`, label: r.full_name }] : [];

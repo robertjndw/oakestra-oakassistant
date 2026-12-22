@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
@@ -236,7 +236,7 @@ func readItem(ctx context.Context, env steps.Env, in *kit.AgentInputs) (jobapi.S
 			subject.Title, subject.Body, subject.Author, subject.URL, subject.Labels = is.Title, is.Body, is.Author.Login, is.URL, is.Labels
 		}
 		if len(subject.Body) > kit.MaxAgentBodyBytes {
-			subject.Body = cut(subject.Body, kit.MaxAgentBodyBytes)
+			subject.Body = kit.ClipBytes(subject.Body, kit.MaxAgentBodyBytes)
 			in.Cut.Body = true
 		}
 	}
@@ -279,7 +279,7 @@ func capDiff(d forge.Diff) (files []kit.AgentFile, total int, patchesCut bool) {
 			af.Patch = f.Patch
 			left -= len(f.Patch)
 		case left > 1024:
-			af.Patch = cut(f.Patch, left)
+			af.Patch = kit.ClipBytes(f.Patch, left)
 			left = 0
 			patchesCut = true
 		case f.Patch != "":
@@ -307,38 +307,24 @@ func capComments(cs []forge.Comment, self string) (out []jobapi.Comment, total i
 	for i := len(all) - 1; i >= 0 && len(out) < kit.MaxAgentComments; i-- {
 		body := all[i].Body
 		if len(body) > kit.MaxAgentCommentBytes {
-			body = cut(body, kit.MaxAgentCommentBytes)
+			body = kit.ClipBytes(body, kit.MaxAgentCommentBytes)
 			shortened = true
 		}
 		if len(body) > left {
 			if left < 256 {
 				break
 			}
-			body = cut(body, left)
+			body = kit.ClipBytes(body, left)
 			shortened = true
 		}
 		left -= len(body)
 		out = append(out, jobapi.Comment{Author: all[i].Author.Login, Body: body, CreatedAt: all[i].CreatedAt})
 	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
+	slices.Reverse(out)
 	if len(out) < len(all) {
 		total = len(all)
 	}
 	return out, total, shortened
-}
-
-// cut shortens s to at most n bytes at a rune boundary.
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	s = s[:n]
-	for s != "" && !utf8.ValidString(s) {
-		s = s[:len(s)-1]
-	}
-	return s
 }
 
 // Block is the catalog entry and implementation of the step type agent.

@@ -24,7 +24,8 @@ import { Link } from 'react-router';
 
 import { type BackfillItem, type BackfillPlan, type BackfillResult, useBackfill, useBackfillPlan, useSettings } from '../api';
 import { safeHref } from '../lib';
-import { upperFirst, useRepositoryWording } from '../platforms';
+import { useRepositoryWording } from '../platforms';
+import { upperFirst } from '../values';
 import { BackendErrorAlert } from './backend-error';
 import { LabelNames, LabelsRepository } from './label-picker';
 import { DryRunSwitch } from './run-workflow-form';

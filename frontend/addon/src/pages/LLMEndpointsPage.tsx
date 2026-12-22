@@ -25,7 +25,6 @@ import { BrainCircuitIcon, PencilIcon, PlusIcon, ShieldCheckIcon, StarIcon, Tras
 import { useState } from 'react';
 
 import {
-  type Check,
   errorText,
   type LLMEndpoint,
   useDeleteLLMEndpoint,
@@ -34,7 +33,7 @@ import {
   useMakeDefaultEndpoint,
   useVerifyLLMEndpoint,
 } from '../api';
-import { CheckDialog, SavedCheckResult } from '../components/checks';
+import { CheckDialog, SavedCheckResult, useSavedCheck } from '../components/checks';
 import { KITS, kitLabel } from '../lib';
 import { LLMEndpointForm } from '../components/llm-endpoint-form';
 import { DecisionModelCard } from '../components/decision-model-card';
@@ -45,16 +44,7 @@ const searchValue = (endpoint: LLMEndpoint) => `${endpoint.name} ${endpoint.base
 
 function EndpointDialog({ endpoint, onClose }: { endpoint?: LLMEndpoint; onClose: () => void }) {
   const verify = useVerifyLLMEndpoint();
-  const [saved, setSaved] = useState<LLMEndpoint>();
-  const [checks, setChecks] = useState<Check[]>();
-  const check = async (target: LLMEndpoint) => {
-    setChecks(undefined);
-    try {
-      setChecks((await verify.mutateAsync(target.id)).checks);
-    } catch {
-      // verify.error is shown in the result.
-    }
-  };
+  const { afterSave, result } = useSavedCheck(verify);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="lg">
@@ -64,27 +54,14 @@ function EndpointDialog({ endpoint, onClose }: { endpoint?: LLMEndpoint; onClose
             A model server runs a language model and speaks the OpenAI API. Saving it also checks that it answers.
           </DialogDescription>
         </DialogHeader>
-        {saved ? (
-          <SavedCheckResult
-            name={saved.name}
-            pendingText="Checking. This can take a minute while the model answers."
-            pending={verify.isPending}
-            error={verify.error}
-            checks={checks}
-            onCheckAgain={() => void check(saved)}
-            onClose={onClose}
-          />
-        ) : (
+        {result ? <SavedCheckResult {...result} pendingText="Checking. This can take a minute while the model answers." onClose={onClose} /> : (
           <LLMEndpointForm
             idPrefix="llm"
             endpoint={endpoint}
             kits={KITS}
             withOverrides
             submitLabel="Save and check"
-            onSaved={async (next) => {
-              setSaved(next);
-              await check(next);
-            }}
+            onSaved={afterSave}
             onCancel={onClose}
           />
         )}

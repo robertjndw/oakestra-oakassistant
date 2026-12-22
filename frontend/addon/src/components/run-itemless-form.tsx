@@ -1,11 +1,12 @@
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DisabledReason, Field, FieldDescription, FieldError, FieldGroup, FieldLabel, Input, OptionSelect, SubmitButton, Switch, Textarea } from '@oakestra/ui';
 import { useState } from 'react';
 
-import { type Catalog, fieldProblemsOf, type FieldProblem, type Json, type RunDetail, useStartItemLessRun, useWorkflowCatalog, type Workflow } from '../api';
-import { triggerTitle } from '../designer/catalog';
+import { type Catalog, fieldProblemsOf, type FieldProblem, type Json, type RunDetail, useStartRun, useWorkflowCatalog, type Workflow } from '../api';
+import { TRIGGER_EVENTS, triggerTitle } from '../designer/catalog';
 import { BackendErrorAlert } from './backend-error';
 import { DryRunSwitch } from './run-workflow-form';
 import { definitionTrigger } from '../designer/live';
+import { isRecord } from '../values';
 
 interface FormField {
   name: string;
@@ -18,8 +19,6 @@ interface FormField {
   min?: number;
   max?: number;
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The fields a manual trigger declares, in the order written. */
 function fieldsOfTrigger(workflow: Workflow, key: string): FormField[] {
@@ -86,15 +85,15 @@ function triggerLabels(catalog: Catalog | undefined, triggers: { key: string; ev
 /** Starts one run of a workflow that has no issue or pull request: a form of the declared fields, or a JSON body for a webhook. */
 function RunItemLessForm({ workflow, enabled, onStarted, onCancel }: { workflow: Workflow; enabled: boolean; onStarted: (run: RunDetail) => void; onCancel: () => void }) {
   const catalog = useWorkflowCatalog().data;
-  const triggers = (workflow.triggers ?? []).filter((t) => t.event === 'manual.started' || t.event === 'webhook.received');
+  const triggers = (workflow.triggers ?? []).filter((t) => t.event === TRIGGER_EVENTS.manual || t.event === TRIGGER_EVENTS.webhook);
   const [key, setKey] = useState(triggers[0]?.key ?? '');
   const trigger = triggers.find((t) => t.key === key);
-  const fields = trigger?.event === 'manual.started' ? fieldsOfTrigger(workflow, trigger.key) : [];
+  const fields = trigger?.event === TRIGGER_EVENTS.manual ? fieldsOfTrigger(workflow, trigger.key) : [];
   const [values, setValues] = useState<Values>({});
   const [body, setBody] = useState('{}');
   const [dryRun, setDryRun] = useState(true);
   const [local, setLocal] = useState<FieldProblem[]>([]);
-  const start = useStartItemLessRun();
+  const start = useStartRun();
   const problems = [...local, ...fieldProblemsOf(start.error)];
   const at = (field: string) => problems.find((p) => p.field === field)?.message;
   // Problems the server names for fields the form has no control for still need to be seen.
@@ -104,7 +103,7 @@ function RunItemLessForm({ workflow, enabled, onStarted, onCancel }: { workflow:
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const base = { workflowId: workflow.id, trigger: triggers.length > 1 ? key : undefined, dry_run: !enabled || dryRun };
-    if (trigger?.event === 'webhook.received') {
+    if (trigger?.event === TRIGGER_EVENTS.webhook) {
       let parsed: Json;
       try {
         parsed = JSON.parse(body) as Json;
@@ -142,7 +141,7 @@ function RunItemLessForm({ workflow, enabled, onStarted, onCancel }: { workflow:
             <FieldError>{at('trigger')}</FieldError>
           </Field>
         ) : null}
-        {trigger?.event === 'webhook.received' ? (
+        {trigger?.event === TRIGGER_EVENTS.webhook ? (
           <Field data-invalid={!!at('body')}>
             <FieldLabel htmlFor="run-body">Body (JSON)</FieldLabel>
             <Textarea id="run-body" rows={6} className="oas:font-mono oas:text-sm" value={body} onChange={(e) => setBody(e.target.value)} aria-invalid={!!at('body')} />
@@ -150,7 +149,7 @@ function RunItemLessForm({ workflow, enabled, onStarted, onCancel }: { workflow:
             <FieldError>{at('body')}</FieldError>
           </Field>
         ) : null}
-        {trigger?.event === 'manual.started' && fields.length === 0 ? <p className="oas:text-sm oas:text-muted-foreground">This trigger has no form. Start the run.</p> : null}
+        {trigger?.event === TRIGGER_EVENTS.manual && fields.length === 0 ? <p className="oas:text-sm oas:text-muted-foreground">This trigger has no form. Start the run.</p> : null}
         {fields.map((f) => {
           const id = `run-field-${f.name}`;
           const err = at(`inputs.${f.name}`);

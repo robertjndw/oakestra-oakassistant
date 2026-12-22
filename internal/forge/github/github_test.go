@@ -1168,7 +1168,7 @@ func TestOversizedListPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.c.do(t.Context(), r, nil); !errors.Is(err, errTooLarge) {
+	if err = e.c.do(t.Context(), r, nil); !errors.Is(err, errTooLarge) {
 		t.Errorf("unpaged oversized answer: %v", err)
 	}
 }

@@ -1,14 +1,14 @@
-import { Alert, AlertDescription, Button, Input } from '@oakestra/ui';
-import { Trash2Icon } from 'lucide-react';
+import { Alert, AlertDescription, Input } from '@oakestra/ui';
 
 import type { Json, Trigger, WorkflowDefinition } from '../../api/types';
 import { eventOf, ITEMLESS_SOURCES } from '../catalog';
 import { useDesigner } from '../context';
 import { settingsGroup } from '../data';
 import { savedTrigger } from '../live';
-import { removeTrigger, updateTrigger, withKey } from '../model';
+import { updateTrigger, withKey } from '../model';
 import { fieldProblem } from '../problems';
-import { FieldRow, UnknownKeys } from './controls';
+import { FieldRow, NodeProblems, UnknownKeys } from './controls';
+import { DeleteTriggerButton } from './delete-trigger-button';
 import { FieldsEditor } from './fields-editor';
 import { InputControl } from './input-control';
 import { ScheduleForm } from './schedule-form';
@@ -46,13 +46,7 @@ export function TriggerInspector({ index }: { index: number }) {
   return (
     <div className="oas:flex oas:flex-col oas:gap-4">
       <p className="oas:text-sm oas:text-muted-foreground">{event?.description ?? 'This server does not know this event.'}</p>
-      {(placed ?? [])
-        .filter((p) => p.field === '')
-        .map((p, i) => (
-          <Alert key={i} variant="destructive">
-            <AlertDescription>{p.message}</AlertDescription>
-          </Alert>
-        ))}
+      <NodeProblems placed={placed} />
       {saved && triggerExtra ? triggerExtra(saved, trigger) : null}
       {event?.source === 'webhook' && !saved ? (
         <p className="oas:text-sm oas:text-muted-foreground">Save the workflow to get this webhook&apos;s address and set its secret.</p>
@@ -97,23 +91,7 @@ export function TriggerInspector({ index }: { index: number }) {
         <Input id="trigger-id" value={trigger.id ?? ''} readOnly={readOnly} onChange={(e) => set((m) => withKey(m, 'id', e.target.value === '' ? undefined : e.target.value), `id:${key}`)} />
       </FieldRow>
       <UnknownKeys keys={unknown} />
-      {readOnly ? null : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="oas:self-start"
-          onClick={() => {
-            const next = removeTrigger(def, index);
-            if (next) {
-              actions.change(next);
-              actions.select(undefined);
-            }
-          }}
-        >
-          <Trash2Icon aria-hidden /> Delete this trigger
-        </Button>
-      )}
+      {readOnly ? null : <DeleteTriggerButton index={index} />}
     </div>
   );
 }

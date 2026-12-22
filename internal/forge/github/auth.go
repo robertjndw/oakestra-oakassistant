@@ -104,7 +104,7 @@ func (c *Client) appRequest(ctx context.Context, method, path string, body, out 
 	if err != nil {
 		return err
 	}
-	_, err = c.do(ctx, request{method: method, url: path, auth: "Bearer " + tok, body: body}, out)
+	err = c.do(ctx, request{method: method, url: path, auth: "Bearer " + tok, body: body}, out)
 	return err
 }
 
@@ -300,7 +300,7 @@ func (c *Client) repoDo(ctx context.Context, repo forge.Repo, p perms, method, p
 	if err != nil {
 		return err
 	}
-	_, err = c.do(ctx, r, out)
+	err = c.do(ctx, r, out)
 	return err
 }
 

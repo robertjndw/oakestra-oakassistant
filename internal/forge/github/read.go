@@ -339,7 +339,7 @@ func (c *Client) SearchIssues(ctx context.Context, repo forge.Repo, words []stri
 	var page struct {
 		Items []ghIssue `json:"items"`
 	}
-	if _, err := c.do(ctx, r, &page); err != nil {
+	if err := c.do(ctx, r, &page); err != nil {
 		return nil, err
 	}
 	out := make([]forge.Issue, 0, len(page.Items))

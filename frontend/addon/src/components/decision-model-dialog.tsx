@@ -15,6 +15,7 @@ import {
   FieldLabel,
   Input,
   Label,
+  OptionSelect,
   RadioGroup,
   RadioGroupItem,
   Select,
@@ -294,24 +295,18 @@ export function DecisionModelDialog({
                 </div>
                 {source === 'existing' ? (
                   <Field className="oas:pl-6" data-invalid={!!error('endpoint')}>
-                    <Select
+                    <OptionSelect
+                      id="decision-endpoint"
+                      className="oas:w-full"
+                      aria-label="Model server"
                       value={endpointId}
+                      options={endpoints.map((e) => ({ value: e.id, label: `${e.name} (${e.base_url})` }))}
+                      placeholder="Choose a model server"
                       onValueChange={(id) => {
                         setEndpointId(id);
                         setModel('');
                       }}
-                    >
-                      <SelectTrigger id="decision-endpoint" className="oas:w-full" aria-label="Model server">
-                        <SelectValue placeholder="Choose a model server" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {endpoints.map((e) => (
-                          <SelectItem key={e.id} value={e.id}>
-                            {e.name} ({e.base_url})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    />
                     <FieldError>{error('endpoint')}</FieldError>
                   </Field>
                 ) : null}

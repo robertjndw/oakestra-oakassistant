@@ -278,7 +278,7 @@ func (h *harness) dueAt(wf Workflow) time.Time {
 	if err := h.db.QueryRowContext(h.t.Context(), `SELECT next_due_at FROM workflow_triggers WHERE workflow_id = ?`, wf.ID).Scan(&due); err != nil {
 		h.t.Fatal(err)
 	}
-	return optTime(due)
+	return store.OptTime(due)
 }
 
 func (h *harness) scheduler() *schedule.Runner {

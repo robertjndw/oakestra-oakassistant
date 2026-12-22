@@ -22,12 +22,12 @@ func TestSummarizeOutcomes(t *testing.T) {
 		}
 		return raw
 	}
-	apply := Outcome{Depth: "fast", Mode: "apply",
+	apply := Outcome{Depth: "fast",
 		Labels:   []LabelOutcome{{Name: "bug", State: LabelKept}, {Name: "area/ui", State: LabelRemoved}},
 		Missed:   []string{"area/jobs"},
 		Assignee: FieldKept, IssueType: FieldChanged, Duplicates: 1, ClosedAsDuplicate: true,
 		Reactions: forge.Reactions{Up: 1}}
-	suggest := Outcome{Depth: "thorough", Mode: "suggest",
+	suggest := Outcome{Depth: "thorough",
 		Labels:   []LabelOutcome{{Name: "Bug", State: LabelAdopted}, {Name: "docs", State: LabelIgnored}, {Name: "area/ui", State: LabelIgnored}},
 		Missed:   []string{},
 		Assignee: FieldChanged, Reactions: forge.Reactions{Down: 1}}

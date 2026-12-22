@@ -5,6 +5,9 @@ import { placementRefusal, repositoryOf, stepKind, uniqueId } from './model';
 /** Event sources that bring no issue or pull request with them. */
 export const ITEMLESS_SOURCES = new Set(['webhook', 'schedule', 'manual']);
 
+/** The events that start a run without an issue or pull request, for code that runs before the catalog has loaded. */
+export const TRIGGER_EVENTS = { webhook: 'webhook.received', schedule: 'schedule.due', manual: 'manual.started' } as const;
+
 export function eventOf(catalog: Catalog, name: string | undefined): CatalogEvent | undefined {
   return name ? catalog.events.find((e) => e.name === name) : undefined;
 }
@@ -198,7 +201,7 @@ function stepEntries(t: CatalogStep, noItem: boolean, issueOnly: boolean): Palet
   const plain: PaletteEntry = {
     id: `step:${t.id}`,
     title: t.title ?? t.id,
-    description: t.id === 'agent.run' && (t.presets?.length ?? 0) > 0 ? 'Runs a prompt you write.' : t.description,
+    description: t.dynamic_output !== undefined && (t.presets?.length ?? 0) > 0 ? 'Runs a prompt you write.' : t.description,
     category,
     icon: t.icon,
     badge,

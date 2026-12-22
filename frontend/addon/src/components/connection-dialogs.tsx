@@ -14,7 +14,6 @@ import {
 import { useState } from "react";
 
 import {
-  type Check,
   type Connection,
   errorText,
   useDeleteConnection,
@@ -23,9 +22,10 @@ import {
   useVerifyConnection,
 } from "../api";
 import { platformFor } from "../platforms";
-import { upperFirst, useWording } from "../platforms/wording";
+import { useWording } from "../platforms/wording";
+import { upperFirst } from "../values";
 import { BackendErrorAlert } from "./backend-error";
-import { CheckDialog, PendingStatus, SavedCheckResult } from "./checks";
+import { CheckDialog, PendingStatus, SavedCheckResult, useSavedCheck } from "./checks";
 import { ConnectionForm } from "./connection-form";
 import { InstallLink } from "./install-link";
 
@@ -39,8 +39,7 @@ export function ConnectionDialog({
 }) {
   const { identity, name } = useWording(connection?.kind);
   const verify = useVerifyConnection();
-  const [saved, setSaved] = useState<Connection>();
-  const [checks, setChecks] = useState<Check[]>();
+  const { afterSave, result } = useSavedCheck(verify);
   const platforms = usePlatforms();
   // A new account gets the platform's guided setup when there is one platform and it has one. With
   // several, the generic form lets the person choose, and its manual path works for all of them.
@@ -49,18 +48,6 @@ export function ConnectionDialog({
       ? platformFor(platforms.data[0]?.kind, platforms.data)?.module
           ?.AccountSetup
       : undefined;
-  const check = async (target: Connection) => {
-    setChecks(undefined);
-    try {
-      setChecks((await verify.mutateAsync(target.id)).checks);
-    } catch {
-      // verify.error is shown in the result.
-    }
-  };
-  const afterSave = async (target: Connection) => {
-    setSaved(target);
-    await check(target);
-  };
   const Guided = connection ? undefined : only;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -74,14 +61,10 @@ export function ConnectionDialog({
             checks it with {name}.
           </DialogDescription>
         </DialogHeader>
-        {saved ? (
+        {result ? (
           <SavedCheckResult
-            name={saved.name}
+            {...result}
             pendingText="Checking..."
-            pending={verify.isPending}
-            error={verify.error}
-            checks={checks}
-            onCheckAgain={() => void check(saved)}
             onClose={onClose}
           />
         ) : Guided ? (

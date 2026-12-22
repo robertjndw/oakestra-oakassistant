@@ -7,6 +7,7 @@ import { ConnectionForm } from '../../components/connection-form';
 import { InstallLink } from '../../components/install-link';
 import { uiFor } from '../../platforms/ui';
 import { useWording } from '../../platforms/wording';
+import { upperFirst } from '../../values';
 import { CheckAgainButton, type StepProps, StepStatus, useStepVerifier } from './parts';
 
 /** The account a step is about: the one of its platform, else the first. */
@@ -95,7 +96,7 @@ export function ForgeAccessStep({ step, admin, onDone }: StepProps) {
             </Subsection>
           ) : discovery.isSuccess ? (
             <Alert variant="warning">
-              <AlertDescription>{`${subject.charAt(0).toUpperCase()}${subject.slice(1)} can see no repository yet.`}</AlertDescription>
+              <AlertDescription>{`${upperFirst(subject)} can see no repository yet.`}</AlertDescription>
             </Alert>
           ) : null}
           <CheckAgainButton pending={busy} onClick={() => void checkAgain()} />

@@ -3,6 +3,7 @@ package workflow
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -292,7 +293,7 @@ func (d *decoder) settings(v any, path string) Settings {
 	case orderedMap:
 		keys, m = t.keys, t.m
 	case map[string]any:
-		keys, m = sortedKeys(t), t
+		keys, m = slices.Sorted(maps.Keys(t)), t
 	default:
 		d.ps.add(path, "settings must map setting names to values, not %s.", describe(v))
 		return nil
@@ -583,7 +584,7 @@ func checkSettingValue(s Setting, p string, maxLen, maxItems int, ps *Problems) 
 		if len(m) > maxItems {
 			ps.add(p, "This may name at most %d entries.", maxItems)
 		}
-		for _, k := range sortedKeys(m) {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
 			at := p + "." + clip(k, 60)
 			if strings.TrimSpace(k) == "" || utf8.RuneCountInString(k) > MaxLabelLength || !plainLine(k) {
 				ps.add(at, "%q is not a name of 1 to %d characters on one line.", clip(k, 40), MaxLabelLength)

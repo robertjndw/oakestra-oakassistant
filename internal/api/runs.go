@@ -103,12 +103,13 @@ type runStepJSON struct {
 // The ceilings are 0 before the job's first launch; duration_ms is 0 until
 // the job has started and finished.
 type stepUsageJSON struct {
-	Model        string `json:"model,omitempty"`
-	TokensUsed   int64  `json:"tokens_used"`
-	TokenCeiling int64  `json:"token_ceiling"`
-	TurnsUsed    int    `json:"turns_used"`
-	MaxTurns     int    `json:"max_turns"`
-	DurationMS   int64  `json:"duration_ms"`
+	Model         string `json:"model,omitempty"`
+	DecisionModel string `json:"decision_model,omitempty"`
+	TokensUsed    int64  `json:"tokens_used"`
+	TokenCeiling  int64  `json:"token_ceiling"`
+	TurnsUsed     int    `json:"turns_used"`
+	MaxTurns      int    `json:"max_turns"`
+	DurationMS    int64  `json:"duration_ms"`
 }
 
 // stepUsages reads the jobs of a run's agent steps in one query.
@@ -128,7 +129,7 @@ func (a *API) stepUsages(ctx context.Context, rows []engine.RunStep) (map[string
 		return nil, err
 	}
 	for _, j := range list {
-		u := &stepUsageJSON{Model: j.Model, TokensUsed: j.LLMPromptTokens + j.LLMCompletionTokens,
+		u := &stepUsageJSON{Model: j.Model, DecisionModel: j.DecisionModel, TokensUsed: j.LLMPromptTokens + j.LLMCompletionTokens,
 			TokenCeiling: j.Limits.TokenCeiling, TurnsUsed: j.Steps(), MaxTurns: j.Limits.MaxSteps}
 		if !j.StartedAt.IsZero() && !j.FinishedAt.IsZero() {
 			u.DurationMS = j.FinishedAt.Sub(j.StartedAt).Milliseconds()
@@ -226,6 +227,14 @@ func (a *API) listRuns(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, fieldError("state", "must be one of running, waiting, done, skipped, failed, cancelled"))
 		return
 	}
+	if l := q.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > maxRuns {
+			httpx.WriteError(w, r, fieldError("limit", "must be a number from 1 to %d", maxRuns))
+			return
+		}
+		f.Limit = n
+	}
 	kind, num := q.Get("kind"), q.Get("number")
 	switch {
 	case kind == "" && num == "":
@@ -304,18 +313,11 @@ func (a *API) writeRun(w http.ResponseWriter, r *http.Request, en Engine, status
 		if len(s.Inputs) > 0 && string(s.Inputs) != "{}" {
 			sj.Inputs = s.Inputs
 		}
-		if s.Kind == "delay" && s.State == engine.StateWaiting {
-			sj.Deadline = optMillis(s.Deadline)
-		}
-		if s.Kind == "wait" && s.State == engine.StateWaiting {
+		if s.State == engine.StateWaiting {
 			sj.Deadline = optMillis(s.Deadline)
 			if st := def.StepAt(s.Path); st != nil && st.Wait != nil {
-				var in struct {
-					Message string `json:"message"`
-				}
-				_ = json.Unmarshal(s.Inputs, &in)
 				sj.WaitsFor = &waitJSON{Cases: st.Wait.For, Timeout: st.Wait.Timeout.String(), OnTimeout: st.Wait.OnTimeout,
-					Message: in.Message, Answers: st.Wait.DashboardCases()}
+					Message: s.WaitMessage(), Answers: st.Wait.DashboardCases()}
 			}
 		}
 		out.Steps = append(out.Steps, sj)

@@ -139,7 +139,7 @@ const CreatedMarkerPrefix = "oakassistant:created/"
 // finds the issue an earlier try opened.
 func CreatedMarker(runID, path string, iteration int) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%d", path, iteration))
-	return CreatedMarkerPrefix + markerSafe(runID) + "/" + hex.EncodeToString(sum[:8])
+	return CreatedMarkerPrefix + MarkerSafe(runID) + "/" + hex.EncodeToString(sum[:8])
 }
 
 var createdRe = regexp.MustCompile(`<!-- ` + regexp.QuoteMeta(CreatedMarkerPrefix) + `([A-Za-z0-9_.]+)/`)
@@ -154,9 +154,9 @@ func CreatedByRun(body string) string {
 	return m[1]
 }
 
-// markerSafe keeps what a marker may hold and turns the rest into
-// underscores, so two hyphens never come out.
-func markerSafe(s string) string {
+// MarkerSafe keeps what a marker may hold and turns the rest (the brackets
+// of a step path) into underscores, so two hyphens never come out.
+func MarkerSafe(s string) string {
 	var b strings.Builder
 	for _, r := range s {
 		switch {

@@ -201,13 +201,13 @@ func decisionInput(spec jobapi.Spec) string {
 	if strings.TrimSpace(s.Body) == "" {
 		b.WriteString("(The description is empty.)\n")
 	} else {
-		b.WriteString(clipBytes(strings.ToValidUTF8(s.Body, "�"), maxDecisionBody))
+		b.WriteString(ClipBytes(strings.ToValidUTF8(s.Body, "�"), maxDecisionBody))
 	}
-	return clipBytes(b.String(), jobapi.MaxDecisionInput)
+	return ClipBytes(b.String(), jobapi.MaxDecisionInput)
 }
 
-// clipBytes cuts s to at most n bytes at a rune boundary.
-func clipBytes(s string, n int) string {
+// ClipBytes cuts s to at most n bytes at a rune boundary.
+func ClipBytes(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
@@ -218,8 +218,8 @@ func clipBytes(s string, n int) string {
 	return s
 }
 
-// percent renders a probability as a whole percentage.
-func percent(p float64) string { return fmt.Sprintf("%d%%", int(math.Round(p*100))) }
+// Percent renders a probability as a whole percentage.
+func Percent(p float64) string { return fmt.Sprintf("%d%%", int(math.Round(p*100))) }
 
 func clamp01(f float64) float64 { return min(1, max(0, f)) }
 

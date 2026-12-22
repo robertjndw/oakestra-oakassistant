@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -99,7 +100,7 @@ func ParseFields(v any, path string) ([]Field, Problems) {
 		ps.add(path, "A form may have at most %d fields.", MaxFields)
 	}
 	var out []Field
-	for _, name := range sortedKeys(m) {
+	for _, name := range slices.Sorted(maps.Keys(m)) {
 		p := path + "." + clip(name, 60)
 		if !idRe.MatchString(name) {
 			ps.add(p, "%q is not a field name: use lower-case letters, digits and _, starting with a letter.", clip(name, 60))
@@ -111,7 +112,7 @@ func ParseFields(v any, path string) ([]Field, Problems) {
 			continue
 		}
 		f := Field{Name: name}
-		for _, k := range sortedKeys(decl) {
+		for _, k := range slices.Sorted(maps.Keys(decl)) {
 			if !slices.Contains([]string{"type", "label", "description", "required", "default", "enum", "min", "max", "max_length"}, k) {
 				ps.add(p+"."+clip(k, 40), "%q is not part of a field; a field has type, label, description, required, default, enum, min, max and max_length.", clip(k, 40))
 			}
@@ -281,7 +282,7 @@ func (f Field) word() string {
 func FillForm(fields []Field, values map[string]any) (map[string]any, Problems) {
 	var ps Problems
 	out := map[string]any{}
-	for _, name := range sortedKeys(values) {
+	for _, name := range slices.Sorted(maps.Keys(values)) {
 		if !slices.ContainsFunc(fields, func(f Field) bool { return f.Name == name }) {
 			ps.add("inputs."+clip(name, 60), "The form has no field %q.", clip(name, 60))
 		}

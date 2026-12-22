@@ -4,7 +4,7 @@ import { ChevronDownIcon } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { Link } from 'react-router';
 
-import { type Catalog, type Preview, type RunStep, useIsAdmin, useJob, useWorkflowCatalog, useWorkflowVersion, type WorkflowDefinition, type WorkflowStep } from '../api';
+import { type Catalog, type Preview, type RunStep, type StepUsage, useIsAdmin, useWorkflowCatalog, useWorkflowVersion, type WorkflowDefinition, type WorkflowStep } from '../api';
 import { eventOf, titleOf } from '../designer/catalog';
 import { formatPath, listSteps, parsePath, stepAt } from '../designer/model';
 import { describeCases, formatCount, formatDuration, formatTime, formatTimeout, isSent, StepStateBadge, usageLine } from '../lib';
@@ -184,26 +184,17 @@ export const failedInside = (node: Node): RunStep | undefined => everyone(node).
 /** An arm whose steps were all skipped was not taken. */
 export const armNotTaken = (arm: Arm): boolean => arm.steps.length > 0 && arm.steps.every((n) => everyone(n).every((m) => m.step.state === 'skipped'));
 
-/**
- * What a step that ran an agent cost: the time it took, its tokens and which model answered. Read from
- * the step's own record once the step has ended: the record carries the whole log, so a list of rows
- * must not fetch and poll one per running step; a running step's cost is on its own page.
- */
-function StepUsage({ jobId, ended }: { jobId: string; ended: boolean }) {
-  const job = useJob(jobId, { enabled: ended, poll: false }).data;
-  if (!job) return null;
-  const tokens = job.llm_usage.prompt_tokens + job.llm_usage.completion_tokens;
-  // A running step's time is on its own page, which ticks; a list of rows should not re-render every second.
-  const took = job.started_at && job.finished_at ? formatDuration(job.finished_at - job.started_at) : undefined;
+/** What a step that ran an agent cost: the time it took, its tokens and which model answered. */
+function UsageText({ usage }: { usage: StepUsage }) {
   const parts = [
-    took ? `took ${took}` : undefined,
-    tokens > 0 ? `${formatCount(tokens)} tokens` : undefined,
-    job.model ? `model ${job.model}` : undefined,
-    job.decision_model ? `decision model ${job.decision_model}` : undefined,
+    usage.duration_ms > 0 ? `took ${formatDuration(usage.duration_ms)}` : undefined,
+    usage.tokens_used > 0 ? `${formatCount(usage.tokens_used)} tokens` : undefined,
+    usage.model ? `model ${usage.model}` : undefined,
+    usage.decision_model ? `decision model ${usage.decision_model}` : undefined,
   ].filter(Boolean);
   if (parts.length === 0) return null;
   return (
-    <span className="oas:text-xs oas:text-muted-foreground" title={usageLine(job, true) ?? undefined}>
+    <span className="oas:text-xs oas:text-muted-foreground" title={usageLine(usage) ?? undefined}>
       {parts.join(', ')}
     </span>
   );
@@ -261,7 +252,7 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
                 <span className="oas:sr-only"> of {label(step)}</span>
               </Link>
             ) : null}
-            <StepUsage jobId={step.job_id} ended={ended} />
+            {ended && step.usage ? <UsageText usage={step.usage} /> : null}
           </>
         ) : null}
       </div>

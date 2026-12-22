@@ -1,6 +1,7 @@
 // Package httpx holds the small HTTP helpers every handler shares: JSON
 // request and response helpers, the error envelope, the request-id,
-// logging and recover middleware, and Serve with graceful shutdown.
+// logging and recover middleware, and Serve with graceful shutdown. SameOrigin
+// decides whether a stored secret may be reused for a changed address.
 //
 // Every non-2xx JSON response of the admin API uses one envelope:
 //

@@ -62,7 +62,6 @@ export function InputsForm({
       <InputControl
         key={input.name}
         idPrefix={idPrefix}
-        uses={step.uses}
         input={input}
         value={withValues[input.name]}
         readOnly={readOnly}

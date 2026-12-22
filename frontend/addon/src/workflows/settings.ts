@@ -8,6 +8,7 @@ import { plural } from '@oakestra/ui';
 import { z } from 'zod';
 
 import type { WorkflowDefinition } from '../api/types';
+import { isRecord, upperFirst } from '../values';
 
 export const EDITABLE_TYPES = ['boolean', 'number', 'integer', 'text', 'longtext', 'choice', 'label', 'labels', 'list', 'logins', 'map'] as const;
 type SettingType = (typeof EDITABLE_TYPES)[number];
@@ -58,13 +59,11 @@ interface MapRow {
 
 const isEditableType = (type: string): type is SettingType => (EDITABLE_TYPES as readonly string[]).includes(type);
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
 /** "max_labels" becomes "Max labels". */
 export function wordsOf(name: string): string {
-  const text = name.replaceAll('_', ' ').trim();
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return upperFirst(name.replaceAll('_', ' ').trim());
 }
 
 /** The type of a setting written as its value alone, as the backend infers it. */

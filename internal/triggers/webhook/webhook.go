@@ -25,7 +25,7 @@ import (
 )
 
 // Event is the name of the trigger's event.
-const Event = "webhook.received"
+const Event = workflow.EventWebhookReceived
 
 // Limits of a call. The body cap and the rate limits apply before the
 // database is asked anything.

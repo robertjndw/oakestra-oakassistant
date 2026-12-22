@@ -95,7 +95,7 @@ func TestCheckOutcome(t *testing.T) {
 					i.State, i.StateReason = forge.StateClosed, forge.StateReasonDuplicate
 				})
 			},
-			want: triageplan.Outcome{Depth: "thorough", Mode: "apply",
+			want: triageplan.Outcome{Depth: "thorough",
 				Labels:   []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelKept}, {Name: "Area/Jobs", State: triageplan.LabelRemoved}},
 				Missed:   []string{"docs"},
 				Assignee: triageplan.FieldKept, IssueType: triageplan.FieldKept, Duplicates: 2, ClosedAsDuplicate: true},
@@ -111,7 +111,7 @@ func TestCheckOutcome(t *testing.T) {
 				f.AddLabelAs(repoA, n, "writer", "docs")
 				f.RemoveLabelAs(repoA, n, "writer", "docs")
 			},
-			want: triageplan.Outcome{Depth: "fast", Mode: "suggest",
+			want: triageplan.Outcome{Depth: "fast",
 				Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelAdopted}, {Name: "wontfix", State: triageplan.LabelIgnored},
 					{Name: "docs", State: triageplan.LabelIgnored}},
 				Missed: []string{}},
@@ -133,7 +133,7 @@ func TestCheckOutcome(t *testing.T) {
 					i.State, i.StateReason = forge.StateClosed, forge.StateReasonCompleted
 				})
 			},
-			want: triageplan.Outcome{Depth: "thorough", Mode: "apply", Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelKept}},
+			want: triageplan.Outcome{Depth: "thorough", Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelKept}},
 				Missed: []string{}, Assignee: triageplan.FieldChanged, IssueType: triageplan.FieldChanged},
 		},
 		{
@@ -147,7 +147,7 @@ func TestCheckOutcome(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			want: triageplan.Outcome{Depth: "thorough", Mode: "apply", Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelKept}},
+			want: triageplan.Outcome{Depth: "thorough", Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelKept}},
 				Missed: []string{}},
 		},
 		{
@@ -157,7 +157,7 @@ func TestCheckOutcome(t *testing.T) {
 				f.AddLabelAs(repoA, n, "writer", "wontfix")
 				f.AddLabelAs(repoA, n, "writer", "docs")
 			},
-			want: triageplan.Outcome{Depth: "thorough", Mode: "suggest", Labels: []triageplan.LabelOutcome{}, Missed: []string{"docs"}},
+			want: triageplan.Outcome{Depth: "thorough", Labels: []triageplan.LabelOutcome{}, Missed: []string{"docs"}},
 		},
 	}
 	for _, tt := range tests {
@@ -227,7 +227,7 @@ func TestCheckOutcomeGone(t *testing.T) {
 // The summary is shared code; its own tests live with it in package
 // triageplan. This one pins that the step type answers the same JSON.
 func TestSummarizeOutcomes(t *testing.T) {
-	apply := triageplan.Outcome{Depth: "fast", Mode: "apply",
+	apply := triageplan.Outcome{Depth: "fast",
 		Labels: []triageplan.LabelOutcome{{Name: "bug", State: triageplan.LabelKept}}, Missed: []string{}, Assignee: triageplan.FieldKept}
 	raw, _ := json.Marshal(apply)
 	got, err := New().SummarizeOutcomes([]json.RawMessage{raw, json.RawMessage(`{"gone":true}`), json.RawMessage(`not json`)})

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
@@ -41,14 +42,6 @@ func selfOf(ctx context.Context, fg forge.Forge) (self, error) {
 	return self{login: u.Login, handle: fg.Handle()}, nil
 }
 
-func strList(in []string) []any {
-	out := make([]any, 0, len(in))
-	for _, s := range in {
-		out = append(out, s)
-	}
-	return out
-}
-
 // issueData is an issue as the catalog type issue.
 func issueData(is forge.Issue, repoRef string, me self) map[string]any {
 	return map[string]any{
@@ -60,8 +53,8 @@ func issueData(is forge.Issue, repoRef string, me self) map[string]any {
 		"state":        string(is.State),
 		"author":       is.Author.Login,
 		"by_assistant": me.is(is.Author.Login),
-		"labels":       strList(is.Labels),
-		"assignees":    strList(is.Assignees),
+		"labels":       steps.AnyList(is.Labels),
+		"assignees":    steps.AnyList(is.Assignees),
 		"repository":   repoRef,
 	}
 }
@@ -78,7 +71,7 @@ func pullData(p forge.PullRequest, repoRef string, me self) map[string]any {
 		"state":        string(p.State),
 		"author":       p.Author.Login,
 		"by_assistant": me.is(p.Author.Login),
-		"labels":       strList(p.Labels),
+		"labels":       steps.AnyList(p.Labels),
 		"assignees":    []any{},
 		"repository":   repoRef,
 		"draft":        p.Draft,

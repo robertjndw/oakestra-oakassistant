@@ -27,9 +27,6 @@ func (*Triage) CheckOutcome(ctx context.Context, env steps.Env, done steps.Done)
 		return nil, fmt.Errorf("triage: outcome of a pull request: %w", forge.ErrNotFound)
 	}
 	w := triageplan.Written{NoComment: true}
-	// The mode a workflow ran in is what it did: apply once any step wrote a
-	// label, an assignee or an issue type the triage offered.
-	mode := "suggest"
 	published := done.FinishedAt
 	for _, wr := range done.Writes {
 		if wr.FinishedAt.After(published) {
@@ -43,14 +40,11 @@ func (*Triage) CheckOutcome(ctx context.Context, env steps.Env, done steps.Done)
 			w.NoComment = false
 		case "forge.add_labels":
 			w.Labels = append(w.Labels, wr.Preview.Labels...)
-			mode = "apply"
 		case "forge.assign":
 			w.Assignees = append(w.Assignees, wr.Preview.Assignees...)
-			mode = "apply"
 		case "forge.set_issue_type":
 			if wr.Preview.IssueType != "" {
 				w.IssueType = wr.Preview.IssueType
-				mode = "apply"
 			}
 		}
 	}
@@ -77,7 +71,7 @@ func (*Triage) CheckOutcome(ctx context.Context, env steps.Env, done steps.Done)
 		return nil, err
 	}
 	o := triageplan.OutcomeOf(res, w, is, events, labels, comments, self.Login,
-		triageplan.Check{Mode: mode, PublishedAt: published, Options: options(env.Inputs)})
+		triageplan.Check{PublishedAt: published, Options: options(env.Inputs)})
 	return json.Marshal(o)
 }
 

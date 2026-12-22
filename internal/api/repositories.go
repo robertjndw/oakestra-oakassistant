@@ -88,18 +88,12 @@ func (a *API) repoWorkflows(ctx context.Context) (map[string][]repoWorkflowJSON,
 	if a.opts.Engine == nil {
 		return out, nil
 	}
-	list, err := a.opts.Engine.Workflows(ctx)
+	list, err := a.opts.Engine.ListeningWorkflows(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, wf := range list {
-		ids, err := a.opts.Engine.RepositoryIDs(ctx, wf.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			out[id] = append(out[id], repoWorkflowJSON{ID: wf.ID, Name: wf.Name, Enabled: wf.Enabled})
-		}
+		out[wf.RepositoryID] = append(out[wf.RepositoryID], repoWorkflowJSON{ID: wf.ID, Name: wf.Name, Enabled: wf.Enabled})
 	}
 	return out, nil
 }

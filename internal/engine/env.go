@@ -95,7 +95,6 @@ func (e *Engine) env(ctx context.Context, st *state, s *workflow.Step, row *step
 		Target:        target,
 		TargetForge:   tfg,
 		Item:          steps.Item{Subject: st.run.Subject, Data: item},
-		Event:         forgeEvent(st.run),
 		Inputs:        inputs,
 		Provenance:    e.provenance(st, s),
 		Data:          data,
@@ -178,15 +177,9 @@ func (e *Engine) targetRef(s *workflow.Step) string {
 	if !ok {
 		return ""
 	}
-	for _, in := range typ.Inputs {
-		if in.Type != workflow.TypeRepository {
-			continue
-		}
-		if v, ok := s.With[in.Name].(string); ok && v != "" {
-			return v
-		}
-	}
-	return ""
+	in, _ := typ.RepositoryInput()
+	ref, _ := s.With[in.Name].(string)
+	return ref
 }
 
 // targetID is the id of the repository s acts on.
@@ -221,24 +214,6 @@ func (e *Engine) repoByRef(ctx context.Context, ref string) (forge.Repository, e
 	return r, nil
 }
 
-// forgeEvent is the forge event that started the run, kept beside the
-// template data.
-func forgeEvent(r Run) *forge.Event {
-	raw, ok := r.Data["forge_event"]
-	if !ok {
-		return nil
-	}
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return nil
-	}
-	var ev forge.Event
-	if json.Unmarshal(b, &ev) != nil {
-		return nil
-	}
-	return &ev
-}
-
 // changesOf reads a change set a step of this run kept, with the
 // repository its job checked out as the job's row records it; a reference
 // to another run's job reads as nothing.
@@ -271,59 +246,28 @@ func (e *Engine) previous(ctx context.Context, st *state, s *workflow.Step) (*st
 	if s.ID == "" {
 		return nil, nil
 	}
-	if st.run.ItemLess {
-		return e.previousItemLess(ctx, st, s)
+	// Runs without an item have nothing to match on but the workflow.
+	about, args := "r.repository_id IS NULL", []any{s.ID, st.run.WorkflowID}
+	if !st.run.ItemLess {
+		about = "r.repository_id = ? AND r.item_kind = ? AND r.item_number = ?"
+		args = append(args, st.run.RepositoryID, kindOf(st.run.Subject), st.run.Subject.Number)
 	}
-	var runID, outcome, outputs string
-	var preview sql.NullString
-	var finished int64
-	err := e.o.DB.QueryRowContext(ctx, `SELECT s.run_id, s.outcome, s.outputs, s.preview, s.finished_at
+	args = append(args, st.run.ID, store.Millis(st.run.CreatedAt))
+	var p steps.Previous
+	var outputs string
+	err := e.o.DB.QueryRowContext(ctx, `SELECT s.run_id, s.outcome, s.outputs
 		FROM run_steps s JOIN runs r ON r.id = s.run_id
-		WHERE s.step_id = ? AND s.state = 'done' AND r.workflow_id = ? AND r.repository_id = ? AND r.item_kind = ?
-		  AND r.item_number = ? AND r.id != ? AND r.dry_run = 0 AND r.created_at <= ?
-		ORDER BY s.finished_at DESC, s.id DESC LIMIT 1`,
-		s.ID, st.run.WorkflowID, st.run.RepositoryID, kindOf(st.run.Subject), st.run.Subject.Number, st.run.ID,
-		store.Millis(st.run.CreatedAt)).Scan(&runID, &outcome, &outputs, &preview, &finished)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return previousOf(runID, outcome, outputs, preview, finished), nil
-}
-
-// previousItemLess is previous for a run without an item: the latest
-// output of the step in an earlier real run of the workflow, since every
-// such run is about the same nothing.
-func (e *Engine) previousItemLess(ctx context.Context, st *state, s *workflow.Step) (*steps.Previous, error) {
-	var runID, outcome, outputs string
-	var preview sql.NullString
-	var finished int64
-	err := e.o.DB.QueryRowContext(ctx, `SELECT s.run_id, s.outcome, s.outputs, s.preview, s.finished_at
-		FROM run_steps s JOIN runs r ON r.id = s.run_id
-		WHERE s.step_id = ? AND s.state = 'done' AND r.workflow_id = ? AND r.repository_id IS NULL
+		WHERE s.step_id = ? AND s.state = 'done' AND r.workflow_id = ? AND `+about+`
 		  AND r.id != ? AND r.dry_run = 0 AND r.created_at <= ?
-		ORDER BY s.finished_at DESC, s.id DESC LIMIT 1`,
-		s.ID, st.run.WorkflowID, st.run.ID, store.Millis(st.run.CreatedAt)).Scan(&runID, &outcome, &outputs, &preview, &finished)
+		ORDER BY s.finished_at DESC, s.id DESC LIMIT 1`, args...).Scan(&p.RunID, &p.Outcome, &outputs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return previousOf(runID, outcome, outputs, preview, finished), nil
-}
-
-func previousOf(runID, outcome, outputs string, preview sql.NullString, finished int64) *steps.Previous {
-	p := &steps.Previous{RunID: runID, Outputs: decodeMap(outputs), Outcome: outcome, FinishedAt: store.FromMillis(finished)}
-	if preview.Valid {
-		var pv steps.Preview
-		if json.Unmarshal([]byte(preview.String), &pv) == nil {
-			p.Preview = &pv
-		}
-	}
-	return p
+	p.Outputs = decodeMap(outputs)
+	return &p, nil
 }
 
 // earlier lists the rows of step s that finished before row in this run,
@@ -381,7 +325,7 @@ func jobsEnqueue(st *state, row *stepRow, target, kit, phase, head, title, url s
 	}
 	return jobs.Enqueue{
 		Owner: OwnerName, Key: row.JobKey, RepositoryID: repoID, Kit: kit, Phase: phase,
-		Subject: st.run.Subject, HeadSHA: head, Title: title, URL: url, Event: forgeEvent(st.run),
+		Subject: st.run.Subject, HeadSHA: head, Title: title, URL: url,
 		DryRun: st.run.DryRun, Author: st.run.Author,
 	}
 }

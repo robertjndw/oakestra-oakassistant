@@ -1,13 +1,14 @@
-import { Alert, AlertDescription, Button, Checkbox, Collapsible, CollapsibleContent, CollapsibleTrigger, Input, OptionSelect } from '@oakestra/ui';
+import { Button, Checkbox, Collapsible, CollapsibleContent, CollapsibleTrigger, Input, OptionSelect } from '@oakestra/ui';
 import { ChevronRightIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import type { CatalogEvent, Match, RepositoryTrigger, Trigger } from '../../api/types';
 import { eventOf, matchWords, ONCE_PER_WORDS, repositoryEventGroups } from '../catalog';
 import { useDesigner } from '../context';
-import { removeTrigger, repositoryOf, updateRepository, updateTrigger, withKey } from '../model';
+import { repositoryOf, updateRepository, updateTrigger, withKey } from '../model';
 import { fieldProblem, type Placed } from '../problems';
-import { FieldRow, ListRows, UnknownKeys } from './controls';
+import { FieldRow, ListRows, NodeProblems, UnknownKeys } from './controls';
+import { DeleteTriggerButton } from './delete-trigger-button';
 import { RepositoryPicker } from './repository-picker';
 
 const TRIGGER_KEYS = ['id', 'repository'];
@@ -158,13 +159,7 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
   return (
     <div className="oas:flex oas:flex-col oas:gap-5">
       <p className="oas:text-sm oas:text-muted-foreground">Starts a run when something happens in the chosen repositories.</p>
-      {(placed ?? [])
-        .filter((p) => p.field === '')
-        .map((p, i) => (
-          <Alert key={i} variant="destructive">
-            <AlertDescription>{p.message}</AlertDescription>
-          </Alert>
-        ))}
+      <NodeProblems placed={placed} />
       <FieldRow label="Repositories" labelId={`${uid}-repositories`} error={fieldProblem(placed, 'repository.repositories')}>
         <RepositoryPicker value={repository.repositories} readOnly={readOnly} labelledBy={`${uid}-repositories`} onChange={(next) => setRepository((r) => ({ ...r, repositories: next }))} />
       </FieldRow>
@@ -289,23 +284,7 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
         </CollapsibleContent>
       </Collapsible>
       <UnknownKeys keys={[...unknownTrigger, ...unknownRepository]} />
-      {readOnly ? null : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="oas:self-start"
-          onClick={() => {
-            const next = removeTrigger(def, index);
-            if (next) {
-              actions.change(next);
-              actions.select(undefined);
-            }
-          }}
-        >
-          <Trash2Icon aria-hidden /> Delete this trigger
-        </Button>
-      )}
+      {readOnly ? null : <DeleteTriggerButton index={index} />}
     </div>
   );
 }

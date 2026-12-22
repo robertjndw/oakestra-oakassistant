@@ -56,6 +56,10 @@ func (e *Engine) sweep(ctx context.Context) {
 	e.pruneSkipped(ctx)
 }
 
+// pruneEvery is how often skipped runs are pruned. They are kept for days, so
+// hourly is plenty.
+const pruneEvery = time.Hour
+
 // ledgerEntry is a run_jobs row the sweep works on.
 type ledgerEntry struct{ key, job string }
 
@@ -142,16 +146,21 @@ func (e *Engine) cancelJobs(ctx context.Context) {
 }
 
 // pruneSkipped deletes skipped runs older than SkippedRetention with
-// their rows; they only record that a condition said no.
+// their rows; they only record that a condition said no. It takes the
+// write lock, so it runs every pruneEvery instead of on every sweep.
 func (e *Engine) pruneSkipped(ctx context.Context) {
-	cutoff := store.Millis(e.now().Add(-SkippedRetention))
+	now := e.now()
+	if store.Millis(now) < e.nextPrune.Load() {
+		return
+	}
+	cutoff := store.Millis(now.Add(-SkippedRetention))
 	err := e.o.DB.Tx(ctx, func(tx *sql.Tx) error {
 		for _, q := range []string{
-			`DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE state = 'skipped' AND updated_at < ?)`,
-			`DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE state = 'skipped' AND updated_at < ?)`,
-			`DELETE FROM run_jobs WHERE run_id IN (SELECT id FROM runs WHERE state = 'skipped' AND updated_at < ?)`,
-			`DELETE FROM run_targets WHERE run_id IN (SELECT id FROM runs WHERE state = 'skipped' AND updated_at < ?)`,
-			`DELETE FROM runs WHERE state = 'skipped' AND updated_at < ?`,
+			`DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE state = 'skipped' AND ended_at < ?)`,
+			`DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE state = 'skipped' AND ended_at < ?)`,
+			`DELETE FROM run_jobs WHERE run_id IN (SELECT id FROM runs WHERE state = 'skipped' AND ended_at < ?)`,
+			`DELETE FROM run_targets WHERE run_id IN (SELECT id FROM runs WHERE state = 'skipped' AND ended_at < ?)`,
+			`DELETE FROM runs WHERE state = 'skipped' AND ended_at < ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, cutoff); err != nil {
 				return err
@@ -161,7 +170,9 @@ func (e *Engine) pruneSkipped(ctx context.Context) {
 	})
 	if err != nil {
 		e.log.Warn("engine: cannot prune skipped runs", "err", err)
+		return
 	}
+	e.nextPrune.Store(store.Millis(now.Add(pruneEvery)))
 }
 
 // checkOutcomes runs due outcome checks of steps that wrote for real. A

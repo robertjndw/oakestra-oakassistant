@@ -9,16 +9,12 @@ import {
   DialogTitle,
   Field,
   FieldLabel,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  OptionSelect,
   Skeleton,
 } from '@oakestra/ui';
 import { useState } from 'react';
 
-import { type RunDetail, useRepositories, useWorkflows } from '../api';
+import { type RunDetail, useRepositories, useWorkflowCatalog, useWorkflows } from '../api';
 import { BulkRun } from './bulk-run';
 import { RunWorkflowForm, runTargets, usableRepositoriesOf } from './run-workflow-form';
 
@@ -49,10 +45,11 @@ export function RunNowDialog({
 }) {
   const [chosen, setScope] = useState<Scope>();
   const workflows = useWorkflows();
+  const catalog = useWorkflowCatalog();
   const current = workflows.data?.find((w) => w.id === workflowId);
-  const kinds = current ? runTargets(current.definition).kinds : undefined;
+  const kinds = current ? runTargets(current.definition, catalog.data).kinds : undefined;
   // Which view opens depends on the workflow, so nothing is shown before it is known: a form that turns into a list would jump.
-  const loading = !workflows.data && !workflows.isError;
+  const loading = workflows.isPending || catalog.isPending;
   // The list holds open issues, so a workflow that can only be about pull requests has nothing to offer it.
   const canList = !!kinds?.includes('issue');
   const scope: Scope = canList ? (chosen ?? 'many') : 'one';
@@ -136,18 +133,7 @@ function ManyIssues({ workflowId, enabled, onCancel, onViewRuns }: { workflowId:
       <div className="oas:flex oas:shrink-0 oas:flex-wrap oas:gap-4">
         <Field className="oas:min-w-56 oas:flex-1">
           <FieldLabel htmlFor="run-many-repository">Repository</FieldLabel>
-          <Select value={repository} onValueChange={setRepository}>
-            <SelectTrigger id="run-many-repository" className="oas:w-full">
-              <SelectValue placeholder="Choose a repository" />
-            </SelectTrigger>
-            <SelectContent>
-              {usable.map((r) => (
-                <SelectItem key={r.id} value={r.id}>
-                  {r.full_name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <OptionSelect id="run-many-repository" className="oas:w-full" value={repository} options={usable.map((r) => ({ value: r.id, label: r.full_name }))} placeholder="Choose a repository" onValueChange={setRepository} />
         </Field>
       </div>
       {repository ? (

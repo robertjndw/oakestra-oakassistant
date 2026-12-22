@@ -197,10 +197,7 @@ func (e *Engine) check(ctx context.Context, d *workflow.Definition) (checked, er
 	if len(ps) > 0 {
 		return checked{}, traced(ps, written)
 	}
-	if ps, err = e.checkVisibility(ctx, x, repos); err != nil {
-		return checked{}, err
-	}
-	if len(ps) == 0 {
+	if ps = e.checkVisibility(ctx, x, repos); len(ps) == 0 {
 		if ps, err = e.checkCallVisibility(ctx, x, repos); err != nil {
 			return checked{}, err
 		}
@@ -524,10 +521,7 @@ func (e *Engine) resolveRepositories(ctx context.Context, d *workflow.Definition
 		if !ok {
 			return
 		}
-		for _, in := range typ.Inputs {
-			if in.Type != workflow.TypeRepository {
-				continue
-			}
+		if in, ok := typ.RepositoryInput(); ok {
 			if v, ok := s.With[in.Name].(string); ok {
 				refs = append(refs, ref{v, path + ".with." + in.Name})
 			}
@@ -687,15 +681,15 @@ func (e *Engine) readable(ctx context.Context, conn *forge.Connection, r forge.R
 // connection's discovery; a repository it does not list, or a discovery
 // that fails, counts as private where it is read and public where it is
 // written, so not knowing never lets content out.
-func (e *Engine) checkVisibility(ctx context.Context, d *workflow.Definition, repos map[string]forge.Repository) (workflow.Problems, error) {
+func (e *Engine) checkVisibility(ctx context.Context, d *workflow.Definition, repos map[string]forge.Repository) workflow.Problems {
 	if d.AllowPrivateToPublic {
-		return nil, nil
+		return nil
 	}
 	ps, err := e.flowProblems(ctx, workflow.Repositories(d, e.catalog), repos)
 	if err != nil {
 		e.log.WarnContext(ctx, "engine: cannot discover repositories to check visibility", "err", err)
 	}
-	return ps, nil
+	return ps
 }
 
 // crosses reports whether a flow may carry content from one repository to
@@ -896,20 +890,8 @@ func (e *Engine) workflowByName(ctx context.Context, name string) (*Workflow, er
 
 // Workflows lists the workflows that are not deleted, by name.
 func (e *Engine) Workflows(ctx context.Context) ([]Workflow, error) {
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT id FROM workflows WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE, id`)
+	ids, err := queryIDs(ctx, e.o.DB, `SELECT id FROM workflows WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
 	out := make([]Workflow, 0, len(ids))
@@ -980,21 +962,8 @@ func (e *Engine) Version(ctx context.Context, id string, n int) (Version, error)
 // WorkflowIDsForRepository lists the workflows whose current version
 // listens to repository repoID, by name.
 func (e *Engine) WorkflowIDsForRepository(ctx context.Context, repoID string) ([]string, error) {
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT w.id FROM workflow_repositories wr JOIN workflows w ON w.id = wr.workflow_id
+	return queryIDs(ctx, e.o.DB, `SELECT w.id FROM workflow_repositories wr JOIN workflows w ON w.id = wr.workflow_id
 		WHERE wr.repository_id = ? AND w.deleted_at IS NULL ORDER BY w.name COLLATE NOCASE, w.id`, repoID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
 }
 
 // SetEnabled turns a workflow on or off. Off only stops new runs: runs in
@@ -1067,20 +1036,8 @@ func (e *Engine) Delete(ctx context.Context, id, by string) error {
 	if err != nil {
 		return err
 	}
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT id FROM runs WHERE workflow_id = ? AND state IN ('running', 'waiting')`, id)
+	ids, err := queryIDs(ctx, e.o.DB, `SELECT id FROM runs WHERE workflow_id = ? AND state IN ('running', 'waiting')`, id)
 	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var rid string
-		if err := rows.Scan(&rid); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		ids = append(ids, rid)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	reason := "The workflow was deleted."

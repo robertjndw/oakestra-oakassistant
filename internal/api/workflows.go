@@ -31,6 +31,7 @@ type Engine interface {
 	Versions(ctx context.Context, id string) ([]engine.Version, error)
 	Version(ctx context.Context, id string, n int) (engine.Version, error)
 	RepositoryIDs(ctx context.Context, workflowID string) ([]string, error)
+	ListeningWorkflows(ctx context.Context) ([]engine.ListeningWorkflow, error)
 	DetachRepository(ctx context.Context, repoID, ref, by string, del func(context.Context, *sql.Tx) error) error
 	Catalog() *workflow.Catalog
 
@@ -283,24 +284,10 @@ func workflowError(err error) error {
 	switch {
 	case errors.Is(err, engine.ErrNotFound):
 		return httpx.NotFound("workflow not found")
-	case errors.Is(err, forge.ErrRepositoryNotFound):
-		return httpx.NotFound("That repository does not exist.")
-	case errors.Is(err, forge.ErrConnectionNotFound):
-		return httpx.NotFound("The repository's account does not exist.")
-	case errors.Is(err, forge.ErrNotFound):
-		return httpx.NotFound("There is no such issue or pull request on the code host.")
 	case errors.Is(err, context.DeadlineExceeded):
 		return forgeError(err)
 	}
-	if _, ok := forge.AsRateLimit(err); ok {
-		return forgeError(err)
-	}
-	for _, s := range []error{forge.ErrUnauthorized, forge.ErrForbidden, forge.ErrNotInstalled, forge.ErrInvalid} {
-		if errors.Is(err, s) {
-			return forgeError(err)
-		}
-	}
-	return err
+	return subjectForgeError(err)
 }
 
 func userName(r *http.Request) string {

@@ -3,15 +3,13 @@ import { Trash2Icon } from 'lucide-react';
 
 import { useWorkflows, type Workflow } from '../../api';
 import type { CatalogInput, Json } from '../../api/types';
+import { isRecord } from '../../values';
+import { TRIGGER_EVENTS } from '../catalog';
 import { useDesigner } from '../context';
 import { type DataGroup, FORM_TYPES } from '../data';
 import { fieldProblem, type Placed } from '../problems';
 import { FieldRow } from './controls';
 import { InputControl } from './input-control';
-
-const MANUAL = 'manual.started';
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Workflow names compare the way the server finds them: ignoring case. */
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -23,7 +21,7 @@ export interface FormFieldSpec {
   input: CatalogInput;
 }
 
-const manualTrigger = (w: Workflow) => (w.definition.triggers ?? []).find((t) => t.event === MANUAL);
+const manualTrigger = (w: Workflow) => (w.definition.triggers ?? []).find((t) => t.event === TRIGGER_EVENTS.manual);
 
 /** The form a workflow's Form trigger declares, in the order written, each field as the input a caller fills. */
 export function formFieldsOf(w: Workflow): FormFieldSpec[] {

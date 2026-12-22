@@ -114,6 +114,14 @@ const runCols = `id, workflow_id, version, COALESCE(repository_id, '') AS reposi
 	cond_state, decisions, data, automatic, author, dry_run, parent_run_id, outcome, reason, end_step, end_event,
 	end_row, note, problem, problem_since, next_at, created_at, updated_at, ended_at`
 
+// runListCols cut data down to the item's title and address and what
+// StartedByOf reads: the list is polled every few seconds, and an item's
+// body can be tens of kilobytes.
+var runListCols = strings.Replace(runCols, " data,", ` json_object(
+	'item', json_object('title', json_extract(data, '$.item.title'), 'url', json_extract(data, '$.item.url')),
+	'event', json_object('name', json_extract(data, '$.event.name'),
+		'command', json_object('name', json_extract(data, '$.event.command.name')))) AS data,`, 1)
+
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
 	var kind, decisions, data, endEvent string
@@ -131,7 +139,7 @@ func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	_ = json.Unmarshal([]byte(decisions), &r.Decisions)
 	r.Data = decodeMap(data)
 	r.EndEvent = decodeMap(endEvent)
-	r.NextAt, r.EndedAt, r.ProblemSince = optTime(next), optTime(ended), optTime(since)
+	r.NextAt, r.EndedAt, r.ProblemSince = store.OptTime(next), store.OptTime(ended), store.OptTime(since)
 	r.CreatedAt, r.UpdatedAt = store.FromMillis(created), store.FromMillis(updated)
 	return r, nil
 }
@@ -248,7 +256,7 @@ func scanStep(row interface{ Scan(...any) error }) (stepRow, error) {
 		s.Claim = json.RawMessage(claim)
 	}
 	_ = json.Unmarshal([]byte(watch), &s.Watch)
-	s.NextAt, s.Deadline, s.FinishedAt = optTime(next), optTime(deadline), optTime(finished)
+	s.NextAt, s.Deadline, s.FinishedAt = store.OptTime(next), store.OptTime(deadline), store.OptTime(finished)
 	s.StartedAt = store.FromMillis(started)
 	return s, nil
 }
@@ -320,6 +328,16 @@ type versionDefs struct {
 
 func (e *Engine) versionTx(ctx context.Context, q store.Querier, workflowID string, version int) (versionDefs, string, error) {
 	var raw, name string
+	if d, ok := e.defs.Load(defKey{workflowID, version}); ok {
+		if v, ok := d.(versionDefs); ok {
+			// Versions never change, only the workflow's name can.
+			err := q.QueryRowContext(ctx, `SELECT name FROM workflows WHERE id = ?`, workflowID).Scan(&name)
+			if errors.Is(err, sql.ErrNoRows) {
+				return versionDefs{}, "", fmt.Errorf("engine: workflow %s: %w", workflowID, ErrNotFound)
+			}
+			return v, name, err
+		}
+	}
 	err := q.QueryRowContext(ctx, `SELECT v.definition, w.name FROM workflow_versions v JOIN workflows w ON w.id = v.workflow_id
 		WHERE v.workflow_id = ? AND v.version = ?`, workflowID, version).Scan(&raw, &name)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -327,11 +345,6 @@ func (e *Engine) versionTx(ctx context.Context, q store.Querier, workflowID stri
 	}
 	if err != nil {
 		return versionDefs{}, "", err
-	}
-	if d, ok := e.defs.Load(defKey{workflowID, version}); ok {
-		if v, ok := d.(versionDefs); ok {
-			return v, name, nil
-		}
 	}
 	written, err := workflow.DecodeJSON([]byte(raw))
 	if err != nil {
@@ -360,13 +373,6 @@ func kindOf(s forge.Subject) string {
 		return itemPull
 	}
 	return itemIssue
-}
-
-func optTime(v sql.NullInt64) time.Time {
-	if !v.Valid {
-		return time.Time{}
-	}
-	return store.FromMillis(v.Int64)
 }
 
 func optMillis(t time.Time) any {
@@ -498,12 +504,31 @@ func StartedByOf(r Run) StartedBy {
 		return StartedBy{Kind: StartedByWorkflow, Name: callWorkflowStep}
 	case name == workflowStarted || r.ParentRunID != "":
 		return StartedBy{Kind: StartedByWorkflow, Name: workflowStarted}
-	case name == "webhook.received":
+	case name == workflow.EventWebhookReceived:
 		return StartedBy{Kind: StartedByWebhook, Name: name, Trigger: trigger}
-	case name == "schedule.due":
+	case name == workflow.EventScheduleDue:
 		return StartedBy{Kind: StartedBySchedule, Name: name, Trigger: trigger}
-	case name == "manual.started":
+	case name == workflow.EventManualStarted:
 		return StartedBy{Kind: StartedByManual, Name: name, Trigger: trigger}
 	}
 	return StartedBy{Kind: StartedByEvent, Name: name}
+}
+
+// queryIDs runs a query for one text column, never nil. The rows are closed
+// when it returns, so the caller may query again on the same transaction.
+func queryIDs(ctx context.Context, q store.Querier, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }

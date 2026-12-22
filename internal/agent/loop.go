@@ -100,9 +100,8 @@ type CallRecord struct {
 	Step int
 	Tool string
 	// Args is a shortened rendering of the arguments.
-	Args        string
-	Error       bool
-	OutputBytes int
+	Args  string
+	Error bool
 }
 
 // Transcript summarises a run without its message bodies.
@@ -421,9 +420,6 @@ func (r *run) handleCalls(ctx context.Context, res *llm.Result) *Outcome {
 			return stop
 		}
 		r.record(tc, args[i], kind != callOK)
-		if n := len(r.tr.Calls); n > 0 && n <= maxRecords {
-			r.tr.Calls[n-1].OutputBytes = len(text)
-		}
 		reply(i, text)
 		if kind == callInvalid {
 			r.invalidInARow++

@@ -230,12 +230,20 @@ func jobError(err error) error {
 			msg = se.Msg
 		}
 		return httpx.InvalidState("%s", msg)
+	}
+	return subjectForgeError(err)
+}
+
+// subjectForgeError maps the forge errors of a request about a repository's
+// issue or pull request; any other error comes back as it is.
+func subjectForgeError(err error) error {
+	switch {
 	case errors.Is(err, forge.ErrRepositoryNotFound):
 		return httpx.NotFound("That repository does not exist.")
-	case errors.Is(err, forge.ErrNotFound):
-		return httpx.NotFound("There is no such issue or pull request on the code host.")
 	case errors.Is(err, forge.ErrConnectionNotFound):
 		return httpx.NotFound("The repository's account does not exist.")
+	case errors.Is(err, forge.ErrNotFound):
+		return httpx.NotFound("There is no such issue or pull request on the code host.")
 	}
 	if _, ok := forge.AsRateLimit(err); ok {
 		return forgeError(err)

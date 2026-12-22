@@ -16,7 +16,7 @@ import { CircleCheckIcon, ExternalLinkIcon, ShieldCheckIcon, ZapIcon } from 'luc
 
 import type { Decisions, Preview } from '../api';
 import { PREVIEW_TITLES, formatPercent, inlineLinkClassName, isSent, safeHref } from '../lib';
-import { upperFirst } from '../platforms/wording';
+import { upperFirst } from '../values';
 import { LabelChip } from './label-chip';
 import { LabelNames } from './label-picker';
 import { type Bar, byProbability, ProbabilityBars } from './probability-bars';

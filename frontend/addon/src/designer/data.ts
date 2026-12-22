@@ -1,5 +1,6 @@
 import type { Catalog, CatalogOutput, Json, Match, WorkflowDefinition, WorkflowStep } from '../api/types';
 import { eventOf, lacksItem, stepType, titleOf } from './catalog';
+import { isRecord } from '../values';
 import { readSettings } from '../workflows/settings';
 import { parsePath, previousIterationSteps, repositoryEvents, stepAt, stepsBefore } from './model';
 
@@ -43,7 +44,6 @@ export interface Samples {
 // An event holds an item, which holds nothing of its own kind, so three levels reach every field there is.
 const MAX_DEPTH = 3;
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 // The server lets a path go on below these (Catalog.field): their fields are not declared anywhere.
 const isOpenType = (type: string) => type === 'data' || type === 'any' || type.startsWith('map<');
@@ -89,9 +89,9 @@ function itemlessEvent(def: WorkflowDefinition, catalog: Catalog): DataNode[] {
       const form: DataNode = existing ?? { path: `event.${f.name}`, name: f.name, type: 'form', description: f.description, children: [] };
       if (!existing) out.push(form);
       const declared = t.with?.fields;
-      for (const [name, d] of Object.entries(isObj(declared) ? declared : {})) {
+      for (const [name, d] of Object.entries(isRecord(declared) ? declared : {})) {
         if (form.children?.some((c) => c.name === name)) continue;
-        const spec = isObj(d) ? d : {};
+        const spec = isRecord(d) ? d : {};
         const options = Array.isArray(spec.enum) ? spec.enum.filter((v): v is string => typeof v === 'string') : [];
         form.children?.push({
           path: `event.${f.name}.${name}`,
@@ -141,7 +141,7 @@ export function outputsOf(catalog: Catalog, step: WorkflowStep, prefix = `steps.
   const type = stepType(catalog, step);
   const outcome = (values: string[]) => out.push({ name: 'outcome', type: 'string', description: 'How the step ended.', enum: values });
   if (step.wait) {
-    const cases = Object.keys(isObj(step.wait.for) ? step.wait.for : {}).sort();
+    const cases = Object.keys(isRecord(step.wait.for) ? step.wait.for : {}).sort();
     outcome(step.wait.on_timeout === 'continue' ? [...cases, 'timeout'] : cases);
     out.push({ name: 'event', type: 'event', description: 'The event that ended the wait.' });
   } else if (step.delay !== undefined) {
@@ -162,7 +162,7 @@ export function outputsOf(catalog: Catalog, step: WorkflowStep, prefix = `steps.
   if (dynamic) {
     const schema = step.with?.[dynamic];
     // The server types only these (schemaType); a field of another type is not readable at all.
-    const fields = Object.entries(isObj(schema) ? schema : {}).filter((e): e is [string, Json & string] => typeof e[1] === 'string' && SCHEMA_TYPES.includes(e[1]));
+    const fields = Object.entries(isRecord(schema) ? schema : {}).filter((e): e is [string, Json & string] => typeof e[1] === 'string' && SCHEMA_TYPES.includes(e[1]));
     if (fields.length > 0) {
       const path = `${prefix}.output`;
       nodes.unshift({
@@ -309,7 +309,7 @@ export function sampleOf(samples: Samples | undefined, path: string): unknown {
   for (let n = parts.length; n > 0; n--) {
     const key = parts.slice(0, n).join('.');
     if (!(key in samples.values)) continue;
-    return parts.slice(n).reduce<unknown>((v, p) => (isObj(v) ? v[p] : undefined), samples.values[key]);
+    return parts.slice(n).reduce<unknown>((v, p) => (isRecord(v) ? v[p] : undefined), samples.values[key]);
   }
   return undefined;
 }
@@ -355,7 +355,7 @@ export interface Target {
 /** Where a template goes: as the whole value (`{{ x }}` alone) or inside text. */
 export type Placement = 'whole' | 'text';
 
-const holdsTemplate = (v: unknown): boolean => (typeof v === 'string' ? v.includes('{{') : Array.isArray(v) ? v.some(holdsTemplate) : isObj(v) ? Object.values(v).some(holdsTemplate) : false);
+const holdsTemplate = (v: unknown): boolean => (typeof v === 'string' ? v.includes('{{') : Array.isArray(v) ? v.some(holdsTemplate) : isRecord(v) ? Object.values(v).some(holdsTemplate) : false);
 
 /**
  * Whether the node may be read into the input, placed as given, by the rules the server checks

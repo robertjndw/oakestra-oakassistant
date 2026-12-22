@@ -1,5 +1,5 @@
 import { useAddonPath } from '@oakestra/dashboard-sdk';
-import { Button, DisabledReason, EmptyState, Item, ItemActions, ItemContent, ItemTitle, MetaList, Page, QueryState, stretchedLinkClassName, StatusBadge, Switch } from '@oakestra/ui';
+import { Button, DisabledReason, EmptyState, Item, ItemActions, ItemContent, ItemTitle, MetaList, Page, plural, QueryState, stretchedLinkClassName, StatusBadge, Switch } from '@oakestra/ui';
 import { DataList } from '@oakestra/ui/data-table';
 import { PlusIcon, WorkflowIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -10,7 +10,6 @@ import { NewWorkflowDialog, newWorkflowQuery } from '../components/new-workflow-
 import { SetupBanner } from '../components/setup-banner';
 import { triggerTitle } from '../designer/catalog';
 import { repositoryOf, triggersWithoutRepository } from '../designer/model';
-import { plural } from '../lib';
 import { modeOf } from '../workflows/mode';
 import { SWITCH_ON_NEEDS_REPOSITORY } from '../workflows/templates';
 

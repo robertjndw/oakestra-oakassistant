@@ -1,13 +1,13 @@
 package review
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/issuekit"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
@@ -143,15 +143,9 @@ func (*Review) Finalize(_ context.Context, env steps.Env, res steps.AgentResult)
 	if head == "" {
 		return steps.Result{}, steps.Fail("The pull request has no head commit to review.", nil)
 	}
-	var r kit.ReviewResult
-	dec := json.NewDecoder(bytes.NewReader(res.Result))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(&r)
-	if err == nil && dec.More() {
-		err = errors.New("the review result has data after the JSON object")
-	}
+	r, err := issuekit.DecodeResult[kit.ReviewResult](res.Result, "the review result")
 	if err != nil {
-		return steps.Result{}, steps.Fail("The model's review could not be read.", fmt.Errorf("the review result cannot be read: %w", err))
+		return steps.Result{}, steps.Fail("The model's review could not be read.", err)
 	}
 	if err := checkVerdict(r.Verdict); err != nil {
 		return steps.Result{}, steps.Fail("The model's review has a verdict that is neither comment nor request_changes.", err)
@@ -177,20 +171,10 @@ func checkVerdict(v string) error {
 // decodeValue reads a review value from a step output or input: JSON
 // decoded into maps, or a Value itself.
 func decodeValue(raw any) (Value, error) {
-	var v Value
 	if raw == nil {
-		return v, errors.New("there is no review")
+		return Value{}, errors.New("there is no review")
 	}
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return v, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&v); err != nil {
-		return v, fmt.Errorf("the review cannot be read: %w", err)
-	}
-	return v, nil
+	return issuekit.DecodeValue[Value](raw, "the review")
 }
 
 // headOf is the head commit the run's pull request had when the run

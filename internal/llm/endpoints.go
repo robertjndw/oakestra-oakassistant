@@ -201,12 +201,19 @@ func (s *EndpointStore) Get(ctx context.Context, id string) (Endpoint, error) {
 }
 
 func (s *EndpointStore) getSealed(ctx context.Context, q store.Querier, id string) (Endpoint, string, error) {
-	e, sealed, err := scanEndpoint(q.QueryRowContext(ctx, `SELECT `+endpointColumns+` FROM llm_endpoints WHERE id = ?`, id))
+	return endpointWhere(ctx, q, "endpoint", ErrEndpointNotFound, `id = ?`, id)
+}
+
+// endpointWhere reads a single endpoint and its sealed key. where goes into
+// the SQL as is, so it must be a constant. missing is returned when no row
+// matches; what is used in other error messages.
+func endpointWhere(ctx context.Context, q store.Querier, what string, missing error, where string, args ...any) (Endpoint, string, error) {
+	e, sealed, err := scanEndpoint(q.QueryRowContext(ctx, `SELECT `+endpointColumns+` FROM llm_endpoints WHERE `+where, args...))
 	if errors.Is(err, sql.ErrNoRows) {
-		return Endpoint{}, "", ErrEndpointNotFound
+		return Endpoint{}, "", missing
 	}
 	if err != nil {
-		return Endpoint{}, "", fmt.Errorf("llm: get endpoint: %w", err)
+		return Endpoint{}, "", fmt.Errorf("llm: get %s: %w", what, err)
 	}
 	return e, sealed, nil
 }
@@ -218,14 +225,7 @@ func (s *EndpointStore) Default(ctx context.Context) (Endpoint, error) {
 }
 
 func (s *EndpointStore) defaultSealed(ctx context.Context) (Endpoint, string, error) {
-	e, sealed, err := scanEndpoint(s.db.QueryRowContext(ctx, `SELECT `+endpointColumns+` FROM llm_endpoints WHERE is_default = 1`))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Endpoint{}, "", ErrNoEndpoint
-	}
-	if err != nil {
-		return Endpoint{}, "", fmt.Errorf("llm: get default endpoint: %w", err)
-	}
-	return e, sealed, nil
+	return endpointWhere(ctx, s.db, "default endpoint", ErrNoEndpoint, `is_default = 1`)
 }
 
 // List returns every endpoint, oldest first.

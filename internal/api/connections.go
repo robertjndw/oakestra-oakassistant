@@ -178,7 +178,7 @@ func (a *API) updateConnection(w http.ResponseWriter, r *http.Request) {
 	// names, so moving it to another host needs the secret typed again;
 	// otherwise an admin session could ship it to a server of someone
 	// else's choosing.
-	if patch.Secret == nil && cur.HasSecret && !sameOrigin(cur.BaseURL, base) {
+	if patch.Secret == nil && cur.HasSecret && !httpx.SameOrigin(cur.BaseURL, base) {
 		httpx.WriteError(w, r, fieldError(secretKey(p), "is required when base_url moves to another host, port or scheme: "+
 			"the stored %s is only ever sent to the host it was entered for, so enter it again", secretName(p)))
 		return
@@ -319,26 +319,6 @@ func validateHandle(p forge.Platform, handle string) error {
 		return fieldError("handle", "must be the login of one account, such as OakAssistant")
 	}
 	return nil
-}
-
-// sameOrigin reports whether two URLs share scheme, host and port, the
-// unit a stored secret is bound to. A missing port is the scheme's default.
-func sameOrigin(a, b string) bool {
-	ua, errA := url.Parse(a)
-	ub, errB := url.Parse(b)
-	if errA != nil || errB != nil {
-		return false
-	}
-	port := func(u *url.URL) string {
-		if p := u.Port(); p != "" {
-			return p
-		}
-		if strings.EqualFold(u.Scheme, "https") {
-			return "443"
-		}
-		return "80"
-	}
-	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub)
 }
 
 func isHTTPURL(s string) bool {

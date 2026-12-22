@@ -135,7 +135,7 @@ func (o owner) StepsWording(j jobs.Job) (what, setting string) {
 // commit) only delays it until the next look.
 func (o owner) JobEnded(ctx context.Context, id string, _ jobs.State) {
 	var runID string
-	if err := o.e.o.DB.QueryRowContext(ctx, `SELECT run_id FROM run_steps WHERE job_id = ? LIMIT 1`, id).Scan(&runID); err != nil {
+	if err := o.e.o.DB.QueryRowContext(ctx, `SELECT run_id FROM run_jobs WHERE job_id = ? AND job_id != '' LIMIT 1`, id).Scan(&runID); err != nil {
 		return
 	}
 	o.e.touch(ctx, runID)

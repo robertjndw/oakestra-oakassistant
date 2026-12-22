@@ -1,10 +1,10 @@
 import { Button, Input, OptionSelect, Switch, Textarea } from '@oakestra/ui';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import { useState } from 'react';
 
 import type { Json } from '../../api/types';
+import { isRecord } from '../../values';
 import { type Setting, TYPE_WORDS } from '../../workflows/settings';
-import { FieldRow, ListRows } from './controls';
+import { FieldRow, ListRows, useNameDraft } from './controls';
 import { defaultOf, numberField, put, ValueControl } from './settings-editor';
 
 const NAME = /^[a-z][a-z0-9_]*$/;
@@ -16,8 +16,6 @@ const MAX_FIELDS = 20;
 type Decl = Record<string, unknown>;
 type Block = Record<string, unknown>;
 
-const isRecord = (v: unknown): v is Decl => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /** A form field as the settings controls read a setting, so one control draws the default of both. */
 function asSetting(name: string, d: Decl): Setting {
   const type = typeof d.type === 'string' ? d.type : 'text';
@@ -26,47 +24,20 @@ function asSetting(name: string, d: Decl): Setting {
 }
 
 function FieldEditor({ name, decl, all, readOnly, onAll }: { name: string; decl: Decl; all: Block; readOnly: boolean; onAll: (next: Block) => void }) {
-  const [text, setText] = useState(name);
-  const [error, setError] = useState<string>();
-  // Undo or the YAML can rename the field under the input; then it shows the new name.
-  const [seen, setSeen] = useState(name);
-  if (name !== seen) {
-    setSeen(name);
-    setText(name);
-    setError(undefined);
-  }
   const id = `field-${name}`;
   const type = typeof decl.type === 'string' ? decl.type : 'text';
   const patch = (key: string, value: unknown) => onAll({ ...all, [name]: put(decl, key, value) });
-  const commit = () => {
-    if (text === name) return setError(undefined);
-    if (!NAME.test(text)) return setError('Use lowercase letters, digits and underscores, starting with a letter.');
-    if (text in all) return setError('Another field has this name.');
-    setError(undefined);
+  const { error, field } = useNameDraft(name, (text) => {
+    if (!NAME.test(text)) return 'Use lowercase letters, digits and underscores, starting with a letter.';
+    if (text in all) return 'Another field has this name.';
     onAll(Object.fromEntries(Object.entries(all).map(([k, v]) => [k === name ? text : k, v])));
-  };
+  });
   const setting = asSetting(name, decl);
   const remove = () => onAll(Object.fromEntries(Object.entries(all).filter(([k]) => k !== name)));
   return (
     <div className="oas:flex oas:flex-col oas:gap-3">
       <FieldRow label="Field name" htmlFor={`${id}-name`} description={`Read as {{ event.inputs.${name} }}.`} error={error}>
-        <Input
-          id={`${id}-name`}
-          value={text}
-          readOnly={readOnly}
-          aria-invalid={error ? true : undefined}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              commit();
-            } else if (e.key === 'Escape') {
-              setText(name);
-              setError(undefined);
-            }
-          }}
-        />
+        <Input id={`${id}-name`} readOnly={readOnly} {...field} />
       </FieldRow>
       <FieldRow label="Field type" htmlFor={`${id}-type`}>
         <OptionSelect

@@ -117,6 +117,6 @@ export const hasIcon = (name: string): boolean => name in ICONS;
 
 export function NamedIcon({ name, className }: { name: string | undefined; className?: string }) {
   const props = { 'aria-hidden': true, className: className ?? 'oas:size-4' } as const;
-  const Icon = name !== undefined && name in ICONS ? ICONS[name] : undefined;
+  const Icon = name !== undefined && hasIcon(name) ? ICONS[name] : undefined;
   return Icon ? <Icon {...props} /> : <BoxIcon {...props} />;
 }

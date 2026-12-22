@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -280,7 +281,7 @@ func (w Wait) MarshalJSON() ([]byte, error) {
 // EventDashboardAnswered, sorted.
 func (w *Wait) DashboardCases() []string {
 	var out []string
-	for _, name := range sortedCaseNames(w.For) {
+	for _, name := range slices.Sorted(maps.Keys(w.For)) {
 		if slices.ContainsFunc(w.For[name], func(m Match) bool { return m.Event == EventDashboardAnswered }) {
 			out = append(out, name)
 		}
@@ -291,6 +292,14 @@ func (w *Wait) DashboardCases() []string {
 // EventDashboardAnswered is the event of a wait case a person answers with
 // a button on the run's page in the dashboard.
 const EventDashboardAnswered = "dashboard.answered"
+
+// The events of the triggers without an item. They are defined here because
+// the engine and the validator cannot import the trigger packages.
+const (
+	EventWebhookReceived = "webhook.received"
+	EventScheduleDue     = "schedule.due"
+	EventManualStarted   = "manual.started"
+)
 
 // Delay pauses the run for a fixed time, written as a bare duration
 // (delay: 2h). Afterwards steps.<id>.outcome is OutcomeElapsed.

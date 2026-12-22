@@ -10,7 +10,7 @@ import {
   Stack,
 } from '@oakestra/ui';
 import { CircleCheckIcon, CircleXIcon, LoaderCircleIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import type { Check } from '../api';
 import { BackendErrorAlert } from './backend-error';
@@ -91,6 +91,29 @@ export function CheckDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * The state of a "Save and check" dialog: what was saved and its last check. `result` is unset until
+ * the save went through and then holds what `SavedCheckResult` shows.
+ */
+export function useSavedCheck(verify: { mutateAsync: (id: string) => Promise<{ checks: Check[] }>; isPending: boolean; error: unknown }) {
+  const [saved, setSaved] = useState<{ id: string; name: string }>();
+  const [checks, setChecks] = useState<Check[]>();
+  const check = async (id: string) => {
+    setChecks(undefined);
+    try {
+      setChecks((await verify.mutateAsync(id)).checks);
+    } catch {
+      // verify.error is shown in the result.
+    }
+  };
+  const afterSave = async (target: { id: string; name: string }) => {
+    setSaved(target);
+    await check(target.id);
+  };
+  const result = saved && { name: saved.name, pending: verify.isPending, error: verify.error, checks, onCheckAgain: () => void check(saved.id) };
+  return { afterSave, result };
 }
 
 /**

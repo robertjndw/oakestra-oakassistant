@@ -131,6 +131,9 @@ type Engine struct {
 	// never change once written.
 	defs sync.Map // defKey -> versionDefs
 
+	// nextPrune is when skipped runs are pruned again, in unix milliseconds.
+	nextPrune atomic.Int64
+
 	// hook is called at every point a crash test may stop the engine: each
 	// database write and each step call. Nil outside tests.
 	hook func(point string)
@@ -327,22 +330,9 @@ func (e *Engine) unclaim(runID string) {
 }
 
 func (e *Engine) dueRuns(ctx context.Context) ([]string, error) {
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT id FROM runs
+	return queryIDs(ctx, e.o.DB, `SELECT id FROM runs
 		WHERE (state IN ('running', 'waiting') OR finally_state = 'pending') AND (next_at IS NULL OR next_at <= ?)
 		ORDER BY COALESCE(next_at, 0), updated_at, id LIMIT ?`, store.Millis(e.now()), maxRunsPerTick)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 // lockCount is how many runs are marked as being advanced, for tests.

@@ -8,9 +8,6 @@ export interface Wording {
   identity: string;
 }
 
-/** For a sentence that starts with a code host's name, which falls back to "the code host". */
-export const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
-
 /** Used while the descriptors load or when an account's kind is unknown. */
 export const NEUTRAL_WORDING: Wording = { name: 'the code host', identity: 'account' };
 

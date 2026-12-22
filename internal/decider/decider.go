@@ -2,6 +2,7 @@ package decider
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -196,7 +197,7 @@ func (d *Decider) decisionModel(ctx context.Context, t *llm.DecisionTarget, q st
 	if !ok {
 		return steps.Answer{}, errors.New("the decision model gave no answer to the question")
 	}
-	model := cmpOr(resp.Model, t.Model)
+	model := cmp.Or(resp.Model, t.Model)
 	if !isChoice(q) {
 		p := min(1, max(0, ans.Yes))
 		return steps.Answer{Yes: p >= q.Threshold, Probability: p, Source: steps.SourceDecisionModel, Model: model}, nil
@@ -272,7 +273,7 @@ func (d *Decider) languageModel(ctx context.Context, q steps.Question) (steps.An
 	if err != nil {
 		return steps.Answer{}, redacted("the language model", err, res.Config.APIKey)
 	}
-	model := cmpOr(out.Model, res.Model)
+	model := cmp.Or(out.Model, res.Model)
 	if isChoice(q) {
 		choice, reason, err := parseChoice(out.Content, q.Choices)
 		if err != nil {
@@ -372,11 +373,4 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n]) + "..."
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

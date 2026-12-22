@@ -472,6 +472,15 @@ func (h *harness) runs() []Run {
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	return h.full(rs)
+}
+
+// full reads listed runs again with all of their data, which a list leaves out.
+func (h *harness) full(rs []Run) []Run {
+	h.t.Helper()
+	for i := range rs {
+		rs[i] = h.run(rs[i].ID)
+	}
 	return rs
 }
 

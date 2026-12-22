@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
@@ -144,8 +143,8 @@ func (*Ask) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (steps.Resul
 	}
 	// reason is always set: the decision model gives none, and a missing
 	// output would skip every later step that places it.
-	out := map[string]any{"probability": a.Probability, "model": cut(a.Model, maxModel), "source": a.Source,
-		"reason": cut(strings.TrimSpace(a.Reason), maxReason)}
+	out := map[string]any{"probability": a.Probability, "model": kit.ClipBytes(a.Model, maxModel), "source": a.Source,
+		"reason": kit.ClipBytes(strings.TrimSpace(a.Reason), maxReason)}
 	var answer string
 	if q.Kind == steps.QuestionYesNo {
 		out["yes"] = a.Yes
@@ -157,7 +156,7 @@ func (*Ask) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (steps.Resul
 		i := slices.IndexFunc(q.Choices, func(c string) bool { return strings.EqualFold(strings.TrimSpace(c), strings.TrimSpace(a.Choice)) })
 		if i < 0 {
 			return steps.Result{}, steps.Fail("The model answered with something that is not one of the step's choices; retry the step.",
-				fmt.Errorf("answer %q", cut(a.Choice, 100)))
+				fmt.Errorf("answer %q", kit.ClipBytes(a.Choice, 100)))
 		}
 		out["choice"] = q.Choices[i]
 		answer = q.Choices[i]
@@ -192,7 +191,7 @@ func note(kind, answer string, a steps.Answer, notes []string) string {
 	if r := safetext.OneLine(a.Reason); r != "" {
 		s += " " + r
 	}
-	return cut(s, maxNote)
+	return kit.ClipBytes(s, maxNote)
 }
 
 // buildSubject is what the question is about, as plain text: what the
@@ -206,7 +205,7 @@ func buildSubject(ctx context.Context, env steps.Env) (subject string, notes []s
 		return "", nil, err
 	}
 	if len(about) > MaxAbout {
-		about = cut(about, MaxAbout) + "\n(shortened)"
+		about = kit.ClipBytes(about, MaxAbout) + "\n(shortened)"
 		notes = append(notes, fmt.Sprintf("Only the first %d KiB of about reached the model.", MaxAbout>>10))
 	}
 	ctxList := steps.Strings(env.Inputs["context"])
@@ -243,7 +242,7 @@ func buildSubject(ctx context.Context, env steps.Env) (subject string, notes []s
 	// room and the item or event gives way when both do not fit.
 	s := b.String()
 	if room := MaxSubject - len(aboutPart) - 1; len(s) > room {
-		s = cut(s, room)
+		s = kit.ClipBytes(s, room)
 		notes = append(notes, fmt.Sprintf("Only part of the item reached the model; the whole is capped at %d KiB.", MaxSubject>>10))
 	}
 	if s != "" && aboutPart != "" {
@@ -310,7 +309,7 @@ func writeItem(ctx context.Context, env steps.Env, ctxList []string, b *strings.
 		}
 		if body != "" {
 			if len(body) > kit.MaxAgentBodyBytes {
-				body = cut(body, kit.MaxAgentBodyBytes) + "\n(shortened)"
+				body = kit.ClipBytes(body, kit.MaxAgentBodyBytes) + "\n(shortened)"
 				cutParts = append(cutParts, "description")
 			}
 			b.WriteString("description:\n" + body + "\n")
@@ -368,7 +367,7 @@ func writeDiff(b *strings.Builder, d forge.Diff) (shortened bool) {
 			b.WriteString(f.Patch + "\n")
 			left -= len(f.Patch)
 		case left > 1024:
-			b.WriteString(cut(f.Patch, left) + "\n(patch shortened)\n")
+			b.WriteString(kit.ClipBytes(f.Patch, left) + "\n(patch shortened)\n")
 			left = 0
 			shortened = true
 		default:
@@ -397,13 +396,13 @@ func writeComments(b *strings.Builder, cs []forge.Comment, self string) (shorten
 	for i := len(all) - 1; i >= 0 && len(kept) < kit.MaxAgentComments; i-- {
 		body := all[i].Body
 		if len(body) > kit.MaxAgentCommentBytes {
-			body, shortened = cut(body, kit.MaxAgentCommentBytes)+" (shortened)", true
+			body, shortened = kit.ClipBytes(body, kit.MaxAgentCommentBytes)+" (shortened)", true
 		}
 		if len(body) > left {
 			if left < 256 {
 				break
 			}
-			body, shortened = cut(body, left)+" (shortened)", true
+			body, shortened = kit.ClipBytes(body, left)+" (shortened)", true
 		}
 		left -= len(body)
 		kept = append(kept, fmt.Sprintf("%s wrote:\n%s\n", all[i].Author.Login, body))
@@ -437,18 +436,6 @@ func isAre(n int) string {
 		return "was"
 	}
 	return "were"
-}
-
-// cut shortens s to at most n bytes at a rune boundary.
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	s = s[:n]
-	for s != "" && !utf8.ValidString(s) {
-		s = s[:len(s)-1]
-	}
-	return s
 }
 
 // Block is the catalog entry and implementation of decide.ask.

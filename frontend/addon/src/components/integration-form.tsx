@@ -12,11 +12,7 @@ import {
   FieldLabel,
   InlineCode,
   Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  OptionSelect,
   SubmitButton,
 } from '@oakestra/ui';
 import { TriangleAlertIcon } from 'lucide-react';
@@ -148,25 +144,18 @@ export function IntegrationForm({
         />
         <Field data-invalid={!!error('kind')}>
           <FieldLabel htmlFor={id('kind')}>Type</FieldLabel>
-          <Select
+          <OptionSelect
+            id={id('kind')}
+            className="oas:w-full"
+            aria-invalid={!!error('kind')}
+            disabled={!!integration}
             value={kind}
+            options={Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label }))}
             onValueChange={(v) => {
               setKind(v as IntegrationKind);
               clearError('kind');
             }}
-            disabled={!!integration}
-          >
-            <SelectTrigger id={id('kind')} className="oas:w-full" aria-invalid={!!error('kind')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(Object.keys(KIND_LABELS) as IntegrationKind[]).map((k) => (
-                <SelectItem key={k} value={k}>
-                  {KIND_LABELS[k]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
           <FieldDescription>
             {integration ? 'The type cannot be changed after the service was created.' : 'Choose the kind of service. This cannot be changed later.'}
           </FieldDescription>
@@ -238,24 +227,17 @@ export function IntegrationForm({
             </Field>
             <Field data-invalid={!!error('auth')}>
               <FieldLabel htmlFor={id('auth')}>Authentication</FieldLabel>
-              <Select
+              <OptionSelect
+                id={id('auth')}
+                className="oas:w-full"
+                aria-invalid={!!error('auth')}
                 value={auth}
+                options={Object.entries(AUTH_LABELS).map(([value, label]) => ({ value, label }))}
                 onValueChange={(v) => {
                   setAuth(v as IntegrationAuth);
                   clearError('auth');
                 }}
-              >
-                <SelectTrigger id={id('auth')} className="oas:w-full" aria-invalid={!!error('auth')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(Object.keys(AUTH_LABELS) as IntegrationAuth[]).map((a) => (
-                    <SelectItem key={a} value={a}>
-                      {AUTH_LABELS[a]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
               <FieldError>{error('auth')}</FieldError>
             </Field>
             {auth === 'basic' ? (

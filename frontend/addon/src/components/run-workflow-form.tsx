@@ -8,11 +8,7 @@ import {
   FieldGroup,
   FieldLabel,
   Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  OptionSelect,
   Skeleton,
   SubmitButton,
   Switch,
@@ -21,34 +17,35 @@ import {
 } from '@oakestra/ui';
 import { useState } from 'react';
 
-import { type Repository, type RunDetail, useRepositories, useStartRun, useWorkflows, type Workflow, type WorkflowDefinition } from '../api';
+import { type Catalog, type Match, type Repository, type RunDetail, useRepositories, useStartRun, useWorkflowCatalog, useWorkflows, type Workflow, type WorkflowDefinition } from '../api';
 import { errorFor, formLevelError } from '../lib';
+import { eventOf } from '../designer/catalog';
 import { repositoryEvents } from '../designer/model';
 import { BackendErrorAlert } from './backend-error';
 
 type ItemKind = 'issue' | 'pull';
 
+/** The item a matcher is about: its `on`, else what the catalog says its event brings. */
+const itemOf = (match: Match, catalog: Catalog | undefined): string | undefined => match.on ?? (catalog ? eventOf(catalog, match.event)?.item : undefined);
+
 /** Whether a workflow is about pull requests or issues, from what starts it. Issues when it cannot tell. */
-function defaultKind(definition: WorkflowDefinition): ItemKind {
+function defaultKind(definition: WorkflowDefinition, catalog: Catalog | undefined): ItemKind {
   const first = repositoryEvents(definition).map((e) => e.match).find((m) => m.event || m.on);
-  if (!first) return 'issue';
-  if (first.on === 'pull' || first.event?.startsWith('pull.')) return 'pull';
-  return 'issue';
+  return first && itemOf(first, catalog) === 'pull' ? 'pull' : 'issue';
 }
 
 const BOTH_KINDS: ItemKind[] = ['issue', 'pull'];
 
 /**
- * The item kinds a manual run of the workflow can be about, from its repository events. A matcher's `on` wins, then the
- * event's prefix; comments, assignments to a workflow and anything unknown fit either kind, since offering a kind the
- * workflow cannot use is cheaper than hiding one it can.
+ * The item kinds a manual run of the workflow can be about, from its repository events. Comments, starts by a
+ * workflow and anything unknown (all of it without a catalog) fit either kind, since offering a kind the workflow
+ * cannot use is cheaper than hiding one it can.
  */
-export function runTargets(definition: WorkflowDefinition): { kinds: ItemKind[] } {
+export function runTargets(definition: WorkflowDefinition, catalog: Catalog | undefined): { kinds: ItemKind[] } {
   const found = new Set<ItemKind>();
   for (const { match } of repositoryEvents(definition)) {
-    if (match.on === 'issue' || match.on === 'pull') found.add(match.on);
-    else if (match.event?.startsWith('issue.')) found.add('issue');
-    else if (match.event?.startsWith('pull.')) found.add('pull');
+    const item = itemOf(match, catalog);
+    if (item === 'issue' || item === 'pull') found.add(item);
     else BOTH_KINDS.forEach((k) => found.add(k));
   }
   return { kinds: found.size === 0 ? BOTH_KINDS : BOTH_KINDS.filter((k) => found.has(k)) };
@@ -102,6 +99,8 @@ export function RunWorkflowForm({
 }) {
   const repositories = useRepositories();
   const workflows = useWorkflows();
+  // The catalog only narrows the kinds on offer, so the form still works when it fails to load.
+  const catalog = useWorkflowCatalog();
   const start = useStartRun();
   const [workflow, setWorkflow] = useState(workflowId ?? '');
   const [repository, setRepository] = useState('');
@@ -112,7 +111,7 @@ export function RunWorkflowForm({
   const id = (field: string) => `${idPrefix}-${field}`;
   const error = (field: string, ...backend: string[]) => (localError?.field === field ? localError.message : errorFor(start.error, ...backend));
 
-  if (repositories.isPending || workflows.isPending) return <Skeleton className="oas:h-32 oas:w-full" />;
+  if (repositories.isPending || workflows.isPending || catalog.isPending) return <Skeleton className="oas:h-32 oas:w-full" />;
   if (repositories.isError || workflows.isError) {
     return <BackendErrorAlert title="Could not load the form" error={repositories.error ?? workflows.error} />;
   }
@@ -122,10 +121,10 @@ export function RunWorkflowForm({
   const current = workflows.data.find((w) => w.id === chosenWorkflow);
   const usableRepositories = usableRepositoriesOf(repositories.data, current);
   const chosenRepository = repository || (usableRepositories.length === 1 ? (usableRepositories[0]?.id ?? '') : '');
-  const kinds = current ? runTargets(current.definition).kinds : BOTH_KINDS;
+  const kinds = current ? runTargets(current.definition, catalog.data).kinds : BOTH_KINDS;
   // With one possible kind the label and the kind sent come from the same place; defaultKind only preselects between two.
   const kindFixed = kinds.length === 1;
-  const chosenKind: ItemKind = kindFixed ? (kinds[0] ?? 'issue') : kind ?? (current ? defaultKind(current.definition) : 'issue');
+  const chosenKind: ItemKind = kindFixed ? (kinds[0] ?? 'issue') : kind ?? (current ? defaultKind(current.definition, catalog.data) : 'issue');
   // On a workflow's own page the repository it runs on is no question when there is only one.
   const silentRepository = workflowId && usableRepositories.length === 1 ? usableRepositories[0] : undefined;
   const noun = kindFixed ? (chosenKind === 'pull' ? "pull request's" : "issue's") : 'number of the issue or pull request';
@@ -167,25 +166,19 @@ export function RunWorkflowForm({
         {workflowId ? null : (
           <Field data-invalid={!!error('workflow')}>
             <FieldLabel htmlFor={id('workflow')}>Workflow</FieldLabel>
-            <Select
+            <OptionSelect
+              id={id('workflow')}
+              className="oas:w-full"
+              aria-invalid={!!error('workflow')}
               value={chosenWorkflow}
+              options={usableWorkflows.map((w) => ({ value: w.id, label: w.name }))}
+              placeholder="Choose a workflow"
               onValueChange={(next) => {
                 setWorkflow(next);
                 setKind(undefined);
                 setRepository('');
               }}
-            >
-              <SelectTrigger id={id('workflow')} className="oas:w-full" aria-invalid={!!error('workflow')}>
-                <SelectValue placeholder="Choose a workflow" />
-              </SelectTrigger>
-              <SelectContent>
-                {usableWorkflows.map((w) => (
-                  <SelectItem key={w.id} value={w.id}>
-                    {w.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
             {usableWorkflows.length === 0 ? <FieldDescription>No workflow with a Repository trigger is switched on yet. Create one on the Workflows page.</FieldDescription> : <FieldDescription>{current?.description}</FieldDescription>}
             <FieldError>{error('workflow')}</FieldError>
           </Field>
@@ -195,18 +188,15 @@ export function RunWorkflowForm({
         ) : (
           <Field data-invalid={!!error('repository', 'repository_id')}>
             <FieldLabel htmlFor={id('repository')}>Repository</FieldLabel>
-            <Select value={chosenRepository} onValueChange={setRepository}>
-              <SelectTrigger id={id('repository')} className="oas:w-full" aria-invalid={!!error('repository', 'repository_id')}>
-                <SelectValue placeholder="Choose a repository" />
-              </SelectTrigger>
-              <SelectContent>
-                {usableRepositories.map((r) => (
-                  <SelectItem key={r.id} value={r.id}>
-                    {r.full_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <OptionSelect
+              id={id('repository')}
+              className="oas:w-full"
+              aria-invalid={!!error('repository', 'repository_id')}
+              value={chosenRepository}
+              options={usableRepositories.map((r) => ({ value: r.id, label: r.full_name }))}
+              placeholder="Choose a repository"
+              onValueChange={setRepository}
+            />
             {usableRepositories.length === 0 ? <FieldDescription>{noRepository}</FieldDescription> : null}
             <FieldError>{error('repository', 'repository_id')}</FieldError>
           </Field>

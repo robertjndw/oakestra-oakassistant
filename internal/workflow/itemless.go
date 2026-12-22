@@ -127,38 +127,29 @@ func (v *validator) needs(si *stepInfo, path string) {
 		if _, has := st.Input("workspace"); has && st.Kind == KindAgent && AgentWorkspace(s.With) == WorkspaceNone {
 			return
 		}
-		var name string
-		for _, in := range st.Inputs {
-			if in.Type == TypeRepository {
-				name = in.Name
-			}
-		}
-		if name == "" {
+		in, ok := st.RepositoryInput()
+		if !ok {
 			v.ps.add(path+".uses", "%s needs the run's repository, and runs of this workflow have none.", st.ID)
 			return
 		}
-		if r, _ := s.With[name].(string); strings.TrimSpace(r) == "" {
+		if r, _ := s.With[in.Name].(string); strings.TrimSpace(r) == "" {
 			hint := ""
 			if st.Kind == KindAgent {
 				hint = " An agent that needs no repository takes workspace: none instead."
 			}
 			v.ps.add(path+".with", "%s needs a repository, and runs of this workflow have none: name it under %s, such as "+
-				"github:oakestra/docs.%s", st.ID, name, hint)
+				"github:oakestra/docs.%s", st.ID, in.Name, hint)
 		}
 	}
 }
 
-// agentWorkspace checks the agent step's workspace against its other
-// inputs: without a workspace there is nothing to check out, no tool but
-// finish and, in a run without an item, no item to fetch context from.
+// agentWorkspace checks an agent step's workspace against its other
+// inputs: without a workspace there is nothing to check out and no tool but
+// finish.
 func (v *validator) agentWorkspace(si *stepInfo, path string) {
 	with := si.step.With
 	ws := AgentWorkspace(with)
 	if ws != WorkspaceNone {
-		if _, set := with["context"]; set && v.itemLess && nonEmptyList(with["context"]) {
-			v.ps.add(path+".with.context", "Runs of this workflow have no item, so there is no context to fetch; leave context out "+
-				"and place what the model needs into the prompt with templates such as {{ event.body }}.")
-		}
 		return
 	}
 	if _, set := with["repository"]; set {
@@ -166,9 +157,5 @@ func (v *validator) agentWorkspace(si *stepInfo, path string) {
 	}
 	if t, _ := with["tools"].(string); t != "" && t != AgentToolsRead {
 		v.ps.add(path+".with.tools", "An agent with workspace: none has no files to read, change or run, so it has no tools but finish; leave tools out.")
-	}
-	if v.itemLess && nonEmptyList(with["context"]) {
-		v.ps.add(path+".with.context", "Runs of this workflow have no item, so there is no context to fetch; leave context out "+
-			"and place what the model needs into the prompt with templates such as {{ event.body }}.")
 	}
 }

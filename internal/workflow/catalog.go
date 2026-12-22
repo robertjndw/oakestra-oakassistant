@@ -375,6 +375,16 @@ func (s StepType) Input(name string) (Input, bool) { return inputNamed(s.Inputs,
 // Input returns the input named name.
 func (e EventType) Input(name string) (Input, bool) { return inputNamed(e.Inputs, name) }
 
+// RepositoryInput is the input that names the repository a step of the type
+// acts on; a step type has at most one.
+func (s StepType) RepositoryInput() (Input, bool) {
+	i := slices.IndexFunc(s.Inputs, func(in Input) bool { return in.Type == TypeRepository })
+	if i < 0 {
+		return Input{}, false
+	}
+	return s.Inputs[i], true
+}
+
 func inputNamed(ins []Input, name string) (Input, bool) {
 	i := slices.IndexFunc(ins, func(in Input) bool { return in.Name == name })
 	if i < 0 {

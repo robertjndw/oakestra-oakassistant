@@ -197,17 +197,17 @@ describe('integration inputs', () => {
   const integration = (over: Partial<Integration>): Integration => ({
     id: 'i1', name: 'ops', kind: 'slack', base_url: '', auth: 'none', username: '', header_name: '', has_secret: true, allow_private_network: false, created_at: 1, updated_at: 1, ...over,
   });
-  const input = { name: 'integration', type: 'string', description: '', required: true } as never;
 
-  function mount(list: Integration[], uses: string, value = '', onChange: (v: string | undefined) => void = () => undefined) {
+  function mount(list: Integration[], format: string, value = '', onChange: (v: string | undefined) => void = () => undefined) {
+    const input = { name: 'integration', type: 'string', description: '', required: true, format };
     const backend = createFakeBackend({ 'GET /v1/integrations': () => list });
-    return renderInHost(<IntegrationSelect id="i" input={input} uses={uses} value={value} readOnly={false} onChange={onChange} />, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' });
+    return renderInHost(<IntegrationSelect id="i" input={input} value={value} readOnly={false} onChange={onChange} />, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' });
   }
 
   it('offers chat integrations to notify.send and only those', async () => {
     const user = userEvent.setup();
     const picked = vi.fn();
-    mount([integration({ id: 'a', name: 'ops', kind: 'slack' }), integration({ id: 'b', name: 'api', kind: 'http' })], 'notify.send', '', picked);
+    mount([integration({ id: 'a', name: 'ops', kind: 'slack' }), integration({ id: 'b', name: 'api', kind: 'http' })], 'chat_integration', '', picked);
     await user.click(await screen.findByRole('combobox', { name: 'integration' }));
     expect(screen.getByRole('option', { name: 'ops (slack)' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /api/ })).toBeNull();
@@ -216,13 +216,13 @@ describe('integration inputs', () => {
   });
 
   it('offers HTTP services to http.request, and links to Integrations when none fit', async () => {
-    mount([integration({ id: 'a', name: 'ops', kind: 'slack' })], 'http.request');
+    mount([integration({ id: 'a', name: 'ops', kind: 'slack' })], 'integration');
     expect(await screen.findByText(/There is no HTTP service yet/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Add one under Integrations' })).toHaveAttribute('href', expect.stringContaining('integrations'));
   });
 
   it('keeps a name that matches nothing visible instead of dropping it', async () => {
-    mount([integration({ name: 'ops' })], 'notify.send', 'gone');
+    mount([integration({ name: 'ops' })], 'chat_integration', 'gone');
     expect(await screen.findByRole('combobox', { name: 'integration' })).toHaveTextContent('gone (not found)');
   });
 

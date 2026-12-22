@@ -72,7 +72,6 @@ func parseConnection(c forge.Connection, privateKey []byte) (parsed, error) {
 // Client is the GitHub implementation of forge.Forge for one GitHub App
 // connection.
 type Client struct {
-	connID string
 	// slug is the App's slug as last seen or stored; guarded by mu.
 	slug   string
 	api    string
@@ -143,7 +142,7 @@ func New(c forge.Connection, privateKey []byte, s forge.Settings) (*Client, erro
 	for k, v := range st.Installations {
 		inst[strings.ToLower(k)] = v
 	}
-	return &Client{connID: c.ID, slug: st.Slug, update: s.UpdateState, api: p.api, appID: p.appID, key: p.key, handle: p.handle, hc: hc,
+	return &Client{slug: st.Slug, update: s.UpdateState, api: p.api, appID: p.appID, key: p.key, handle: p.handle, hc: hc,
 		log: log, now: time.Now, inst: inst, tokens: map[string]cachedToken{}, blocked: map[int64]*forge.RateLimitError{},
 		bodyCap: maxBody}, nil
 }
@@ -375,17 +374,17 @@ func (c *Client) checkBlocked(scope int64) error {
 }
 
 // do sends r and decodes a JSON body into out.
-func (c *Client) do(ctx context.Context, r request, out any) (*response, error) {
+func (c *Client) do(ctx context.Context, r request, out any) error {
 	resp, err := c.send(ctx, r)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if out != nil && resp.status != http.StatusNotModified && len(resp.body) > 0 {
 		if err := json.Unmarshal(resp.body, out); err != nil {
-			return nil, fmt.Errorf("github: decode %s: %w", r.method, err)
+			return fmt.Errorf("github: decode %s: %w", r.method, err)
 		}
 	}
-	return resp, nil
+	return nil
 }
 
 var linkNextRe = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)

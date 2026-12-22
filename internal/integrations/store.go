@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -356,7 +357,7 @@ func (s *Store) Update(ctx context.Context, id string, p Patch) (Integration, er
 				return fieldErrorf("secret", "is required for %s authentication", v.Auth)
 			case v.Auth != cur.Auth:
 				return fieldErrorf("secret", "is required when the authentication changes: a stored secret is only used the way it was entered for, so enter it again")
-			case !sameOrigin(v.BaseURL, cur.BaseURL):
+			case !httpx.SameOrigin(v.BaseURL, cur.BaseURL):
 				return fieldErrorf("secret", "is required when base_url points to another host, port or scheme: the stored secret is only ever sent to the server it was entered for, so enter it again")
 			}
 		}

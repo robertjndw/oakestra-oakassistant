@@ -12,11 +12,12 @@ import {
   FactList,
   InlineCode,
   Page,
+  plural,
   QueryState,
   RelativeTime,
   SectionCard,
 } from '@oakestra/ui';
-import { CircleXIcon, ExternalLinkIcon, LoaderCircleIcon, SquareIcon } from 'lucide-react';
+import { CircleXIcon, LoaderCircleIcon, SquareIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
@@ -24,17 +25,18 @@ import { errorText, type JobDetail, isActiveJob, useCancelJob, useIsAdmin, useJo
 import { FailedCalls, JobLog, type LogTab, toolCallsOf } from '../components/job-log';
 import { JobPreview } from '../components/job-preview';
 import { LabelsRepository } from '../components/label-picker';
+import { OpenOnForge } from '../components/open-on-forge';
 import { useRunNamesOf } from '../components/run-steps';
 import {
   decidedFields,
   decisionTime,
   decisionsOf,
   hasSubject,
+  jobUsage,
   jobDuration,
   JOB_PHASE_LABELS,
   kitLabel,
   JobStateBadge,
-  plural,
   previewSummary,
   safeHref,
   splitEvent,
@@ -167,7 +169,7 @@ function StepBody({ job }: { job: JobDetail }) {
                 </span>
               ) : undefined}
             </Fact>
-            <Fact label="Usage">{usageLine(job, true) ?? undefined}</Fact>
+            <Fact label="Usage">{usageLine(jobUsage(job)) ?? undefined}</Fact>
           </FactList>
         </SectionCard>
       </CardGrid>
@@ -229,14 +231,7 @@ export function StepPage() {
       actions={
         job ? (
           <>
-            {href ? (
-              <Button asChild variant="outline">
-                <a href={href} target="_blank" rel="noreferrer">
-                  <ExternalLinkIcon aria-hidden /> Open on {forge}
-                  <span className="oas:sr-only"> (opens in a new tab)</span>
-                </a>
-              </Button>
-            ) : null}
+            <OpenOnForge href={href} forge={forge} />
             {admin && isActiveJob(job.state) ? (
               <Button type="button" variant="outline" onClick={() => setConfirmCancel(true)}>
                 <SquareIcon aria-hidden /> Cancel step

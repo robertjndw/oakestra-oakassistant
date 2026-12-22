@@ -139,7 +139,6 @@ export function InputControl({
   error,
   data,
   idPrefix,
-  uses,
 }: {
   input: CatalogInput;
   value: Json | undefined;
@@ -149,8 +148,6 @@ export function InputControl({
   /** What a template here may read. */
   data: readonly DataGroup[];
   idPrefix: string;
-  /** The step type the input belongs to, which says which kind of integration fits. */
-  uses?: string;
 }) {
   const { samples } = useDesigner();
   const source = useLabelSource();
@@ -190,7 +187,7 @@ export function InputControl({
   );
 
   if (mode === 'json') return row(<JsonField id={id} value={value} readOnly={readOnly} onChange={onChange} editorRef={ref} />);
-  if (mode === 'integration') return row(<IntegrationSelect id={id} input={input} uses={uses} value={typeof value === 'string' ? value : ''} readOnly={readOnly} onChange={onChange} />);
+  if (mode === 'integration') return row(<IntegrationSelect id={id} input={input} value={typeof value === 'string' ? value : ''} readOnly={readOnly} onChange={onChange} />);
   if (mode === 'readonly') return <ReadOnlyValue label={words} value={value} />;
   if (mode === 'boolean') {
     return row(<Switch id={id} aria-label={words} checked={value === undefined ? input.default === true : value === true} disabled={readOnly} onCheckedChange={(on) => onChange(on)} />);

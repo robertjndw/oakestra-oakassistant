@@ -1,7 +1,6 @@
 package triage
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -180,17 +179,7 @@ func (*Triage) CheckStart(ctx context.Context, c steps.StartCheck) (string, erro
 
 // decodeResult reads a triage result from a step output.
 func decodeResult(raw any) (kit.TriageResult, error) {
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return kit.TriageResult{}, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	var r kit.TriageResult
-	if err := dec.Decode(&r); err != nil {
-		return r, fmt.Errorf("the triage result cannot be read: %w", err)
-	}
-	return r, nil
+	return issuekit.DecodeValue[kit.TriageResult](raw, "the triage result")
 }
 
 // Block is the catalog entry and implementation of the step type triage.

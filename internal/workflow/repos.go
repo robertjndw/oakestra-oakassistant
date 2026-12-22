@@ -48,8 +48,8 @@ func Repositories(d *Definition, c *Catalog) []Flow {
 				return Continue
 			}
 			target := run
-			for _, in := range st.Inputs {
-				if r, ok := s.With[in.Name].(string); ok && in.Type == TypeRepository {
+			if in, ok := st.RepositoryInput(); ok {
+				if r, ok := s.With[in.Name].(string); ok {
 					target = r
 				}
 			}

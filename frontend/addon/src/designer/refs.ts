@@ -1,11 +1,8 @@
 import type { WorkflowDefinition, WorkflowStep } from '../api/types';
+import { isRecord } from '../values';
 
 /** Maps a step id to its new id, or to undefined to leave a reference alone. */
 type IdMap = (id: string) => string | undefined;
-
-type Obj = Record<string, unknown>;
-
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const TEMPLATE = /\{\{([\s\S]*?)\}\}/g;
 // An id is the whole identifier after the prefix, so renaming `plan` never touches `plan_b` or
@@ -27,12 +24,12 @@ function inTemplates(text: string, map: IdMap): string {
 function deep(value: unknown, map: IdMap): unknown {
   if (typeof value === 'string') return inTemplates(value, map);
   if (Array.isArray(value)) return value.map((v) => deep(v, map));
-  if (isObj(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, deep(v, map)]));
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, deep(v, map)]));
   return value;
 }
 
 function condition(value: unknown, map: IdMap): unknown {
-  if (!isObj(value)) return value;
+  if (!isRecord(value)) return value;
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => {
       if (k === 'field' && typeof v === 'string') return [k, refsIn(v, map)];
@@ -44,7 +41,7 @@ function condition(value: unknown, map: IdMap): unknown {
 }
 
 function matcher(value: unknown, map: IdMap): unknown {
-  if (!isObj(value)) return value;
+  if (!isRecord(value)) return value;
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => {
       if (k === 'of' && typeof v === 'string') return [k, map(v) ?? v];
@@ -55,12 +52,12 @@ function matcher(value: unknown, map: IdMap): unknown {
 }
 
 function cases(value: unknown, map: IdMap): unknown {
-  if (!isObj(value)) return value;
+  if (!isRecord(value)) return value;
   return Object.fromEntries(Object.entries(value).map(([name, ms]) => [name, Array.isArray(ms) ? ms.map((m) => matcher(m, map)) : ms]));
 }
 
 function withKeys(value: unknown, each: (key: string, v: unknown) => unknown): unknown {
-  if (!isObj(value)) return value;
+  if (!isRecord(value)) return value;
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, each(k, v) ?? v]));
 }
 

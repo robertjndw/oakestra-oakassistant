@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -256,23 +257,10 @@ func isForgeError(err error) bool {
 // liveRunsAt lists the live runs on an item: its own, and those whose
 // steps opened it, whatever repository the run is about.
 func (e *Engine) liveRunsAt(ctx context.Context, repoID string, s forge.Subject) ([]string, error) {
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT id FROM runs WHERE state IN ('running', 'waiting')
+	return queryIDs(ctx, e.o.DB, `SELECT id FROM runs WHERE state IN ('running', 'waiting')
 		AND ((repository_id = ? AND item_kind = ? AND item_number = ?) OR id IN (SELECT run_id FROM run_targets
 			WHERE repository_id = ? AND item_kind = ? AND item_number = ?))
 		ORDER BY created_at, id`, repoID, kindOf(s), s.Number, repoID, kindOf(s), s.Number)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
 }
 
 // listening is an enabled workflow on a repository with the indexes of
@@ -465,7 +453,7 @@ func (e *Engine) offerOnce(ctx context.Context, fg forge.Forge, repo forge.Repos
 		}
 	}
 	for _, cs := range cancels {
-		for _, name := range sortedCases(cs) {
+		for _, name := range slices.Sorted(maps.Keys(cs)) {
 			for _, m := range cs[name] {
 				ok, err := match(m)
 				if err != nil || !ok {
@@ -504,7 +492,7 @@ func (e *Engine) offerOnce(ctx context.Context, fg forge.Forge, repo forge.Repos
 			if s == nil || s.Wait == nil {
 				continue
 			}
-			for _, name := range sortedCases(s.Wait.For) {
+			for _, name := range slices.Sorted(maps.Keys(s.Wait.For)) {
 				for _, m := range s.Wait.For[name] {
 					ok, err := match(m)
 					if err != nil {
@@ -540,7 +528,7 @@ func (e *Engine) offerOnce(ctx context.Context, fg forge.Forge, repo forge.Repos
 		if hit || err2 != nil || s.Wait == nil {
 			return
 		}
-		for _, name := range sortedCases(s.Wait.For) {
+		for _, name := range slices.Sorted(maps.Keys(s.Wait.For)) {
 			for _, m := range s.Wait.For[name] {
 				if m.Command == "" {
 					continue
@@ -788,7 +776,7 @@ func (e *Engine) earlyFor(ctx context.Context, q store.Querier, st *state, s *wo
 		in := &incoming{names: []string{"comment.created"}, cmd: &forge.Command{Name: k.er.Command, Args: k.er.Args},
 			repoID: k.er.RepositoryID, subject: k.er.Subject, author: k.er.Author, sender: true, triggerID: k.id,
 			writer: func(context.Context) (bool, error) { return true, nil }}
-		for _, name := range sortedCases(s.Wait.For) {
+		for _, name := range slices.Sorted(maps.Keys(s.Wait.For)) {
 			for _, m := range s.Wait.For[name] {
 				if !m.Early {
 					continue
@@ -854,26 +842,10 @@ func (e *Engine) tryStart(ctx context.Context, fg forge.Forge, repo forge.Reposi
 			return err
 		}
 	}
-	scope := trig.OncePer
-	if scope == "" {
-		scope = def.OncePer
-	}
-	switch scope {
-	case workflow.OncePerHead:
-		head, _ := item["head_sha"].(string)
-		scope = "head:" + head
-	case workflow.OncePerEvent:
-		scope = "event:" + in.triggerID
-	default:
-		scope = "item"
-	}
+	scope := onceScope(trig, def, item, in.triggerID)
 	manual := in.cmd != nil
 	nr := newRun{workflow: wf, repo: repo, subject: in.subject, key: dedupeKey(wf.ID, repo.ID, in.subject, scope),
 		item: item, event: rec, triggerID: in.triggerID, automatic: !manual, author: eventAuthor(in.ev)}
-	if in.ev.Kind != "" {
-		ev := in.ev
-		nr.forgeEv = &ev
-	}
 	caps := e.caps(ctx)
 	var verdict steps.Verdict
 	var state string

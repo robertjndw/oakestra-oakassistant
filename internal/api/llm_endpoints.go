@@ -276,7 +276,7 @@ func (a *API) updateLLMEndpoint(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if b.APIKey == nil && cur.HasAPIKey && !sameOrigin(cur.BaseURL, base) {
+	if b.APIKey == nil && cur.HasAPIKey && !httpx.SameOrigin(cur.BaseURL, base) {
 		httpx.WriteError(w, r, errKeyForOtherHost)
 		return
 	}
@@ -483,7 +483,7 @@ func (a *API) probeLLMModels(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, llm.ErrEndpointNotFound):
 			httpx.WriteError(w, r, llmError(err))
 			return
-		case err == nil && cfg.APIKey != "" && !sameOrigin(cfg.BaseURL, base):
+		case err == nil && cfg.APIKey != "" && !httpx.SameOrigin(cfg.BaseURL, base):
 			httpx.WriteError(w, r, errKeyForOtherHost)
 			return
 		case err != nil:

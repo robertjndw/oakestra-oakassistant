@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import { catalogFixture } from '../../test/designer';
 import { templateDefinition } from '../../test/fixtures';
 import type { Match, WorkflowDefinition } from '../api';
 import { runTargets } from './run-workflow-form';
+
+const catalog = catalogFixture();
 
 const withEvents = (events: Match[]): WorkflowDefinition => ({ name: 'w', triggers: [{ repository: { repositories: [], events } }], steps: [] });
 
@@ -18,7 +21,7 @@ describe('runTargets', () => {
     ['a matcher without anything', [{}], ['issue', 'pull']],
     ['no events', [], ['issue', 'pull']],
   ] satisfies [string, Match[], string[]][])('%s', (_, events, kinds) => {
-    expect(runTargets(withEvents(events)).kinds).toEqual(kinds);
+    expect(runTargets(withEvents(events), catalog).kinds).toEqual(kinds);
   });
 
   // Enrichment lists workflow.started, which can be about either kind.
@@ -29,6 +32,6 @@ describe('runTargets', () => {
     ['review', ['pull']],
     ['issue-assistant', ['issue']],
   ])('the %s template', (id, kinds) => {
-    expect(runTargets(templateDefinition(id)).kinds).toEqual(kinds);
+    expect(runTargets(templateDefinition(id), catalog).kinds).toEqual(kinds);
   });
 });

@@ -63,7 +63,7 @@ cmd/oas-fakeoak       fake Oakestra with simulated nodes and job exits (or -exec
 cmd/oas-fakeforge     wiring for internal/fakeforge (fake GitHub, git over HTTP, fake model)
 internal/config       env parsing and validation
 internal/store        SQLite, migrations, settings (keys listed in settings.go), SecretBox
-internal/httpx        JSON helpers, error envelope, middleware, Serve
+internal/httpx        JSON helpers, error envelope, middleware, Serve, SameOrigin (what a stored secret is bound to)
 internal/oakestra     Oakestra client, SLA builder (BuildJobService), oakestratest fake
 internal/forge        neutral types, Forge interface, the adapter contract (Driver, Platform, optional
                       Registrar/Installer/Guide), connections/repositories store, Factory, CODEOWNERS
@@ -143,7 +143,7 @@ internal/fixplan      the fix steps' plan comment and status lines, pull request
                       line, change set checks, branch names, approvers and pending feedback, answers
 internal/reviewfmt    review.post's layout: placement of findings, templates, verdict, preview, taking the
                       handle's request off
-internal/safetext     SafeText, NoMarkers, Code, CodeBlock, Clip, CapComment: the one copy of the text-safety
+internal/safetext     SafeText, NoMarkers, Code, CodeBlock, Fence, Clip, CapComment: the one copy of the text-safety
                       helpers
 internal/engine       workflow runtime: workflows and versions (Save with server-side checks, lost-update guard),
                       trigger matching, durable runs, waits, delays, dashboard answers (Answer), repeats, decisions

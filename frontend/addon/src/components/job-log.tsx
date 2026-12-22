@@ -4,6 +4,7 @@ import {
   CopyButton,
   downloadText,
   focusRingClassName,
+  plural,
   SectionCard,
   SourceTag,
   StatusBadge,
@@ -20,7 +21,7 @@ import { DownloadIcon } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 
 import type { JobDetail, TranscriptCall } from '../api';
-import { formatOffset, formatTime, plural, splitEvent } from '../lib';
+import { formatOffset, formatTime, splitEvent } from '../lib';
 
 /** A Fast job never ran the agent, so its transcript has no calls to show. */
 export const toolCallsOf = (job: JobDetail, fast: boolean): TranscriptCall[] => (fast ? [] : (job.transcript?.calls ?? []));

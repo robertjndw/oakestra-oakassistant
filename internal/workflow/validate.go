@@ -592,7 +592,7 @@ func (v *validator) cases(cs Cases, path string, sc scope, cancel bool) {
 	if cancel {
 		kind = "cancel"
 	}
-	for _, name := range sortedCaseNames(cs) {
+	for _, name := range slices.Sorted(maps.Keys(cs)) {
 		p := path + "." + clip(name, 60)
 		if !idRe.MatchString(name) {
 			v.ps.add(p, "%q is not a case name: use lower-case letters, digits and _, starting with a letter.", clip(name, 60))
@@ -611,15 +611,6 @@ func (v *validator) cases(cs Cases, path string, sc scope, cancel bool) {
 			v.match(m, fmt.Sprintf("%s[%d]", p, i), sc, kind)
 		}
 	}
-}
-
-func sortedCaseNames(cs Cases) []string {
-	names := make([]string, 0, len(cs))
-	for k := range cs {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	return names
 }
 
 func (v *validator) stepList(steps []Step, base string, finally bool) {
@@ -806,7 +797,7 @@ func (v *validator) wait(w *Wait, path string, sc scope) {
 		v.ps.add(path+".for", "List at least one case to wait for.")
 	}
 	if v.itemLess {
-		for _, name := range sortedCaseNames(w.For) {
+		for _, name := range slices.Sorted(maps.Keys(w.For)) {
 			for i, m := range w.For[name] {
 				// A dashboard answer is about the run itself, which every run has.
 				if m.Of == "" && m.Event != EventDashboardAnswered {
@@ -1177,7 +1168,7 @@ func (v *validator) record(si *stepInfo) vtype {
 	s := si.step
 	switch {
 	case s.Wait != nil:
-		outs := sortedCaseNames(s.Wait.For)
+		outs := slices.Sorted(maps.Keys(s.Wait.For))
 		if s.Wait.OnTimeout == OnTimeoutContinue {
 			outs = append(outs, OutcomeTimeout)
 		}
@@ -1240,24 +1231,21 @@ func schemaType(v any) vtype {
 func (v *validator) with(si *stepInfo, path string, sc scope) {
 	st, s := si.typ, si.step
 	v.inputs(st.ID, st.Inputs, s.With, path, sc)
-	if st.ID != "agent.run" && hasAgentContext(st) {
-		// Other step types that fetch the item for a model (decide.ask) get
-		// the agent's rules, keyed off the input and not the step id.
-		if v.itemLess && nonEmptyList(s.With["context"]) {
-			v.ps.add(path+".with.context", "Runs of this workflow have no item, so there is no context to fetch; leave context out "+
-				"and place what the question needs under about with templates such as {{ event.body }}.")
-		}
+	// Go by the inputs, not the step id, so any step type with a workspace or
+	// a context input (such as decide.ask) gets these checks.
+	if _, ok := st.Input("workspace"); ok {
+		v.agentWorkspace(si, path)
+	}
+	if hasAgentContext(st) {
 		v.contextEntries(si, path)
 	}
 	switch st.ID {
-	case "agent.run":
-		v.agent(si, path)
 	case "triage.run":
 		if nonEmptyList(s.With["label_allowlist"]) && nonEmptyList(s.With["label_denylist"]) {
 			v.ps.add(path+".with", "label_allowlist and label_denylist cannot both be set; use one of them.")
 		}
 	case "workflow.start":
-		if w, _ := s.With["workflow"].(string); w == v.d.Name {
+		if w, _ := s.With["workflow"].(string); strings.EqualFold(w, v.d.Name) {
 			v.ps.add(path+".with.workflow", "A workflow cannot start itself.")
 		}
 	case CallStep:
@@ -1293,7 +1281,7 @@ func (v *validator) inputs(owner string, ins []Input, with map[string]any, path 
 }
 
 func (v *validator) unknownInputs(owner string, ins []Input, with map[string]any, path string) {
-	for _, name := range sortedKeys(with) {
+	for _, name := range slices.Sorted(maps.Keys(with)) {
 		if _, ok := inputNamed(ins, name); !ok {
 			names := make([]string, len(ins))
 			for i, in := range ins {
@@ -1413,7 +1401,7 @@ func (v *validator) literal(val any, t string, in Input, path string, sc scope) 
 			if in.MaxItems > 0 && len(x) > in.MaxItems {
 				v.ps.add(path, "This may name at most %d entries.", in.MaxItems)
 			}
-			for _, key := range sortedKeys(x) {
+			for _, key := range slices.Sorted(maps.Keys(x)) {
 				if strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > MaxLabelLength || !plainLine(key) {
 					v.ps.add(path, "%q is not a name of 1 to %d characters on one line.", clip(key, 40), MaxLabelLength)
 				}
@@ -1481,7 +1469,7 @@ func (v *validator) literal(val any, t string, in Input, path string, sc scope) 
 		if len(m) > MaxOutputFields {
 			v.ps.add(path, "An output may declare at most %d fields.", MaxOutputFields)
 		}
-		for _, k := range sortedKeys(m) {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
 			s, _ := m[k].(string)
 			switch {
 			case !idRe.MatchString(k):
@@ -1502,7 +1490,7 @@ func (v *validator) literal(val any, t string, in Input, path string, sc scope) 
 		// keep their JSON type when a string is one template alone.
 		switch x := val.(type) {
 		case map[string]any:
-			for _, k := range sortedKeys(x) {
+			for _, k := range slices.Sorted(maps.Keys(x)) {
 				v.value(x[k], TypeData, Input{}, path+"."+clip(k, 60), sc)
 			}
 		case []any:
@@ -1583,14 +1571,6 @@ func validBranchPrefix(p string) bool {
 	return true
 }
 
-// agent checks what the catalog cannot say about the agent step: context
-// that only exists on pull requests needs triggers on pull requests, and
-// each context entry is fetched once.
-func (v *validator) agent(si *stepInfo, path string) {
-	v.agentWorkspace(si, path)
-	v.contextEntries(si, path)
-}
-
 // hasAgentContext tells a step type with the agent's context input: the
 // input of that name whose values are AgentContext.
 func hasAgentContext(st *StepType) bool {
@@ -1602,9 +1582,18 @@ func hasAgentContext(st *StepType) bool {
 	return false
 }
 
-// contextEntries checks the entries of a context input: each is fetched
-// once, and the diff only exists on pull requests.
+// contextEntries checks the entries of a context input: there is an item
+// to fetch them from, each is fetched once, and the diff only exists on pull
+// requests.
 func (v *validator) contextEntries(si *stepInfo, path string) {
+	if v.itemLess && nonEmptyList(si.step.With["context"]) {
+		instead := "place what the question needs under about"
+		if _, ok := si.typ.Input("prompt"); ok {
+			instead = "place what the model needs into the prompt"
+		}
+		v.ps.add(path+".with.context", "Runs of this workflow have no item, so there is no context to fetch; leave context out "+
+			"and %s with templates such as {{ event.body }}.", instead)
+	}
 	list, _ := si.step.With["context"].([]any)
 	seen := map[string]bool{}
 	for i, x := range list {

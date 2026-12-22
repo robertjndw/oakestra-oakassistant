@@ -283,7 +283,7 @@ func targetRef(env steps.Env) string {
 }
 
 func shortID(id string) string {
-	id = sanitize(strings.ToLower(id))
+	id = steps.MarkerSafe(strings.ToLower(id))
 	if len(id) > 12 {
 		id = id[len(id)-12:]
 	}

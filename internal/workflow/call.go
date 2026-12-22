@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -68,7 +69,7 @@ func (v *validator) call(si *stepInfo, path string, sc scope) {
 	}
 	call := Call{Path: path, Workflow: name}
 	in, _ := s.With["inputs"].(map[string]any)
-	for _, k := range sortedKeys(in) {
+	for _, k := range slices.Sorted(maps.Keys(in)) {
 		p := path + ".with.inputs." + clip(k, 60)
 		if !idRe.MatchString(k) {
 			v.ps.add(p, "%q is not a field name: use lower-case letters, digits and _, starting with a letter, as the form's fields are named.", clip(k, 60))
@@ -193,13 +194,9 @@ func FormFields(t Match) ([]Field, Problems) {
 // a workflow.call starts; ok false when d has none.
 func FormTrigger(d *Definition) (t Match, key string, ok bool) {
 	for i, x := range d.Triggers {
-		if x.Repository == nil && x.Event == formEvent {
+		if x.Repository == nil && x.Event == EventManualStarted {
 			return x.Match, TriggerKey(x, i), true
 		}
 	}
 	return Match{}, "", false
 }
-
-// formEvent is the event of the form trigger (package triggers/manual
-// defines it; this package imports no internal package).
-const formEvent = "manual.started"

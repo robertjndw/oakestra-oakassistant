@@ -1,9 +1,10 @@
-import { Alert, AlertDescription, AlertTitle, Button, ConfirmDialog, DisabledReason, InlineCode, Skeleton, Tabs, TabsList, TabsTrigger } from '@oakestra/ui';
+import { Alert, AlertDescription, AlertTitle, Button, ConfirmDialog, DisabledReason, InlineCode, plural, Skeleton, Tabs, TabsList, TabsTrigger } from '@oakestra/ui';
 import { CircleAlertIcon, CircleCheckIcon, Redo2Icon, SaveIcon, SparklesIcon, TriangleAlertIcon, Undo2Icon } from 'lucide-react';
 import { type ComponentProps, lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   errorText,
+  isConflict,
   type Problem,
   type TriggerInfo,
   useSaveWorkflow,
@@ -35,20 +36,21 @@ import { YamlEditor } from './yaml-editor';
 // React Flow is most of the weight of the designer, so the other tabs and pages never load it.
 const Designer = lazy(() => import('../designer/designer'));
 
+/** The list is sorted by start time but we want the run that ended last, so fetch a few. */
+const SAMPLE_RUNS = 20;
+
 /**
  * The designer with values from the workflow's newest finished run beside its fields. Mounted only
  * while the canvas shows, so nothing is fetched for the YAML view or another tab; a failed or slow
  * answer only means no samples, never a blocked editor.
  */
 function SampledDesigner({ workflowId, ...props }: { workflowId: string } & Omit<ComponentProps<typeof Designer>, 'samples'>) {
-  const runs = useRuns({ workflowId, state: 'done' });
+  const runs = useRuns({ workflowId, state: 'done', limit: SAMPLE_RUNS }, { poll: false });
   const newest = newestDoneRun(runs.data);
   const detail = useRun(newest?.id);
   const samples = useMemo(() => (detail.data && detail.data.id === newest?.id ? samplesOfRun(detail.data) : undefined), [detail.data, newest?.id]);
   return <Designer {...props} samples={samples} />;
 }
-
-const isConflict = (error: unknown) => (error as { status?: number } | null)?.status === 409;
 
 export type View = 'designer' | 'yaml' | 'assistant';
 
@@ -296,7 +298,7 @@ function CheckPanel({ problems, warnings, clean }: { problems: Problem[]; warnin
       {problems.length > 0 ? (
         <div className="oas:space-y-1.5">
           <h4 className="oas:flex oas:items-center oas:gap-1.5 oas:font-medium oas:text-destructive">
-            <CircleAlertIcon aria-hidden className="oas:size-4" /> {problems.length === 1 ? '1 problem' : `${problems.length} problems`}
+            <CircleAlertIcon aria-hidden className="oas:size-4" /> {plural(problems.length, 'problem')}
           </h4>
           <ul aria-label="Problems" className="oas:space-y-1.5">
             {problems.map((p, i) => (

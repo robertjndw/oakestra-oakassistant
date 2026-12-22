@@ -96,7 +96,7 @@ function EnabledSwitch({ workflow, admin, blocked }: { workflow: Workflow; admin
 }
 
 function WorkflowRuns({ workflow, admin }: { workflow: Workflow; admin: boolean }) {
-  const runs = useRuns({ workflowId: workflow.id });
+  const runs = useRuns({ workflowId: workflow.id, limit: 10 });
   const repositories = useRepositories();
   const path = useAddonPath();
   const listened = (repositories.data ?? []).filter((r) => workflow.repository_ids.includes(r.id));
@@ -120,7 +120,7 @@ function WorkflowRuns({ workflow, admin }: { workflow: Workflow; admin: boolean 
               <EmptyState icon={<ListChecksIcon />} title="No runs yet" description={admin ? 'They appear when a trigger fires. You can also start one with Run now.' : 'They appear when a trigger fires.'} />
             ) : (
               <ItemGroup aria-label="Runs of this workflow">
-                {list.slice(0, 10).map((run) => (
+                {list.map((run) => (
                   <RunRow key={run.id} run={run} showWorkflow={false} repository={listened.length > 1 ? repositories.data?.find((r) => r.id === run.repository_id)?.full_name : undefined} />
                 ))}
               </ItemGroup>

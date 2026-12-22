@@ -96,9 +96,9 @@ func (issueTriageKit) Questions(spec jobapi.Spec) (DecisionPlan, error) {
 		// The admins' rule is the sharper criterion; the GitHub description
 		// is written for humans browsing labels.
 		if r := strings.TrimSpace(l.Instructions); r != "" {
-			q.Yes = clipBytes(oneLineMax(r, MaxLabelInstructions), jobapi.MaxDecisionCriterion)
+			q.Yes = ClipBytes(oneLineMax(r, MaxLabelInstructions), jobapi.MaxDecisionCriterion)
 		} else if d := strings.TrimSpace(l.Description); d != "" {
-			q.Yes = clipBytes(oneLine(d), jobapi.MaxDecisionCriterion)
+			q.Yes = ClipBytes(oneLine(d), jobapi.MaxDecisionCriterion)
 		}
 		qs = append(qs, q)
 		plan.labels = append(plan.labels, l.Name)
@@ -113,7 +113,7 @@ func (issueTriageKit) Questions(spec jobapi.Spec) (DecisionPlan, error) {
 			what = fmt.Sprintf("closed issue #%d, titled %q", d.Number, oneLine(d.Title))
 		}
 		qs = append(qs, jobapi.DecisionQuestion{ID: qDuplicate + strconv.Itoa(d.Number), Type: jobapi.QuestionYesNo,
-			Instructions: clipBytes("Does this issue report the same problem as "+what+"?", jobapi.MaxDecisionInstructions),
+			Instructions: ClipBytes("Does this issue report the same problem as "+what+"?", jobapi.MaxDecisionInstructions),
 			Yes:          "both describe the same problem", No: "they are about different problems, even if in the same area"})
 	}
 	plan.Request.Questions = qs
@@ -209,7 +209,7 @@ func (issueTriageKit) Apply(spec jobapi.Spec, plan DecisionPlan, resp jobapi.Dec
 		}
 		confidence = clamp01(confidence)
 		d.Fields["type"], d.Fields["confidence"] = typ.Choice, confidence
-		lines = append(lines, fmt.Sprintf("type: %s (%s)", typ.Choice, percent(confidence)))
+		lines = append(lines, fmt.Sprintf("type: %s (%s)", typ.Choice, Percent(confidence)))
 	}
 
 	var labels []string
@@ -249,7 +249,7 @@ func (issueTriageKit) Apply(spec jobapi.Spec, plan DecisionPlan, resp jobapi.Dec
 	for _, s := range keep(dupAsked, plan.Threshold, MaxDuplicates) {
 		n, _ := strconv.Atoi(s.name)
 		dups = append(dups, TriageDuplicate{Number: n,
-			Reason: fmt.Sprintf("The decision model rates it %s likely to report the same problem.", percent(s.p))})
+			Reason: fmt.Sprintf("The decision model rates it %s likely to report the same problem.", Percent(s.p))})
 		dupNames = append(dupNames, "#"+s.name)
 	}
 	// Only a full set of answers says "no duplicates"; with some missing, the
@@ -315,7 +315,7 @@ func (issueTriageKit) Apply(spec jobapi.Spec, plan DecisionPlan, resp jobapi.Dec
 // decision model writes no text.
 func fastSummary(typ string, confidence float64, labels []string, dups []TriageDuplicate) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Looks like %s (%s).", typeArticle[typ], percent(confidence))
+	fmt.Fprintf(&b, "Looks like %s (%s).", typeArticle[typ], Percent(confidence))
 	if len(labels) > 0 {
 		names := make([]string, len(labels))
 		for i, l := range labels {
@@ -330,7 +330,7 @@ func fastSummary(typ string, confidence float64, labels []string, dups []TriageD
 		}
 		fmt.Fprintf(&b, " Possibly the same as %s.", strings.Join(refs, ", "))
 	}
-	return clipBytes(b.String(), MaxTriageSummary)
+	return ClipBytes(b.String(), MaxTriageSummary)
 }
 
 func listOrNone(items []string) string {

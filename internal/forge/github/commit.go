@@ -179,7 +179,7 @@ func (c *Client) writeRequester(ctx context.Context, repo forge.Repo) (func(ctx 
 		return nil, err
 	}
 	return func(ctx context.Context, method, path string, body, out any) error {
-		_, err := c.do(ctx, request{method: method, url: path, auth: "Bearer " + tok, scope: id, body: body}, out)
+		err := c.do(ctx, request{method: method, url: path, auth: "Bearer " + tok, scope: id, body: body}, out)
 		return err
 	}, nil
 }

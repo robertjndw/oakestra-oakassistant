@@ -1,8 +1,6 @@
 package triageplan
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -80,18 +78,12 @@ const draftListCap = 20
 // texts past the triage's own caps are refused rather than cut: a draft that
 // does not fit came from somewhere else than the triage step.
 func DecodeDraft(v any) (Draft, error) {
-	var d Draft
 	if v == nil {
-		return d, errors.New("there is no triage draft")
+		return Draft{}, errors.New("there is no triage draft")
 	}
-	raw, err := json.Marshal(v)
+	d, err := issuekit.DecodeValue[Draft](v, "the triage draft")
 	if err != nil {
 		return d, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&d); err != nil {
-		return d, fmt.Errorf("the triage draft cannot be read: %w", err)
 	}
 	if _, ok := typeText[d.Type]; !ok {
 		return d, fmt.Errorf("the triage draft has the type %q", safetext.ClipText(d.Type, 40))
@@ -199,7 +191,7 @@ func Render(d Draft, is forge.Issue) string {
 	if t == "" {
 		t = "Other"
 	}
-	fmt.Fprintf(&b, "**Type:** %s (confidence %s)", t, issuekit.Percent(d.Confidence))
+	fmt.Fprintf(&b, "**Type:** %s (confidence %s)", t, kit.Percent(d.Confidence))
 	if s.issueType {
 		fmt.Fprintf(&b, ", issue type set to %s", safetext.Code(d.IssueType))
 	}
@@ -259,7 +251,7 @@ func Render(d Draft, is forge.Issue) string {
 			safetext.Code(forge.DefaultTrigger+" "+CommandName+" "+ArgThorough))
 	}
 	if !d.Confident {
-		fmt.Fprintf(&b, "\n<sub>The confidence is below this workflow's threshold of %s.</sub>\n", issuekit.Percent(d.Threshold))
+		fmt.Fprintf(&b, "\n<sub>The confidence is below this workflow's threshold of %s.</sub>\n", kit.Percent(d.Threshold))
 	}
 	// Only said when the issue proves it: none of the labels is on, nobody
 	// named is assigned, the issue has no type at all. Without that proof the

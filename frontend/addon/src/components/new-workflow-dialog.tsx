@@ -3,7 +3,7 @@ import { CircleDotIcon, ContainerIcon, FolderGit2Icon, LayoutGridIcon, type Luci
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { useWorkflowCatalog, useWorkflowTemplates, type Catalog, type WorkflowTemplate } from '../api';
-import { CONTAINER_TEXT, catalogTriggers, eventOf, isFilter, matches, matchWords, runsInContainer, stepType, titleOf, triggerTitle } from '../designer/catalog';
+import { CONTAINER_TEXT, catalogTriggers, eventOf, isFilter, matches, matchWords, runsInContainer, stepType, titleOf, TRIGGER_EVENTS, triggerTitle } from '../designer/catalog';
 import { NamedIcon } from '../designer/icons';
 import { listSteps, repositoryOf, stepKind } from '../designer/model';
 import { modeOf } from '../workflows/mode';
@@ -56,7 +56,7 @@ interface Choice {
   template?: WorkflowTemplate;
 }
 
-const ITEMLESS_WORDS: Record<string, string> = { 'webhook.received': 'Webhook', 'schedule.due': 'Schedule', 'manual.started': 'Form' };
+const ITEMLESS_WORDS: Record<string, string> = { [TRIGGER_EVENTS.webhook]: 'Webhook', [TRIGGER_EVENTS.schedule]: 'Schedule', [TRIGGER_EVENTS.manual]: 'Form' };
 
 /** What starts a template, in a word per kind of trigger, for the row's tag. Needs no catalog. */
 function startWord(template: WorkflowTemplate, catalog: Catalog | undefined): string | undefined {
@@ -73,7 +73,7 @@ function startWord(template: WorkflowTemplate, catalog: Catalog | undefined): st
 function iconOf(template: WorkflowTemplate, catalog: Catalog | undefined): string {
   if (!catalog) return 'workflow';
   const types = listSteps(template.definition).flatMap(({ step }) => stepType(catalog, step) ?? []);
-  const main = types.find((t) => t.kind === 'agent' && t.id !== 'agent.run');
+  const main = types.find((t) => t.kind === 'agent' && t.dynamic_output === undefined);
   if (main?.icon) return main.icon;
   const itemless = (template.definition.triggers ?? []).find((t) => !repositoryOf(t));
   return eventOf(catalog, itemless?.event)?.icon ?? types[0]?.icon ?? 'workflow';
@@ -199,11 +199,11 @@ function choicesLeft(template: WorkflowTemplate, catalog: Catalog): string[] {
   const labels = new Map(readSettings(def).map((s) => [s.name, s.label]));
   const seen = new Set<string>();
   const out = listensToRepositories(def) ? ['Which repositories to watch'] : [];
-  for (const n of needsOf(def)) {
+  for (const n of needsOf(def, catalog)) {
     if (seen.has(needKey(n))) continue;
     seen.add(needKey(n));
     const label = n.setting ? labels.get(n.setting) : undefined;
-    const what = n.input === 'repository' ? 'Repository' : integrationKinds(n.uses).includes('http') ? 'HTTP service' : 'Chat service';
+    const what = n.kind === 'repository' ? 'Repository' : integrationKinds(n.format).includes('http') ? 'HTTP service' : 'Chat service';
     const step = catalog.steps.find((s) => s.id === n.uses)?.title ?? n.uses;
     out.push(label ?? `${what} for ${step}`);
   }

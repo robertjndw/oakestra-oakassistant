@@ -2,6 +2,7 @@ package llm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -281,7 +282,7 @@ func ParseDecideResponse(raw []byte, questions []DecisionQuestion) (*DecideRespo
 			if json.Unmarshal(a, &key) != nil {
 				continue
 			}
-			if k := cmpOr(key.Name, key.ID); k != "" {
+			if k := cmp.Or(key.Name, key.ID); k != "" {
 				byID[k] = a
 			}
 		}
@@ -301,13 +302,6 @@ func ParseDecideResponse(raw []byte, questions []DecisionQuestion) (*DecideRespo
 		return nil, fmt.Errorf("decision response has no readable answers")
 	}
 	return out, nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 type wireAnswer struct {

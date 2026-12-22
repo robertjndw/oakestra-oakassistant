@@ -308,7 +308,7 @@ func (g *GitHub) convertManifest(w http.ResponseWriter, r *http.Request, path st
 	delete(g.manifestCodes, code)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]any{"id": g.AppID, "slug": g.Slug, "name": cmpOr(g.Name, "OakAssistant test"),
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": g.AppID, "slug": g.Slug, "name": cmp.Or(g.Name, "OakAssistant test"),
 		"pem":         string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(g.key)})),
 		"permissions": g.Permissions})
 }
@@ -865,7 +865,7 @@ func (g *GitHub) checkJWT(r *http.Request) bool {
 func (g *GitHub) serveApp(w http.ResponseWriter, r *http.Request, path string) {
 	switch {
 	case r.Method == http.MethodGet && path == "/app":
-		g.json(w, r, map[string]any{"id": g.AppID, "slug": g.Slug, "name": cmpOr(g.Name, "OakAssistant test"), "permissions": g.Permissions})
+		g.json(w, r, map[string]any{"id": g.AppID, "slug": g.Slug, "name": cmp.Or(g.Name, "OakAssistant test"), "permissions": g.Permissions})
 	case r.Method == http.MethodGet && path == "/app/installations":
 		items := make([]any, 0, len(g.inst))
 		for _, in := range g.inst {
@@ -1042,7 +1042,7 @@ func (g *GitHub) serveRepo(c *ghCtx) {
 	case len(p) == 0 && m == http.MethodGet:
 		if g.need(c, "metadata", "read") {
 			g.json(c.w, c.r, map[string]any{"full_name": r.owner + "/" + r.name, "private": r.private,
-				"default_branch": cmpOr(r.defaultBranch, "main")})
+				"default_branch": cmp.Or(r.defaultBranch, "main")})
 		}
 	case len(p) >= 2 && p[0] == "branches" && m == http.MethodGet:
 		if !g.need(c, "contents", "read") {
@@ -1204,7 +1204,7 @@ func (g *GitHub) issueJSON(r *ghRepo, is *GHIssue) map[string]any {
 }
 
 func (g *GitHub) pullJSON(r *ghRepo, p *GHPull) map[string]any {
-	base := map[string]any{"ref": cmpOr(p.BaseRef, "main"), "sha": p.BaseSHA, "repo": map[string]string{"full_name": r.owner + "/" + r.name}}
+	base := map[string]any{"ref": cmp.Or(p.BaseRef, "main"), "sha": p.BaseSHA, "repo": map[string]string{"full_name": r.owner + "/" + r.name}}
 	headRepo := r.owner + "/" + r.name
 	if p.Fork {
 		headRepo = "someone/" + r.name
@@ -1223,7 +1223,7 @@ func (g *GitHub) pullJSON(r *ghRepo, p *GHPull) map[string]any {
 	}
 	return map[string]any{"number": p.Number, "title": p.Title, "state": p.State, "draft": p.Draft, "merged_at": merged,
 		"body": p.Body, "user": map[string]string{"login": p.User, "type": userType(p.User)}, "labels": labels,
-		"head": map[string]any{"ref": cmpOr(p.HeadRef, "feature"), "sha": p.HeadSHA, "repo": map[string]string{"full_name": headRepo}},
+		"head": map[string]any{"ref": cmp.Or(p.HeadRef, "feature"), "sha": p.HeadSHA, "repo": map[string]string{"full_name": headRepo}},
 		"base": base, "requested_reviewers": reviewers,
 		"html_url":   fmt.Sprintf("https://github.test/%s/%s/pull/%d", r.owner, r.name, p.Number),
 		"created_at": p.CreatedAt, "updated_at": p.UpdatedAt}
@@ -1259,7 +1259,7 @@ func since(r *http.Request) time.Time {
 func (g *GitHub) listIssues(c *ghCtx, r *ghRepo) {
 	q := c.r.URL.Query()
 	s := since(c.r)
-	state := cmpOr(q.Get("state"), "open")
+	state := cmp.Or(q.Get("state"), "open")
 	all := slices.Collect(maps.Values(r.issues))
 	if creator := q.Get("creator"); creator != "" {
 		all = slices.DeleteFunc(all, func(is *GHIssue) bool { return !strings.EqualFold(is.User, creator) })
@@ -1424,13 +1424,6 @@ func (g *GitHub) searchIssues(c *ghCtx) {
 	g.json(c.w, c.r, map[string]any{"total_count": len(items), "incomplete_results": false, "items": page})
 }
 
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
 // listPulls honours state, sort=updated and the head (owner:branch) and
 // base filters.
 func (g *GitHub) listPulls(c *ghCtx, r *ghRepo) {
@@ -1444,13 +1437,13 @@ func (g *GitHub) listPulls(c *ghCtx, r *ghRepo) {
 	items := []any{}
 	headOwner, headRef, _ := strings.Cut(q.Get("head"), ":")
 	for _, p := range all {
-		if q.Get("state") != "all" && cmpOr(q.Get("state"), "open") != p.State {
+		if q.Get("state") != "all" && cmp.Or(q.Get("state"), "open") != p.State {
 			continue
 		}
-		if q.Get("head") != "" && (p.Fork || !strings.EqualFold(headOwner, r.owner) || cmpOr(p.HeadRef, "feature") != headRef) {
+		if q.Get("head") != "" && (p.Fork || !strings.EqualFold(headOwner, r.owner) || cmp.Or(p.HeadRef, "feature") != headRef) {
 			continue
 		}
-		if q.Get("base") != "" && cmpOr(p.BaseRef, "main") != q.Get("base") {
+		if q.Get("base") != "" && cmp.Or(p.BaseRef, "main") != q.Get("base") {
 			continue
 		}
 		items = append(items, g.pullJSON(r, p))

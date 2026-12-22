@@ -105,7 +105,7 @@
 //     save's transaction).
 //   - runs: one per run, with the dedupe key (unique), state, the
 //     condition's stored answers, the template data the run started with
-//     (item, event, and the forge event), how it ended (outcome, reason,
+//     (item, event), how it ended (outcome, reason,
 //     step, event, row) and the finally state.
 //   - run_steps: one per step execution, keyed by run, path and iteration
 //     (unique). It holds outputs, outcome, preview, the step's claim, the

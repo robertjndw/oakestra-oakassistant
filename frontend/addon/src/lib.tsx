@@ -1,6 +1,7 @@
-import { cn, focusRingClassName, formatDateTime, formatRelativeTime, StatusBadge, type StatusTone } from '@oakestra/ui';
+import { cn, focusRingClassName, formatDateTime, formatRelativeTime, plural, StatusBadge, type StatusTone } from '@oakestra/ui';
 
-import { type Cases, type Decisions, fieldOf, type Job, type JobState, type Match, type Preview, type RunState, type RunStepState } from './api';
+import { type Cases, type Decisions, fieldOf, type Job, type JobState, type Match, type Preview, type RunState, type RunStepState, type StepUsage } from './api';
+import { upperFirst } from './values';
 
 export { fieldOf };
 
@@ -47,26 +48,27 @@ export function formatDuration(ms: number): string {
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 export const formatCount = (n: number): string => (n < 1000 ? String(n) : compact.format(n));
 
+type UsageCounts = Pick<StepUsage, 'turns_used' | 'max_turns' | 'tokens_used' | 'token_ceiling'>;
+
 /**
- * "39/80 turns, 706.8K tokens", or with `ceiling` "706.8K/5.8M tokens". A turn is one model call of
- * the agent (`llm_usage.steps` on the wire). Null while nothing is known, so callers pick their own
+ * "39/80 turns, 706.8K/5.8M tokens". A turn is one model call of the agent. Null while nothing is known, so callers pick their own
  * placeholder. Turns stay 0 until the runner delivered a result, and a job that never launched has no
  * limits; each part is left out then rather than shown as "0/80".
  */
-export function usageLine(job: Pick<Job, 'llm_usage' | 'limits'>, ceiling = false): string | null {
-  const { steps, prompt_tokens, completion_tokens } = job.llm_usage;
-  const tokens = prompt_tokens + completion_tokens;
+export function usageLine({ turns_used: turns, max_turns: maxTurns, tokens_used: tokens, token_ceiling: ceiling }: UsageCounts): string | null {
   const parts: string[] = [];
-  if (steps > 0) {
-    const limit = job.limits?.max_steps;
-    parts.push(limit ? `${steps}/${limit} ${limit === 1 ? 'turn' : 'turns'}` : `${steps} ${steps === 1 ? 'turn' : 'turns'}`);
-  }
-  if (tokens > 0) {
-    const max = job.limits?.token_ceiling;
-    parts.push(ceiling && max ? `${formatCount(tokens)}/${formatCount(max)} tokens` : `${formatCount(tokens)} tokens`);
-  }
+  if (turns > 0) parts.push(maxTurns ? `${turns}/${plural(maxTurns, 'turn')}` : plural(turns, 'turn'));
+  if (tokens > 0) parts.push(ceiling ? `${formatCount(tokens)}/${formatCount(ceiling)} tokens` : `${formatCount(tokens)} tokens`);
   return parts.length > 0 ? parts.join(', ') : null;
 }
+
+/** A job's usage as a run's step rows carry it. */
+export const jobUsage = ({ llm_usage: used, limits }: Pick<Job, 'llm_usage' | 'limits'>): UsageCounts => ({
+  turns_used: used.steps,
+  max_turns: limits?.max_steps ?? 0,
+  tokens_used: used.prompt_tokens + used.completion_tokens,
+  token_ceiling: limits?.token_ceiling ?? 0,
+});
 
 /**
  * The runner kits behind the agent step types, named by the step types that use them for the Models
@@ -234,7 +236,7 @@ export function decidedFields(decisions: Decisions): string {
   const names = DECIDED_FIELDS.filter(([key]) => decisions[key] !== undefined).map(([, name]) => name);
   if (names.length === 0) return 'Nothing';
   const text = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return upperFirst(text);
 }
 
 /** A decision model often answers in milliseconds, which a seconds format would show as "0.0 s". */
@@ -265,8 +267,6 @@ export function formatOffset(ms: number): string {
   if (minutes < 60) return `+${minutes}:${s}`;
   return `+${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${s}`;
 }
-
-export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 /** What a preview is called; a kind not listed here is a comment. */
 export const PREVIEW_TITLES: Record<string, string> = {
@@ -338,10 +338,9 @@ const STEP_STATE_TONES: Record<string, StatusTone> = {
 };
 
 export function StepStateBadge({ state }: { state: RunStepState }) {
-  const text = state.charAt(0).toUpperCase() + state.slice(1);
   return (
     <StatusBadge tone={STEP_STATE_TONES[state] ?? 'neutral'} pulse={state === 'running'}>
-      {text}
+      {upperFirst(state)}
     </StatusBadge>
   );
 }

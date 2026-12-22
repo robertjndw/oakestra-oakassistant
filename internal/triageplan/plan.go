@@ -149,7 +149,7 @@ func Build(ctx context.Context, fg forge.Forge, repo forge.Repo, number int, opt
 			what = "only the labels the decision model rated at least that likely, and no assignee or issue type"
 		}
 		p.Notes = append(p.Notes, fmt.Sprintf("Confidence %s is below the threshold of %s, so the triage offers %s.",
-			issuekit.Percent(res.Confidence), issuekit.Percent(p.Threshold), what))
+			kit.Percent(res.Confidence), kit.Percent(p.Threshold), what))
 		return p, nil
 	}
 	switch {
