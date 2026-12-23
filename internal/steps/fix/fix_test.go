@@ -249,6 +249,15 @@ func TestPostStatus(t *testing.T) {
 			t.Errorf("comment =\n%s", planBody(f, is.Number))
 		}
 	})
+	t.Run("dry run after the plan was shown", func(t *testing.T) {
+		f, env, _ := setup(t)
+		env.Run.DryRun = true
+		res, err := post(t, env, map[string]any{"status": "building", "posted": "done"}, nil)
+		if err != nil || res.Preview == nil || res.Preview.Body != fixplan.StatusBuilding() || strings.Contains(res.Note, "deleted") ||
+			!strings.Contains(res.Note, "Dry run") || f.Calls("UpsertComment") != 0 {
+			t.Errorf("err %v, preview %+v, note %q", err, res.Preview, res.Note)
+		}
+	})
 	t.Run("dry run", func(t *testing.T) {
 		f, env, _ := setup(t)
 		env.Run.DryRun = true

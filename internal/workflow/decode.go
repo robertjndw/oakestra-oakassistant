@@ -284,12 +284,12 @@ func IsSettingField(field string) bool {
 }
 
 func (d *decoder) match(v any, path, kind string) Match {
-	keys := []string{"event", "command", "of", "from", "early", "if"}
+	keys := []string{"event", "command", "of", "from", "by", "early", "if"}
 	switch kind {
 	case matchTrigger:
 		keys = []string{"id", "event", "command", "on", "from", "once_per", "if", "with"}
 	case matchEvent:
-		keys = []string{"event", "command", "on", "from", "once_per", "if"}
+		keys = []string{"event", "command", "on", "from", "by", "once_per", "if"}
 	}
 	m := d.object(v, path, "A matcher", keys...)
 	if m == nil {
@@ -316,6 +316,7 @@ func (d *decoder) match(v any, path, kind string) Match {
 		On:      d.str(m, "on", path),
 		Of:      d.str(m, "of", path),
 		From:    d.strings(m, "from", path),
+		By:      d.str(m, "by", path),
 		OncePer: d.str(m, "once_per", path),
 		Early:   d.boolean(m, "early", path),
 	}

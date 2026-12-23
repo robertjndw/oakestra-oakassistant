@@ -314,6 +314,26 @@ type Output struct {
 	// to the output counts, so the mark follows where the text came from
 	// and never what it says.
 	Rendered bool `json:"rendered,omitempty"`
+	// Requires ties the output to a value of a literal input (decide.ask
+	// gives yes only with kind yes_no), so Validate can refuse references to
+	// an output the step will not give.
+	Requires *Requirement `json:"requires,omitempty"`
+}
+
+// Requirement is met when the input, or its default when it is left out,
+// has the value.
+type Requirement struct {
+	Input string `json:"input"`
+	Value string `json:"value"`
+}
+
+func (r *Requirement) met(st *StepType, with map[string]any) bool {
+	v, ok := with[r.Input]
+	if !ok {
+		in, _ := st.Input(r.Input)
+		v = in.Default
+	}
+	return v == r.Value
 }
 
 // ObjectType is a named type with fields that templates and field checks
@@ -339,10 +359,11 @@ const (
 	TypeAny        = "any"
 	// TypeData is a value from outside the forge whose shape nobody vouches
 	// for: a webhook's body, an HTTP response. It can be looked into (every
-	// field of it is data again) and used as text, a number or a boolean,
-	// but never where a step decides whom it acts on or where it writes (a
-	// login, a label, a branch, a repository, an item, a command, an enum).
-	// TypeAny would allow that, which is why data is a type of its own.
+	// field of it is data again), compared in a condition, and used as text, a
+	// number or a boolean, but never where a step decides whom it acts on or
+	// where it writes (a login, a label, a branch, a repository, an item, a
+	// command, an enum). TypeAny would allow that, which is why data is a
+	// type of its own.
 	TypeData = "data"
 	// TypeFields is a trigger input that declares the fields of a form
 	// (manual.started); TypeForm is the event field holding their values,

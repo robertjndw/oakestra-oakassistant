@@ -2,7 +2,7 @@ import { Alert, AlertDescription, Button, Input, OptionSelect, Switch, Textarea 
 
 import type { Condition } from '../../api/types';
 import { lacksItem, ONCE_PER_WORDS } from '../catalog';
-import { dataAt } from '../data';
+import { dataAt, withSampleFields } from '../data';
 import { useDesigner } from '../context';
 import { withKey } from '../model';
 import { fieldProblem, whereText } from '../problems';
@@ -21,7 +21,7 @@ const KNOWN = ['name', 'description', 'triggers', 'once_per', 'if_running', 'can
 
 /** The "Only when" card alone: the same condition the workflow's panel holds, without the rest of that form around it. */
 export function ConditionPanel() {
-  const { def, catalog, readOnly, actions, problems } = useDesigner();
+  const { def, catalog, readOnly, actions, problems, samples } = useDesigner();
   return (
     <div className="oas:flex oas:flex-col oas:gap-4">
       <p className="oas:text-sm oas:text-muted-foreground">Runs that don't match are skipped before the first step.</p>
@@ -30,14 +30,14 @@ export function ConditionPanel() {
           <AlertDescription>{p.message}</AlertDescription>
         </Alert>
       ))}
-      <ConditionEditor label="Only when" headed={false} allowAsk value={def.if} readOnly={readOnly} data={dataAt(def, catalog, undefined)} onChange={(c) => actions.change(withKey(def, 'if', c), 'if')} />
+      <ConditionEditor label="Only when" headed={false} allowAsk value={def.if} readOnly={readOnly} data={withSampleFields(dataAt(def, catalog, undefined), samples)} onChange={(c) => actions.change(withKey(def, 'if', c), 'if')} />
     </div>
   );
 }
 
 /** What nothing selected shows: the workflow itself. */
 export function WorkflowPanel() {
-  const { def, catalog, readOnly, actions, problems } = useDesigner();
+  const { def, catalog, readOnly, actions, problems, samples } = useDesigner();
   const set = (key: string, value: unknown, edit?: string) => actions.change(withKey(def, key, value), edit);
   const placed = problems.general;
   const unknown = Object.keys(def).filter((k) => !KNOWN.includes(k));
@@ -60,7 +60,7 @@ export function WorkflowPanel() {
       <FieldRow label="Description" htmlFor="wf-description" error={error('description')}>
         <Textarea id="wf-description" rows={3} value={def.description ?? ''} readOnly={readOnly} onChange={(e) => set('description', e.target.value === '' ? undefined : e.target.value, 'description')} />
       </FieldRow>
-      <SettingsEditor def={def} readOnly={readOnly} onChange={(block) => set('settings', block)} />
+      <SettingsEditor def={def} readOnly={readOnly} onChange={(block, edit) => set('settings', block, edit && `settings:${edit}`)} />
       {itemless ? (
         <p className="oas:text-sm oas:text-muted-foreground">
           These triggers are about no issue or pull request, so every call, due time or form starts its own run. A step that needs a repository names it in its own repository input.
@@ -74,13 +74,13 @@ export function WorkflowPanel() {
       <FieldRow label="When a run is already going" htmlFor="wf-if-running" description={itemless ? 'Allow is the default here: every call starts its own run.' : undefined} error={error('if_running')}>
         <OptionSelect id="wf-if-running" disabled={readOnly} value={def.if_running ?? (itemless ? 'allow' : 'skip')} options={IF_RUNNING} onValueChange={(v) => set('if_running', v)} />
       </FieldRow>
-      <ConditionEditor label="Only when" allowAsk value={def.if} readOnly={readOnly} data={dataAt(def, catalog, undefined)} onChange={(c: Condition | undefined) => set('if', c, 'if')} />
+      <ConditionEditor label="Only when" allowAsk value={def.if} readOnly={readOnly} data={withSampleFields(dataAt(def, catalog, undefined), samples)} error={fieldProblem(problems.byNode.get('if'), '')} onChange={(c: Condition | undefined) => set('if', c, 'if')} />
       {itemless && def.cancel_on === undefined ? null : def.cancel_on !== undefined && !casesEditable(def.cancel_on) ? (
         <ReadOnlyValue label="Cancel the run when" value={def.cancel_on} />
       ) : (
         <>
           {itemless ? <p className="oas:text-sm oas:text-destructive">Cancel conditions match events on the run&apos;s item and these runs have none, so the server refuses them.</p> : null}
-          <CasesEditor label="Cancel the run when" kind="cancel" def={def} catalog={catalog} path={undefined} readOnly={readOnly} value={def.cancel_on} onChange={(c) => set('cancel_on', c)} />
+          <CasesEditor label="Cancel the run when" kind="cancel" def={def} catalog={catalog} path={undefined} readOnly={readOnly} value={def.cancel_on} onChange={(c, key) => set('cancel_on', c, key && `cancel_on:${key}`)} />
           {itemless && !readOnly ? (
             <Button type="button" variant="outline" size="sm" className="oas:self-start" onClick={() => set('cancel_on', undefined)}>
               Remove the cancel conditions

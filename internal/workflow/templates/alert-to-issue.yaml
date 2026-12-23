@@ -4,6 +4,11 @@
 # when so, it opens an issue and tells the team's chat about it. Nothing
 # else is written.
 #
+# The model also names what the alert is about (alert_key). While an issue
+# the workflow opened for the same key is open, a repeated alert opens no
+# other and sends no message. If your alerts carry their own id, use that as
+# the key, such as {{ event.body.groupKey }}.
+#
 # Before a service can call it, set the webhook's secret on the workflow's
 # page; the address is shown there too. The repository and the chat
 # service are settings whose values are placeholders: the workflow
@@ -35,13 +40,14 @@ steps:
     with:
       workspace: none
       prompt: |-
-        An alert was posted to the team's webhook. Decide whether a person needs to act on it. If so, write a short issue title and a description that says what happened, what is affected and what to look at first.
+        An alert was posted to the team's webhook. Decide whether a person needs to act on it. If so, write a short issue title and a description that says what happened, what is affected and what to look at first. Also give a short key for what the alert is about, such as its own id, or its rule and the machine: the same every time this alert comes again, so without dates, times or measured values.
 
         The alert: {{ event.body }}
       output:
         actionable: boolean
         title: string
         description: string
+        alert_key: string
   - id: route
     branch:
       cases:
@@ -54,8 +60,10 @@ steps:
                 repository: "{{ settings.repository }}"
                 title: "{{ steps.assess.output.title }}"
                 body: "{{ steps.assess.output.description }}"
+                key: "{{ steps.assess.output.alert_key }}"
             - id: tell
               uses: notify.send
+              if: {field: steps.issue.existing, is: false}
               with:
                 integration: "{{ settings.chat }}"
                 text: "An alert needs someone: {{ steps.issue.url }}"

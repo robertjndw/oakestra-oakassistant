@@ -48,10 +48,13 @@ const (
 	// from the task its inputs carry (the kit's prompt field) instead of
 	// the kit's own text. An older runner refuses those inputs as unknown.
 	CapabilityCustomPrompt = "custom_prompt"
+	// CapabilityRepositoryLabels: the agent kit knows the labels in its
+	// inputs. An older runner refuses them as unknown fields.
+	CapabilityRepositoryLabels = "repository_labels"
 )
 
 // Capabilities is what this package's runner announces.
-var Capabilities = []string{CapabilityWorkspaceNone, CapabilityCustomPrompt}
+var Capabilities = []string{CapabilityWorkspaceNone, CapabilityCustomPrompt, CapabilityRepositoryLabels}
 
 // HasCapability reports whether the header value lists c.
 func HasCapability(header, c string) bool {

@@ -91,7 +91,7 @@ func (*Ask) CheckInputs(with map[string]any) []steps.InputProblem {
 	}
 	about, _ := aboutText(with["about"])
 	if len(steps.Strings(with["context"])) == 0 && strings.TrimSpace(about) == "" {
-		add("about", "The question has nothing to look at: name what the server fetches under context, or place the values it is about under about.")
+		add("about", "The question has nothing to look at. Set context to what the server should fetch, or put values under about, such as {{ event.body }} for a webhook or {{ event.inputs.<field> }} for a form.")
 	}
 	return ps
 }
@@ -457,11 +457,11 @@ func Block() steps.Block {
 			{Name: "context", Type: "list<string>", Literal: true, Default: []any{}, Enum: workflow.AgentContext, MaxItems: len(workflow.AgentContext),
 				Description: "What the server fetches about the run's item for the question: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Nothing is fetched unless it is named here. Each is capped; runs without an item have none."},
 			{Name: "about", Type: workflow.TypeData,
-				Description: "Further values the question is about, usually placed with templates such as {{ steps.list.items }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. All of it is untrusted data, at most 16 KiB of it reaches the model. In a run without an item, the run's event is used when this is left out."},
+				Description: "Further values the question is about, usually placed with templates such as {{ steps.list.text }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. Treated as untrusted data and cut at 16 KiB. A question needs this or context."},
 		},
 		Outputs: []workflow.Output{
-			{Name: "yes", Type: workflow.TypeBoolean, Description: "Whether the answer is yes; only with kind yes_no."},
-			{Name: "choice", Type: workflow.TypeString, Description: "The chosen answer, spelled as in choices; only with kind choice."},
+			{Name: "yes", Type: workflow.TypeBoolean, Requires: &workflow.Requirement{Input: "kind", Value: steps.QuestionYesNo}, Description: "Whether the answer is yes; only with kind yes_no."},
+			{Name: "choice", Type: workflow.TypeString, Requires: &workflow.Requirement{Input: "kind", Value: steps.QuestionChoice}, Description: "The chosen answer, spelled as in choices; only with kind choice."},
 			{Name: "probability", Type: workflow.TypeNumber, Description: "The decision model's probability of yes, or of the chosen answer. The language model gives 1 for what it answered and 0 for no."},
 			{Name: "reason", Type: workflow.TypeString, Description: "Why, in the model's words: model text, never rendered. Empty when the model gave none (the decision model gives no reason)."},
 			{Name: "model", Type: workflow.TypeString, Description: "The name of the model that answered."},

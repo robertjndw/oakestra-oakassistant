@@ -20,6 +20,10 @@
 // (kit.AgentID). The context input names what Prepare reads about
 // the run's item from the run's repository (item, item.diff,
 // item.comments), cut to the kit's caps with a record of what was cut.
+// repository_labels adds the names and descriptions of the repository's
+// labels, fenced like the rest; the job then needs a runner that knows them
+// (jobapi.CapabilityRepositoryLabels). It is not a context entry because runs
+// without an item can use it too, if the step names a repository.
 //
 // The result schema is built from the output input (kit.CustomSchema);
 // the job API checks a result against it when it is posted, the engine

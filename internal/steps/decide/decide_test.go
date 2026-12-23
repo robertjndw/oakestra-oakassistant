@@ -320,12 +320,22 @@ func TestForgeTroubleIsReturned(t *testing.T) {
 	}
 }
 
+func TestNothingToLookAtNamesTheEvent(t *testing.T) {
+	ps := New().CheckInputs(map[string]any{"question": "Q?"})
+	if len(ps) != 1 || !strings.Contains(ps[0].Message, "{{ event.body }}") {
+		t.Errorf("problems %v", ps)
+	}
+	if in, _ := Block().Type.Input("about"); strings.Contains(in.Description, "left out") {
+		t.Errorf("about promises a default the check refuses: %s", in.Description)
+	}
+}
+
 func TestCheckInputs(t *testing.T) {
 	cases := map[string]struct {
 		with map[string]any
 		want []string // inputs with a problem
 	}{
-		"yes_no with about":        {map[string]any{"question": "Q?", "about": "{{ steps.list.items }}"}, nil},
+		"yes_no with about":        {map[string]any{"question": "Q?", "about": "{{ steps.list.text }}"}, nil},
 		"yes_no with context":      {map[string]any{"question": "Q?", "context": []any{"item"}, "threshold": 1}, nil},
 		"choice":                   {map[string]any{"question": "Q?", "kind": "choice", "choices": []any{"a", "b"}, "about": "x"}, nil},
 		"nothing to look at":       {map[string]any{"question": "Q?"}, []string{"about"}},

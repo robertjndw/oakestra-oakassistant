@@ -1,5 +1,5 @@
 import { Input, OptionSelect, Switch, Textarea } from '@oakestra/ui';
-import { useRef, useState } from 'react';
+import { type RefObject, useImperativeHandle, useRef, useState } from 'react';
 
 import { useConnections, useRepositories } from '../../api';
 
@@ -8,6 +8,7 @@ import { LabelMultiSelect, LabelSelect, useLabelSource } from '../../components/
 import { wordsOf } from '../../workflows/settings';
 import { useDesigner } from '../context';
 import { type DataGroup, SCHEMA_TYPES } from '../data';
+import { ID_PATTERN } from '../model';
 import { FieldRow, isScalar, ListRows, MapRows, ReadOnlyValue } from './controls';
 import { IntegrationSelect, isIntegrationInput } from './integration-input';
 import { SettingBound, settingOf } from './setting-bound';
@@ -75,14 +76,48 @@ function insertAt(el: HTMLInputElement | HTMLTextAreaElement | null, current: st
   return current.slice(0, at) + snippet + current.slice(end);
 }
 
-/** The text a JSON value is shown as: a template stays as typed, anything else is JSON. */
-const jsonText = (v: Json | undefined): string => (v === undefined ? '' : typeof v === 'string' && isTemplate(v) ? v : JSON.stringify(v, null, 2));
+const ONE_TEMPLATE = /^\{\{[^{}]*\}\}$/;
+
+/** Whether a text is plain text: it does not start like an object, a list or a quoted string. A template's braces do not count as an object. */
+const isPlainText = (text: string): boolean => !/^\s*(?:\[|"|\{(?!\{))/.test(text);
+
+/** What a text typed into a JSON field stands for; undefined while it is unfinished JSON. */
+export function readJson(text: string): { value: Json | undefined } | undefined {
+  const trimmed = text.trim();
+  if (trimmed === '') return { value: undefined };
+  if (ONE_TEMPLATE.test(trimmed)) return { value: trimmed };
+  try {
+    return { value: JSON.parse(text) as Json };
+  } catch {
+    return isPlainText(text) ? { value: text } : undefined;
+  }
+}
+
+/** The text a JSON value is shown as. Text needs no quotes unless it would read back as something else. */
+export function jsonText(v: Json | undefined): string {
+  if (v === undefined) return '';
+  return typeof v === 'string' && readJson(v)?.value === v ? v : JSON.stringify(v, null, 2);
+}
+
+/** Whether the caret stands inside a string of the JSON written so far. */
+function inJsonString(before: string): boolean {
+  return (before.replace(/\\./g, '').match(/"/g)?.length ?? 0) % 2 === 1;
+}
+
+/** Inserts a template at the caret, quoted where JSON needs it. An empty field or a lone template is replaced. */
+export function insertJson(text: string, snippet: string, at: number, end: number): string {
+  if (text.trim() === '' || ONE_TEMPLATE.test(text.trim())) return snippet;
+  const before = text.slice(0, at);
+  return before + (isPlainText(text) || inJsonString(before) ? snippet : JSON.stringify(snippet)) + text.slice(end);
+}
 
 /**
- * A free JSON value (an HTTP body). What is typed is kept as text until it reads as JSON; a text that is
- * one template alone is written as that string, which the server resolves to the value's own JSON type.
+ * A free JSON value (an HTTP body, or what a decision is about). Unfinished JSON is kept as a draft until it
+ * parses; plain text is stored as a string. A lone template is stored as that string, which the server
+ * resolves to the value's own JSON type.
  */
-function JsonField({ id, value, readOnly, onChange, editorRef }: { id: string; value: Json | undefined; readOnly: boolean; onChange: (next: Json | undefined) => void; editorRef: React.Ref<HTMLInputElement & HTMLTextAreaElement> }) {
+function JsonField({ id, value, readOnly, onChange, insertRef }: { id: string; value: Json | undefined; readOnly: boolean; onChange: (next: Json | undefined) => void; insertRef: RefObject<((snippet: string) => void) | null> }) {
+  const editor = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(() => jsonText(value));
   const [problem, setProblem] = useState<string>();
   const shown = jsonText(value);
@@ -93,38 +128,30 @@ function JsonField({ id, value, readOnly, onChange, editorRef }: { id: string; v
     setText(shown);
     setProblem(undefined);
   }
+  const write = (next: string) => {
+    setText(next);
+    const read = readJson(next);
+    setProblem(read ? undefined : 'This is not valid JSON yet. The last valid value is kept.');
+    if (!read) return;
+    setSeen(jsonText(read.value));
+    onChange(read.value);
+  };
+  // Insert into the draft, which may be ahead of the stored value.
+  useImperativeHandle(insertRef, () => (snippet: string) => {
+    const at = editor.current?.selectionStart ?? text.length;
+    write(insertJson(text, snippet, at, editor.current?.selectionEnd ?? at));
+  });
   return (
     <div className="oas:space-y-1">
       <Textarea
         id={id}
-        ref={editorRef}
+        ref={editor}
         rows={6}
         className="oas:font-mono oas:text-sm"
         value={text}
         readOnly={readOnly}
         aria-invalid={problem ? true : undefined}
-        onChange={(e) => {
-          const next = e.target.value;
-          setText(next);
-          if (next.trim() === '') {
-            setProblem(undefined);
-            setSeen('');
-            return onChange(undefined);
-          }
-          if (/^\{\{[^{}]*\}\}$/.test(next.trim())) {
-            setProblem(undefined);
-            setSeen(next.trim());
-            return onChange(next.trim());
-          }
-          try {
-            const parsed = JSON.parse(next) as Json;
-            setProblem(undefined);
-            setSeen(jsonText(parsed));
-            onChange(parsed);
-          } catch {
-            setProblem('This is not valid JSON yet. The last valid value is kept.');
-          }
-        }}
+        onChange={(e) => write(e.target.value)}
       />
       {problem ? <p className="oas:text-xs oas:text-destructive">{problem}</p> : null}
     </div>
@@ -139,6 +166,7 @@ export function InputControl({
   error,
   data,
   idPrefix,
+  onRenameField,
 }: {
   input: CatalogInput;
   value: Json | undefined;
@@ -148,11 +176,14 @@ export function InputControl({
   /** What a template here may read. */
   data: readonly DataGroup[];
   idPrefix: string;
+  /** Renames a field of an agent's output, together with what reads it. */
+  onRenameField?: (from: string, to: string) => void;
 }) {
   const { samples } = useDesigner();
   const source = useLabelSource();
   const id = `${idPrefix}-${input.name}`;
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const insertRef = useRef<((snippet: string) => void) | null>(null);
   const picked = modeFor(input, value);
   // Without a repository to ask (a read-only view) a label is shown as plain text, a list of them as rows.
   const mode: Mode = readOnly && picked === 'label' ? 'text' : readOnly && picked === 'labels' ? 'list' : picked;
@@ -175,7 +206,8 @@ export function InputControl({
       label={words}
       onPick={(path) => {
         const snippet = templateOf(path);
-        if (inText) onChange(insertAt(ref.current, text, snippet));
+        if (mode === 'json') insertRef.current?.(snippet);
+        else if (inText) onChange(insertAt(ref.current, text, snippet));
         else onChange(snippet);
       }}
     />
@@ -186,9 +218,9 @@ export function InputControl({
     </FieldRow>
   );
 
-  if (mode === 'json') return row(<JsonField id={id} value={value} readOnly={readOnly} onChange={onChange} editorRef={ref} />);
+  if (mode === 'json') return row(<JsonField id={id} value={value} readOnly={readOnly} onChange={onChange} insertRef={insertRef} />);
   if (mode === 'integration') return row(<IntegrationSelect id={id} input={input} value={typeof value === 'string' ? value : ''} readOnly={readOnly} onChange={onChange} />);
-  if (mode === 'readonly') return <ReadOnlyValue label={words} value={value} />;
+  if (mode === 'readonly') return <ReadOnlyValue label={words} value={value} error={error} />;
   if (mode === 'boolean') {
     return row(<Switch id={id} aria-label={words} checked={value === undefined ? input.default === true : value === true} disabled={readOnly} onCheckedChange={(on) => onChange(on)} />);
   }
@@ -234,14 +266,14 @@ export function InputControl({
   }
   if (mode === 'list') return row(<ListRows label={words} value={(value as string[] | undefined) ?? []} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(next.length === 0 ? undefined : next)} />);
   if (mode === 'schema') {
-    return row(<MapRows label={words} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} types={SCHEMA_TYPES} max={20} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
+    return row(<MapRows label={words} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} types={SCHEMA_TYPES} max={20} nameRule={(n) => (ID_PATTERN.test(n) ? undefined : 'Use lowercase letters, digits and underscores, starting with a letter.')} onRename={onRenameField} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
   }
   if (mode === 'map') return row(<MapRows label={words} value={(value as Record<string, Json> | undefined) ?? {}} readOnly={readOnly} max={input.max_items} onChange={(next) => onChange(Object.keys(next).length === 0 ? undefined : next)} />);
 
   const change = (next: string) => onChange(next === '' ? undefined : next);
   const long = input.verbatim || input.fenced || (input.max_length ?? 0) > LONG || text.includes('\n');
   const datalist = input.type === 'repository' ? 'oas-repository-options' : undefined;
-  if (!isScalar(value) && value !== undefined) return <ReadOnlyValue label={words} value={value} />;
+  if (!isScalar(value) && value !== undefined) return <ReadOnlyValue label={words} value={value} error={error} />;
   return row(
     <>
       <TemplateText

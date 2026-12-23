@@ -4,9 +4,9 @@
 //
 // It deliberately has no per-table query code. The packages that own a
 // table (named in the "Owner:" line of each table in
-// migrations/00001_init.sql) write their own small repositories against the
-// *DB handle from here. The schema and its conventions are documented in
-// that migration.
+// migrations/00001_init.sql and of each column a later migration adds) write
+// their own small repositories against the *DB handle from here. The schema
+// and its conventions are documented in 00001_init.sql.
 //
 // The driver is modernc.org/sqlite, so binaries build with CGO_ENABLED=0.
 // The database runs in WAL mode with a busy timeout, foreign keys on, and

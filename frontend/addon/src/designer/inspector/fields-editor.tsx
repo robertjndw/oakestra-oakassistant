@@ -23,10 +23,11 @@ function asSetting(name: string, d: Decl): Setting {
   return { name, type, editable: true, short: false, value: d.default ?? defaultOf(type), label: name, help: '', group: '', options };
 }
 
-function FieldEditor({ name, decl, all, readOnly, onAll }: { name: string; decl: Decl; all: Block; readOnly: boolean; onAll: (next: Block) => void }) {
+function FieldEditor({ name, decl, all, readOnly, onAll }: { name: string; decl: Decl; all: Block; readOnly: boolean; onAll: (next: Block, edit?: string) => void }) {
   const id = `field-${name}`;
   const type = typeof decl.type === 'string' ? decl.type : 'text';
-  const patch = (key: string, value: unknown) => onAll({ ...all, [name]: put(decl, key, value) });
+  // Typing in one field is one undo step; choices that are added or removed are each their own.
+  const patch = (key: string, value: unknown) => onAll({ ...all, [name]: put(decl, key, value) }, Array.isArray(value) && value.length !== (decl[key] as unknown[] | undefined)?.length ? undefined : `${name}:${key}`);
   const { error, field } = useNameDraft(name, (text) => {
     if (!NAME.test(text)) return 'Use lowercase letters, digits and underscores, starting with a letter.';
     if (text in all) return 'Another field has this name.';
@@ -101,10 +102,10 @@ function FieldEditor({ name, decl, all, readOnly, onAll }: { name: string; decl:
 }
 
 /** The form a manual trigger asks for: its fields, in the order they were written. */
-export function FieldsEditor({ value, readOnly, onChange }: { value: unknown; readOnly: boolean; onChange: (next: Record<string, Json> | undefined) => void }) {
+export function FieldsEditor({ value, readOnly, onChange }: { value: unknown; readOnly: boolean; onChange: (next: Record<string, Json> | undefined, edit?: string) => void }) {
   const raw: Block = isRecord(value) ? value : {};
   const entries = Object.entries(raw);
-  const set = (next: Block) => onChange(Object.keys(next).length === 0 ? undefined : (next as Record<string, Json>));
+  const set = (next: Block, edit?: string) => onChange(Object.keys(next).length === 0 ? undefined : (next as Record<string, Json>), edit);
   return (
     <div role="group" aria-label="Form fields" className="oas:flex oas:flex-col oas:gap-2">
       <span className="oas:text-sm oas:font-medium">Form fields</span>

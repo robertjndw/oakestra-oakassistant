@@ -2,10 +2,18 @@
 # the run's page in the dashboard before anything is written. A monitoring
 # system, or any service that can post JSON, calls the workflow's webhook;
 # the assistant reads the alert without any repository (workspace none)
-# and drafts an issue when someone has to act. The run then waits up to two
-# days with the drafted title on its page and two buttons, approved and
-# rejected; only an approval opens the issue and tells the team's chat.
-# Without an answer the run ends as cancelled with outcome timeout.
+# and drafts an issue when someone has to act. It tells the team's chat,
+# then waits up to two days for someone to press approved or rejected on the
+# run's page. Only an approval opens the issue and tells the chat. Without an
+# answer the run ends as cancelled with outcome timeout.
+#
+# If your server has OAS_DASHBOARD_URL set, you can add {{ run.url }} to the
+# first message to link the run's page. Without that setting the link is
+# missing and the message would be skipped.
+#
+# The model also names what the alert is about (alert_key). While an issue
+# the workflow opened for the same key is open, an approval points to it
+# instead of opening another.
 #
 # Before a service can call it, set the webhook's secret on the workflow's
 # page; the address is shown there too. The repository and the chat
@@ -14,8 +22,7 @@
 #
 # The alert's body is data from outside: the model sees it fenced, the
 # dashboard shows the drafted title as plain text, and the issue's text
-# goes through the same defusing as every comment. The note an admin may
-# give with the answer is added to the chat message, defused the same way.
+# goes through the same defusing as every comment.
 name: Alert to issue, approved
 description: Drafts an issue from each alert posted to a webhook and opens it once an admin approves it on the run's page.
 settings:
@@ -38,19 +45,25 @@ steps:
     with:
       workspace: none
       prompt: |-
-        An alert was posted to the team's webhook. Decide whether a person needs to act on it. If so, write a short issue title and a description that says what happened, what is affected and what to look at first.
+        An alert was posted to the team's webhook. Decide whether a person needs to act on it. If so, write a short issue title and a description that says what happened, what is affected and what to look at first. Also give a short key for what the alert is about, such as its own id, or its rule and the machine: the same every time this alert comes again, so without dates, times or measured values.
 
         The alert: {{ event.body }}
       output:
         actionable: boolean
         title: string
         description: string
+        alert_key: string
   - id: route
     branch:
       cases:
         - name: actionable
           if: {field: steps.assess.output.actionable, is: true}
           steps:
+            - id: ask
+              uses: notify.send
+              with:
+                integration: "{{ settings.chat }}"
+                text: "An alert came in and an issue is drafted: {{ steps.assess.output.title }}. Approve or reject it on the run's page in the dashboard within two days; without an answer nothing is opened."
             - id: approve
               wait:
                 message: "Open an issue titled: {{ steps.assess.output.title }}"
@@ -65,6 +78,7 @@ steps:
                 repository: "{{ settings.repository }}"
                 title: "{{ steps.assess.output.title }}"
                 body: "{{ steps.assess.output.description }}"
+                key: "{{ steps.assess.output.alert_key }}"
             - id: tell
               uses: notify.send
               with:

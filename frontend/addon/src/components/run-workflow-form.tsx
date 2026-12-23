@@ -1,4 +1,6 @@
 import {
+  Alert,
+  AlertDescription,
   Button,
   DisabledReason,
   DialogFooter,
@@ -15,6 +17,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from '@oakestra/ui';
+import { InfoIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { type Catalog, type Match, type Repository, type RunDetail, useRepositories, useStartRun, useWorkflowCatalog, useWorkflows, type Workflow, type WorkflowDefinition } from '../api';
@@ -73,6 +76,16 @@ export function DryRunSwitch({ id, checked, onCheckedChange, locked = false, cla
   );
 }
 
+/** Shown when the page has unsaved edits: a run always takes the saved version. */
+export function SavedVersionNote({ version }: { version: number }) {
+  return (
+    <Alert variant="info">
+      <InfoIcon aria-hidden />
+      <AlertDescription>You have unsaved changes. This runs the saved version {version}.</AlertDescription>
+    </Alert>
+  );
+}
+
 /** Starts one run of a workflow by hand on an issue or pull request. */
 export function RunWorkflowForm({
   idPrefix,
@@ -81,6 +94,7 @@ export function RunWorkflowForm({
   forceDryRun = false,
   submitLabel = 'Start run',
   autoFocusNumber = false,
+  initial,
   onStarted,
   onCancel,
 }: {
@@ -94,6 +108,8 @@ export function RunWorkflowForm({
   submitLabel?: string;
   /** Puts the cursor in the number field; for a form that is the point of its dialog. */
   autoFocusNumber?: boolean;
+  /** An issue picked elsewhere, to start from. */
+  initial?: { repositoryId: string; number: number };
   onStarted: (run: RunDetail) => void;
   onCancel?: () => void;
 }) {
@@ -103,9 +119,9 @@ export function RunWorkflowForm({
   const catalog = useWorkflowCatalog();
   const start = useStartRun();
   const [workflow, setWorkflow] = useState(workflowId ?? '');
-  const [repository, setRepository] = useState('');
-  const [kind, setKind] = useState<ItemKind>();
-  const [number, setNumber] = useState('');
+  const [repository, setRepository] = useState(initial?.repositoryId ?? '');
+  const [kind, setKind] = useState<ItemKind | undefined>(initial ? 'issue' : undefined);
+  const [number, setNumber] = useState(initial ? String(initial.number) : '');
   const [dryRun, setDryRun] = useState(true);
   const [localError, setLocalError] = useState<{ field: string; message: string }>();
   const id = (field: string) => `${idPrefix}-${field}`;

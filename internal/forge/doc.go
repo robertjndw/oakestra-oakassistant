@@ -52,6 +52,8 @@
 // bot's own issue carrying it in a bounded, newest-first listing (never the
 // lagging search), so a retry after a crash returns the first issue.
 // NewIssue.Validate keeps callers' text from carrying a marker of its own.
+// NewIssue.KeyMarker is a second hidden line that callers search open issues
+// for themselves; adapters only write it (NewIssue.MarkedBody).
 // ChangedLines, RangeInHunk and ReviewBody are shared
 // by implementations and step types so inline comments are checked and
 // folded the same way everywhere. ChangedLines records each new-side line
@@ -89,7 +91,10 @@
 // for a backfill) and DefaultBranch (name and head SHA, to pin a
 // checkout). ParseCodeowners reads a CODEOWNERS file the way GitHub
 // matches it (last matching line wins, teams and emails skipped) for the
-// user owners of a path.
+// user owners of a path; PathPattern is one such pattern on its own.
+//
+// Issues and pull requests carry their assignees and when they were closed
+// or merged (ClosedAt, MergedAt); a platform that lacks one leaves it empty.
 //
 // ParseCommand and CanCommand are the comment command hook: a command
 // counts only at the start of a line outside code fences, and only from a

@@ -216,6 +216,11 @@ func (e *Engine) startBackfill(ctx context.Context, w Workflow, repo forge.Repos
 	var id string
 	err := e.tx(ctx, "backfill-run", func(tx *sql.Tx) error {
 		id = ""
+		if open, err := stillOpen(ctx, tx, w.ID, req.DryRun); err != nil {
+			return err
+		} else if !open {
+			return errClosed
+		}
 		if !req.DryRun {
 			var oid, cur string
 			err := tx.QueryRowContext(ctx, `SELECT id, state FROM runs WHERE dedupe_key = ?`, nr.key).Scan(&oid, &cur)

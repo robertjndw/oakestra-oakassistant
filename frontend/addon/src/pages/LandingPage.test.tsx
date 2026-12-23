@@ -49,6 +49,11 @@ describe('the first address', () => {
     expect(screen.getByLabelText('Where').textContent).toBe(`${base}/setup`);
   });
 
+  it('names the step that needs attention in the banner', async () => {
+    open(() => setupFixture({ oakestra: 'done', public_url: 'failing', llm_endpoint: 'done' }));
+    expect(await screen.findByText(/^Setup: 2\/5 steps done\. ".+" needs attention\.$/)).toBeInTheDocument();
+  });
+
   it('goes to the workflows when the checklist cannot be read, and asks for it only a few times', async () => {
     const backend = open(() => json({ error: { code: 'not_found', message: 'Not found.' } }, { status: 404 }));
     expect((await screen.findByLabelText('Where', {}, { timeout: 10_000 })).textContent).toBe(`${base}/workflows`);

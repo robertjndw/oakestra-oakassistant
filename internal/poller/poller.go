@@ -243,6 +243,7 @@ func (p *Poller) poll(ctx context.Context, r forge.Repository) error {
 	run := &run{p: p, r: r, f: f, st: st, log: log}
 	baselining := st.Version != stateVersion
 	err = run.do(ctx)
+	run.settleSkips(ctx)
 	if po, ok := p.o.Sink.(PollObserver); ok && err == nil && !baselining {
 		run.observe(ctx, po)
 	}
@@ -384,6 +385,8 @@ type run struct {
 	asked     []string
 	truncated bool
 	warning   string
+	// skips are the events a cap on automatic runs dropped in this poll.
+	skips []skip
 }
 
 // warn adds a sentence to the poll's warning.
@@ -393,6 +396,20 @@ func (x *run) warn(msg string) {
 		x.warning += " "
 	}
 	x.warning += msg
+}
+
+// settleSkips adds the poll's skips to the warning and stores them, also for
+// a poll that failed later: the skipped events do not come again.
+func (x *run) settleSkips(ctx context.Context) {
+	if len(x.skips) == 0 {
+		return
+	}
+	x.warn(skipText(x.skips))
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := x.p.saveCapSkips(ctx, x.r.ID, x.skips, x.p.o.Now()); err != nil {
+		x.log.Error("poller: saving the skipped triggers failed", "err", err)
+	}
 }
 
 func (x *run) do(ctx context.Context) error {
@@ -450,15 +467,15 @@ func (x *run) baseline(ctx context.Context) error {
 }
 
 // deliver hands events to the sink in order and stops at the first error.
-// An event the sink skipped adds its reason to the warning; one that keeps
+// An event the sink skipped is kept for settleSkips; one that keeps
 // failing is skipped after MaxRedeliveries attempts.
 func (x *run) deliver(ctx context.Context, evs []forge.Event) error {
 	for _, ev := range evs {
 		err := x.p.o.Sink.Handle(ctx, x.r, ev)
 		key := string(ev.Kind) + "|" + strconv.Itoa(ev.Subject.Number) + "|" + ev.TriggerID()
-		if skip, ok := errors.AsType[*forge.SkippedEvent](err); ok {
+		if se, ok := errors.AsType[*forge.SkippedEvent](err); ok {
 			x.p.delivered(x.r.ID, key)
-			x.warn(skip.Reason)
+			x.skips = append(x.skips, skip{ev.Subject.Number, se.Reason})
 			continue
 		}
 		if err == nil {

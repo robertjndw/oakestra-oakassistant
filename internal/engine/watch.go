@@ -217,7 +217,11 @@ func (e *Engine) watchThumbsUp(ctx context.Context, fg forge.Forge, repo forge.R
 		}
 		rec := watchedRecord(st, "comment.thumbs_up", re.Login)
 		tid := fmt.Sprintf("%s/comment.thumbs_up:%d:%s:%d", repo.ID, w.Watch.CommentID, strings.ToLower(re.Login), store.Millis(re.At))
-		return e.consumeWait(ctx, st, row, outcome, rec, tid, nil)
+		// An earlier wait of the run may have taken this one; go on to the
+		// next person's.
+		if taken, err := e.consumeWait(ctx, st, row, outcome, rec, tid, nil); err != nil || taken {
+			return taken, err
+		}
 	}
 	return false, nil
 }

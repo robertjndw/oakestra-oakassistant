@@ -194,7 +194,19 @@ func (f *Fake) UpdateIssue(r forge.Repo, n int, fn func(*forge.Issue)) forge.Iss
 	}
 	fn(is)
 	is.UpdatedAt = f.tick()
+	is.ClosedAt = closedAt(is.State == forge.StateClosed, is.ClosedAt, is.UpdatedAt)
 	return *is
+}
+
+// closedAt keeps the first close time and clears it on reopening.
+func closedAt(closed bool, before, now time.Time) time.Time {
+	switch {
+	case !closed:
+		return time.Time{}
+	case before.IsZero():
+		return now
+	}
+	return before
 }
 
 // AddPull opens a pull request. Number, State, URL and the timestamps are
@@ -235,6 +247,8 @@ func (f *Fake) UpdatePull(r forge.Repo, n int, fn func(*forge.PullRequest)) forg
 	}
 	fn(p)
 	p.UpdatedAt = f.tick()
+	p.ClosedAt = closedAt(p.State == forge.StateClosed, p.ClosedAt, p.UpdatedAt)
+	p.MergedAt = closedAt(p.Merged, p.MergedAt, p.UpdatedAt)
 	return *p
 }
 
@@ -1107,7 +1121,7 @@ func (f *Fake) CreateIssue(_ context.Context, r forge.Repo, n forge.NewIssue) (f
 	}
 	rs.number++
 	now := f.tick()
-	is := &forge.Issue{Number: rs.number, Title: n.Title, Body: forge.WithMarker(n.Marker, n.Body), State: forge.StateOpen,
+	is := &forge.Issue{Number: rs.number, Title: n.Title, Body: n.MarkedBody(), State: forge.StateOpen,
 		Author: f.self, Labels: append([]string{}, n.Labels...), Assignees: []string{},
 		URL: fmt.Sprintf("https://forge.test/%s/issues/%d", r, rs.number), CreatedAt: now, UpdatedAt: now}
 	rs.issues[is.Number] = is
@@ -1144,10 +1158,7 @@ func (f *Fake) fieldsOf(rs *repoState, s forge.Subject) (labels, assignees *[]st
 	}
 	if s.Pull {
 		p := rs.pulls[s.Number]
-		// Pull requests carry no assignees in forge.PullRequest; keep a
-		// throwaway list so SetAssignees still succeeds.
-		var none []string
-		return &p.Labels, &none, func() { p.UpdatedAt = f.tick() }, nil
+		return &p.Labels, &p.Assignees, func() { p.UpdatedAt = f.tick() }, nil
 	}
 	is := rs.issues[s.Number]
 	return &is.Labels, &is.Assignees, func() { is.UpdatedAt = f.tick() }, nil
@@ -1294,6 +1305,7 @@ func cloneIssue(is forge.Issue) forge.Issue {
 func clonePull(p forge.PullRequest) forge.PullRequest {
 	p.Title, p.Body = forge.ClipText(p.Title, forge.MaxTextBytes), forge.ClipText(p.Body, forge.MaxTextBytes)
 	p.Labels = append([]string{}, p.Labels...)
+	p.Assignees = append([]string{}, p.Assignees...)
 	p.RequestedReviewers = slices.Clone(p.RequestedReviewers)
 	return p
 }

@@ -1,6 +1,6 @@
-import type { Match, RepositoryTrigger, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
+import type { Json, Match, RepositoryTrigger, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
 import type { FlowEdge, Slot } from './layout';
-import { definitionReads, rewriteDefinition, rewriteStep, stepReads } from './refs';
+import { definitionReads, outputField, rewriteDefinition, rewriteStep, stepIds, stepReads } from './refs';
 import { isRecord } from '../values';
 
 // Every function here is pure: it returns a new definition that shares what it did not touch, and
@@ -33,6 +33,17 @@ export function parsePath(path: string): Seg[] | undefined {
     else segs.push(m[1]!);
   }
   return segs.length > 0 && formatPath(segs) === path ? segs : undefined;
+}
+
+/** The longest start of a problem's path that reads as one: keys of a map or a JSON value may hold any character. */
+export function parsePathStart(path: string): Seg[] | undefined {
+  let end = path.length;
+  while (end > 0) {
+    const segs = parsePath(path.slice(0, end));
+    if (segs) return segs;
+    end = Math.max(path.lastIndexOf('.', end - 1), path.lastIndexOf('[', end - 1));
+  }
+  return undefined;
 }
 
 export function formatPath(segs: readonly Seg[]): string {
@@ -343,7 +354,7 @@ export function duplicateStep(def: WorkflowDefinition, path: string): { definiti
     for (const c of childLists(step, at)) c.steps.forEach((s, i) => visit(s, `${c.path}[${i}]`));
   };
   visit(copy, path);
-  const fixed = rewriteStep(copy, (id) => renamed.get(id));
+  const fixed = rewriteStep(copy, stepIds((id) => renamed.get(id)));
   const list = formatPath(segs.slice(0, -1));
   const index = (segs[segs.length - 1] as number) + 1;
   const definition = insertStep(def, list, index, fixed);
@@ -357,7 +368,17 @@ export function renameStep(def: WorkflowDefinition, path: string, to: string): W
   if (from === to) return def;
   if (usedIds(def).has(to)) return undefined;
   const named = updateStep(def, path, (s) => ({ ...s, id: to }));
-  return named && (from === undefined ? named : rewriteDefinition(named, (id) => (id === from ? to : undefined)));
+  return named && (from === undefined ? named : rewriteDefinition(named, stepIds((id) => (id === from ? to : undefined))));
+}
+
+/** Renames a field of an agent's output (a key of its `input`) in place, along with every reference to it. */
+export function renameOutputField(def: WorkflowDefinition, path: string, input: string, from: string, to: string): WorkflowDefinition | undefined {
+  const step = stepAt(def, path);
+  const fields = step?.with?.[input];
+  if (!isRecord(fields) || !(from in fields) || to in fields) return undefined;
+  const renamed = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k === from ? to : k, v]));
+  const next = updateStep(def, path, (s) => ({ ...s, with: { ...s.with, [input]: renamed as Json } }));
+  return next && (step?.id ? rewriteDefinition(next, outputField(step.id, from, to)) : next);
 }
 
 const isAncestor = (ancestor: readonly Seg[], of: readonly Seg[]) => ancestor.length < of.length && startsWith(of, ancestor);
@@ -445,11 +466,46 @@ export function removalImpact(def: WorkflowDefinition, path: string): Impact[] {
     .filter((i) => i.readBy.length > 0);
 }
 
+type RunKind = 'item' | 'itemless';
+
+/** What the server fills in for each kind of workflow; it writes them into every definition it returns. */
+const RUN_DEFAULTS: Record<RunKind, { once_per: string; if_running: string }> = {
+  item: { once_per: 'item', if_running: 'skip' },
+  itemless: { once_per: 'event', if_running: 'allow' },
+};
+
+/**
+ * Whether runs are about an issue or pull request. Without triggers this is read from the defaults the
+ * last ones left: a once_per that needs an item, or both defaults of a workflow without one.
+ */
+function runKind(def: WorkflowDefinition): RunKind | undefined {
+  const triggers = def.triggers ?? [];
+  if (triggers.length > 0) return triggers.some((t) => repositoryOf(t)) ? 'item' : 'itemless';
+  if (def.once_per === 'item' || def.once_per === 'head') return 'item';
+  const { once_per, if_running } = RUN_DEFAULTS.itemless;
+  return def.once_per === once_per && def.if_running === if_running ? 'itemless' : undefined;
+}
+
+/**
+ * When the triggers of `next` change the kind of run, drops the once_per and if_running that still hold the
+ * old kind's defaults, so the server fills in the new ones. What the author chose stays, except a once_per
+ * that needs an item where there is none.
+ */
+function withRunDefaults(before: WorkflowDefinition, next: WorkflowDefinition): WorkflowDefinition {
+  const from = runKind(before);
+  const to = (next.triggers ?? []).length > 0 ? runKind(next) : from;
+  if (from === undefined || from === to) return next;
+  let out = next;
+  if (out.once_per === RUN_DEFAULTS[from].once_per || (to === 'itemless' && out.once_per === 'head')) out = withKey(out, 'once_per', undefined);
+  if (out.if_running === RUN_DEFAULTS[from].if_running) out = withKey(out, 'if_running', undefined);
+  return out;
+}
+
 /** Adds a trigger at `index` of the list. */
 export function insertTrigger(def: WorkflowDefinition, index: number, trigger: Trigger): WorkflowDefinition | undefined {
   const list = def.triggers ?? [];
   if (!Number.isInteger(index) || index < 0 || index > list.length) return undefined;
-  return { ...def, triggers: [...list.slice(0, index), trigger, ...list.slice(index)] };
+  return withRunDefaults(def, { ...def, triggers: [...list.slice(0, index), trigger, ...list.slice(index)] });
 }
 
 export function updateTrigger(def: WorkflowDefinition, index: number, fn: (trigger: Trigger) => Trigger): WorkflowDefinition | undefined {
@@ -460,7 +516,7 @@ export function updateTrigger(def: WorkflowDefinition, index: number, fn: (trigg
 
 export function removeTrigger(def: WorkflowDefinition, index: number): WorkflowDefinition | undefined {
   const list = def.triggers ?? [];
-  return index >= 0 && index < list.length ? { ...def, triggers: list.filter((_t, i) => i !== index) } : undefined;
+  return index >= 0 && index < list.length ? withRunDefaults(def, { ...def, triggers: list.filter((_t, i) => i !== index) }) : undefined;
 }
 
 /** The repository block of a trigger, with both lists present even where the server left one out. */

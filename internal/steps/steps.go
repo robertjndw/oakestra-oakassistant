@@ -117,8 +117,13 @@ type Info struct {
 	Path string
 	Uses string
 	// Iteration is loop.index of the innermost repeat around the step, 0
-	// outside any.
+	// outside any. For display only.
 	Iteration int
+	// IterationPath is unique across nested repeats ("1.0": the first inner
+	// round of the second outer one), "0" outside any repeat. Markers and
+	// idempotency keys use it, because Iteration repeats in every outer
+	// round.
+	IterationPath string
 	// Attempt counts the manual retries of the step, from 1.
 	Attempt int
 }

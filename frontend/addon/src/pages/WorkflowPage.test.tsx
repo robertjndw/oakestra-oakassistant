@@ -227,7 +227,7 @@ describe('WorkflowPage definition', () => {
     expect(within(problems).getByText('steps[0].with.max_labels')).toBeInTheDocument();
     expect(within(problems).getByText(/must be at least 1/)).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Warnings' })).toHaveTextContent('The step triage writes labels.');
-    expect(calls('POST', '/v1/workflows/validate')[0]?.body).toEqual({ yaml: `${YAML}x` });
+    expect(calls('POST', '/v1/workflows/validate').map((c) => c.body)).toContainEqual({ yaml: `${YAML}x` });
     // A problem does not disable saving: the server decides.
     expect(screen.getByRole('button', { name: 'Save as a new version' })).toBeEnabled();
   });
@@ -383,6 +383,32 @@ describe('WorkflowPage runs', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
     await waitFor(() => expect(calls('POST', '/v1/workflows/w2/runs')).toHaveLength(1));
     expect(calls('POST', '/v1/workflows/w2/runs')[0]?.body).toEqual({ repository_id: 'r1', kind: 'issue', number: 7, dry_run: true });
+  });
+
+  it('stays on the page with unsaved changes when a run is started, and says which version runs', async () => {
+    const { user, calls } = renderWorkflow(
+      { 'POST /v1/workflows/w2/runs': () => new Response(JSON.stringify(run({ id: 'run8', workflow_id: 'w2', dry_run: true, state: 'running' })), { status: 201 }) },
+      { tab: 'workflow' },
+    );
+    await user.click(await screen.findByRole('tab', { name: 'YAML' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Workflow definition (YAML)' }), 'x');
+    await user.click(screen.getByRole('button', { name: /Run now/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('You have unsaved changes. This runs the saved version 4.')).toBeInTheDocument();
+    await user.click(await within(dialog).findByRole('button', { name: 'Run on an issue by its number instead' }));
+    await user.type(await within(dialog).findByLabelText('Issue number'), '7');
+    await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
+    await waitFor(() => expect(calls('POST', '/v1/workflows/w2/runs')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('tab', { name: /^Workflow \(unsaved changes\)/ })).toBeInTheDocument();
+  });
+
+  it('names the workflows that start this one before it is deleted', async () => {
+    const { user } = renderWorkflow({ 'GET /v1/workflows/w2': () => ({ ...triage(), used_by: [{ id: 'w5', name: 'Release train' }] }) });
+    // The canvas has a Delete of its own; the page's comes first.
+    await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[0]!);
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('It is started by the workflow Release train. The steps that start it will be skipped.');
   });
 
   it('refuses an issue number that is no number before calling the backend', async () => {

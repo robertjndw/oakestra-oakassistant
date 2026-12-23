@@ -31,6 +31,9 @@ type incoming struct {
 	// rerun lets it start a failed run under the same key again although
 	// it is not a command (catalog Rerun).
 	rerun bool
+	// itemAuthor is who opened the item it happened on, for matchers with
+	// by; nil matches none.
+	itemAuthor func(ctx context.Context) (string, error)
 	// ev is the forge event, zero for watched and kept events.
 	ev forge.Event
 	// writer answers whether author may run commands here, once.
@@ -74,6 +77,8 @@ type targetFunc func(of string) (place, bool)
 // in cancel_on and wait cases; without of such a matcher is about the
 // run's item (item). In triggers both are unset. Commands, and everything
 // a from narrows, need write access: from never widens who may cause it.
+// by item_author needs none. Validation refuses it on commands and on
+// matchers with of, so the item it happened on is the run's.
 func matches(ctx context.Context, m workflow.Match, in *incoming, item *place, targets targetFunc) (bool, error) {
 	switch {
 	case m.Event != "":
@@ -117,6 +122,15 @@ func matches(ctx context.Context, m workflow.Match, in *incoming, item *place, t
 			return false, nil
 		}
 	}
+	if m.By != "" {
+		if m.By != workflow.ByItemAuthor || in.itemAuthor == nil || in.author == "" {
+			return false, nil
+		}
+		opener, err := in.itemAuthor(ctx)
+		if err != nil || !strings.EqualFold(opener, in.author) {
+			return false, err
+		}
+	}
 	if m.Command != "" || len(m.From) > 0 {
 		if in.writer == nil {
 			return false, nil
@@ -124,6 +138,20 @@ func matches(ctx context.Context, m workflow.Match, in *incoming, item *place, t
 		return in.writer(ctx)
 	}
 	return true, nil
+}
+
+// openerOf returns who opened the item in happened on. A comment event does
+// not carry its item, so this may read the forge, once per event.
+func (e *Engine) openerOf(fg forge.Forge, repo forge.Repository, in *incoming) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		rec, err := e.record(ctx, fg, repo, in)
+		if err != nil {
+			return "", err
+		}
+		item, _ := rec["item"].(map[string]any)
+		login, _ := item["author"].(string)
+		return login, nil
+	}
 }
 
 // writerCheck caches whether login may run commands on repo: write access,
@@ -154,6 +182,9 @@ func describeMatchers(ms []workflow.Match) string {
 		}
 		if m.Of != "" {
 			s += " on " + m.Of
+		}
+		if m.By == workflow.ByItemAuthor {
+			s += " by the item's author"
 		}
 		parts = append(parts, s)
 	}

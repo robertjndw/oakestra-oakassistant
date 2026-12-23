@@ -1,4 +1,4 @@
-import type { Catalog, CatalogOutput, Json, Match, WorkflowDefinition, WorkflowStep } from '../api/types';
+import type { Catalog, CatalogOutput, CatalogStep, Json, Match, WorkflowDefinition, WorkflowStep } from '../api/types';
 import { eventOf, lacksItem, stepType, titleOf } from './catalog';
 import { isRecord } from '../values';
 import { readSettings } from '../workflows/settings';
@@ -134,6 +134,15 @@ export function triggerData(def: WorkflowDefinition, catalog: Catalog): DataGrou
 /** The value types a generic agent's output field and a map input's values may have. */
 export const SCHEMA_TYPES = ['string', 'integer', 'number', 'boolean', 'list<string>'];
 
+/** Whether the step has the output with the inputs it was given: some exist only for one value of an input. */
+function gives(type: CatalogStep | undefined, step: WorkflowStep, output: CatalogOutput): boolean {
+  if (!output.requires) return true;
+  const { input, value } = output.requires;
+  const given = step.with?.[input] ?? type?.inputs.find((i) => i.name === input)?.default;
+  // A setting's value is not resolved here, so the output stays listed and the server decides.
+  return given === value || (typeof given === 'string' && given.includes('{{'));
+}
+
 /** The outputs of a step as the server types them, below `prefix` (`steps.<id>` unless it is read from a later round). */
 export function outputsOf(catalog: Catalog, step: WorkflowStep, prefix = `steps.${step.id ?? ''}`): DataNode[] {
   if (step.end) return [];
@@ -156,7 +165,7 @@ export function outputsOf(catalog: Catalog, step: WorkflowStep, prefix = `steps.
   const dynamic = type?.dynamic_output;
   const edits = step.with?.tools === 'edit' || step.with?.tools === 'edit_run';
   // Only an editing agent changes files, so the server denies `changes` to the others.
-  out.push(...(type?.outputs ?? []).filter((o) => !(dynamic && (o.name === 'output' || (o.name === 'changes' && !edits)))));
+  out.push(...(type?.outputs ?? []).filter((o) => !(dynamic && (o.name === 'output' || (o.name === 'changes' && !edits))) && gives(type, step, o)));
 
   const nodes = out.map((o) => nodeOf(catalog, prefix, o));
   if (dynamic) {
@@ -194,27 +203,39 @@ export function dataAt(def: WorkflowDefinition, catalog: Catalog, path: string |
   const before = stepsBefore(def, path).flatMap((r) => groupOf('step', r.id, r.path, (t) => `${t} (${r.id})`, `steps.${r.id}`));
   const rounds = previousIterationSteps(def, path);
   const previous = rounds.flatMap((r) => groupOf('previous', r.id, r.path, (t) => `${t} (${r.id}), last round`, `loop.previous.${r.id}`));
-  const loop: DataGroup[] = rounds.length > 0 ? [{ id: 'loop', title: 'Repeat', icon: 'repeat', nodes: [{ path: 'loop.index', name: 'index', type: 'integer', description: 'The round, from 0.' }] }] : [];
-  const run: DataGroup[] =
-    parsePath(path)?.[0] === 'finally'
-      ? [
-          {
-            id: 'run',
-            title: 'The run',
-            icon: 'flag',
-            nodes: [
-              { path: 'run.state', name: 'state', type: 'string', description: 'How the run ended.', enum: ['done', 'failed', 'cancelled'] },
-              { path: 'run.outcome', name: 'outcome', type: 'string', description: 'The word the run ended with.' },
-              { path: 'run.reason', name: 'reason', type: 'string', description: 'Why the run ended, as a sentence.' },
-              { path: 'run.step', name: 'step', type: 'string', description: 'The step that ended the run.' },
-              { path: 'run.uses', name: 'uses', type: 'string', description: 'The step type of the step that ended the run, empty when none did.' },
-              nodeOf(catalog, 'run', { name: 'event', type: 'event', description: 'The event that cancelled the run.' }),
-            ],
-          },
-        ]
-      : [];
+  const loop: DataGroup[] = path.includes('.repeat.steps[') ? [{ id: 'loop', title: 'Repeat', icon: 'repeat', nodes: [{ path: 'loop.index', name: 'index', type: 'integer', description: 'The round, from 0.' }] }] : [];
+  const ended = parsePath(path)?.[0] === 'finally';
+  const run: DataGroup = {
+    id: 'run',
+    title: 'The run',
+    icon: 'flag',
+    nodes: [
+      ...(ended
+        ? [
+            { path: 'run.state', name: 'state', type: 'string', description: 'How the run ended.', enum: ['done', 'failed', 'cancelled'] },
+            { path: 'run.outcome', name: 'outcome', type: 'string', description: 'The word the run ended with.' },
+            { path: 'run.reason', name: 'reason', type: 'string', description: 'Why the run ended, as a sentence.' },
+            { path: 'run.step', name: 'step', type: 'string', description: 'The step that ended the run.' },
+            { path: 'run.uses', name: 'uses', type: 'string', description: 'The step type of the step that ended the run, empty when none did.' },
+            nodeOf(catalog, 'run', { name: 'event', type: 'event', description: 'The event that cancelled the run.' }),
+          ]
+        : []),
+      { path: 'run.id', name: 'id', type: 'string', description: "The run's id." },
+      { path: 'run.url', name: 'url', type: 'string', description: "The run's page in the dashboard. Missing when the server does not know the dashboard's address; a step that reads it is then skipped." },
+    ],
+  };
   const settings = settingsGroup(def);
-  return [...run, ...before.reverse(), ...loop, ...previous, ...start, ...(settings ? [settings] : [])];
+  // In finally the run comes first, since how it ended is mostly what those steps read.
+  return [...(ended ? [run] : []), ...before.reverse(), ...loop, ...previous, ...start, ...(ended ? [] : [run]), ...(settings ? [settings] : [])];
+}
+
+/**
+ * What the condition a repeat stops on can read. It is judged after a round, so it sees what a step at the
+ * end of the body would see, without the repeat's own outcome.
+ */
+export function dataAtUntil(def: WorkflowDefinition, catalog: Catalog, path: string): DataGroup[] {
+  const body = stepAt(def, path)?.repeat?.steps ?? [];
+  return dataAt(def, catalog, `${path}.repeat.steps[${body.length}]`);
 }
 
 /** The type a setting has where it is read, as the server's settingVType gives it. */
@@ -264,15 +285,58 @@ export function flatten(groups: readonly DataGroup[]): DataNode[] {
   return groups.flatMap((g) => g.nodes.flatMap(walk));
 }
 
+/** The part of a path a template can hold; a key with a dot, a slash or a space cannot be named. */
+export const PATH_SEGMENT = /^[A-Za-z0-9_-]+$/;
+
+/** What lies below open data: the element of a map, else more open data. */
+const typeBelow = (type: string): string => elemOf(type)[1] || type;
+
 /** The node a path names. A path below open data (a webhook's body) has no node of its own, so it gets one of that type. */
 export function findData(groups: readonly DataGroup[], path: string): DataNode | undefined {
   const all = flatten(groups);
   const exact = all.find((n) => n.path === path);
   if (exact) return exact;
-  const open = all.find((n) => n.open && path.startsWith(`${n.path}.`));
+  // Take the deepest: fields from a sample lie below their open parent.
+  const open = all.filter((n) => n.open && path.startsWith(`${n.path}.`)).sort((a, b) => b.path.length - a.path.length)[0];
   if (!open) return undefined;
-  const type = /^map<(.+)>$/.exec(open.type)?.[1] ?? open.type;
+  let type = open.type;
+  for (const segment of path.slice(open.path.length + 1).split('.')) {
+    if (!PATH_SEGMENT.test(segment) || !isOpenType(type)) return undefined;
+    type = typeBelow(type);
+  }
   return { path, name: path.slice(path.lastIndexOf('.') + 1), type, description: open.description, ...(isOpenType(type) ? { open: true } : {}) };
+}
+
+/** Bounds on the fields read off a sample, so a large body does not bury the fields the workflow declares. */
+const SAMPLE_FIELDS = 50;
+const SAMPLE_DEPTH = 5;
+
+function sampleChildren(node: DataNode, value: unknown, depth: number): DataNode[] {
+  if (depth === 0 || !isOpenType(node.type) || typeof value !== 'object' || value === null) return [];
+  // For a list the keys are its indexes, as in a path.
+  return Object.entries(value)
+    .filter(([key]) => PATH_SEGMENT.test(key))
+    .slice(0, SAMPLE_FIELDS)
+    .map(([name, v]) => {
+      const type = typeBelow(node.type);
+      // A text or number has nothing below it. If a later run sends an object there, findData resolves it through the parent.
+      const child: DataNode = { path: `${node.path}.${name}`, name, type, description: '', ...(isOpenType(type) && typeof v === 'object' && v !== null ? { open: true } : {}) };
+      const children = sampleChildren(child, v, depth - 1);
+      return children.length > 0 ? { ...child, children } : child;
+    });
+}
+
+/**
+ * The groups plus the undeclared fields a recent run held below open data, such as the keys of a webhook's
+ * body. Keys no template can name are left out.
+ */
+export function withSampleFields(groups: readonly DataGroup[], samples: Samples | undefined): DataGroup[] {
+  if (!samples) return [...groups];
+  const fill = (n: DataNode): DataNode => {
+    const children = n.open ? sampleChildren(n, sampleOf(samples, n.path), SAMPLE_DEPTH) : (n.children ?? []).map(fill);
+    return children.length > 0 ? { ...n, children } : n;
+  };
+  return groups.map((g) => ({ ...g, nodes: g.nodes.map(fill) }));
 }
 
 const TYPE_WORDS: Record<string, string> = {
@@ -302,14 +366,16 @@ export function typeWords(type: string): string {
   return TYPE_WORDS[type] ?? type;
 }
 
-/** The value of a path in a run, looking inside stored objects; undefined when the run has none. */
+const at = (v: unknown, key: string): unknown => (Array.isArray(v) ? (/^\d+$/.test(key) ? (v as unknown[])[Number(key)] : undefined) : isRecord(v) && Object.hasOwn(v, key) ? v[key] : undefined);
+
+/** The value of a path in a run, looking inside stored objects and lists; undefined when the run has none. */
 export function sampleOf(samples: Samples | undefined, path: string): unknown {
   if (!samples) return undefined;
   const parts = path.split('.');
   for (let n = parts.length; n > 0; n--) {
     const key = parts.slice(0, n).join('.');
     if (!(key in samples.values)) continue;
-    return parts.slice(n).reduce<unknown>((v, p) => (isRecord(v) ? v[p] : undefined), samples.values[key]);
+    return parts.slice(n).reduce<unknown>(at, samples.values[key]);
   }
   return undefined;
 }

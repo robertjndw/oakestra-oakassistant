@@ -284,7 +284,7 @@
         {
           "name": "cron",
           "type": "string",
-          "description": "Five cron fields: minute, hour, day of month, month and day of week, such as \"0 6 * * 1\" for Mondays at 6:00.",
+          "description": "Five cron fields: minute, hour, day of month, month and day of week, such as \"0 6 * * 1\" for Mondays at 6:00. Sunday is 0 or 7. When both the day of month and the day of week are set, it fires on days that match either one.",
           "required": true,
           "literal": true,
           "max_length": 100
@@ -292,7 +292,7 @@
         {
           "name": "timezone",
           "type": "string",
-          "description": "The time zone the times are in, such as Europe/Berlin; daylight saving is followed.",
+          "description": "The time zone of the schedule, such as Europe/Berlin. With fixed hours, a time skipped when the clocks change fires an hour later that day, and a repeated one fires once.",
           "default": "UTC",
           "literal": true,
           "max_length": 64
@@ -396,6 +396,13 @@
             "item.comments"
           ],
           "max_items": 3
+        },
+        {
+          "name": "repository_labels",
+          "type": "boolean",
+          "description": "Also gives the model the names and descriptions of the repository's labels, fenced as untrusted, so it can pick some for a later step to add.",
+          "default": false,
+          "literal": true
         },
         {
           "name": "prompt",
@@ -606,19 +613,27 @@
         {
           "name": "about",
           "type": "data",
-          "description": "Further values the question is about, usually placed with templates such as {{ steps.list.items }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. All of it is untrusted data, at most 16 KiB of it reaches the model. In a run without an item, the run's event is used when this is left out."
+          "description": "Further values the question is about, usually placed with templates such as {{ steps.list.text }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. Treated as untrusted data and cut at 16 KiB. A question needs this or context."
         }
       ],
       "outputs": [
         {
           "name": "yes",
           "type": "boolean",
-          "description": "Whether the answer is yes; only with kind yes_no."
+          "description": "Whether the answer is yes; only with kind yes_no.",
+          "requires": {
+            "input": "kind",
+            "value": "yes_no"
+          }
         },
         {
           "name": "choice",
           "type": "string",
-          "description": "The chosen answer, spelled as in choices; only with kind choice."
+          "description": "The chosen answer, spelled as in choices; only with kind choice.",
+          "requires": {
+            "input": "kind",
+            "value": "choice"
+          }
         },
         {
           "name": "probability",
@@ -681,7 +696,7 @@
         {
           "name": "path",
           "type": "string",
-          "description": "Added to the service's base address; starts with /. Requests cannot go anywhere else.",
+          "description": "Added to the service's base address; starts with / and has no ? or # (use query).",
           "max_length": 2000
         },
         {
@@ -692,6 +707,13 @@
           "max_items": 50
         },
         {
+          "name": "headers",
+          "type": "map\u003cstring\u003e",
+          "description": "Extra request headers, such as an API version or a tenant. Never a credential: that belongs to the service under Integrations.",
+          "max_length": 2000,
+          "max_items": 32
+        },
+        {
           "name": "body",
           "type": "data",
           "description": "The JSON body, any JSON value. A text that is one template alone keeps the value's JSON type."
@@ -699,7 +721,7 @@
         {
           "name": "on_error_status",
           "type": "string",
-          "description": "fail (the default) fails the step on a status that is not success; continue finishes it with ok false.",
+          "description": "fail (the default) fails the step on a status that is not success; continue finishes it with ok false. Either way, a service that cannot be reached, or answers 429 or 503 with Retry-After, is tried again and then fails the step. With fail, a GET or HEAD answered with 500, 502, 503 or 504 is tried again too.",
           "default": "fail",
           "literal": true,
           "enum": [
@@ -722,7 +744,7 @@
         {
           "name": "body",
           "type": "data",
-          "description": "The answer's JSON body, missing when it was not JSON or larger than 64 KiB."
+          "description": "The answer's body as a JSON value, or as text when it was not JSON. An answer over 64 KiB is cut and given as text."
         }
       ]
     },
@@ -746,7 +768,7 @@
         {
           "name": "text",
           "type": "string",
-          "description": "The message; cut to what the service takes.",
+          "description": "The message. Longer texts are cut (Discord 2000 characters, Mattermost 16383, Slack 40000) and the step's note says so. For Slack, Markdown headings, bold text and links are converted.",
           "required": true,
           "max_length": 40000
         }
@@ -822,7 +844,7 @@
       "title": "List issues or pull requests",
       "category": "Repository",
       "icon": "list-filter",
-      "description": "Lists the open issues or pull requests of a repository, filtered by labels, assignees and how long nobody updated them, so a scheduled or webhook workflow can work on the state of a repository. It writes nothing. The list is text, one line per item, with mentions defused; an agent's prompt gets it fenced as data.",
+      "description": "Lists the open issues or pull requests of a repository, or those recently closed or merged, filtered by labels, assignees and how long nobody updated them, so a scheduled or webhook workflow can work on the state of a repository. It writes nothing. The list is text, one line per item, with mentions defused; an agent's prompt gets it fenced as data.",
       "needs": "repository",
       "reads": true,
       "inputs": [
@@ -835,12 +857,31 @@
         {
           "name": "kind",
           "type": "string",
-          "description": "Whether to list open issues or open pull requests.",
+          "description": "Whether to list issues or pull requests.",
           "default": "issues",
           "enum": [
             "issues",
             "pulls"
           ]
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "open: what is open now. closed: what was closed in the last since_days days, including merged pull requests. merged: only pull requests merged in that time.",
+          "default": "open",
+          "literal": true,
+          "enum": [
+            "open",
+            "closed",
+            "merged"
+          ]
+        },
+        {
+          "name": "since_days",
+          "type": "integer",
+          "description": "How many days back to look, by when an item was closed or merged. Required with state closed or merged, not allowed with open.",
+          "min": 1,
+          "max": 90
         },
         {
           "name": "labels",
@@ -868,7 +909,7 @@
         {
           "name": "unassigned",
           "type": "boolean",
-          "description": "Only issues nobody is assigned to; issues only.",
+          "description": "Only items nobody is assigned to.",
           "default": false
         },
         {
@@ -880,7 +921,7 @@
         {
           "name": "order",
           "type": "string",
-          "description": "Newest first, or the ones nobody updated for the longest first.",
+          "description": "Newest first (by close or merge date for those states), or least recently updated first.",
           "default": "newest",
           "enum": [
             "newest",
@@ -904,9 +945,9 @@
       ],
       "outputs": [
         {
-          "name": "items",
+          "name": "text",
           "type": "string",
-          "description": "The items, one line each: number, title, author, labels, assignees, last update and link. Titles come from whoever opened them."
+          "description": "The items, one line each: number, title, author, labels, assignees, the days it was opened, last updated and closed or merged, and link. Titles come from whoever opened them."
         },
         {
           "name": "count",
@@ -916,7 +957,78 @@
         {
           "name": "truncated",
           "type": "boolean",
-          "description": "True when the code host's listing, the limit or the size cap left items out."
+          "description": "True when the code host's listing, the limit or the size cap left items out. If the code host cuts a listing of closed issues, the latest ones are missing."
+        }
+      ]
+    },
+    {
+      "id": "forge.get_item",
+      "kind": "action",
+      "title": "Read item again",
+      "category": "Repository",
+      "icon": "refresh-cw",
+      "description": "Reads the issue or pull request as it is now. The run's own item is only read at the start, so use this after a delay or a wait to check whether it is still open or who is assigned. It writes nothing. If the item was deleted, this step and those that need it are skipped.",
+      "needs": "item",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "on",
+          "type": "item",
+          "description": "The issue or pull request to read; the run's item when left out."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "item",
+          "type": "item",
+          "description": "The issue or pull request as it is when the step runs."
+        }
+      ]
+    },
+    {
+      "id": "forge.changed_files",
+      "kind": "action",
+      "title": "Check changed files",
+      "category": "Repository",
+      "icon": "file-diff",
+      "description": "Tells which files a pull request changes and whether any match your paths, without asking a model. Branch on matched to set labels by path, for example. It writes nothing and is skipped on an issue.",
+      "needs": "item",
+      "reads": true,
+      "inputs": [
+        {
+          "name": "on",
+          "type": "pull",
+          "description": "The pull request to look at; the run's item when left out."
+        },
+        {
+          "name": "paths",
+          "type": "list\u003cstring\u003e",
+          "description": "Path patterns as in a CODEOWNERS file: docs/** for everything beneath docs, *.go for a name anywhere, /*.md for the top directory only. A file counts when any pattern matches. All files count when left out.",
+          "literal": true,
+          "max_length": 200,
+          "max_items": 50
+        }
+      ],
+      "outputs": [
+        {
+          "name": "matched",
+          "type": "boolean",
+          "description": "True when at least one changed file matches. If truncated is also true, false means unknown."
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "How many changed files match."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The matching files, one line each with what happened to them. The paths come from the pull request's author."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "True when the code host did not list every changed file, or the text was cut."
         }
       ]
     },
@@ -970,7 +1082,7 @@
       "title": "Add labels",
       "category": "Repository",
       "icon": "tag",
-      "description": "Adds labels the repository has; unknown ones are dropped and named in the preview. Never removes a label.",
+      "description": "Adds labels the repository has; unknown ones are dropped and named in the step's note. Never removes a label.",
       "needs": "item",
       "writes": true,
       "changes": true,
@@ -1004,7 +1116,7 @@
       "title": "Assign",
       "category": "Repository",
       "icon": "user-plus",
-      "description": "Assigns assignable users; anyone else is dropped and named in the preview. Never unassigns.",
+      "description": "Assigns assignable users to an issue or pull request; anyone else is dropped and named in the preview. Never unassigns.",
       "needs": "item",
       "writes": true,
       "changes": true,
@@ -1122,6 +1234,12 @@
           "description": "Labels to set; only those the repository has.",
           "max_items": 20,
           "format": "label"
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "What the issue is about, such as an alert's id. If this workflow already has an open issue with the same key, that one is returned and none is opened. Two runs at the same moment can still open two, and an old issue can be missed in a repository with very many open ones.",
+          "max_length": 2000
         }
       ],
       "outputs": [
@@ -1139,6 +1257,11 @@
           "name": "url",
           "type": "string",
           "description": "Link to it."
+        },
+        {
+          "name": "existing",
+          "type": "boolean",
+          "description": "True when an open issue with the same key was found and none was opened."
         }
       ]
     },
@@ -2144,7 +2267,7 @@
   "types": [
     {
       "name": "item",
-      "description": "The issue or pull request a run is about. Pull request fields are missing on issues.",
+      "description": "The issue or pull request a run is about, as it was when the run started. Pull request fields are missing on issues.",
       "fields": [
         {
           "name": "kind",
@@ -2178,7 +2301,7 @@
         {
           "name": "state",
           "type": "string",
-          "description": "Open or closed.",
+          "description": "Open or closed. The run's own item is read once, when the run starts.",
           "enum": [
             "open",
             "closed"
@@ -2197,12 +2320,12 @@
         {
           "name": "labels",
           "type": "list\u003cstring\u003e",
-          "description": "Its labels."
+          "description": "Its labels. The run's own item is read once, when the run starts."
         },
         {
           "name": "assignees",
           "type": "list\u003clogin\u003e",
-          "description": "Who is assigned."
+          "description": "Who is assigned. The run's own item is read once, when the run starts."
         },
         {
           "name": "repository",
@@ -2212,12 +2335,12 @@
         {
           "name": "draft",
           "type": "boolean",
-          "description": "True for a draft."
+          "description": "True for a draft. The run's own item is read once, when the run starts."
         },
         {
           "name": "merged",
           "type": "boolean",
-          "description": "True once merged."
+          "description": "True once merged. The run's own item is read once, when the run starts."
         },
         {
           "name": "fork",
@@ -2277,7 +2400,7 @@
         {
           "name": "state",
           "type": "string",
-          "description": "Open or closed.",
+          "description": "Open or closed. The run's own item is read once, when the run starts.",
           "enum": [
             "open",
             "closed"
@@ -2296,12 +2419,12 @@
         {
           "name": "labels",
           "type": "list\u003cstring\u003e",
-          "description": "Its labels."
+          "description": "Its labels. The run's own item is read once, when the run starts."
         },
         {
           "name": "assignees",
           "type": "list\u003clogin\u003e",
-          "description": "Who is assigned."
+          "description": "Who is assigned. The run's own item is read once, when the run starts."
         },
         {
           "name": "repository",
@@ -2346,7 +2469,7 @@
         {
           "name": "state",
           "type": "string",
-          "description": "Open or closed.",
+          "description": "Open or closed. The run's own item is read once, when the run starts.",
           "enum": [
             "open",
             "closed"
@@ -2365,12 +2488,12 @@
         {
           "name": "labels",
           "type": "list\u003cstring\u003e",
-          "description": "Its labels."
+          "description": "Its labels. The run's own item is read once, when the run starts."
         },
         {
           "name": "assignees",
           "type": "list\u003clogin\u003e",
-          "description": "Who is assigned."
+          "description": "Who is assigned. The run's own item is read once, when the run starts."
         },
         {
           "name": "repository",
@@ -2380,12 +2503,12 @@
         {
           "name": "draft",
           "type": "boolean",
-          "description": "True for a draft."
+          "description": "True for a draft. The run's own item is read once, when the run starts."
         },
         {
           "name": "merged",
           "type": "boolean",
-          "description": "True once merged."
+          "description": "True once merged. The run's own item is read once, when the run starts."
         },
         {
           "name": "fork",

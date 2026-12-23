@@ -36,10 +36,12 @@ const maxKeptResult = 12 << 10
 // Info.Attempt) makes the call afresh.
 //
 // Errors of send are judged by their outcome (OutcomeOf): nothing sent is
-// retried, a 429 or 503 the service answered with Retry-After is retried
-// after that time, any other answer fails the step, and an unknown outcome
-// is retried only when repeatable. what names the call in sentences, such
-// as "The request to billing".
+// retried, or fails the step at once when the error is Permanent; a 429 or
+// 503 the service answered with Retry-After is retried after that time; a
+// 500, 502, 503 or 504 is retried when repeatable, since such trouble often
+// passes; any other answer fails the step; an unknown outcome is retried
+// only when repeatable. what names the call in sentences, such as "The request to
+// billing".
 func SendOnce[T any](ctx context.Context, env Env, claim *Claim, repeatable bool, what string, send func(ctx context.Context) (T, error)) (T, error) {
 	var zero T
 	var st sendState
@@ -98,6 +100,9 @@ func SendOnce[T any](ctx context.Context, env Env, claim *Claim, repeatable bool
 		if serr := notSent(); serr != nil {
 			return zero, serr
 		}
+		if ie.Permanent {
+			return zero, Fail(msg, err)
+		}
 		return zero, Retry(msg, err)
 	case Answered:
 		if ie.RetryAfter > 0 && (ie.Status == http.StatusTooManyRequests || ie.Status == http.StatusServiceUnavailable) {
@@ -108,6 +113,9 @@ func SendOnce[T any](ctx context.Context, env Env, claim *Claim, repeatable bool
 			}
 			return zero, Retry(msg, &forge.RateLimitError{RetryAt: env.now().Add(ie.RetryAfter)})
 		}
+		if repeatable && unavailable(ie.Status) {
+			return zero, Retry(msg, err)
+		}
 		return zero, Fail(msg, err)
 	case Unknown:
 	}
@@ -115,6 +123,14 @@ func SendOnce[T any](ctx context.Context, env Env, claim *Claim, repeatable bool
 		return zero, Retry(msg, err)
 	}
 	return zero, Fail(strings.TrimSuffix(msg, ".")+"; it may or may not have been carried out, so it is not sent again. Check the service; retrying the step sends it again.", err)
+}
+
+func unavailable(status int) bool {
+	switch status {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
 }
 
 func (env Env) now() time.Time {

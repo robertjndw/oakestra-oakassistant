@@ -1,6 +1,6 @@
-import { Alert, AlertDescription, AlertTitle, Button, ConfirmDialog, DisabledReason, InlineCode, plural, Skeleton, Tabs, TabsList, TabsTrigger } from '@oakestra/ui';
-import { CircleAlertIcon, CircleCheckIcon, Redo2Icon, SaveIcon, SparklesIcon, TriangleAlertIcon, Undo2Icon } from 'lucide-react';
-import { type ComponentProps, lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, AlertDescription, AlertTitle, Button, ConfirmDialog, DisabledReason, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, InlineCode, plural, Skeleton, Tabs, TabsList, TabsTrigger } from '@oakestra/ui';
+import { ChevronDownIcon, CircleAlertIcon, CircleCheckIcon, Redo2Icon, SaveIcon, SparklesIcon, TriangleAlertIcon, Undo2Icon } from 'lucide-react';
+import { type ComponentProps, lazy, type ReactNode, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import {
   errorText,
@@ -25,7 +25,8 @@ import { type Assistant, useAssistant } from '../assistant/use-assistant';
 import { useDraft } from '../designer/draft';
 import { placeProblem, whereText } from '../designer/problems';
 import type { LiveState } from '../designer/live';
-import { newestDoneRun, samplesOfRun } from '../designer/samples';
+import { sampleRun, samplesOfRun } from '../designer/samples';
+import { lookMemory, type LookMemory } from '../designer/viewport';
 import { useBaseline } from '../workflows/baseline';
 import { BackendErrorAlert } from './backend-error';
 import { FrameGrid } from './editor-frame';
@@ -45,8 +46,10 @@ const SAMPLE_RUNS = 20;
  * answer only means no samples, never a blocked editor.
  */
 function SampledDesigner({ workflowId, ...props }: { workflowId: string } & Omit<ComponentProps<typeof Designer>, 'samples'>) {
-  const runs = useRuns({ workflowId, state: 'done', limit: SAMPLE_RUNS }, { poll: false });
-  const newest = newestDoneRun(runs.data);
+  // Filtered by state, because skipped runs alone can fill a page.
+  const done = useRuns({ workflowId, state: 'done', limit: SAMPLE_RUNS }, { poll: false });
+  const failed = useRuns({ workflowId, state: 'failed', limit: SAMPLE_RUNS }, { poll: false });
+  const newest = done.data ? sampleRun([...done.data, ...(failed.data ?? [])]) : undefined;
   const detail = useRun(newest?.id);
   const samples = useMemo(() => (detail.data && detail.data.id === newest?.id ? samplesOfRun(detail.data) : undefined), [detail.data, newest?.id]);
   return <Designer {...props} samples={samples} />;
@@ -56,6 +59,11 @@ export type View = 'designer' | 'yaml' | 'assistant';
 
 /** What a save or a check sends: the side of the draft that holds the edits. */
 type DraftBody = { definition: WorkflowDefinition } | { yaml: string };
+
+/** `off` is the person's choice to save the workflow without switching it on. */
+interface SaveHow {
+  off: boolean;
+}
 
 /** How long the designer waits after an edit before it asks the server what it thinks. */
 const CHECK_DELAY_MS = 700;
@@ -71,7 +79,7 @@ interface EditorOptions {
   view: View;
   onView: (view: View) => void;
   /** Saves the body; false when the caller refused before sending anything. A throw is shown as the save's error. */
-  onSave: (body: DraftBody) => Promise<boolean>;
+  onSave: (body: DraftBody, how: SaveHow) => Promise<boolean>;
   /** Save stays off until something is edited, since saving the same text again would only add a version. */
   saveNeedsEdits?: boolean;
   /** A template's draft is checked before the first edit too, so what it still needs shows at once. */
@@ -82,13 +90,15 @@ interface EditorOptions {
   onDirty?: (dirty: boolean) => void;
   /** Held by a caller that outlives this editor (a save remounts a saved workflow's), so the conversation survives. */
   assistant?: Assistant;
+  /** The canvas's view and selection, held by the caller like `assistant`. */
+  memory?: LookMemory;
 }
 
 /**
  * The state of the workflow editor, over one draft for every view. The pages own it, so what only one
  * of them needs (a template's open choices, the page's title) reads the same draft.
  */
-export function useWorkflowEditor({ base, exported, exportPending = false, exportError, admin, view, onView, onSave, saveNeedsEdits = false, checkUnedited = false, quietWhenEmpty = false, initialWarnings = [], onDirty, assistant: held }: EditorOptions) {
+export function useWorkflowEditor({ base, exported, exportPending = false, exportError, admin, view, onView, onSave, saveNeedsEdits = false, checkUnedited = false, quietWhenEmpty = false, initialWarnings = [], onDirty, assistant: held, memory: heldMemory }: EditorOptions) {
   const catalog = useWorkflowCatalog();
   const validate = useValidateWorkflow();
   const check = useValidateWorkflow();
@@ -98,6 +108,7 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
   // Held here, above the views, so the conversation outlives a switch to another one.
   const own = useAssistant();
   const assistant = held ?? own;
+  const [ownMemory] = useState(lookMemory);
   // What the assistant's proposal changed once it was used; kept until the draft is edited, since an edit can move every path.
   const [marks, setMarks] = useState<Changes>();
   // Counts every change of the draft, so an answer that was asked for an older draft can be told from a current one.
@@ -136,6 +147,8 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
   const [switching, setSwitching] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>();
+  // Counts the clicks on Save or Validate that found problems. Only those open the list and move the focus there.
+  const [attention, setAttention] = useState(0);
   const { dirty } = draft;
   useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
 
@@ -145,6 +158,8 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
   // An answer about edits that were undone or left for the YAML view says nothing about what is shown.
   const checked = admin && view !== 'yaml' && checkable && !(quietWhenEmpty && empty) ? lastChecked : undefined;
   const problems: Problem[] = saveError ? problemsOf(saveError) : (validation?.problems ?? checked?.problems ?? []);
+  const count = plural(problems.length, 'problem');
+  const problemsTitle = saveError ? `Not saved: ${count} to fix` : validation ? `Found ${count}` : count;
   const shownWarnings = saveError ? [] : ((validation ?? checked)?.warnings ?? warnings);
 
   const stale = () => {
@@ -232,19 +247,26 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
   const runValidate = () => {
     setSaveError(undefined);
     const asked = rev.current;
-    validate.mutate(view === 'yaml' ? { yaml: draft.yaml } : { definition: draft.definition }, { onSuccess: (result) => asked === rev.current && setValidation(result) });
+    validate.mutate(view === 'yaml' ? { yaml: draft.yaml } : { definition: draft.definition }, {
+      onSuccess: (result) => {
+        if (asked !== rev.current) return;
+        setValidation(result);
+        if (result.problems.length > 0) setAttention((n) => n + 1);
+      },
+    });
   };
 
-  const runSave = async () => {
+  const runSave = async (how: SaveHow = { off: false }) => {
     setSaveError(undefined);
     setSaving(true);
     try {
-      if (await onSave(body())) {
+      if (await onSave(body(), how)) {
         act.discard();
         setValidation(undefined);
       }
     } catch (error) {
       setSaveError(error);
+      if (problemsOf(error).length > 0) setAttention((n) => n + 1);
     } finally {
       setSaving(false);
     }
@@ -274,6 +296,9 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
     validate,
     validation,
     problems,
+    problemsTitle,
+    attention,
+    memory: heldMemory ?? ownMemory,
     warnings: shownWarnings,
     notice,
     switching,
@@ -291,14 +316,22 @@ export function useWorkflowEditor({ base, exported, exportPending = false, expor
 type WorkflowEditor = ReturnType<typeof useWorkflowEditor>;
 
 /** The side panel of the YAML view: what the last Validate or refused Save found. */
-function CheckPanel({ problems, warnings, clean }: { problems: Problem[]; warnings: string[]; clean: boolean }) {
+function CheckPanel({ problems, title, attention, action, warnings, clean }: { problems: Problem[]; title: string; attention: number; action?: ReactNode; warnings: string[]; clean: boolean }) {
+  const heading = useId();
+  const found = useRef<HTMLDivElement>(null);
+  const focused = useRef(attention);
+  useEffect(() => {
+    if (focused.current === attention) return;
+    focused.current = attention;
+    found.current?.focus();
+  }, [attention]);
   return (
     <div className="oas:min-h-0 oas:flex-1 oas:space-y-4 oas:overflow-auto oas:p-3 oas:text-sm">
       <h3 className="oas:text-sm oas:font-semibold">Check</h3>
       {problems.length > 0 ? (
-        <div className="oas:space-y-1.5">
-          <h4 className="oas:flex oas:items-center oas:gap-1.5 oas:font-medium oas:text-destructive">
-            <CircleAlertIcon aria-hidden className="oas:size-4" /> {plural(problems.length, 'problem')}
+        <div ref={found} role="group" aria-labelledby={heading} tabIndex={-1} className="oas:space-y-1.5 oas:rounded-sm oas:outline-none oas:focus-visible:ring-2 oas:focus-visible:ring-ring oas:focus-visible:ring-offset-4 oas:focus-visible:ring-offset-background">
+          <h4 id={heading} className="oas:flex oas:items-center oas:gap-1.5 oas:font-medium oas:text-destructive">
+            <CircleAlertIcon aria-hidden className="oas:size-4 oas:shrink-0" /> {title}
           </h4>
           <ul aria-label="Problems" className="oas:space-y-1.5">
             {problems.map((p, i) => (
@@ -307,6 +340,7 @@ function CheckPanel({ problems, warnings, clean }: { problems: Problem[]; warnin
               </li>
             ))}
           </ul>
+          {action ? <div className="oas:pt-1.5">{action}</div> : null}
         </div>
       ) : clean ? (
         <p className="oas:flex oas:items-center oas:gap-1.5">
@@ -352,9 +386,15 @@ export function EditorFrame({
   live,
   triggerExtra,
   saveBlocked,
+  saveOff,
 }: {
   editor: WorkflowEditor;
   saveLabel: string;
+  /**
+   * Offers to save the workflow switched off, where Save would switch it on. `helps` picks the problems of a
+   * refused save that this avoids; the offer then also shows below them.
+   */
+  saveOff?: { label: string; description: string; helps: (problem: Problem) => boolean };
   /** Why the page cannot save this draft at all (a newer version exists); the page explains it in its notices. */
   saveBlocked?: string;
   /** React Flow needs a box with a size, so the canvas is only mounted while the editor shows. */
@@ -380,6 +420,14 @@ export function EditorFrame({
   const clean = validation !== undefined && problems.length === 0 && !saveError;
   const history = view !== 'yaml' && !proposal && admin;
   const saveReason = proposal ? PROPOSAL_PENDING : saveBlocked ?? (editor.saveNeedsEdits && !draft.dirty ? 'Nothing is changed yet.' : undefined);
+
+  const saveSwitchedOff = () => void editor.runSave({ off: true });
+  const wayOut =
+    saveOff && saveError !== undefined && problems.some(saveOff.helps) ? (
+      <Button type="button" variant="outline" size="sm" loading={editor.saving} onClick={saveSwitchedOff}>
+        {saveOff.label}
+      </Button>
+    ) : undefined;
 
   // "Use this" moves to the designer; its region takes the focus, so the shortcuts work at once and the marks are next.
   const focusDesigner = useRef(false);
@@ -418,7 +466,7 @@ export function EditorFrame({
           )
         }
         sideLabel="Check"
-        side={<CheckPanel problems={problems} warnings={warnings} clean={clean} />}
+        side={<CheckPanel problems={problems} title={editor.problemsTitle} attention={editor.attention} action={wayOut} warnings={warnings} clean={clean} />}
         narrowSide={problems.length === 0 && warnings.length === 0}
       />
     );
@@ -437,6 +485,10 @@ export function EditorFrame({
       definition: proposal?.definition ?? draft.definition,
       catalog: catalog.data,
       problems: proposal ? proposal.problems : problems,
+      problemsTitle: proposal ? undefined : editor.problemsTitle,
+      attention: editor.attention,
+      problemsAction: proposal ? undefined : wayOut,
+      memory: editor.memory,
       readOnly: !admin || switching || editor.saving,
       onUndo: () => history && act.undo(),
       onRedo: () => history && act.redo(),
@@ -509,9 +561,29 @@ export function EditorFrame({
               </Button>
             </DisabledReason>
             <DisabledReason reason={saveReason}>
-              <Button type="button" size="sm" disabled={saveReason !== undefined} loading={editor.saving} onClick={() => void editor.runSave()}>
-                <SaveIcon aria-hidden /> {saveLabel}
-              </Button>
+              <span className="oas:inline-flex">
+                {/* Inline, because a class of ours has the same specificity as the kit's rounding. */}
+                <Button type="button" size="sm" disabled={saveReason !== undefined} loading={editor.saving} onClick={() => void editor.runSave()} style={saveOff ? { borderTopRightRadius: 0, borderBottomRightRadius: 0 } : undefined}>
+                  <SaveIcon aria-hidden /> {saveLabel}
+                </Button>
+                {saveOff ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" size="icon-sm" aria-label="More ways to save" disabled={saveReason !== undefined || editor.saving} style={{ borderTopLeftRadius: 0, borderBottomLeftRadius: 0, marginLeft: 1 }}>
+                        <ChevronDownIcon aria-hidden />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={saveSwitchedOff}>
+                        <span>
+                          <span className="oas:block">{saveOff.label}</span>
+                          <span className="oas:block oas:text-xs oas:text-muted-foreground">{saveOff.description}</span>
+                        </span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+              </span>
             </DisabledReason>
             <Button type="button" variant="ghost" size="sm" disabled={!draft.dirty} onClick={() => setDiscarding(true)}>
               Discard changes
@@ -610,6 +682,7 @@ function EditorBody({
   notices,
   latest,
   assistant,
+  memory,
   saveBlocked,
 }: {
   /** The version this text was read at; saving is only allowed on top of it. */
@@ -626,8 +699,10 @@ function EditorBody({
   initialWarnings: string[];
   notices?: ReactNode;
   assistant: Assistant;
+  memory: LookMemory;
   saveBlocked?: string;
 }) {
+  useState(() => memory.open(workflow.version));
   const exported = useWorkflowExport(workflow.id, workflow.version);
   const save = useSaveWorkflow();
   const editor = useWorkflowEditor({
@@ -641,6 +716,7 @@ function EditorBody({
     onDirty,
     initialWarnings,
     assistant,
+    memory,
     saveNeedsEdits: true,
     // The server says what it warns about only when asked, so the saved version is checked once on load.
     checkUnedited: true,
@@ -680,6 +756,7 @@ export function DefinitionEditor({ workflow, admin, visible = true, onDirty }: {
   const { base, stale, adopt } = useBaseline(workflow, dirty);
   // Above the editor, which a save remounts, so the conversation is still there after it.
   const assistant = useAssistant();
+  const [memory] = useState(lookMemory);
   const report = useCallback(
     (next: boolean) => {
       setDirty(next);
@@ -700,9 +777,11 @@ export function DefinitionEditor({ workflow, admin, visible = true, onDirty }: {
       onDirty={report}
       initialWarnings={notes}
       assistant={assistant}
+      memory={memory}
       saveBlocked={stale ? `Version ${workflow.version} was saved after the one you are editing.` : undefined}
       onSaved={(saved) => {
         setNotes(saved.warnings);
+        memory.carryTo(saved.version);
         adopt(saved);
       }}
       onLoadLatest={async () => {

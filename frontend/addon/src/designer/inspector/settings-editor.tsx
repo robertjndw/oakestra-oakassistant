@@ -104,11 +104,12 @@ export function numberField(label: string, id: string, value: unknown, readOnly:
   );
 }
 
-function SettingEditor({ setting, raw, block, readOnly, onBlock, onRename }: { setting: Setting; raw: unknown; block: Block; readOnly: boolean; onBlock: (next: Block) => void; onRename: (from: string, to: string) => void }) {
+function SettingEditor({ setting, raw, block, readOnly, onBlock, onRename }: { setting: Setting; raw: unknown; block: Block; readOnly: boolean; onBlock: (next: Block, edit?: string) => void; onRename: (from: string, to: string) => void }) {
   const { name } = setting;
   const id = `setting-${name}`;
   const entry = longOf(raw, setting.type);
-  const patch = (key: string, value: unknown) => onBlock({ ...block, [name]: tidy(put(entry, key, value)) });
+  // Typing in one field is one undo step; rows that are added or removed are each their own.
+  const patch = (key: string, value: unknown) => onBlock({ ...block, [name]: tidy(put(entry, key, value)) }, Array.isArray(value) && value.length !== (entry[key] as unknown[] | undefined)?.length ? undefined : `${name}:${key}`);
   const { error, field } = useNameDraft(name, (text) => {
     if (!NAME.test(text)) return 'Use lowercase letters, digits and underscores, starting with a letter.';
     if (text in block) return 'Another setting has this name.';
@@ -196,7 +197,7 @@ function SettingEditor({ setting, raw, block, readOnly, onBlock, onRename }: { s
   );
 }
 
-function Declaration({ setting, raw, readOnly, onBlock, onRename }: { setting: Setting; raw: Block; readOnly: boolean; onBlock: (next: Block) => void; onRename: (from: string, to: string) => void }) {
+function Declaration({ setting, raw, readOnly, onBlock, onRename }: { setting: Setting; raw: Block; readOnly: boolean; onBlock: (next: Block, edit?: string) => void; onRename: (from: string, to: string) => void }) {
   return (
     <details className="oas:text-sm">
       <summary className="oas:cursor-pointer oas:text-xs oas:text-muted-foreground">Name, type and limits</summary>
@@ -211,11 +212,11 @@ function Declaration({ setting, raw, readOnly, onBlock, onRename }: { setting: S
  * The workflow's settings, values that several steps share or that the author must fill in. A
  * setting used by a single step is edited in that step, so here it is only a link to it.
  */
-export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefinition; readOnly: boolean; onChange: (block: Block | undefined) => void }) {
+export function SettingsEditor({ def, readOnly, onChange }: { def: WorkflowDefinition; readOnly: boolean; onChange: (block: Block | undefined, edit?: string) => void }) {
   const { catalog, actions } = useDesigner();
   const settings = readSettings(def);
   const raw = isRecord(def.settings) ? (def.settings as Block) : {};
-  const set = (next: Block) => onChange(Object.keys(next).length === 0 ? undefined : next);
+  const set = (next: Block, edit?: string) => onChange(Object.keys(next).length === 0 ? undefined : next, edit);
   const rename = (from: string, to: string) => actions.change(renameSetting(def, from, to));
   const placed = settings.map((setting) => ({ setting, home: settingHome(def, setting.name) }));
   const shared = placed.filter((p) => p.home === undefined);

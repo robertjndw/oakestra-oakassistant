@@ -12,6 +12,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobapi"
 	"github.com/robertjndw/oakestra-oakassistant/internal/jobs"
 	"github.com/robertjndw/oakestra-oakassistant/internal/kit"
+	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -72,12 +73,16 @@ func (*Agent) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error)
 		ctxList = nil
 	}
 	in := kit.AgentInputs{Prompt: parts, Output: fields, Context: ctxList}
+	needs, err := readLabels(ctx, env, &in)
+	if err != nil {
+		return jobs.Prepared{}, err
+	}
 	if workspace(env) == workflow.WorkspaceNone {
 		raw, err := json.Marshal(in)
 		if err != nil {
 			return jobs.Prepared{}, err
 		}
-		return jobs.Prepared{Inputs: raw, ToolSet: jobapi.ToolSetReadOnly, Workspace: jobapi.WorkspaceNone}, nil
+		return jobs.Prepared{Inputs: raw, ToolSet: jobapi.ToolSetReadOnly, Workspace: jobapi.WorkspaceNone, Needs: needs}, nil
 	}
 	if env.Target.ID == "" {
 		return jobs.Prepared{}, steps.Fail("The step has no repository to check out; name one under repository or set workspace: none.", nil)
@@ -100,7 +105,7 @@ func (*Agent) Prepare(ctx context.Context, env steps.Env) (jobs.Prepared, error)
 	return jobs.Prepared{
 		Subject: subject, Comments: comments, Inputs: raw,
 		Refs:    jobapi.Repo{HeadSHA: branch.SHA, HeadRef: branch.Name, DefaultRef: branch.Name, DefaultSHA: branch.SHA},
-		ToolSet: toolSet(env), Repository: env.Target.ID, Checkout: jobs.CheckoutDefaultHead,
+		ToolSet: toolSet(env), Repository: env.Target.ID, Checkout: jobs.CheckoutDefaultHead, Needs: needs,
 	}, nil
 }
 
@@ -203,6 +208,33 @@ func promptParts(v any) ([]kit.PromptPart, error) {
 	return out, nil
 }
 
+// readLabels adds the repository's labels when repository_labels is on and
+// returns the runner capabilities the job then needs.
+func readLabels(ctx context.Context, env steps.Env, in *kit.AgentInputs) ([]string, error) {
+	if !steps.BoolInput(env.Inputs, "repository_labels", false) {
+		return nil, nil
+	}
+	if env.Target.ID == "" || env.TargetForge == nil {
+		return nil, steps.Fail("The step has no repository to read labels from; leave repository_labels out, or use workspace: repository and name one under repository.", nil)
+	}
+	labels, err := env.TargetForge.ListLabels(ctx, env.Target.Repo)
+	if err != nil {
+		return nil, err
+	}
+	in.Context = append(slices.Clone(in.Context), kit.AgentContextLabels)
+	size := 0
+	for _, l := range labels {
+		info := kit.LabelInfo{Name: l.Name, Description: safetext.ClipText(l.Description, kit.MaxAgentLabelDesc)}
+		size += len(info.Name) + len(info.Description) + len(" - \n")
+		if size > kit.MaxAgentLabelsBytes {
+			in.Cut.Labels = len(labels)
+			break
+		}
+		in.Labels = append(in.Labels, info)
+	}
+	return []string{jobapi.CapabilityRepositoryLabels}, nil
+}
+
 // readItem fetches what the context input asks for about the run's item.
 // The subject always names the item (the kit says where it lives); title,
 // description and labels only travel with the item entry.
@@ -214,7 +246,7 @@ func readItem(ctx context.Context, env steps.Env, in *kit.AgentInputs) (jobapi.S
 	}
 	has := map[string]bool{}
 	for _, c := range in.Context {
-		has[c] = true
+		has[c] = c != kit.AgentContextLabels
 	}
 	if len(has) == 0 {
 		return subject, nil, nil
@@ -341,6 +373,8 @@ func Block() steps.Block {
 				Description: "read gives read-only tools; run adds commands without network where the checked-out repository has reproduction on; edit lets the model change files, which become the changes output; edit_run is edit with commands. The server grants what the checked-out repository allows and never more."},
 			{Name: "context", Type: "list<string>", Literal: true, Default: []any{workflow.ContextItem}, Enum: workflow.AgentContext, MaxItems: len(workflow.AgentContext),
 				Description: "What the server fetches about the run's item and shows the model, fenced as untrusted: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Each is capped, and the prompt says what was cut."},
+			{Name: "repository_labels", Type: workflow.TypeBoolean, Literal: true, Default: false,
+				Description: "Also gives the model the names and descriptions of the repository's labels, fenced as untrusted, so it can pick some for a later step to add."},
 			{Name: "prompt", Type: workflow.TypeString, Required: true, MaxLength: 16000, Fenced: true,
 				Description: "The task. Only the text written here reads as instructions; values placed into it with templates are untrusted data, fenced apart from it."},
 			{Name: "output", Type: workflow.TypeSchema, Literal: true, Default: map[string]any{},

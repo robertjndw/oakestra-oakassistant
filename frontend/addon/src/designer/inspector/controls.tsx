@@ -3,7 +3,7 @@ import { PlusIcon, Trash2Icon } from 'lucide-react';
 import { type ChangeEvent, type KeyboardEvent, type ReactNode, useState } from 'react';
 
 import type { Json } from '../../api/types';
-import type { Placed } from '../problems';
+import { type Placed, unclaimed } from '../problems';
 
 export function FieldRow({ label, htmlFor, labelId, description, error, children, action }: { label: string; htmlFor?: string; /** For a control that is named with aria-labelledby rather than a for attribute. */ labelId?: string; description?: string; error?: string; children: ReactNode; action?: ReactNode }) {
   return (
@@ -56,24 +56,23 @@ export function useNameDraft(current: string, rename: (text: string) => string |
   };
 }
 
-/** The problems about a node as a whole; those of one field show at the field. */
-export function NodeProblems({ placed }: { placed: readonly Placed[] | undefined }) {
-  return (placed ?? [])
-    .filter((p) => p.field === '')
-    .map((p, i) => (
-      <Alert key={i} variant="destructive">
-        <AlertDescription>{p.message}</AlertDescription>
-      </Alert>
-    ));
+/** The problems of a node that no control below shows, because they are about the whole node or a field not in `shown`. */
+export function NodeProblems({ placed, shown }: { placed: readonly Placed[] | undefined; shown: readonly string[] }) {
+  return unclaimed(placed, shown).map((p, i) => (
+    <Alert key={i} variant="destructive">
+      <AlertDescription>{p.message}</AlertDescription>
+    </Alert>
+  ));
 }
 
 /** What a form cannot show: the value as it is, with the way out. Nothing here changes it. */
-export function ReadOnlyValue({ label, value, why = 'This cannot be edited here. Change it in the YAML view.' }: { label: string; value: unknown; why?: string }) {
+export function ReadOnlyValue({ label, value, why = 'This cannot be edited here. Change it in the YAML view.', error }: { label: string; value: unknown; why?: string; error?: string }) {
   return (
     <div className="oas:flex oas:flex-col oas:gap-1" role="group" aria-label={label}>
       <span className="oas:text-sm oas:font-medium">{label}</span>
       <pre className="oas:max-h-40 oas:overflow-auto oas:rounded-md oas:bg-muted oas:p-2 oas:text-xs">{JSON.stringify(value, null, 2)}</pre>
       <span className="oas:text-xs oas:text-muted-foreground">{why}</span>
+      {error ? <FieldError>{error}</FieldError> : null}
     </div>
   );
 }
@@ -105,11 +104,36 @@ export function ListRows({ label, value, onChange, max, readOnly }: { label: str
   );
 }
 
+/** Why a row may not take the name, besides being empty or taken; undefined when it may. */
+type NameRule = (name: string) => string | undefined;
+
+function MapRow({ label, index, name, readOnly, taken, rule, onName, children }: { label: string; index: number; name: string; readOnly: boolean; taken: (name: string) => boolean; rule?: NameRule; onName: (to: string) => void; children: ReactNode }) {
+  // The name is the row's key and a half-typed one could match another row, so it is written when typing is done.
+  const { error, field } = useNameDraft(name, (text) => {
+    if (text.trim() === '') return 'Give it a name.';
+    if (taken(text)) return 'Another row has this name.';
+    const wrong = rule?.(text);
+    if (wrong) return wrong;
+    onName(text);
+  });
+  return (
+    <div className="oas:flex oas:flex-col oas:gap-1">
+      <div className="oas:flex oas:gap-1.5">
+        <Input aria-label={`${label} name ${index + 1}`} readOnly={readOnly} className="oas:flex-1" {...field} />
+        {children}
+      </div>
+      {error ? <FieldError>{error}</FieldError> : null}
+    </div>
+  );
+}
+
 /** Rows of a name and a value, in the order they were written. `types` makes the value a choice. */
 export function MapRows({
   label,
   value,
   onChange,
+  onRename,
+  nameRule,
   readOnly,
   types,
   max,
@@ -117,36 +141,39 @@ export function MapRows({
   label: string;
   value: Record<string, Json>;
   onChange: (next: Record<string, Json>) => void;
+  /** Handles a rename where other places refer to the name. Without it only the key changes. */
+  onRename?: (from: string, to: string) => void;
+  nameRule?: NameRule;
   readOnly: boolean;
   /** When given, each value is one of these. */
   types?: readonly string[];
   max?: number;
 }) {
   const rows = Object.entries(value);
-  const rebuild = (index: number, name: string, v: Json) => Object.fromEntries(rows.map(([k, x], i) => (i === index ? [name, v] : [k, x])));
+  const setValue = (name: string, v: Json) => onChange({ ...value, [name]: v });
+  const rename = (from: string, to: string) => (onRename ? onRename(from, to) : onChange(Object.fromEntries(rows.map(([k, v]) => [k === from ? to : k, v]))));
   return (
     <div role="group" aria-label={label} className="oas:flex oas:flex-col oas:gap-1.5">
       {rows.map(([k, v], i) => (
-        <div key={i} className="oas:flex oas:gap-1.5">
-          <Input aria-label={`${label} name ${i + 1}`} value={k} readOnly={readOnly} className="oas:flex-1" onChange={(e) => onChange(rebuild(i, e.target.value, v))} />
+        <MapRow key={i} label={label} index={i} name={k} readOnly={readOnly} taken={(n) => Object.hasOwn(value, n)} rule={nameRule} onName={(to) => rename(k, to)}>
           {types ? (
             <OptionSelect
               aria-label={`${label} type ${i + 1}`}
               disabled={readOnly}
               value={typeof v === 'string' ? v : ''}
               options={(typeof v === 'string' && !types.includes(v) ? [v, ...types] : types).map((t) => ({ value: t, label: t }))}
-              onValueChange={(t) => onChange(rebuild(i, k, t))}
+              onValueChange={(t) => setValue(k, t)}
               className="oas:w-36"
             />
           ) : (
-            <Input aria-label={`${label} value ${i + 1}`} value={typeof v === 'string' ? v : JSON.stringify(v)} readOnly={readOnly || typeof v !== 'string'} className="oas:flex-1" onChange={(e) => onChange(rebuild(i, k, e.target.value))} />
+            <Input aria-label={`${label} value ${i + 1}`} value={typeof v === 'string' ? v : JSON.stringify(v)} readOnly={readOnly || typeof v !== 'string'} className="oas:flex-1" onChange={(e) => setValue(k, e.target.value)} />
           )}
           {readOnly ? null : (
             <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${label} ${i + 1}`} onClick={() => onChange(Object.fromEntries(rows.filter((_r, j) => j !== i)))}>
               <Trash2Icon aria-hidden />
             </Button>
           )}
-        </div>
+        </MapRow>
       ))}
       {readOnly || (max !== undefined && rows.length >= max) ? null : (
         <Button

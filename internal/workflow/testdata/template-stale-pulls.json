@@ -64,7 +64,7 @@
                 "uses": "notify.send",
                 "with": {
                   "integration": "{{ settings.chat }}",
-                  "text": "Open pull requests in {{ settings.repository }} with no update for {{ settings.stale_after }} days or more ({{ steps.stale.count }}):\n\n{{ steps.stale.items }}"
+                  "text": "Open pull requests in {{ settings.repository }} with no update for {{ settings.stale_after }} days or more ({{ steps.stale.count }}):\n\n{{ steps.stale.text }}"
                 }
               }
             ]

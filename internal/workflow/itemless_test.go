@@ -21,6 +21,8 @@ func TestItemLessAccepted(t *testing.T) {
 		"decide about the event": itemLessDoc(hookTrigger, "  - {id: d, uses: decide.ask, with: {question: 'Is it urgent?', about: '{{ event.body }}'}}\n"),
 		"webhook to agent without workspace": itemLessDoc(hookTrigger,
 			"  - {id: a, uses: agent.run, with: {workspace: none, prompt: 'Summarize {{ event.body }} from {{ event.delivery }}', output: {summary: string}}}\n"),
+		"labels off without a workspace": itemLessDoc(hookTrigger, "  - {uses: agent.run, with: {workspace: none, repository_labels: false, prompt: x}}\n"),
+		"labels of a named repository":   itemLessDoc(hookTrigger, "  - {uses: agent.run, with: {repository: 'github:o/r', repository_labels: true, prompt: x}}\n"),
 		"schedule to agent in a named repository": itemLessDoc("[{event: schedule.due, with: {cron: '0 6 * * 1', timezone: Europe/Berlin}}]",
 			"  - {id: a, uses: agent.run, with: {repository: 'github:o/r', tools: edit, prompt: 'Tidy up, due {{ event.scheduled_at }}'}}\n"+
 				"  - {uses: forge.open_pull, with: {repository: 'github:o/r', changes: '{{ steps.a.changes }}', title: Tidy}}\n"),
@@ -78,6 +80,8 @@ func TestItemLessRefused(t *testing.T) {
 			"  - {uses: agent.run, with: {repository: '{{ event.body }}', prompt: x}}\n"), "steps[0].with.repository", ""},
 		{"tools without a workspace", itemLessDoc(hookTrigger, "  - {uses: agent.run, with: {workspace: none, tools: edit, prompt: x}}\n"),
 			"steps[0].with.tools", "no tools but finish"},
+		{"labels without a repository", itemLessDoc(hookTrigger, "  - {uses: agent.run, with: {workspace: none, repository_labels: true, prompt: x}}\n"),
+			"steps[0].with.repository_labels", "no repository to read labels from"},
 		{"wait without of", itemLessDoc(hookTrigger, "  - {wait: {for: {x: [{event: issue.closed}]}}}\n"),
 			"steps[0].wait.for.x[0]", "add of"},
 		{"bad form", itemLessDoc("[{event: manual.started, with: {fields: {n: {type: color}}}}]", agentNone),

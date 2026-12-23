@@ -48,6 +48,126 @@ var (
 type spec struct {
 	sched cron.Schedule
 	loc   *time.Location
+	// fixed is true when the hour field names hours (no * or step). Such a
+	// schedule must not lose or repeat a time over a clock change.
+	fixed bool
+}
+
+// next is the first time after after, in the schedule's zone; zero when
+// there is none. An hourly or stepped schedule follows real time. One with
+// fixed hours follows the wall clock: a time skipped in spring moves by the
+// length of the gap (2:30 becomes 3:30 that day), which keeps its distance
+// to the schedule's other times, and one repeated in autumn fires the first
+// time only.
+func (s spec) next(after time.Time) time.Time {
+	local := after.In(s.loc)
+	if !s.fixed {
+		return s.sched.Next(local)
+	}
+	wall := shown(local)
+	// Right after a gap, moved times that are not yet due are behind wall,
+	// so look back by the gap.
+	_, now := local.Zone()
+	_, before := local.Add(-maxGap).Zone()
+	if now > before {
+		wall = wall.Add(-time.Duration(now-before) * time.Second)
+	}
+	var best time.Time
+	for {
+		wall = s.sched.Next(wall)
+		// A moved time can fire after a regular one that is later on the
+		// wall clock (2:30 becomes 3:30, 3:00 stays), so keep looking until
+		// wall has passed best.
+		if wall.IsZero() || (!best.IsZero() && !wall.Before(shown(best))) {
+			return best
+		}
+		// at can be past in the second pass of a repeated hour, or when a
+		// moved time falls on a regular one.
+		if at := instant(wall, s.loc); at.After(after) && (best.IsZero() || at.Before(best)) {
+			best = at
+		}
+	}
+}
+
+// maxGap is longer than any daylight saving change.
+const maxGap = 3 * time.Hour
+
+// shown is the wall clock time of t in its zone, as a UTC value.
+func shown(t time.Time) time.Time {
+	_, offset := t.Zone()
+	return t.Add(time.Duration(offset) * time.Second).UTC()
+}
+
+// instant is when the clocks of loc show wall (a UTC value): the first time
+// if they do so twice, and by the offset before the change if they never do.
+func instant(wall time.Time, loc *time.Location) time.Time {
+	_, before := wall.Add(-24 * time.Hour).In(loc).Zone()
+	_, later := wall.Add(24 * time.Hour).In(loc).Zone()
+	first := wall.Add(-time.Duration(before) * time.Second).In(loc)
+	for _, offset := range []int{before, later} {
+		at := wall.Add(-time.Duration(offset) * time.Second).In(loc)
+		if at.Hour() == wall.Hour() && at.Minute() == wall.Minute() {
+			return at
+		}
+	}
+	return first
+}
+
+var cronFields = [5]struct{ name, takes string }{
+	{"minute", "0 to 59"}, {"hour", "0 to 23"}, {"day of month", "1 to 31"}, {"month", "1 to 12 or jan to dec"},
+	{"day of week", "0 to 7 (0 and 7 are Sunday) or sun to sat"},
+}
+
+// parseCron reads the five fields; problem says which one is wrong.
+func parseCron(expr string) (sched cron.Schedule, fixed bool, problem string) {
+	fields := strings.Fields(expr)
+	if len(fields) != len(cronFields) {
+		return nil, false, fmt.Sprintf("%q is not a cron expression of five fields (minute, hour, day of month, month, day of week), such as \"0 6 * * 1\"; it has %d.", clip(expr), len(fields))
+	}
+	fields[4] = sundayAsZero(fields[4])
+	for i, f := range fields {
+		alone := []string{"*", "*", "*", "*", "*"}
+		alone[i] = f
+		if _, err := parser.Parse(strings.Join(alone, " ")); err != nil {
+			return nil, false, fmt.Sprintf("The %s %q of the cron expression cannot be read; it takes * or %s, also as lists (1,3), ranges (1-5) and steps (*/2).",
+				cronFields[i].name, clip(f), cronFields[i].takes)
+		}
+	}
+	sched, err := parser.Parse(strings.Join(fields, " "))
+	if err != nil {
+		return nil, false, fmt.Sprintf("%q is not a cron expression of five fields (minute, hour, day of month, month, day of week), such as \"0 6 * * 1\".", clip(expr))
+	}
+	return sched, !strings.ContainsAny(fields[1], "*/?"), ""
+}
+
+// sundayAsZero rewrites Sunday as 7 to 0 in a day of week field, since the
+// parser does not accept 7.
+func sundayAsZero(field string) string {
+	parts := strings.Split(field, ",")
+	for i, p := range parts {
+		if p == "7" {
+			parts[i] = "0"
+			continue
+		}
+		days, step, stepped := strings.Cut(p, "/")
+		from, ok := strings.CutSuffix(days, "-7")
+		lo, err := strconv.Atoi(from)
+		if !ok || err != nil || lo < 0 || lo > 7 {
+			continue
+		}
+		by := 1
+		if stepped {
+			if by, err = strconv.Atoi(step); err != nil || by < 1 {
+				continue
+			}
+		}
+		var list []string
+		for d := lo; d <= 7; d += by {
+			list = append(list, strconv.Itoa(d%7))
+		}
+		parts[i] = strings.Join(list, ",")
+	}
+	return strings.Join(parts, ",")
 }
 
 func parse(with map[string]any) (spec, []triggers.Problem) {
@@ -65,11 +185,9 @@ func parse(with map[string]any) (spec, []triggers.Problem) {
 	case strings.HasPrefix(expr, "@") || strings.Contains(expr, "TZ="):
 		ps = append(ps, triggers.Problem{Field: "cron", Message: "Write the five cron fields (minute, hour, day of month, month, day of week); the time zone goes under timezone."})
 	default:
-		sched, err := parser.Parse(expr)
-		if err != nil {
-			ps = append(ps, triggers.Problem{Field: "cron", Message: fmt.Sprintf("%q is not a cron expression of five fields (minute, hour, day of month, month, day of week), such as \"0 6 * * 1\".", clip(expr))})
-		} else {
-			s.sched = sched
+		var problem string
+		if s.sched, s.fixed, problem = parseCron(expr); problem != "" {
+			ps = append(ps, triggers.Problem{Field: "cron", Message: problem})
 		}
 	}
 	if zone == "Local" {
@@ -113,12 +231,12 @@ var maxPerYear = int((366*24*time.Hour)/MinSpacing) + 2
 func spacing(s spec) string {
 	start := time.Date(2025, 1, 1, 0, 0, 0, 0, s.loc)
 	end := start.AddDate(1, 0, 1)
-	prev := s.sched.Next(start)
+	prev := s.next(start)
 	if prev.IsZero() || prev.After(start.AddDate(4, 0, 0)) {
 		return "The schedule never fires; check the day of month and the month."
 	}
 	for range maxPerYear {
-		next := s.sched.Next(prev)
+		next := s.next(prev)
 		if next.IsZero() || next.After(end) {
 			return ""
 		}
@@ -137,7 +255,7 @@ func (Schedule) Next(with map[string]any, after time.Time) (time.Time, error) {
 	if len(ps) > 0 {
 		return time.Time{}, errors.New(ps[0].Message)
 	}
-	next := s.sched.Next(after.In(s.loc))
+	next := s.next(after)
 	if next.IsZero() {
 		return time.Time{}, errors.New("the schedule never fires")
 	}
@@ -245,9 +363,9 @@ func Block() triggers.Block {
 			"After the server was down, the times it missed give one run, not one each.",
 		Inputs: []workflow.Input{
 			{Name: "cron", Type: workflow.TypeString, Literal: true, Required: true, MaxLength: 100,
-				Description: "Five cron fields: minute, hour, day of month, month and day of week, such as \"0 6 * * 1\" for Mondays at 6:00."},
+				Description: "Five cron fields: minute, hour, day of month, month and day of week, such as \"0 6 * * 1\" for Mondays at 6:00. Sunday is 0 or 7. When both the day of month and the day of week are set, it fires on days that match either one."},
 			{Name: "timezone", Type: workflow.TypeString, Literal: true, Default: "UTC", MaxLength: 64,
-				Description: "The time zone the times are in, such as Europe/Berlin; daylight saving is followed."},
+				Description: "The time zone of the schedule, such as Europe/Berlin. With fixed hours, a time skipped when the clocks change fires an hour later that day, and a repeated one fires once."},
 		},
 		Fields: []workflow.Output{
 			{Name: "scheduled_at", Type: workflow.TypeString, Description: "The due time the run is for, in RFC 3339 (UTC)."},

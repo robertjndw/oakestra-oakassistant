@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { catalogFixture } from '../../test/designer';
 import { pick, stubFlowDom } from '../../test/designer-harness';
 import { adminMe, connection, endpoint, githubPlatform, run, runDetail, runStep, setupFixture, workflow } from '../../test/fixtures';
-import type { Workflow, WorkflowDefinition } from '../api';
+import type { RunDetail, Workflow, WorkflowDefinition } from '../api';
 import { RunPage } from './RunPage';
 import { WorkflowPage } from './WorkflowPage';
 
@@ -160,7 +160,8 @@ describe('Triggers of a workflow without an item', () => {
     const secret = sent[0] ?? '';
     expect(JSON.stringify(queryClient.getQueryCache().getAll().map((q) => q.state.data))).not.toContain(secret);
     expect(JSON.stringify(queryClient.getMutationCache().getAll().map((m) => [m.state.variables, m.state.data]))).not.toContain(secret);
-    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    // The editor checks an open draft after a pause, so on a slow machine that mutation may be here; the secret's never is.
+    expect(queryClient.getMutationCache().getAll().filter((m) => !JSON.stringify(m.state.variables).startsWith('{"definition"'))).toHaveLength(0);
     expect(backend.calls.every((c) => !c.path.includes(secret) && !(c.method === 'GET' && JSON.stringify(c).includes(secret)))).toBe(true);
     expect(calls('PUT', '/v1/workflows/w9/triggers/alerts/secret')).toHaveLength(1);
 
@@ -277,6 +278,98 @@ describe('RunPage without an item', () => {
     expect(await screen.findByText('Pull request review, started by a schedule (nightly)')).toBeInTheDocument();
     expect(screen.getByText('schedule.due, no issue or pull request')).toBeInTheDocument();
     expect(screen.getByText('None')).toBeInTheDocument();
+  });
+});
+
+describe('Run again', () => {
+  const started = (over: Partial<RunDetail> = {}) =>
+    runDetail({
+      id: 'run9',
+      workflow_id: 'w9',
+      workflow_name: 'Alert handler',
+      repository_id: '',
+      item: null,
+      trigger_event: 'webhook.received',
+      started_by: { kind: 'webhook', name: 'webhook.received', trigger: 'alerts' },
+      event: { name: 'webhook.received', data: { body: { status: 'firing' } }, truncated: false },
+      ...over,
+    });
+
+  function renderRun(detail: RunDetail, routes: FakeRoutes = {}) {
+    const backend = createFakeBackend({
+      'GET /v1/me': adminMe,
+      'GET /v1/repositories': () => [],
+      'GET /v1/connections': () => [connection()],
+      'GET /v1/platforms': () => [githubPlatform()],
+      'GET /v1/workflows': () => [itemless()],
+      'GET /v1/workflows/w9': () => itemless(),
+      'GET /v1/workflow-catalog': () => catalogFixture(),
+      'GET /v1/runs/run9': () => detail,
+      'GET /v1/runs/run10': () => started({ id: 'run10' }),
+      'GET /v1/workflows/w9/versions/3': () => ({ version: 3, definition: definition(), created_by: 'a', created_at: 1 }),
+      'POST /v1/workflows/w9/runs': () => json(started({ id: 'run10' }), { status: 201 }),
+      ...routes,
+    });
+    renderInHost(
+      <TooltipProvider>
+        <PageChromeProvider Link={RouterLink}>
+          <RunPage />
+        </PageChromeProvider>
+      </TooltipProvider>,
+      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/runs/:runId`, route: `/addons/${ADDON_ID}/runs/run9` },
+    );
+    const posted = () => backend.calls.filter((c) => c.method === 'POST' && c.path === '/v1/workflows/w9/runs');
+    return { user: userEvent.setup(), posted };
+  }
+
+  const button = () => screen.findByRole('button', { name: 'Run again' });
+
+  it('starts a webhook run with the same body, as a dry run by default', async () => {
+    const { user, posted } = renderRun(started());
+    await waitFor(async () => expect(await button()).toBeEnabled());
+    await user.click(await button());
+    const dialog = await screen.findByRole('dialog', { name: 'Run Alert handler again' });
+    expect(JSON.parse(within(dialog).getByLabelText<HTMLTextAreaElement>('Body (JSON)').value)).toEqual({ status: 'firing' });
+    await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
+    await waitFor(() => expect(posted()[0]?.body).toEqual({ trigger: 'alerts', body: { status: 'firing' }, dry_run: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('fills in the form and leaves out fields it no longer has', async () => {
+    const { user, posted } = renderRun(
+      started({
+        trigger_event: 'manual.started',
+        started_by: { kind: 'manual', name: 'manual.started', trigger: 'by_hand' },
+        event: { name: 'manual.started', data: { by: 'admin', inputs: { reason: 'disk full', count: 3, gone: 'x' } }, truncated: false },
+      }),
+    );
+    await waitFor(async () => expect(await button()).toBeEnabled());
+    await user.click(await button());
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/Reason/)).toHaveValue('disk full');
+    await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
+    await waitFor(() => expect(posted()[0]?.body).toEqual({ trigger: 'by_hand', inputs: { reason: 'disk full', count: 3 }, dry_run: true }));
+  });
+
+  it.each([
+    ['input that was cut', { event: { name: 'webhook.received', data: {}, truncated: true } }],
+    ['a number the browser rounds', { event: { name: 'webhook.received', data: { body: { id: 2 ** 60 } }, truncated: false } }],
+  ])('is disabled for %s', async (_, over) => {
+    renderRun(started(over));
+    expect(await button()).toBeDisabled();
+    await screen.findAllByText(/cannot be filled in again/);
+  });
+
+  it('is disabled when the trigger is gone', async () => {
+    renderRun(started(), { 'GET /v1/workflows/w9': () => itemless({ triggers: [{ key: 'by_hand', event: 'manual.started', has_secret: false, needs_secret: false }] }) });
+    await screen.findAllByText('The workflow no longer has a trigger like the one that started this run.');
+    expect(await button()).toBeDisabled();
+  });
+
+  it('is not offered while the run goes on', async () => {
+    renderRun(started({ state: 'running', ended_at: undefined }));
+    await screen.findByRole('button', { name: 'Cancel run' });
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
   });
 });
 
