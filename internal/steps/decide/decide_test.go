@@ -335,7 +335,7 @@ func TestCheckInputs(t *testing.T) {
 		with map[string]any
 		want []string // inputs with a problem
 	}{
-		"yes_no with about":        {map[string]any{"question": "Q?", "about": "{{ steps.list.items }}"}, nil},
+		"yes_no with about":        {map[string]any{"question": "Q?", "about": "{{ steps.list.text }}"}, nil},
 		"yes_no with context":      {map[string]any{"question": "Q?", "context": []any{"item"}, "threshold": 1}, nil},
 		"choice":                   {map[string]any{"question": "Q?", "kind": "choice", "choices": []any{"a", "b"}, "about": "x"}, nil},
 		"nothing to look at":       {map[string]any{"question": "Q?"}, []string{"about"}},

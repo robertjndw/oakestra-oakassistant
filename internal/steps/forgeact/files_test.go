@@ -52,9 +52,9 @@ func TestChangedFiles(t *testing.T) {
 				if res.Outputs["count"] != tc.count || res.Outputs["matched"] != (tc.count > 0) || res.Outputs["truncated"] != tc.cut || len(m.raw) != 0 {
 					t.Errorf("outputs %v", res.Outputs)
 				}
-				text, _ := res.Outputs["files"].(string)
+				text, _ := res.Outputs["text"].(string)
 				if strings.Contains(text, "<!--") || (tc.count > 0) != (text != "") {
-					t.Errorf("files %q", text)
+					t.Errorf("text %q", text)
 				}
 				if tc.cut && !strings.Contains(res.Note, "may match") {
 					t.Errorf("the note hides the cut: %q", res.Note)

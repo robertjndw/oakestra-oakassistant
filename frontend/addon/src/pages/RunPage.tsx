@@ -20,18 +20,20 @@ import {
   TabsList,
   TabsTrigger,
 } from '@oakestra/ui';
-import { CircleXIcon, ClockIcon, InfoIcon, RotateCcwIcon, SquareIcon, TriangleAlertIcon } from 'lucide-react';
+import { CircleXIcon, ClockIcon, InfoIcon, PlayIcon, RotateCcwIcon, SquareIcon, TriangleAlertIcon } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 
-import { errorText, isLiveRun, type RunDecision, type RunDetail, type RunStep, useCancelRun, useIsAdmin, useRepositories, useRetryRun, useRun } from '../api';
+import { errorText, isLiveRun, type RunDecision, type RunDetail, type RunStep, useCancelRun, useIsAdmin, useRepositories, useRetryRun, useRun, useWorkflow } from '../api';
 import { canCancel, canRetry, CancelRunDialog, useWorkflowDeleted } from '../components/run-row';
+import { RunItemLessDialog, triggerOfRun } from '../components/run-itemless-form';
 import { OpenOnForge } from '../components/open-on-forge';
 import { type RunNames, RunSteps, useRunNamesOf } from '../components/run-steps';
 import { StartedWith } from '../components/started-with';
 import { WaitAnswers } from '../components/wait-answer';
 import { describeCases, formatPercent, formatTime, inlineLinkClassName, RunStateBadge, safeHref, startedByText, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
+import { hasInexactNumber } from '../values';
 
 // Shares the page's query, so the crumb costs no extra request.
 export function RunCrumb({ params }: AddonCrumbProps) {
@@ -261,6 +263,48 @@ function RunBody({ run, names }: { run: RunDetail; names: RunNames }) {
   );
 }
 
+/** Starts a run without an item once more with the same input, from the workflow as it is now. */
+function RunAgain({ run, deleted }: { run: RunDetail; deleted: boolean }) {
+  const path = useAddonPath();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const query = useWorkflow(deleted ? undefined : run.workflow_id);
+  const workflow = query.data;
+  const reason = deleted
+    ? 'The workflow was deleted.'
+    : run.event?.truncated
+      ? 'What started this run is too large to be shown in full, so it cannot be filled in again.'
+      : hasInexactNumber(run.event?.data)
+        ? 'What started this run has a number too large for the browser to keep exactly, so it cannot be filled in again.'
+        : query.isLoadingError
+          ? 'The workflow could not be loaded.'
+          : workflow && !triggerOfRun(workflow, run)
+            ? 'The workflow no longer has a trigger like the one that started this run.'
+            : undefined;
+  return (
+    <>
+      <DisabledReason reason={reason}>
+        <Button type="button" variant="outline" onClick={() => setOpen(true)} disabled={reason !== undefined || !workflow}>
+          <PlayIcon aria-hidden /> Run again
+        </Button>
+      </DisabledReason>
+      {workflow && !reason ? (
+        <RunItemLessDialog
+          open={open}
+          onOpenChange={setOpen}
+          workflow={workflow}
+          enabled={workflow.enabled}
+          again={run}
+          onStarted={(started) => {
+            setOpen(false);
+            void navigate(path('runs', started.id));
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
 /**
  * One run: the item and its state in the header, why it ended or what holds it up, the decisions
  * a model made, and every step with what it did. A live run refreshes by itself.
@@ -316,6 +360,7 @@ export function RunPage() {
                 </Button>
               </DisabledReason>
             ) : null}
+            {admin && !run.item && !isLiveRun(run.state) && run.event ? <RunAgain key={run.id} run={run} deleted={deleted} /> : null}
           </>
         ) : null
       }

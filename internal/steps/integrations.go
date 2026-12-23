@@ -50,6 +50,9 @@ type HTTPRequest struct {
 	Method string
 	Path   string
 	Query  map[string][]string
+	// Headers are extra request headers. The implementation refuses those
+	// that carry a credential or belong to the client.
+	Headers map[string]string
 	// JSON, when not nil, is the body.
 	JSON           any
 	IdempotencyKey string

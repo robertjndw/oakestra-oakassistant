@@ -671,6 +671,10 @@ day.
   outputs. An agent step whose code change a later step still needs runs again too, since a run
   keeps its changes only until it ends. It is refused for a deleted workflow's run and when another
   live run of the workflow is on the same item.
+- **Run again** (admins, on an ended run without an issue or pull request) opens the start dialog filled
+  in with the form values or webhook body the run had, as a dry run unless you switch that off. It
+  starts a new run of the current version. It is not offered for a run whose event is too large to
+  show in full.
 - **Cancel** ends a live run; its `finally` steps run.
 - **Answer**: a run that waits on `dashboard.answered` cases shows the wait's message and one
   button per case on its page, with an optional note (admins only). The first answer counts; a
@@ -1168,7 +1172,8 @@ if:
 
 A field check is `field: <path>` and exactly one of `is`, `in` (a list), `contains`, `exists`,
 `gt`, `gte`, `lt` or `lte`. Text compares without regard to case. A missing value only
-satisfies `exists: false`. The paths are the ones templates use (below), and the server rejects a
+satisfies `exists: false`, and so does an empty list: `item.assignees` exists only when somebody is
+assigned. The paths are the ones templates use (below), and the server rejects a
 field that does not exist, naming the ones that do. The value is written out or a setting; it cannot
 be a template that reads the run. Data from outside (a webhook's body, an API's answer) compares with
 text, numbers and booleans, and only a value of the same type matches: the text `"5"` is not the
@@ -1746,7 +1751,7 @@ for the private-to-public checks.
 | `limit` | `integer` | `30` | The most items to list. 1 to 100. |
 | `excerpts` | `boolean` | `false` | Add the start of each item's description, one short line. |
 
-Outputs: `items` (string); `count` (integer); `truncated` (boolean). When the listing of closed issues
+Outputs: `text` (string: the list); `count` (integer); `truncated` (boolean). When the listing of closed issues
 itself is cut, the latest are the ones missing.
 
 ##### `forge.get_item`
@@ -1773,7 +1778,7 @@ its names.
 | `paths` | `list<string>` |  | Path patterns as in a CODEOWNERS file: `docs/**` for everything beneath docs, `*.go` for a name anywhere, `/*.md` for the top directory only. A file counts when any matches; every file does when left out. Written out. At most 200 characters; at most 50 entries. |
 
 Outputs: `matched` (boolean; if `truncated` is also true, false means unknown); `count` (integer);
-`files` (string: one line per matching file, never rendered); `truncated` (boolean).
+`text` (string: one line per matching file, never rendered); `truncated` (boolean).
 
 ##### `decide.ask`
 
@@ -1808,13 +1813,15 @@ address and credential stay with it and never appear in a definition, preview or
 | `method` | `string` | `"GET"` | GET, HEAD, POST, PUT, PATCH or DELETE. Written out. One of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`. |
 | `path` | `string` |  | Added to the integration's base address; starts with / and has no ? or # (use `query`). Requests cannot go anywhere else. At most 2000 characters. |
 | `query` | `map<string>` |  | Query parameters. At most 2000 characters; at most 50 entries. |
+| `headers` | `map<string>` |  | Extra request headers, such as an API version or a tenant. A credential belongs to the service, so names that look like one (`Authorization`, `X-Api-Key`, a name with a word ending in `token` or `secret`) are refused, and so are the headers the server sets itself. At most 2000 characters; at most 32 entries. |
 | `body` | `data` |  | The JSON body, any JSON value; not with GET or HEAD. A text that is one template alone keeps the value's JSON type. |
-| `on_error_status` | `string` | `"fail"` | fail (the default) fails the step on a status that is not success; continue finishes it with ok false. An unreachable service, or a 429 or 503 with `Retry-After`, is tried again and then fails the step with either value. Written out. One of `fail`, `continue`. |
+| `on_error_status` | `string` | `"fail"` | fail (the default) fails the step on a status that is not success; continue finishes it with ok false. An unreachable service, or a 429 or 503 with `Retry-After`, is tried again and then fails the step with either value. With fail, a GET or HEAD answered with 500, 502, 503 or 504 is tried again too. Written out. One of `fail`, `continue`. |
 
 Outputs: `status` (number); `ok` (boolean); `body` (data: the JSON value, or the text as it came when
 the answer was not JSON, empty when there was none; over 64 KiB it is cut and given as text, with a
 note). A request that never left is tried again, unless its path or address is not allowed, and so
-is a `429` or `503` with `Retry-After`, after that time. GET and HEAD are repeated freely. Any other
+is a `429` or `503` with `Retry-After`, after that time. GET and HEAD are repeated freely, also after a 500, 502, 503 or
+`504` when `on_error_status` is `fail`. Any other
 request whose result is unknown (a timeout, or a server restart between sending and storing the
 answer) fails the step and is never sent twice; retrying the step sends it again. Every request
 carries an `Idempotency-Key` that stays the same for one attempt of the step.
@@ -1837,7 +1844,7 @@ Outputs: `sent` (boolean).
 A save is refused when an integration input names no integration or one of the wrong kind (a chat
 service for `http.request`, an HTTP API for `notify.send`); a run checks again and fails the step
 when the integration was deleted or renamed since. A dry run calls nothing and
-shows the request (method, integration, path and the names of its query parameters) or the text.
+shows the request (method, integration, path and the names of its query parameters and headers) or the text.
 
 ##### `workflow.start`
 

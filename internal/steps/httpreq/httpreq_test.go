@@ -55,6 +55,14 @@ func post() map[string]any {
 		"query": map[string]any{"token": "secret-value"}}
 }
 
+func get(onError string) map[string]any {
+	m := map[string]any{"integration": "api", "path": "/"}
+	if onError != "" {
+		m["on_error_status"] = onError
+	}
+	return m
+}
+
 func TestRequestSendsOnceAndKeepsTheResult(t *testing.T) {
 	f := &fake{}
 	m := &memClaim{}
@@ -136,6 +144,12 @@ func TestRequestErrors(t *testing.T) {
 		{"500", post(), answered(500, 0), "fail", true},
 		{"500 continue", func() map[string]any { m := post(); m["on_error_status"] = "continue"; return m }(), answered(500, 0), "ok", false},
 		{"503 continue with retry-after", func() map[string]any { m := post(); m["on_error_status"] = "continue"; return m }(), answered(503, time.Second), "rate", false},
+		{"get 500", get(""), answered(500, 0), "retry", true},
+		{"get 503", get(""), answered(503, 0), "retry", true},
+		{"get 503 with retry-after", get(""), answered(503, time.Second), "rate", false},
+		{"get 404", get(""), answered(404, 0), "fail", true},
+		{"get 501", get(""), answered(501, 0), "fail", true},
+		{"get 502 continue", get("continue"), answered(502, 0), "ok", false},
 		{"chat integration", map[string]any{"integration": "chat", "path": "/"}, nil, "fail", false},
 		{"unknown integration", map[string]any{"integration": "nobody", "path": "/"}, nil, "fail", false},
 		{"get with body", map[string]any{"integration": "api", "path": "/", "body": "x"}, nil, "fail", false},
@@ -243,10 +257,47 @@ func TestCheckInputs(t *testing.T) {
 		{map[string]any{"path": "/a", "body": map[string]any{}}, "body"},
 		{map[string]any{"method": "HEAD", "body": "x"}, "body"},
 		{map[string]any{"method": "POST", "body": "x"}, ""},
+		{map[string]any{"headers": map[string]any{"X-Api-Version": "2", "Accept": "text/csv", "X-Tokenizer": "a"}}, ""},
+		{map[string]any{"headers": map[string]any{"X Tenant": "a"}}, "headers"},
+		{map[string]any{"headers": map[string]any{"x-tenant": "a", "X-Tenant": "b"}}, "headers"},
+		{map[string]any{"headers": map[string]any{"Authorization": "Bearer x"}}, "headers"},
+		{map[string]any{"headers": map[string]any{"X-Api-Key": "x"}}, "headers"},
+		{map[string]any{"headers": map[string]any{"PRIVATE-TOKEN": "x"}}, "headers"},
+		{map[string]any{"headers": map[string]any{"X-AuthToken": "x"}}, "headers"},
+		{map[string]any{"headers": map[string]any{"X-ClientSecret": "x"}}, "headers"},
+		{map[string]any{"headers": map[string]any{"Ocp-Apim-Subscription-Key": "x"}}, "headers"},
 	} {
 		ps := Request{}.CheckInputs(tc.with)
 		if (tc.want == "") != (len(ps) == 0) || (tc.want != "" && ps[0].Input != tc.want) {
 			t.Errorf("%v: %v, want %q", tc.with, ps, tc.want)
 		}
+	}
+}
+
+func TestRequestHeaders(t *testing.T) {
+	f := &fake{}
+	in := post()
+	in["headers"] = map[string]any{"X-Tenant": "acme-value", "X-Page": float64(2)}
+	e := env(f, in)
+	e.Run.DryRun = true
+	res, err := Request{}.Run(t.Context(), e, (&memClaim{}).claim())
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := strings.Join(res.Preview.Notes, " ")
+	if !strings.Contains(notes, "X-Page, X-Tenant") || strings.Contains(notes, "acme-value") || len(f.calls) != 0 {
+		t.Errorf("dry run: notes %q, %d calls", notes, len(f.calls))
+	}
+	e.Run.DryRun = false
+	if _, err := (Request{}).Run(t.Context(), e, (&memClaim{}).claim()); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"X-Tenant": "acme-value", "X-Page": "2"}; len(f.calls) != 1 || !reflect.DeepEqual(f.calls[0].Headers, want) {
+		t.Errorf("calls %+v", f.calls)
+	}
+	in["headers"] = map[string]any{"X-Api-Key": "x"}
+	_, err = Request{}.Run(t.Context(), env(f, in), (&memClaim{}).claim())
+	if _, ok := errors.AsType[*steps.FailError](err); !ok || len(f.calls) != 1 {
+		t.Errorf("a credential header: %v, %d calls", err, len(f.calls))
 	}
 }

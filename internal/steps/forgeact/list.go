@@ -170,7 +170,7 @@ func (*ListItems) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (steps
 		note += " The list was cut short."
 	}
 	return steps.Result{
-		Outputs: map[string]any{"items": text, "count": int64(shown), "truncated": cut},
+		Outputs: map[string]any{"text": text, "count": int64(shown), "truncated": cut},
 		Note:    safetext.ClipText(note, 480),
 	}, nil
 }
@@ -381,7 +381,7 @@ func ListItemsBlock() steps.Block {
 				Description: "Add the start of each item's description, one short line."},
 		},
 		Outputs: []workflow.Output{
-			{Name: "items", Type: workflow.TypeString,
+			{Name: "text", Type: workflow.TypeString,
 				Description: "The items, one line each: number, title, author, labels, assignees, the days it was opened, last updated and closed or merged, and link. Titles come from whoever opened them."},
 			{Name: "count", Type: workflow.TypeInteger, Description: "How many items the list holds."},
 			{Name: "truncated", Type: workflow.TypeBoolean,

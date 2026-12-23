@@ -47,7 +47,7 @@ func (a integrationsAdapter) Request(ctx context.Context, name string, req steps
 		return steps.HTTPResponse{}, err
 	}
 	resp, err := a.c.Do(ctx, in, integrations.Request{Method: req.Method, Path: req.Path, Query: url.Values(req.Query),
-		JSON: req.JSON, IdempotencyKey: req.IdempotencyKey})
+		Headers: req.Headers, JSON: req.JSON, IdempotencyKey: req.IdempotencyKey})
 	out := steps.HTTPResponse{Status: resp.Status, ContentType: resp.ContentType, Body: resp.Body, JSON: resp.JSON}
 	return out, stepError(err)
 }

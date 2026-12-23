@@ -457,7 +457,7 @@ func Block() steps.Block {
 			{Name: "context", Type: "list<string>", Literal: true, Default: []any{}, Enum: workflow.AgentContext, MaxItems: len(workflow.AgentContext),
 				Description: "What the server fetches about the run's item for the question: item (title, description, author, labels), item.diff (a pull request's changed files and patches) and item.comments. Nothing is fetched unless it is named here. Each is capped; runs without an item have none."},
 			{Name: "about", Type: workflow.TypeData,
-				Description: "Further values the question is about, usually placed with templates such as {{ steps.list.items }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. Treated as untrusted data and cut at 16 KiB. A question needs this or context."},
+				Description: "Further values the question is about, usually placed with templates such as {{ steps.list.text }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. Treated as untrusted data and cut at 16 KiB. A question needs this or context."},
 		},
 		Outputs: []workflow.Output{
 			{Name: "yes", Type: workflow.TypeBoolean, Requires: &workflow.Requirement{Input: "kind", Value: steps.QuestionYesNo}, Description: "Whether the answer is yes; only with kind yes_no."},

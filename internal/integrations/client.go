@@ -307,17 +307,15 @@ func buildURL(base, p string, q url.Values) (*url.URL, error) {
 	return out, nil
 }
 
-// reservedHeader reports headers the client owns for every request: what
+// ReservedHeaders are the headers the client owns for every request: what
 // frames the message, names the host or concerns only the next hop. An
 // integration's auth header cannot be one of them either.
+var ReservedHeaders = []string{"Host", "Content-Length", "Content-Type", "Transfer-Encoding", "Connection", "Keep-Alive",
+	"Proxy-Connection", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Upgrade",
+	"Expect", "Idempotency-Key", "Accept-Encoding"}
+
 func reservedHeader(name string) bool {
-	switch http.CanonicalHeaderKey(name) {
-	case "Host", "Content-Length", "Content-Type", "Transfer-Encoding", "Connection", "Keep-Alive",
-		"Proxy-Connection", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Upgrade",
-		"Expect", "Idempotency-Key", "Accept-Encoding":
-		return true
-	}
-	return false
+	return slices.Contains(ReservedHeaders, http.CanonicalHeaderKey(name))
 }
 
 // setHeaders copies a request's own headers after refusing those it may
@@ -366,7 +364,9 @@ func (c *Client) send(ctx context.Context, it Integration, req *http.Request) (R
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	})
 	req = req.WithContext(callCtx)
-	req.Header.Set("User-Agent", "OakAssistant")
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", "OakAssistant")
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

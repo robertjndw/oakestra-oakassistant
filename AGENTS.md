@@ -124,7 +124,8 @@ internal/steps/decide  decide.ask (action): one fixed question to the decision m
                       context input fetches of the item and its about input; outputs yes or choice, probability, reason
                       (model text), model, source; writes nothing, so no claim
 internal/steps/httpreq  http.request (action): one call to an HTTP integration, never resent when it may have gone out;
-                      a written-out path and a body with GET or HEAD are checked at save
+                      a written-out path, a body with GET or HEAD and the names in headers (no credential, none the
+                      client sets) are checked at save
 internal/steps/notify  notify.send (action): one message to a chat integration, never sent twice
 internal/steps/agent  the generic step type agent.run: a task the workflow's author wrote, over a checkout of the
                       target's default branch head; context fetched and capped on the server, result schema
@@ -625,7 +626,7 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   engine; step packages never import `integrations`), by name: no address or credential is in a definition,
   preview, row or log. `steps.SendOnce` saves "pending" in the claim before a call and the answer after: what
   never left is retried (a request or address the client refuses, `IntegrationError.Permanent`, fails at once), a 429 or 503 with Retry-After is retried only because the service answered, GET and
-  HEAD are retried, and any other call that may have gone out without an answer fails with a sentence and is
+  HEAD are retried (also on a 500, 502, 503 or 504, unless on_error_status is continue), and any other call that may have gone out without an answer fails with a sentence and is
   never resent (a person's retry is a new attempt). http.request sends an Idempotency-Key from run, path,
   iteration path and attempt. A link in a Slack message always shows its address. Save refuses unknown integrations and wrong kinds, and warns when a run that reads a
   private or unknown-visibility repository sends to an integration unless `allow_private_to_public`. Dry runs
@@ -701,11 +702,11 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   output output is never rendered. An empty change set is no changes output and a note, so the steps that
   need it skip.
 - `forge.list_items` writes nothing and declares `Reads`, so its repository counts as read in the private-to-public
-  and integration checks. Its `items` output is text built on the server (titles and excerpts through `safetext.Line`,
+  and integration checks. Its `text` output is text built on the server (titles and excerpts through `safetext.Line`,
   logins and labels as code spans, at most 100 items and 24 KiB) and is not `Rendered`: issue text from the public reaches
   a model only fenced, as any templated value, and `forge.comment` defuses it again. Closed and merged items are filtered
   by `ClosedAt` and `MergedAt`, not by the last update. `forge.get_item` and `forge.changed_files` write nothing and
-  declare `Reads` too; the latter's `files` text is not `Rendered` either.
+  declare `Reads` too; the latter's `text` output is not `Rendered` either.
 - A `delay` step (`delay: 2h`, 1m to 365d, settings allowed, an id required, never in `finally` or a lane) writes
   its row (kind `delay`, state `waiting`) with its deadline and parks the run until then; the run stays `running`,
   so it keeps its flood-cap slot (a delay first must not let capped triggers pile up runs that wake together), and

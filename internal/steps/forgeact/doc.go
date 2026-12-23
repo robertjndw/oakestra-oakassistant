@@ -77,8 +77,8 @@
 //     ClosedAt and MergedAt. It uses the forge's listings and writes nothing,
 //     so it runs as it is in a dry run and saves no claim. Its filters (labels, without_labels, idle_days,
 //     unassigned, skip_drafts for pulls; CheckInputs refuses skip_drafts and
-//     state merged for issues) apply after the listing, and its items output
-//     is text: one line per item, titles and excerpts through
+//     state merged for issues) apply after the listing, and its text output
+//     holds one line per item, titles and excerpts through
 //     safetext.Line (excerpts without HTML comments), logins and labels as
 //     code spans, at most limit
 //     (MaxListLimit) items and MaxListText bytes, with truncated set when
@@ -94,7 +94,7 @@
 //   - forge.changed_files matches a pull request's changed files, under
 //     their old and new names, against literal path patterns
 //     (forge.PathPattern). When the code host did not list every file,
-//     truncated is true and matched false means unknown. Its files output
+//     truncated is true and matched false means unknown. Its text output
 //     is paths as code spans, capped like a list and not Rendered. Both
 //     steps save no claim, run as they are in a dry run and declare Reads.
 //

@@ -355,14 +355,14 @@ steps:
     with: {repository: github:o/r}
   - id: kind
     uses: decide.ask
-    with: {question: "What do these issues mostly need?", kind: choice, choices: [Nothing, Triage], about: "{{ steps.list.items }}"}
+    with: {question: "What do these issues mostly need?", kind: choice, choices: [Nothing, Triage], about: "{{ steps.list.text }}"}
   - id: route
     branch:
       cases:
         - name: triage
           if: {field: steps.kind.choice, is: Triage}
           steps:
-            - {uses: agent.run, with: {workspace: none, prompt: "Summarize {{ steps.list.items }}"}}
+            - {uses: agent.run, with: {workspace: none, prompt: "Summarize {{ steps.list.text }}"}}
 `,
 	}
 	for name, doc := range docs {

@@ -62,7 +62,7 @@ func TestListItems(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			text, _ := res.Outputs["items"].(string)
+			text, _ := res.Outputs["text"].(string)
 			if res.Outputs["count"] != tt.count || res.Outputs["truncated"] != tt.cut {
 				t.Errorf("count %v, truncated %v; want %d, %v", res.Outputs["count"], res.Outputs["truncated"], tt.count, tt.cut)
 			}
@@ -91,7 +91,7 @@ func TestListItemsDefusesPublicText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, _ := res.Outputs["items"].(string)
+	text, _ := res.Outputs["text"].(string)
 	if strings.Contains(text, "@alice") || strings.Contains(text, "@bob") || strings.Contains(text, "<!--") || strings.Contains(text, "Describe the bug") {
 		t.Errorf("not defused: %q", text)
 	}
@@ -113,7 +113,7 @@ func TestListItemsCapsTheText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, _ := res.Outputs["items"].(string)
+	text, _ := res.Outputs["text"].(string)
 	n, _ := res.Outputs["count"].(int64)
 	if len(text) > MaxListText || res.Outputs["truncated"] != true || n == 0 || n >= MaxListLimit {
 		t.Errorf("%d bytes, count %d, truncated %v", len(text), n, res.Outputs["truncated"])
@@ -197,7 +197,7 @@ func TestListItemsLeavesOutAnEmptyExcerpt(t *testing.T) {
 	f.AddIssue(repoA, "erin", "Only a marker", "<!-- oakassistant:created/u_1/abc -->")
 	env := steps.Env{Target: forge.Repository{ID: "r1", Repo: repoA}, TargetForge: f, RepositoryRef: "fake:oak/app"}
 	res, err := run(t, NewListItems(), env, map[string]any{"excerpts": true}, nil, &memClaim{})
-	if text, _ := res.Outputs["items"].(string); err != nil || strings.Contains(text, "\n") || strings.Contains(text, "created/") {
+	if text, _ := res.Outputs["text"].(string); err != nil || strings.Contains(text, "\n") || strings.Contains(text, "created/") {
 		t.Errorf("%v, %q", err, text)
 	}
 }
@@ -206,11 +206,11 @@ func TestListItemsUnassignedPulls(t *testing.T) {
 	f, env := listSetup(t)
 	f.AddPull(repoA, forge.PullRequest{Title: "Taken work", Author: forge.User{Login: "kim"}, Assignees: []string{"alice"}})
 	res, err := run(t, NewListItems(), env, map[string]any{"kind": ListPulls, "unassigned": true}, nil, &memClaim{})
-	if text, _ := res.Outputs["items"].(string); err != nil || strings.Contains(text, "Taken work") || res.Outputs["count"] != int64(3) {
+	if text, _ := res.Outputs["text"].(string); err != nil || strings.Contains(text, "Taken work") || res.Outputs["count"] != int64(3) {
 		t.Errorf("%v, %q", err, text)
 	}
 	res, err = run(t, NewListItems(), env, map[string]any{"kind": ListPulls, "limit": int64(1)}, nil, &memClaim{})
-	if text, _ := res.Outputs["items"].(string); err != nil || !strings.Contains(text, "assigned: `alice`") {
+	if text, _ := res.Outputs["text"].(string); err != nil || !strings.Contains(text, "assigned: `alice`") {
 		t.Errorf("%v, %q", err, text)
 	}
 }
@@ -249,7 +249,7 @@ func TestListItemsClosed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		text, _ := res.Outputs["items"].(string)
+		text, _ := res.Outputs["text"].(string)
 		lines := strings.Split(text, "\n")
 		if len(lines) != len(tc.want) || !strings.Contains(text, tc.word) || res.Outputs["truncated"] != false {
 			t.Errorf("%v: %q", tc.in, text)

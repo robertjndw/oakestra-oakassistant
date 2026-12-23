@@ -252,7 +252,7 @@
 // A condition is all, any, not, a field check (field plus exactly one of
 // is, in, contains, exists, gt, gte, lt, lte) or ask. Text compares
 // without regard to case, as labels and logins do on the forges. A missing
-// value only satisfies exists: false. The value compared with is written out
+// value only satisfies exists: false, and so does an empty list. The value compared with is written out
 // or a setting; a template that reads the run is a problem, since it would
 // be compared literally. Data from outside compares with text, numbers and
 // booleans; a value of another type is no match (the text "5" is not the

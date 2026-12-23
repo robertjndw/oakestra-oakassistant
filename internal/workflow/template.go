@@ -532,7 +532,19 @@ func (e *evaluator) full(c *Condition) (bool, error) {
 	return e.check(c)
 }
 
-// check runs a field check. A missing value only satisfies exists: false;
+func emptyList(v any) bool {
+	switch t := v.(type) {
+	case []any:
+		return len(t) == 0
+	case []string:
+		return len(t) == 0
+	}
+	return false
+}
+
+// check runs a field check. A missing value only satisfies exists: false,
+// and an empty list counts as missing there: labels and assignees are always
+// a list, so exists would otherwise be true for every issue;
 // every other operator is false on it. Text compares without regard to
 // case, as labels and logins do on the forges.
 func (e *evaluator) check(c *Condition) (bool, error) {
@@ -543,7 +555,7 @@ func (e *evaluator) check(c *Condition) (bool, error) {
 	}
 	switch {
 	case c.Exists != nil:
-		return *c.Exists != missing, nil
+		return *c.Exists == (!missing && !emptyList(v)), nil
 	case missing:
 		return false, nil
 	case c.Is != nil:

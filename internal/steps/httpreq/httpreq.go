@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -23,6 +26,10 @@ const Step = "http.request"
 // MaxBodyOutput bounds the body output; a larger answer is cut and given as
 // text.
 const MaxBodyOutput = 64 << 10
+
+// MaxHeaders is the most headers a step may add, as many as the integrations
+// client takes.
+const MaxHeaders = 32
 
 // On error status values.
 const (
@@ -50,6 +57,11 @@ func (Request) CheckInputs(with map[string]any) []steps.InputProblem {
 			ps = append(ps, steps.InputProblem{Input: "path", Message: "The path must start with /; it is added to the service's base address."})
 		case strings.ContainsAny(path, "?#\\ "):
 			ps = append(ps, steps.InputProblem{Input: "path", Message: "The path cannot have a space, backslash, ? or #; put query parameters under query."})
+		}
+	}
+	if m, ok := with["headers"].(map[string]any); ok {
+		for _, msg := range headerProblems(m) {
+			ps = append(ps, steps.InputProblem{Input: "headers", Message: msg})
 		}
 	}
 	method := cmp.Or(steps.StringInput(with, "method"), http.MethodGet)
@@ -81,6 +93,10 @@ func (Request) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 	if err != nil {
 		return steps.Result{}, err
 	}
+	headers, err := headersOf(env.Inputs["headers"])
+	if err != nil {
+		return steps.Result{}, err
+	}
 	body, hasBody := env.Inputs["body"]
 	if method == http.MethodGet || method == http.MethodHead {
 		if hasBody && body != nil {
@@ -98,14 +114,17 @@ func (Request) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 		return steps.Result{}, steps.Fail(fmt.Sprintf("The service %q is a %s service, which takes messages; http.request needs an HTTP service (notify.send posts messages).", name, info.Kind), nil)
 	}
 	pv := steps.Preview{Kind: "request", Title: fmt.Sprintf("%s %s %s", method, name, displayPath(path, query))}
+	if len(headers) > 0 {
+		pv.Notes = append(pv.Notes, "Extra headers: "+strings.Join(slices.Sorted(maps.Keys(headers)), ", ")+".")
+	}
 	if env.Run.DryRun {
 		return steps.Result{Preview: &pv, Note: "Dry run: the request is only shown, nothing was sent."}, nil
 	}
 	what := fmt.Sprintf("The %s request to %s", method, name)
 	repeatable := method == http.MethodGet || method == http.MethodHead
 	res, err := steps.SendOnce(ctx, env, claim, repeatable, what, func(ctx context.Context) (result, error) {
-		resp, err := env.Integrations.Request(ctx, name, steps.HTTPRequest{Method: method, Path: path, Query: query, JSON: body,
-			IdempotencyKey: idempotencyKey(env)})
+		resp, err := env.Integrations.Request(ctx, name, steps.HTTPRequest{Method: method, Path: path, Query: query,
+			Headers: headers, JSON: body, IdempotencyKey: idempotencyKey(env)})
 		ie, answered := errors.AsType[*steps.IntegrationError](err)
 		if err != nil && (!answered || ie.Outcome != steps.Answered || onError != OnErrorContinue || retryLater(ie)) {
 			return result{}, err
@@ -158,22 +177,87 @@ func idempotencyKey(env steps.Env) string {
 }
 
 func queryOf(v any) (map[string][]string, error) {
+	texts, err := textsOf(v, "query parameter")
+	if len(texts) == 0 {
+		return nil, err
+	}
+	out := make(map[string][]string, len(texts))
+	for k, s := range texts {
+		out[k] = []string{s}
+	}
+	return out, nil
+}
+
+// headersOf checks the names again: a saved version may be older than the
+// rules CheckInputs applies now.
+func headersOf(v any) (map[string]string, error) {
+	m, _ := v.(map[string]any)
+	if ps := headerProblems(m); len(ps) > 0 {
+		return nil, steps.Fail(ps[0], nil)
+	}
+	return textsOf(v, "header")
+}
+
+var (
+	headerNameRe = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+	// credentialRe finds the words that make a header a credential, also at
+	// the end of a longer one (X-AuthToken); X-Tokenizer is none.
+	credentialRe = regexp.MustCompile(`(?i)((^|[-_])auth|authorization|cookie|token|secret|password|passwd|credentials?|(api|access|private|subscription|auth)[-_]?key)([-_]|$)`)
+	// clientHeaders are set by the integrations client, which refuses them
+	// too; a test in package blocks keeps the lists together.
+	clientHeaders = []string{"Host", "Content-Length", "Content-Type", "Transfer-Encoding", "Connection", "Keep-Alive",
+		"Proxy-Connection", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Upgrade",
+		"Expect", "Idempotency-Key", "Accept-Encoding"}
+)
+
+// HeaderProblem says why a workflow may not set the header name, "" when it
+// may. A credential belongs to the service: in a definition it would show in
+// every version and export.
+func HeaderProblem(name string) string {
+	switch {
+	case !headerNameRe.MatchString(name):
+		return fmt.Sprintf("%q is not a valid header name; use letters, digits and hyphens, such as X-Api-Version.", name)
+	case slices.Contains(clientHeaders, http.CanonicalHeaderKey(name)):
+		return fmt.Sprintf("The header %s is set by the server; leave it out.", name)
+	case credentialRe.MatchString(name):
+		return fmt.Sprintf("The header %s looks like a credential, which must not be in a workflow; set it as the service's authentication under Integrations.", name)
+	}
+	return ""
+}
+
+func headerProblems(m map[string]any) []string {
+	var ps []string
+	seen := map[string]bool{}
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		key := http.CanonicalHeaderKey(name)
+		if p := HeaderProblem(name); p != "" {
+			ps = append(ps, p)
+		} else if seen[key] {
+			ps = append(ps, fmt.Sprintf("The header %s is given twice; upper and lower case are the same.", name))
+		}
+		seen[key] = true
+	}
+	return ps
+}
+
+// textsOf is a map input as text; what is in sentences.
+func textsOf(v any, what string) (map[string]string, error) {
 	m, _ := v.(map[string]any)
 	if len(m) == 0 {
 		return nil, nil
 	}
-	out := map[string][]string{}
+	out := make(map[string]string, len(m))
 	for k, x := range m {
 		switch t := x.(type) {
 		case string:
-			out[k] = []string{t}
+			out[k] = t
 		case nil:
 		default:
 			raw, err := json.Marshal(t)
 			if err != nil {
-				return nil, steps.Fail(fmt.Sprintf("The query parameter %s has no text value.", k), err)
+				return nil, steps.Fail(fmt.Sprintf("The %s %s has no text value.", what, k), err)
 			}
-			out[k] = []string{string(raw)}
+			out[k] = string(raw)
 		}
 	}
 	return out, nil
@@ -211,10 +295,12 @@ func Block() steps.Block {
 			{Name: "path", Type: workflow.TypeString, MaxLength: 2000,
 				Description: "Added to the service's base address; starts with / and has no ? or # (use query)."},
 			{Name: "query", Type: "map<string>", MaxItems: 50, MaxLength: 2000, Description: "Query parameters."},
+			{Name: "headers", Type: "map<string>", MaxItems: MaxHeaders, MaxLength: 2000,
+				Description: "Extra request headers, such as an API version or a tenant. Never a credential: that belongs to the service under Integrations."},
 			{Name: "body", Type: workflow.TypeData,
 				Description: "The JSON body, any JSON value. A text that is one template alone keeps the value's JSON type."},
 			{Name: "on_error_status", Type: workflow.TypeString, Literal: true, Default: OnErrorFail, Enum: []string{OnErrorFail, OnErrorContinue},
-				Description: "fail (the default) fails the step on a status that is not success; continue finishes it with ok false. Either way, a service that cannot be reached, or answers 429 or 503 with Retry-After, is tried again and then fails the step."},
+				Description: "fail (the default) fails the step on a status that is not success; continue finishes it with ok false. Either way, a service that cannot be reached, or answers 429 or 503 with Retry-After, is tried again and then fails the step. With fail, a GET or HEAD answered with 500, 502, 503 or 504 is tried again too."},
 		},
 		Outputs: []workflow.Output{
 			{Name: "status", Type: workflow.TypeNumber, Description: "The HTTP status of the answer."},

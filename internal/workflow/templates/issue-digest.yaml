@@ -57,10 +57,10 @@ steps:
                   Write a short weekly digest of the open issues of {{ settings.repository }} for its maintainers. Today is {{ event.scheduled_at }}. Group it under three headings: what is new this week (opened in the last seven days), what looks stuck (no update for a long time or waiting on someone), and what needs an owner (unassigned issues that matter). Name each issue by its number and link, say in a few words why it is listed, and leave out headings with nothing under them. Keep it under half a page and do not invent anything the lists do not say. An issue can be in both lists; name it once.
 
                   The newest open issues ({{ steps.issues.count }} listed, others left out: {{ steps.issues.truncated }}):
-                  {{ steps.issues.items }}
+                  {{ steps.issues.text }}
 
                   The open issues nobody updated for the longest, the most forgotten first:
-                  {{ steps.oldest.items }}
+                  {{ steps.oldest.text }}
                 output:
                   digest: string
             - id: post

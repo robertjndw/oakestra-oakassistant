@@ -613,7 +613,7 @@
         {
           "name": "about",
           "type": "data",
-          "description": "Further values the question is about, usually placed with templates such as {{ steps.list.items }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. Treated as untrusted data and cut at 16 KiB. A question needs this or context."
+          "description": "Further values the question is about, usually placed with templates such as {{ steps.list.text }} or {{ event.body }}; a text that is one template alone keeps the value's JSON type. Treated as untrusted data and cut at 16 KiB. A question needs this or context."
         }
       ],
       "outputs": [
@@ -707,6 +707,13 @@
           "max_items": 50
         },
         {
+          "name": "headers",
+          "type": "map\u003cstring\u003e",
+          "description": "Extra request headers, such as an API version or a tenant. Never a credential: that belongs to the service under Integrations.",
+          "max_length": 2000,
+          "max_items": 32
+        },
+        {
           "name": "body",
           "type": "data",
           "description": "The JSON body, any JSON value. A text that is one template alone keeps the value's JSON type."
@@ -714,7 +721,7 @@
         {
           "name": "on_error_status",
           "type": "string",
-          "description": "fail (the default) fails the step on a status that is not success; continue finishes it with ok false. Either way, a service that cannot be reached, or answers 429 or 503 with Retry-After, is tried again and then fails the step.",
+          "description": "fail (the default) fails the step on a status that is not success; continue finishes it with ok false. Either way, a service that cannot be reached, or answers 429 or 503 with Retry-After, is tried again and then fails the step. With fail, a GET or HEAD answered with 500, 502, 503 or 504 is tried again too.",
           "default": "fail",
           "literal": true,
           "enum": [
@@ -938,7 +945,7 @@
       ],
       "outputs": [
         {
-          "name": "items",
+          "name": "text",
           "type": "string",
           "description": "The items, one line each: number, title, author, labels, assignees, the days it was opened, last updated and closed or merged, and link. Titles come from whoever opened them."
         },
@@ -1014,14 +1021,14 @@
           "description": "How many changed files match."
         },
         {
-          "name": "files",
+          "name": "text",
           "type": "string",
           "description": "The matching files, one line each with what happened to them. The paths come from the pull request's author."
         },
         {
           "name": "truncated",
           "type": "boolean",
-          "description": "True when the code host did not list every changed file, or the files text was cut."
+          "description": "True when the code host did not list every changed file, or the text was cut."
         }
       ]
     },

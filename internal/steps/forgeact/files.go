@@ -105,7 +105,7 @@ func (ChangedFiles) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (ste
 			note += " One of the missing files may match."
 		}
 	}
-	return steps.Result{Outputs: map[string]any{"matched": count > 0, "count": int64(count), "files": b.String(), "truncated": d.Truncated || textCut}, Note: note}, nil
+	return steps.Result{Outputs: map[string]any{"matched": count > 0, "count": int64(count), "text": b.String(), "truncated": d.Truncated || textCut}, Note: note}, nil
 }
 
 // ChangedFilesBlock is the catalog entry and implementation of
@@ -123,7 +123,7 @@ func ChangedFilesBlock() steps.Block {
 		Outputs: []workflow.Output{
 			{Name: "matched", Type: workflow.TypeBoolean, Description: "True when at least one changed file matches. If truncated is also true, false means unknown."},
 			{Name: "count", Type: workflow.TypeInteger, Description: "How many changed files match."},
-			{Name: "files", Type: workflow.TypeString, Description: "The matching files, one line each with what happened to them. The paths come from the pull request's author."},
-			{Name: "truncated", Type: workflow.TypeBoolean, Description: "True when the code host did not list every changed file, or the files text was cut."},
+			{Name: "text", Type: workflow.TypeString, Description: "The matching files, one line each with what happened to them. The paths come from the pull request's author."},
+			{Name: "truncated", Type: workflow.TypeBoolean, Description: "True when the code host did not list every changed file, or the text was cut."},
 		}}}
 }

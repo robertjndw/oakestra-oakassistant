@@ -2,11 +2,14 @@ package blocks
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/integrations"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
+	"github.com/robertjndw/oakestra-oakassistant/internal/steps/httpreq"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 )
 
@@ -38,5 +41,41 @@ func TestPermanentErrors(t *testing.T) {
 		if !ok || ie.Outcome != steps.NotSent || ie.Permanent != tc.want {
 			t.Errorf("%s %s: %+v", tc.name, tc.path, err)
 		}
+	}
+}
+
+// TestReservedHeaders: what the client would refuse in a run is refused when
+// the workflow is saved.
+func TestReservedHeaders(t *testing.T) {
+	for _, name := range append([]string{"Authorization", "Cookie"}, integrations.ReservedHeaders...) {
+		if httpreq.HeaderProblem(name) == "" {
+			t.Errorf("http.request accepts %s, which the client refuses", name)
+		}
+	}
+}
+
+func TestRequestHeadersReachTheService(t *testing.T) {
+	var got, agent string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got, agent = r.Header.Get("X-Tenant"), r.Header.Get("User-Agent")
+	}))
+	defer srv.Close()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	box, err := store.NewSecretBox(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := integrations.NewStore(db, box)
+	if _, err := st.Create(t.Context(), integrations.Input{Name: "api", Kind: integrations.KindHTTP, BaseURL: srv.URL, AllowPrivateNetwork: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Integrations(st, integrations.NewClient(st)).Request(t.Context(), "api",
+		steps.HTTPRequest{Method: "GET", Path: "/", Headers: map[string]string{"X-Tenant": "acme", "User-Agent": "acme-bot"}})
+	if err != nil || got != "acme" || agent != "acme-bot" {
+		t.Errorf("X-Tenant %q, User-Agent %q, %v", got, agent, err)
 	}
 }
