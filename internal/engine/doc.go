@@ -44,7 +44,10 @@
 // switched off or lacks the workflow.started trigger is a warning when saving
 // and a skipped step at run time, never a crash; a target that exists and
 // has no item (a webhook, schedule or form workflow) is refused, since
-// workflow.start hands on the run's item.
+// workflow.start hands on the run's item. Both workflow.start and
+// workflow.call go by name: WorkflowUsers lists the workflows that name one
+// (for the delete dialog), and a save that renames it or removes its form
+// warns about them. They are not rewritten.
 //
 // workflow.call starts a workflow through its form (the first manual.started
 // trigger, workflow.FormTrigger) with values, from any run; the engine
@@ -60,7 +63,7 @@
 // fails the step with that sentence; a missing, switched off or deleted
 // target skips it, as for workflow.start. The start is the trigger start
 // transaction (startFromTrigger with the calling run as parent) under the
-// scope call:<hash of run, path, iteration>: a crash, a replay or a
+// scope call:<hash of run, path, iteration path>: a crash, a replay or a
 // person's retry of the calling run finds the run this step started
 // (started false) and never stores a second, like workflow.start, whose key
 // is the target's own for the item. The started run is automatic, and so
@@ -186,7 +189,9 @@
 // for good without on_failure: continue ends the run, which cancels the
 // other lanes' jobs through the ledger as any end does; a retry resets
 // only the failed lane's rows and keeps what the others finished. The
-// parallel's row is done when every lane is. Because lanes of one run never
+// parallel's row is done when every lane is. The steps inside a branch,
+// parallel or repeat that did not run in this iteration (its if was false)
+// read as skipped too, whatever they did in an earlier iteration. Because lanes of one run never
 // run at once, two claims of one run (a branch name, a comment marker)
 // never race; validation still refuses one comment marker in two lanes.
 //
@@ -194,7 +199,16 @@
 // names, else the run's. Its Env carries both repositories with their
 // forges (read-only in dry runs); what it watches (steps.Watch) is stored
 // with the target's id, matched against events of that repository and
-// read by the poll of that repository through its own account.
+// read by the poll of that repository through its own account. Every step
+// reads run.id, and run.url when Options.RunURL gives an address; the other
+// run.* values exist only in finally.
+//
+// Inputs are resolved again on every look at a step (resolveInputs). A
+// missing value skips the step. A value outside an input's fixed list or
+// bounds, or a list or an object where text belongs, fails it with a sentence
+// that names the input and leaves out the value. An empty optional input
+// takes its default. A step skipped or failed here is not retried
+// (inputsError), since the data stays the same; trouble with the forge is.
 //
 // # Crash safety
 //
@@ -222,7 +236,8 @@
 // starts no new run from it. Watched events (comment.thumbs_up, pull.feedback)
 // have no forge event: after each poll the watcher reads the reactions or the
 // feedback a waiting run's case points at, a bounded number of runs per poll,
-// least recently looked at first. A thumbs-up counts only when given after the
+// least recently looked at first. Each thumbs-up counts once per run, so two
+// waits on one comment take the reactions of two people. A thumbs-up counts only when given after the
 // watched comment's current text was posted (Watch.Since); each feedback item
 // counts once, and the pull.feedback event lists the items it counted
 // (event.feedback) for the step that answers them. A pull.closed case with of
@@ -279,7 +294,8 @@
 // capped by the settings max_auto_runs_per_repo (automatic runs running
 // on the repository; waiting runs do not count, runs in a delay do) and
 // max_auto_runs_per_author_hour, checked in the transaction that inserts
-// the run and before any model call. A trigger over a cap comes back to
+// the run and before any model call. That transaction also checks
+// that the workflow is still there and switched on (stillOpen). A trigger over a cap comes back to
 // the poller as forge.SkippedEvent.
 //
 // # Runs without an item
@@ -302,7 +318,11 @@
 // or replace, which then look at the workflow's live runs without an item.
 // Automatic starts (a webhook, a schedule) are capped per workflow by
 // max_auto_runs_per_workflow (running runs, a delay included; waiting ones do not count), in
-// the transaction that inserts the run; manual ones are not. Visibility
+// the transaction that inserts the run; manual ones are not. An automatic
+// start over the cap or skipped by if_running, and a schedule whose condition
+// did not hold, leave a sentence as the trigger's last error, which the next
+// start clears; a webhook call the condition turns away leaves none.
+// Visibility
 // judges what the steps name (fail closed); an ask condition reads the
 // event, capped like an item and fenced by the decider. Retry works (with
 // if_running checked against the workflow's live runs); Start on an item
@@ -346,18 +366,24 @@
 // timeout with on_timeout end, or the last step end the run. Steps that
 // need a skipped step's outputs are skipped. finally runs once after done,
 // failed or cancelled (not skipped), also after a person's cancel; a
-// failure inside it is recorded and changes nothing. Retry resumes a
+// failure inside it is recorded and changes nothing. An end step's reason
+// reads what the step sees, loop.* included; one that cannot be filled in is
+// replaced by a plain sentence. Retry resumes a
 // failed or cancelled run at the step that ended it, keeping earlier
 // outputs and claims; it refuses a deleted workflow's run and one beside
 // another live run of the workflow on the same item, checked in its
-// transaction.
+// transaction. Every end releases the change sets the run kept, so Retry also
+// runs an agent step again when a step still to run needs its released change
+// set (resetProducers). One whose change set was used stays done.
 //
 // # Dry runs
 //
 // A dry run (admin only) writes nothing to the forge, reactions included:
 // its steps get a read-only forge and return previews. A wait ends a dry
 // run with a note saying what a real run would wait for; a delay is passed
-// at once with a note, since it waits for nothing a dry run lacks.
+// at once with a note, since it waits for nothing a dry run lacks. A step
+// skipped because an earlier one was only previewed says so. if_running
+// and a retry ignore dry runs, and no event is offered to them.
 //
 // # Text and limits
 //

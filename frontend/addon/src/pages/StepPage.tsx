@@ -32,6 +32,7 @@ import {
   decisionTime,
   decisionsOf,
   hasSubject,
+  isDraft,
   jobUsage,
   jobDuration,
   JOB_PHASE_LABELS,
@@ -84,6 +85,7 @@ function StepBody({ job }: { job: JobDetail }) {
   const active = isActiveJob(job.state);
   const now = useNow(active);
   const [logTab, setLogTab] = useState<LogTab>('events');
+  const draft = !!job.preview && isDraft(job.preview, job.dry_run);
   const stopped = job.state === 'failed' || job.state === 'cancelled';
 
   return (
@@ -175,10 +177,10 @@ function StepBody({ job }: { job: JobDetail }) {
       </CardGrid>
 
       {job.preview ? (
-        <SectionCard title={job.dry_run ? 'What would have been posted' : 'What was posted'}>
+        <SectionCard title={job.dry_run ? 'What would have been posted' : draft ? 'What it drafted' : 'What was posted'}>
           {/* Only admins may read the labels, and their colours, from the forge. */}
           <LabelsRepository value={admin ? (job.repository_id ?? undefined) : undefined}>
-            <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} forge={forge} />
+            <JobPreview preview={job.preview} dryRun={job.dry_run} decisions={decisions} draft={draft} forge={forge} />
           </LabelsRepository>
         </SectionCard>
       ) : null}

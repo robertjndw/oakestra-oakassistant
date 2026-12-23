@@ -34,7 +34,8 @@ func (a integrationsAdapter) Lookup(ctx context.Context, name string) (steps.Int
 	if err != nil {
 		return steps.IntegrationInfo{}, err
 	}
-	return steps.IntegrationInfo{Name: in.Name, Kind: string(in.Kind), Chat: in.Kind.IsChat()}, nil
+	return steps.IntegrationInfo{Name: in.Name, Kind: string(in.Kind), Chat: in.Kind.IsChat(),
+		MessageCut: func(text string) int { return integrations.MessageCut(in.Kind, text) }}, nil
 }
 
 func (a integrationsAdapter) Request(ctx context.Context, name string, req steps.HTTPRequest) (steps.HTTPResponse, error) {
@@ -81,5 +82,6 @@ func stepError(err error) error {
 	default:
 		o = steps.Unknown
 	}
-	return &steps.IntegrationError{Outcome: o, Status: ie.Status, RetryAfter: ie.RetryAfter, Msg: ie.Error()}
+	return &steps.IntegrationError{Outcome: o, Status: ie.Status, RetryAfter: ie.RetryAfter, Msg: ie.Error(),
+		Permanent: o == steps.NotSent && (errors.Is(err, integrations.ErrInvalidRequest) || errors.Is(err, integrations.ErrAddressRefused))}
 }

@@ -320,6 +320,16 @@ func TestForgeTroubleIsReturned(t *testing.T) {
 	}
 }
 
+func TestNothingToLookAtNamesTheEvent(t *testing.T) {
+	ps := New().CheckInputs(map[string]any{"question": "Q?"})
+	if len(ps) != 1 || !strings.Contains(ps[0].Message, "{{ event.body }}") {
+		t.Errorf("problems %v", ps)
+	}
+	if in, _ := Block().Type.Input("about"); strings.Contains(in.Description, "left out") {
+		t.Errorf("about promises a default the check refuses: %s", in.Description)
+	}
+}
+
 func TestCheckInputs(t *testing.T) {
 	cases := map[string]struct {
 		with map[string]any

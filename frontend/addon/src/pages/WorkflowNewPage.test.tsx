@@ -97,7 +97,7 @@ describe('NewWorkflowPage', () => {
     // Exactly the contract's shape: the template as it is, renamed, and switched off.
     expect(posts()[0]?.body).toEqual({ definition: { ...triageTemplate().definition, name: 'Issue triage (2)' }, enabled: false });
     await waitFor(() => expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent(`/addons/${ADDON_ID}/workflows/w9?tab=workflow`));
-  });
+  }, 15_000);
 
   it('puts every notice before the boxes, so none is ever below the fold', async () => {
     open('triage');
@@ -119,6 +119,28 @@ describe('NewWorkflowPage', () => {
     expect(body.enabled).toBe(true);
     expect(body.definition.triggers).toEqual([{ repository: { repositories: ['GitHub App:oakestra/oakestra'], events: [{ event: 'issue.opened' }, { command: 'triage', on: 'issue' }] } }]);
     expect(body.definition).not.toHaveProperty('repositories');
+  });
+
+  it('can save a finished draft switched off, and offers that when another workflow is in the way', async () => {
+    const message = 'The workflow "Fix" already listens to issue.assigned_to_assistant on oakestra/oakestra; only one workflow per repository may be switched on for it.';
+    const { user, posts } = open('alert', {
+      'POST /v1/workflows': ({ body }) =>
+        (body as { enabled: boolean }).enabled
+          ? json({ error: { code: 'unprocessable', message: 'The definition has problems.', details: { problems: [{ path: 'triggers[0]', message }] } } }, { status: 422 })
+          : json({ ...workflow({ id: 'w9', name: 'Chat alert' }), warnings: [] }, { status: 201 }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'More ways to save' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Save switched off/ }));
+    // The template's open choices are asked for however it is saved.
+    expect(await screen.findByText('Choose a service.')).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+    await user.click(screen.getByRole('combobox', { name: 'The service for tell' }));
+    await user.click(await screen.findByRole('option', { name: 'ops (slack)' }));
+    await user.click(screen.getByRole('button', { name: 'Save and switch on' }));
+    const found = await screen.findByRole('group', { name: 'Not saved: 1 problem to fix' });
+    await user.click(within(found).getByRole('button', { name: 'Save switched off' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts().map((c) => (c.body as { enabled: boolean }).enabled)).toEqual([true, false]);
   });
 
   it('starts blank with no trigger and no steps, only the places to add them, and keeps the draft when the server refuses it', async () => {

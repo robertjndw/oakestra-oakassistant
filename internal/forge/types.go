@@ -96,6 +96,8 @@ type Issue struct {
 	URL         string    `json:"url"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// ClosedAt is when the issue was closed, zero while it is open.
+	ClosedAt time.Time `json:"closed_at,omitzero"`
 }
 
 // LabelEvent is one label added to or removed from an issue.
@@ -129,6 +131,8 @@ type PullRequest struct {
 	Draft  bool     `json:"draft,omitempty"`
 	Author User     `json:"author"`
 	Labels []string `json:"labels"`
+	// Assignees are the logins assigned to it, apart from its reviewers.
+	Assignees []string `json:"assignees"`
 	// HeadSHA is the commit to review; BaseSHA the base branch commit the
 	// forge diffed against.
 	HeadSHA string `json:"head_sha"`
@@ -143,6 +147,10 @@ type PullRequest struct {
 	URL                string    `json:"url"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	// ClosedAt is when it was closed or merged, zero while it is open;
+	// MergedAt is when it was merged, zero unless Merged.
+	ClosedAt time.Time `json:"closed_at,omitzero"`
+	MergedAt time.Time `json:"merged_at,omitzero"`
 }
 
 // Branch is a branch and the commit at its head.
@@ -465,6 +473,19 @@ type NewIssue struct {
 	Body   string   `json:"body"`
 	Labels []string `json:"labels,omitempty"`
 	Marker string   `json:"marker"`
+	// KeyMarker is an optional second hidden line saying what the issue is
+	// about. Callers search for it with ListOpenIssues and HasMarker;
+	// CreateIssue does not.
+	KeyMarker string `json:"key_marker,omitempty"`
+}
+
+// MarkedBody is the body an adapter sends: the text under its hidden lines.
+func (n NewIssue) MarkedBody() string {
+	body := n.Body
+	if n.KeyMarker != "" {
+		body = WithMarker(n.KeyMarker, body)
+	}
+	return WithMarker(n.Marker, body)
 }
 
 // Validate checks what every adapter refuses alike: no title, a marker
@@ -477,6 +498,11 @@ func (n NewIssue) Validate() error {
 	}
 	if err := ValidMarker(n.Marker); err != nil {
 		return fmt.Errorf("%w: %w", err, ErrInvalid)
+	}
+	if n.KeyMarker != "" {
+		if err := ValidMarker(n.KeyMarker); err != nil {
+			return fmt.Errorf("%w: %w", err, ErrInvalid)
+		}
 	}
 	if strings.Contains(n.Body, "<!--") || strings.Contains(n.Title, "<!--") {
 		return fmt.Errorf("forge: issue text may not carry an HTML comment: %w", ErrInvalid)

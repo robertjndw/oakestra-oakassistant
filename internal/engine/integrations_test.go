@@ -40,6 +40,7 @@ triggers:
       events:
         - command: tell
           on: issue
+          once_per: event
 steps:
   - id: send
     uses: notify.send
@@ -150,7 +151,7 @@ func TestCreatedIssueDoesNotStartItsWorkflowAgain(t *testing.T) {
 	h.handle(issueEvent(forge.EventIssueOpened, is))
 	h.settle()
 	first := h.only()
-	body := "Text\n\n<!-- " + steps.CreatedMarker(first.ID, "steps[0]", 0) + " -->"
+	body := "Text\n\n<!-- " + steps.CreatedMarker(first.ID, "steps[0]", "0") + " -->"
 	own := h.issue("oak-bot[bot]", "Made by the run", body)
 	h.handle(issueEvent(forge.EventIssueOpened, own))
 	h.settle()
@@ -191,7 +192,7 @@ func TestWorkflowsCannotStartEachOtherThroughIssues(t *testing.T) {
 				continue
 			}
 			seen[r.ID] = true
-			own := h.issue("oak-bot[bot]", "Made by "+r.ID, "Text\n\n<!-- "+steps.CreatedMarker(r.ID, "steps[0]", 0)+" -->")
+			own := h.issue("oak-bot[bot]", "Made by "+r.ID, "Text\n\n<!-- "+steps.CreatedMarker(r.ID, "steps[0]", "0")+" -->")
 			h.handle(issueEvent(forge.EventIssueOpened, own))
 			h.settle()
 		}

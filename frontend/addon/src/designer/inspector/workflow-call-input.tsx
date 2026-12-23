@@ -7,7 +7,7 @@ import { isRecord } from '../../values';
 import { TRIGGER_EVENTS } from '../catalog';
 import { useDesigner } from '../context';
 import { type DataGroup, FORM_TYPES } from '../data';
-import { fieldProblem, type Placed } from '../problems';
+import { fieldProblem, type Placed, unclaimed } from '../problems';
 import { FieldRow } from './controls';
 import { InputControl } from './input-control';
 
@@ -23,7 +23,7 @@ export interface FormFieldSpec {
 
 const manualTrigger = (w: Workflow) => (w.definition.triggers ?? []).find((t) => t.event === TRIGGER_EVENTS.manual);
 
-/** The form a workflow's Form trigger declares, in the order written, each field as the input a caller fills. */
+/** The form a workflow's Form trigger declares, required fields first, each field as the input a caller fills. */
 export function formFieldsOf(w: Workflow): FormFieldSpec[] {
   const declared = manualTrigger(w)?.with?.fields;
   if (!isRecord(declared)) return [];
@@ -45,7 +45,7 @@ export function formFieldsOf(w: Workflow): FormFieldSpec[] {
       ...(typeof d.max_length === 'number' ? { max_length: d.max_length } : {}),
     };
     return [{ name, kind, input }];
-  });
+  }).sort((a, b) => Number(b.input.required ?? false) - Number(a.input.required ?? false));
 }
 
 /** The workflows a call can start: those with a Form trigger, never the one being edited. */
@@ -116,6 +116,11 @@ export function WorkflowCallInputs({
           error={fieldProblem(placed, `with.inputs.${f.name}`)}
           onChange={(v) => setInput(f.name, v)}
         />
+      ))}
+      {unclaimed(placed?.filter((p) => p.field.startsWith('with.inputs')), fields.map((f) => `with.inputs.${f.name}`)).map((p, i) => (
+        <p key={i} className="oas:text-sm oas:text-destructive">
+          {p.message}
+        </p>
       ))}
       {stale.map((k) => (
         <div key={k} role="group" aria-label={`Unknown field ${k}`} className="oas:flex oas:items-start oas:justify-between oas:gap-2 oas:rounded-md oas:border oas:border-destructive/40 oas:p-2">

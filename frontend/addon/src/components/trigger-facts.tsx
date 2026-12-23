@@ -172,9 +172,14 @@ function Schedule({ workflow, trigger }: { workflow: Workflow; trigger: TriggerI
   );
 }
 
+// The server puts this before the note of a start it skipped on purpose, which is not an error.
+const SKIPPED = 'Skipped: ';
+const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
 /** What the server knows of one trigger of a saved workflow without an item: its address, secret or next due time, and how it last went. */
 export function TriggerFacts({ workflow, trigger, admin }: { workflow: Workflow; trigger: TriggerInfo; admin: boolean }) {
   const t = trigger;
+  const skipped = t.last_error?.startsWith(SKIPPED) ?? false;
   return (
     <div className="oas:space-y-3" aria-label="Live facts of this trigger" role="group">
       {t.event === TRIGGER_EVENTS.webhook ? <Webhook workflow={workflow} trigger={t} admin={admin} /> : null}
@@ -182,10 +187,10 @@ export function TriggerFacts({ workflow, trigger, admin }: { workflow: Workflow;
       {t.event === TRIGGER_EVENTS.manual ? <p className="oas:text-sm oas:text-muted-foreground">Fill in the form with Run now.</p> : null}
       <p className="oas:text-sm oas:text-muted-foreground">{t.last_fired_at === undefined ? 'Never fired.' : `Last fired ${formatRelative(t.last_fired_at)}.`}</p>
       {t.last_error ? (
-        <Alert variant="destructive">
+        <Alert variant={skipped ? 'default' : 'destructive'}>
           <CircleAlertIcon aria-hidden />
-          <AlertTitle>The last attempt failed</AlertTitle>
-          <AlertDescription>{t.last_error}</AlertDescription>
+          <AlertTitle>{skipped ? 'The last start was skipped' : 'The last attempt failed'}</AlertTitle>
+          <AlertDescription>{skipped ? sentence(t.last_error.slice(SKIPPED.length)) : t.last_error}</AlertDescription>
         </Alert>
       ) : null}
     </div>

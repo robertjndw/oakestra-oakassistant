@@ -282,6 +282,9 @@ export const PREVIEW_TITLES: Record<string, string> = {
 /** Previews of what goes to an integration: the forge has no part in them. */
 export const isSent = (preview: Pick<Preview, 'kind'>) => preview.kind === 'message' || preview.kind === 'request';
 
+/** An agent step writes nothing itself: outside a dry run its preview is a draft, whether or not a later step posts it. */
+export const isDraft = (preview: Preview, dryRun: boolean): boolean => !dryRun && !preview.posted && !preview.already_posted && !isSent(preview);
+
 /** What a job wrote, in one line: "Review, 3 inline comments, posted". */
 export function previewSummary(preview: Preview, dryRun: boolean, forge = 'the code host'): string {
   const parts = [PREVIEW_TITLES[preview.kind] ?? 'Comment'];
@@ -356,10 +359,12 @@ export function formatTimeout(text: string): string {
 /** What one matcher of a wait or a trigger means, for someone who never read the definition. `title` names the events not worded here. */
 export function describeMatch(m: Match, title: (event: string) => string = (event) => event): string {
   const by = m.from && m.from.length > 0 ? ` by ${m.from.join(' or ')}` : '';
-  if (m.command) return `the "/oak ${m.command}" command${m.of ? ` on the ${m.of === 'pr' ? 'pull request' : `result of ${m.of}`}` : ''}${by}`;
+  // Commands and a thumbs-up only count from people who may write to the repository, named or not.
+  const byWriter = by || ' by anyone with write access';
+  if (m.command) return `the "/oak ${m.command}" command${m.of ? ` on the ${m.of === 'pr' ? 'pull request' : `result of ${m.of}`}` : ''}${byWriter}`;
   switch (m.event) {
     case 'comment.thumbs_up':
-      return `a thumbs-up${m.of ? ` on the comment of the step ${m.of}` : ''}${by}`;
+      return `a thumbs-up${m.of ? ` on the comment of the step ${m.of}` : ''}${byWriter}`;
     case 'pull.feedback':
       return `review feedback on the pull request${by}`;
     case 'pull.closed':
@@ -369,7 +374,7 @@ export function describeMatch(m: Match, title: (event: string) => string = (even
     case 'dashboard.answered':
       return "an answer on the run's page";
     default:
-      return `${m.event ? title(m.event) : 'an event'}${by}`;
+      return `${m.event ? title(m.event) : 'an event'}${m.by === 'item_author' ? ' by the author of the issue or pull request' : by}`;
   }
 }
 
@@ -403,7 +408,8 @@ export function startedByText(
     case 'schedule':
       return `by a schedule${which}`;
     case 'workflow':
-      return `by another workflow${which}`;
+      // The name is only the internal event. The run's page links the workflow.
+      return 'by another workflow';
     default:
       return `by ${kind}${which}`;
   }

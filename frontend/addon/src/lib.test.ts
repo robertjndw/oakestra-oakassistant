@@ -141,11 +141,13 @@ describe('wait wording', () => {
         approved: [{ command: 'approve', from: ['alice', 'bob'] }, { event: 'comment.thumbs_up', of: 'plan' }],
         feedback: [{ event: 'pull.feedback' }],
         done: [{ event: 'pull.closed' }],
+        answered: [{ event: 'comment.created', by: 'item_author' }],
       }),
     ).toEqual([
-      'approved: the "/oak approve" command by alice or bob or a thumbs-up on the comment of the step plan',
+      'approved: the "/oak approve" command by alice or bob or a thumbs-up on the comment of the step plan by anyone with write access',
       'feedback: review feedback on the pull request',
       'done: the pull request being closed or merged',
+      'answered: comment.created by the author of the issue or pull request',
     ]);
   });
 });

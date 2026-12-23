@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -107,15 +107,27 @@ describe('the Repository trigger', () => {
     expect(screen.queryByRole('option', { name: /oakestra\/secret/ })).toBeNull();
   });
 
+  it('lists the repositories on a click into the empty field, not when it only gets the focus', async () => {
+    const { user } = open(withRepository());
+    await pick('Repository trigger');
+    const search = await screen.findByPlaceholderText('Search, or type owner/name');
+    act(() => search.focus());
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await user.click(search);
+    expect(await screen.findByRole('option', { name: /oakestra\/secret/ })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('option', { name: /oakestra\/secret/ })).toBeNull();
+  });
+
   it('adds comment commands next to the events', async () => {
     const { user, last } = open(withRepository(['GitHub App:oakestra/oakestra']));
     await pick('Repository trigger');
     await user.click(await screen.findByRole('button', { name: 'Add a command' }));
-    expect(last().triggers[0]?.repository?.events).toEqual([{ command: 'run', on: 'issue' }]);
+    expect(last().triggers[0]?.repository?.events).toEqual([{ command: 'run', on: 'issue', once_per: 'event' }]);
     const name = screen.getByRole('textbox', { name: 'Command' });
     await user.clear(name);
     await user.type(name, 'triage');
-    expect(last().triggers[0]?.repository?.events).toEqual([{ command: 'triage', on: 'issue' }]);
+    expect(last().triggers[0]?.repository?.events).toEqual([{ command: 'triage', on: 'issue', once_per: 'event' }]);
   });
 
   it('keeps the options of an event folded with a summary, and edits them when opened', async () => {

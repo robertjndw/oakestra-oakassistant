@@ -46,13 +46,17 @@
     },
     {
       "id": "assess",
+      "if": {
+        "field": "steps.fetch.ok",
+        "is": true
+      },
       "uses": "agent.run",
       "with": {
         "output": {
           "problem": "boolean",
           "summary": "string"
         },
-        "prompt": "An automated check called a service and got this answer. Decide whether it shows a problem a person should look at: an error status, an unhealthy or degraded state, or values that look wrong. If all is well, say so.\n\nStatus: {{ steps.fetch.status }}\nAnswer: {{ steps.fetch.body }}",
+        "prompt": "An automated check called a service, which answered with a success status. Decide whether the answer still shows a problem a person should look at: an unhealthy or degraded state, or values that look wrong. If all is well, say so.\n\nStatus: {{ steps.fetch.status }}\nAnswer: {{ steps.fetch.body }}",
         "workspace": "none"
       }
     },
@@ -60,6 +64,23 @@
       "id": "route",
       "branch": {
         "cases": [
+          {
+            "name": "error_status",
+            "if": {
+              "field": "steps.fetch.ok",
+              "is": false
+            },
+            "steps": [
+              {
+                "id": "tell_status",
+                "uses": "notify.send",
+                "with": {
+                  "integration": "{{ settings.chat }}",
+                  "text": "The scheduled check of {{ settings.service }} got an error: {{ settings.path }} answered with status {{ steps.fetch.status }}."
+                }
+              }
+            ]
+          },
           {
             "name": "problem",
             "if": {
@@ -72,12 +93,26 @@
                 "uses": "notify.send",
                 "with": {
                   "integration": "{{ settings.chat }}",
-                  "text": "The scheduled check found a problem: {{ steps.assess.output.summary }}"
+                  "text": "The scheduled check of {{ settings.service }} found a problem: {{ steps.assess.output.summary }}"
                 }
               }
             ]
           }
         ]
+      }
+    }
+  ],
+  "finally": [
+    {
+      "id": "tell_failed",
+      "if": {
+        "field": "run.state",
+        "is": "failed"
+      },
+      "uses": "notify.send",
+      "with": {
+        "integration": "{{ settings.chat }}",
+        "text": "The scheduled check of {{ settings.service }} could not be done: {{ run.reason }}"
       }
     }
   ]

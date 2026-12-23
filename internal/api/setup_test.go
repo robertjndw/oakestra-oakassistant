@@ -569,8 +569,9 @@ func TestSetupNonAdminGetsOnlyCachedOrStoredResults(t *testing.T) {
 	s = get(jwt("bob"))
 	for _, id := range []string{StepConnection, StepAccess, StepLLMEndpoint, StepWorkflow} {
 		st := s.Steps[slices.Index(stepOrder, id)]
-		if st.Status == stepBlocked {
-			// Behind the unchecked Oakestra step; ask the stored results directly.
+		if st.Status == stepBlocked || (id == StepLLMEndpoint || id == StepWorkflow) && st.Status == stepDone {
+			// Behind the unchecked Oakestra step, so ask the stored results
+			// directly.
 			continue
 		}
 		t.Fatalf("%s for a non-admin after a restart: %+v", id, st)
@@ -696,5 +697,25 @@ func (e *fullEnv) dryRunDone() {
 		if _, err := e.db.ExecContext(e.t.Context(), q); err != nil {
 			e.t.Fatal(err)
 		}
+	}
+}
+
+// A failing check does not hide the finished steps after it.
+func TestSetupShowsFinishedStepsBehindAFailure(t *testing.T) {
+	e := newFullEnv(t, envConfig{publicURL: "http://127.0.0.1:8080"})
+	e.oak.AddCluster("c1", "127.0.0.1")
+	if _, err := e.oak.AddNode("c1", oakestratest.NodeSpec{Name: "n1"}); err != nil {
+		t.Fatal(err)
+	}
+	ep := e.createEndpoint("good")
+	e.call(http.MethodPost, Prefix+"/llm-endpoints/"+ep.ID+"/verify", "", http.StatusOK, nil)
+	e.addWebhookWorkflow("Alerts", true)
+	s := e.setup()
+	if got := statuses(s); got != "done,failing,blocked,blocked,done,todo,done,todo" || s.Complete {
+		t.Fatalf("statuses = %s, complete %v", got, s.Complete)
+	}
+	// Forcing a step behind the failure must not call the model.
+	if st := e.verifyStep(StepLLMEndpoint); st.Status != stepBlocked {
+		t.Fatalf("verify of a step behind a failure = %+v", st)
 	}
 }

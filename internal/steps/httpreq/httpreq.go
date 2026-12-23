@@ -1,6 +1,7 @@
 package httpreq
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
@@ -18,8 +20,8 @@ import (
 // Step is the id of the step type.
 const Step = "http.request"
 
-// MaxBodyOutput bounds the body output: a larger answer, or one that is
-// not JSON, leaves the output out and says so in the note.
+// MaxBodyOutput bounds the body output; a larger answer is cut and given as
+// text.
 const MaxBodyOutput = 64 << 10
 
 // On error status values.
@@ -33,14 +35,36 @@ var methods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.Me
 // Request is the action step type http.request.
 type Request struct{}
 
-var _ steps.ActionStep = Request{}
+var (
+	_ steps.ActionStep   = Request{}
+	_ steps.InputChecker = Request{}
+)
+
+// CheckInputs implements steps.InputChecker: it catches a path or body the
+// client would refuse. A path with a template is only known in the run.
+func (Request) CheckInputs(with map[string]any) []steps.InputProblem {
+	var ps []steps.InputProblem
+	if path := steps.StringInput(with, "path"); path != "" && !workflow.HasTemplate(path) {
+		switch {
+		case !strings.HasPrefix(path, "/"):
+			ps = append(ps, steps.InputProblem{Input: "path", Message: "The path must start with /; it is added to the service's base address."})
+		case strings.ContainsAny(path, "?#\\ "):
+			ps = append(ps, steps.InputProblem{Input: "path", Message: "The path cannot have a space, backslash, ? or #; put query parameters under query."})
+		}
+	}
+	method := cmp.Or(steps.StringInput(with, "method"), http.MethodGet)
+	if with["body"] != nil && (method == http.MethodGet || method == http.MethodHead) {
+		ps = append(ps, steps.InputProblem{Input: "body", Message: fmt.Sprintf("A %s request has no body; leave body out or use another method.", method)})
+	}
+	return ps
+}
 
 // result is what a call came to, kept in the claim so a crash after the
 // answer never sends again.
 type result struct {
 	Status int    `json:"status"`
 	OK     bool   `json:"ok"`
-	Body   any    `json:"body,omitempty"`
+	Body   any    `json:"body"`
 	Note   string `json:"note,omitempty"`
 }
 
@@ -95,10 +119,7 @@ func (Request) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 	}
 	pv.Posted = !repeatable
 	pv.Body = fmt.Sprintf("The service answered %d.", res.Status)
-	out := map[string]any{"status": res.Status, "ok": res.OK}
-	if res.Body != nil {
-		out["body"] = res.Body
-	}
+	out := map[string]any{"status": res.Status, "ok": res.OK, "body": res.Body}
 	note := fmt.Sprintf("%s was answered with %d.", what, res.Status)
 	if res.Note != "" {
 		note += " " + res.Note
@@ -113,16 +134,18 @@ func retryLater(ie *steps.IntegrationError) bool {
 	return ie.RetryAfter > 0 && (ie.Status == http.StatusTooManyRequests || ie.Status == http.StatusServiceUnavailable)
 }
 
-// bodyOutput is the body output: JSON of at most MaxBodyOutput, or nothing
-// with a sentence why.
+// bodyOutput is the JSON value, else the text, cut at MaxBodyOutput. It is
+// never nil, because a missing body would skip the steps that read it.
 func bodyOutput(resp steps.HTTPResponse) (body any, note string) {
 	switch {
-	case len(resp.Body) == 0:
-		return nil, ""
-	case resp.JSON == nil:
-		return nil, "The answer was not JSON, so the body output is missing."
+	case !utf8.Valid(resp.Body):
+		return "", "The answer was not text, so the body output is empty."
 	case len(resp.Body) > MaxBodyOutput:
-		return nil, fmt.Sprintf("The answer was larger than %d KiB, so the body output is missing.", MaxBodyOutput>>10)
+		// The cut may split a character.
+		return strings.ToValidUTF8(string(resp.Body[:MaxBodyOutput]), ""),
+			fmt.Sprintf("The answer was larger than %d KiB, so the body output is only its start, as text.", MaxBodyOutput>>10)
+	case resp.JSON == nil:
+		return string(resp.Body), ""
 	}
 	return resp.JSON, ""
 }
@@ -130,7 +153,7 @@ func bodyOutput(resp steps.HTTPResponse) (body any, note string) {
 // idempotencyKey is the same for every try of one attempt of the step, so
 // a service that honours the header carries out a repeated call once.
 func idempotencyKey(env steps.Env) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%d|%d", env.Run.ID, env.Step.Path, env.Step.Iteration, env.Step.Attempt))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%d", env.Run.ID, env.Step.Path, env.Step.IterationPath, env.Step.Attempt))
 	return "oas-" + hex.EncodeToString(sum[:16])
 }
 
@@ -186,16 +209,16 @@ func Block() steps.Block {
 			{Name: "method", Type: workflow.TypeString, Literal: true, Default: http.MethodGet, Enum: methods,
 				Description: "GET, HEAD, POST, PUT, PATCH or DELETE."},
 			{Name: "path", Type: workflow.TypeString, MaxLength: 2000,
-				Description: "Added to the service's base address; starts with /. Requests cannot go anywhere else."},
+				Description: "Added to the service's base address; starts with / and has no ? or # (use query)."},
 			{Name: "query", Type: "map<string>", MaxItems: 50, MaxLength: 2000, Description: "Query parameters."},
 			{Name: "body", Type: workflow.TypeData,
 				Description: "The JSON body, any JSON value. A text that is one template alone keeps the value's JSON type."},
 			{Name: "on_error_status", Type: workflow.TypeString, Literal: true, Default: OnErrorFail, Enum: []string{OnErrorFail, OnErrorContinue},
-				Description: "fail (the default) fails the step on a status that is not success; continue finishes it with ok false."},
+				Description: "fail (the default) fails the step on a status that is not success; continue finishes it with ok false. Either way, a service that cannot be reached, or answers 429 or 503 with Retry-After, is tried again and then fails the step."},
 		},
 		Outputs: []workflow.Output{
 			{Name: "status", Type: workflow.TypeNumber, Description: "The HTTP status of the answer."},
 			{Name: "ok", Type: workflow.TypeBoolean, Description: "Whether the status was a success (2xx)."},
-			{Name: "body", Type: workflow.TypeData, Description: "The answer's JSON body, missing when it was not JSON or larger than 64 KiB."},
+			{Name: "body", Type: workflow.TypeData, Description: "The answer's body as a JSON value, or as text when it was not JSON. An answer over 64 KiB is cut and given as text."},
 		}}}
 }

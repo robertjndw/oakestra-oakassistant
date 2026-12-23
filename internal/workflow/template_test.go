@@ -34,7 +34,9 @@ func TestParseTemplate(t *testing.T) {
 		{"{{ }}", nil, "not a template"},
 		{"{{ item..title }}", nil, "not a template"},
 		{"{{ item.title() }}", nil, "not a template"},
-		{"{{ item.labels.0 }}", nil, "not a template"},
+		{"{{ event.body.commonLabels.alert-name }}", []part{{path: "event.body.commonLabels.alert-name"}}, ""},
+		{"{{ event.body.alerts.0.state }}", []part{{path: "event.body.alerts.0.state"}}, ""},
+		{"{{ event.body.a b }}", nil, "not a template"},
 		{"}} {{ x }}", []part{{text: "}} "}, {path: "x"}}, ""},
 		{strings.Repeat("{{ x }}", 51), nil, "at most 50"},
 	} {

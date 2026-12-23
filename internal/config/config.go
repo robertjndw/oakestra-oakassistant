@@ -46,6 +46,9 @@ type Config struct {
 	// (POST <url>/hooks/<id>), when the public listener is reached there
 	// under another address than the workers use; PublicURL when empty.
 	WebhookURL string `env:"OAS_WEBHOOK_URL"`
+	// DashboardURL is the base URL people open the Oakestra dashboard at;
+	// without it run.url has no value in workflows.
+	DashboardURL string `env:"OAS_DASHBOARD_URL"`
 	// DataDir holds the SQLite database.
 	DataDir string `env:"OAS_DATA_DIR" envDefault:"/data"`
 	// LogLevel is debug, info, warn or error.
@@ -145,6 +148,11 @@ func (c Config) Validate() error {
 			add("OAS_WEBHOOK_URL: %v", err)
 		}
 	}
+	if c.DashboardURL != "" {
+		if err := checkHTTPURL(c.DashboardURL); err != nil {
+			add("OAS_DASHBOARD_URL: %v", err)
+		}
+	}
 	if c.DataDir == "" {
 		add("OAS_DATA_DIR is empty")
 	}
@@ -233,6 +241,15 @@ func isLoopbackListen(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// RunURL is the dashboard's page of a workflow run, "" while DashboardURL
+// is not set.
+func (c Config) RunURL(runID string) string {
+	if c.DashboardURL == "" {
+		return ""
+	}
+	return strings.TrimRight(c.DashboardURL, "/") + "/addons/oakassistant/runs/" + url.PathEscape(runID)
 }
 
 // AbstractorURL returns the base URL of a cluster's resource abstractor:

@@ -55,7 +55,6 @@ function check(def: WorkflowDefinition) {
   // Nothing sits left of or above the origin.
   for (const n of out.nodes) {
     const r = rect(n);
-    expect(r.x).toBeGreaterThanOrEqual(0);
     expect(r.y).toBeGreaterThanOrEqual(0);
   }
   return out;

@@ -17,7 +17,7 @@ func listSetup(t *testing.T) (*forgetest.Fake, steps.Env) {
 	t.Helper()
 	f := forgetest.New(bot)
 	f.AddRepo(repoA)
-	old := f.AddIssue(repoA, "erin", "Old crash @alice", "It crashed <!-- oakassistant:triage --> ping @bob")
+	old := f.AddIssue(repoA, "erin", "Old crash @alice", "<!-- Describe the bug\nbelow --> It crashed ping @bob <!-- open")
 	f.UpdateIssue(repoA, old.Number, func(is *forge.Issue) { is.Labels = []string{"Bug", "area/jobs"} })
 	f.Advance(20 * 24 * time.Hour)
 	mid := f.AddIssue(repoA, "frank", "Docs typo", "")
@@ -92,10 +92,10 @@ func TestListItemsDefusesPublicText(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, _ := res.Outputs["items"].(string)
-	if strings.Contains(text, "@alice") || strings.Contains(text, "@bob") || strings.Contains(text, "<!--") {
+	if strings.Contains(text, "@alice") || strings.Contains(text, "@bob") || strings.Contains(text, "<!--") || strings.Contains(text, "Describe the bug") {
 		t.Errorf("not defused: %q", text)
 	}
-	for _, want := range []string{"#1 ", "by `erin`", "labels: `Bug`, `area/jobs`", "unassigned", "https://forge.test/", "\n  It crashed"} {
+	for _, want := range []string{"#1 ", "by `erin`", "labels: `Bug`, `area/jobs`", "unassigned", "opened 20", "updated 20", "https://forge.test/", "\n  It crashed"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%q lacks %q", text, want)
 		}
@@ -172,7 +172,12 @@ func TestListItemsCheckInputs(t *testing.T) {
 		{map[string]any{}, ""},
 		{map[string]any{"unassigned": true}, ""},
 		{map[string]any{"kind": "pulls", "skip_drafts": true}, ""},
-		{map[string]any{"kind": "pulls", "unassigned": true}, "unassigned"},
+		{map[string]any{"kind": "pulls", "unassigned": true}, ""},
+		{map[string]any{"state": "closed", "since_days": 7}, ""},
+		{map[string]any{"kind": "pulls", "state": "merged", "since_days": 7}, ""},
+		{map[string]any{"state": "merged", "since_days": 7}, "state"},
+		{map[string]any{"state": "closed"}, "since_days"},
+		{map[string]any{"since_days": 7}, "since_days"},
 		{map[string]any{"skip_drafts": true}, "skip_drafts"},
 	}
 	for _, tt := range tests {
@@ -183,5 +188,82 @@ func TestListItemsCheckInputs(t *testing.T) {
 		case tt.want != "" && (len(ps) != 1 || ps[0].Input != tt.want):
 			t.Errorf("%v: %v, want a problem at %s", tt.with, ps, tt.want)
 		}
+	}
+}
+
+func TestListItemsLeavesOutAnEmptyExcerpt(t *testing.T) {
+	f := forgetest.New(bot)
+	f.AddRepo(repoA)
+	f.AddIssue(repoA, "erin", "Only a marker", "<!-- oakassistant:created/u_1/abc -->")
+	env := steps.Env{Target: forge.Repository{ID: "r1", Repo: repoA}, TargetForge: f, RepositoryRef: "fake:oak/app"}
+	res, err := run(t, NewListItems(), env, map[string]any{"excerpts": true}, nil, &memClaim{})
+	if text, _ := res.Outputs["items"].(string); err != nil || strings.Contains(text, "\n") || strings.Contains(text, "created/") {
+		t.Errorf("%v, %q", err, text)
+	}
+}
+
+func TestListItemsUnassignedPulls(t *testing.T) {
+	f, env := listSetup(t)
+	f.AddPull(repoA, forge.PullRequest{Title: "Taken work", Author: forge.User{Login: "kim"}, Assignees: []string{"alice"}})
+	res, err := run(t, NewListItems(), env, map[string]any{"kind": ListPulls, "unassigned": true}, nil, &memClaim{})
+	if text, _ := res.Outputs["items"].(string); err != nil || strings.Contains(text, "Taken work") || res.Outputs["count"] != int64(3) {
+		t.Errorf("%v, %q", err, text)
+	}
+	res, err = run(t, NewListItems(), env, map[string]any{"kind": ListPulls, "limit": int64(1)}, nil, &memClaim{})
+	if text, _ := res.Outputs["items"].(string); err != nil || !strings.Contains(text, "assigned: `alice`") {
+		t.Errorf("%v, %q", err, text)
+	}
+}
+
+// An old merge with a recent comment must stay out.
+func TestListItemsClosed(t *testing.T) {
+	f := forgetest.New(bot)
+	f.AddRepo(repoA)
+	pull := func(title string, merged bool) int {
+		p := f.AddPull(repoA, forge.PullRequest{Title: title, Author: forge.User{Login: "erin"}})
+		f.UpdatePull(repoA, p.Number, func(p *forge.PullRequest) { p.State, p.Merged = forge.StateClosed, merged })
+		return p.Number
+	}
+	old := pull("Old merge", true)
+	f.Advance(30 * 24 * time.Hour)
+	f.UpdatePull(repoA, old, func(p *forge.PullRequest) { p.Body = "commented on" })
+	pull("New merge", true)
+	pull("Declined", false)
+	f.AddPull(repoA, forge.PullRequest{Title: "Still open", Author: forge.User{Login: "erin"}})
+	is := f.AddIssue(repoA, "erin", "Done issue", "")
+	f.UpdateIssue(repoA, is.Number, func(i *forge.Issue) { i.State = forge.StateClosed })
+	f.AddIssue(repoA, "erin", "Open issue", "")
+	now := f.Now()
+	env := steps.Env{Target: forge.Repository{ID: "r1", Repo: repoA}, TargetForge: f, RepositoryRef: "fake:oak/app", Now: func() time.Time { return now }}
+	for _, tc := range []struct {
+		in   map[string]any
+		want []string
+		word string
+	}{
+		{map[string]any{"kind": ListPulls, "state": StateMerged, "since_days": int64(7)}, []string{"New merge"}, "merged 20"},
+		{map[string]any{"kind": ListPulls, "state": StateClosed, "since_days": int64(7)}, []string{"Declined", "New merge"}, "closed 20"},
+		{map[string]any{"kind": ListPulls, "state": StateMerged, "since_days": int64(60)}, []string{"New merge", "Old merge"}, "merged 20"},
+		{map[string]any{"state": StateClosed, "since_days": int64(7)}, []string{"Done issue"}, "closed 20"},
+	} {
+		res, err := run(t, NewListItems(), env, tc.in, nil, &memClaim{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, _ := res.Outputs["items"].(string)
+		lines := strings.Split(text, "\n")
+		if len(lines) != len(tc.want) || !strings.Contains(text, tc.word) || res.Outputs["truncated"] != false {
+			t.Errorf("%v: %q", tc.in, text)
+			continue
+		}
+		for i, w := range tc.want {
+			if !strings.Contains(lines[i], w) {
+				t.Errorf("%v: line %d = %q, want %q", tc.in, i, lines[i], w)
+			}
+		}
+	}
+	f.MaxItems = 1
+	res, err := run(t, NewListItems(), env, map[string]any{"kind": ListPulls, "state": StateClosed, "since_days": int64(60)}, nil, &memClaim{})
+	if err != nil || res.Outputs["truncated"] != true {
+		t.Errorf("a cut listing: %v, %v", res.Outputs, err)
 	}
 }

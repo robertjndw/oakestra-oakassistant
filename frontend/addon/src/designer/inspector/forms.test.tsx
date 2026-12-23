@@ -292,9 +292,18 @@ describe('conditions', () => {
     const def = base();
     def.steps[0]!.if = { field: 'a', is: 1, exists: true };
     const { seen } = open(def);
-    await pick('Agent look, runs in its own container');
+    await pick(/^Agent look/);
     expect(screen.getByRole('group', { name: 'Condition' })).toHaveTextContent('"exists": true');
     expect(seen).toHaveLength(0);
+  });
+
+  it('takes a condition that is null for none, so a case can be given one', async () => {
+    const def = base();
+    def.steps = [{ id: 'route', branch: { cases: [{ name: 'urgent', if: null as never, steps: [] }] } }];
+    const { last, user } = open(def);
+    await pick('If / else route');
+    await user.click(within(screen.getByRole('group', { name: 'Case urgent' })).getByRole('button', { name: 'Add a condition' }));
+    expect(last().steps[0]!.branch!.cases[0]!.if).toEqual({ field: '', is: '' });
   });
 });
 

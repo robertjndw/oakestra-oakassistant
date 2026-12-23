@@ -1,8 +1,9 @@
-# Issue digest: every Monday morning the assistant lists the open issues
-# of one repository and writes a short digest for the team's chat: what is
-# new, what is stuck and what needs an owner. The agent works from the
-# list alone (workspace: none), so no checkout is made and the digest is
-# cheap; the list reaches it fenced as data, never as instructions.
+# Issue digest: every Monday morning the assistant lists the newest open
+# issues of one repository and those nobody updated for the longest, and
+# writes a short digest for the team's chat: what is new, what is stuck and
+# what needs an owner. The agent works from the lists alone, fenced as data,
+# without a checkout (workspace: none). A repository without open issues gets
+# no digest.
 #
 # The repository and the chat service are settings whose values are
 # placeholders: the workflow cannot be saved until the repository is one
@@ -33,24 +34,40 @@ steps:
     with:
       repository: "{{ settings.repository }}"
       kind: issues
-      limit: 50
+      limit: 40
       excerpts: true
-  - id: digest
-    uses: agent.run
-    with:
-      workspace: none
-      prompt: |-
-        Write a short weekly digest of the open issues of {{ settings.repository }} for its maintainers. Group it under three headings: what is new this week, what looks stuck (no update for a long time or waiting on someone), and what needs an owner (unassigned issues that matter). Name each issue by its number and link, say in a few words why it is listed, and leave out headings with nothing under them. Keep it under half a page and do not invent anything the list does not say.
+  - id: any_open
+    branch:
+      cases:
+        - name: some_open
+          if: {field: steps.issues.count, gt: 0}
+          steps:
+            - id: oldest
+              uses: forge.list_items
+              with:
+                repository: "{{ settings.repository }}"
+                kind: issues
+                order: least_recently_updated
+                limit: 20
+            - id: digest
+              uses: agent.run
+              with:
+                workspace: none
+                prompt: |-
+                  Write a short weekly digest of the open issues of {{ settings.repository }} for its maintainers. Today is {{ event.scheduled_at }}. Group it under three headings: what is new this week (opened in the last seven days), what looks stuck (no update for a long time or waiting on someone), and what needs an owner (unassigned issues that matter). Name each issue by its number and link, say in a few words why it is listed, and leave out headings with nothing under them. Keep it under half a page and do not invent anything the lists do not say. An issue can be in both lists; name it once.
 
-        The open issues ({{ steps.issues.count }} listed):
-        {{ steps.issues.items }}
-      output:
-        digest: string
-  - id: post
-    uses: notify.send
-    with:
-      integration: "{{ settings.chat }}"
-      text: |-
-        Weekly issue digest for {{ settings.repository }}
+                  The newest open issues ({{ steps.issues.count }} listed, others left out: {{ steps.issues.truncated }}):
+                  {{ steps.issues.items }}
 
-        {{ steps.digest.output.digest }}
+                  The open issues nobody updated for the longest, the most forgotten first:
+                  {{ steps.oldest.items }}
+                output:
+                  digest: string
+            - id: post
+              uses: notify.send
+              with:
+                integration: "{{ settings.chat }}"
+                text: |-
+                  Weekly issue digest for {{ settings.repository }}
+
+                  {{ steps.digest.output.digest }}

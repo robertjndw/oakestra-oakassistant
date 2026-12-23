@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,9 @@ func TestRequestErrors(t *testing.T) {
 		{"not sent", post(), func() (steps.HTTPResponse, error) {
 			return steps.HTTPResponse{}, &steps.IntegrationError{Outcome: steps.NotSent, Msg: "unreachable"}
 		}, "retry", false},
+		{"not sent and never can be", post(), func() (steps.HTTPResponse, error) {
+			return steps.HTTPResponse{}, &steps.IntegrationError{Outcome: steps.NotSent, Permanent: true, Msg: "address refused"}
+		}, "fail", false},
 		{"unknown post", post(), func() (steps.HTTPResponse, error) {
 			return steps.HTTPResponse{}, &steps.IntegrationError{Outcome: steps.Unknown, Msg: "timed out"}
 		}, "fail", true},
@@ -183,20 +187,66 @@ func TestRequestDryRun(t *testing.T) {
 }
 
 func TestBodyOutput(t *testing.T) {
-	big := strings.Repeat("x", MaxBodyOutput+1)
+	big := strings.Repeat("x", MaxBodyOutput-1) + "é"
 	for _, tc := range []struct {
+		name string
 		resp steps.HTTPResponse
-		body bool
+		want any
 		note bool
 	}{
-		{steps.HTTPResponse{Body: []byte(`{}`), JSON: map[string]any{}}, true, false},
-		{steps.HTTPResponse{Body: []byte(`<html>`)}, false, true},
-		{steps.HTTPResponse{Body: []byte(`"` + big + `"`), JSON: big}, false, true},
-		{steps.HTTPResponse{}, false, false},
+		{"json", steps.HTTPResponse{Body: []byte(`{"a":1}`), JSON: map[string]any{"a": 1.0}}, map[string]any{"a": 1.0}, false},
+		{"text", steps.HTTPResponse{Body: []byte("<html>")}, "<html>", false},
+		{"empty", steps.HTTPResponse{}, "", false},
+		{"too large", steps.HTTPResponse{Body: []byte(big), JSON: big}, big[:MaxBodyOutput-1], true},
+		{"not text", steps.HTTPResponse{Body: []byte{0xff, 0xfe, 0}}, "", true},
 	} {
-		b, note := bodyOutput(tc.resp)
-		if (b != nil) != tc.body || (note != "") != tc.note {
-			t.Errorf("%q: body %v, note %q", tc.resp.Body[:min(len(tc.resp.Body), 10)], b, note)
+		if b, note := bodyOutput(tc.resp); !reflect.DeepEqual(b, tc.want) || (note != "") != tc.note {
+			t.Errorf("%s: %.40v, note %q", tc.name, b, note)
+		}
+	}
+}
+
+// Without a body output, steps that read it would be skipped. The second
+// round replays from the claim.
+func TestBodyIsSetForAnyAnswer(t *testing.T) {
+	for _, body := range []string{"", "<h1>Bad gateway</h1>"} {
+		f := &fake{next: func() (steps.HTTPResponse, error) {
+			return steps.HTTPResponse{Status: 502, Body: []byte(body)}, &steps.IntegrationError{Outcome: steps.Answered, Status: 502, Msg: "api answered"}
+		}}
+		m := &memClaim{}
+		in := map[string]any{"integration": "api", "path": "/", "on_error_status": "continue"}
+		for range 2 {
+			res, err := Request{}.Run(t.Context(), env(f, in), m.claim())
+			if got, ok := res.Outputs["body"]; err != nil || !ok || got != body || res.Outputs["ok"] != false {
+				t.Errorf("%q: %v, %v", body, err, res.Outputs)
+			}
+		}
+		if len(f.calls) != 1 {
+			t.Errorf("%d calls", len(f.calls))
+		}
+	}
+}
+
+func TestCheckInputs(t *testing.T) {
+	for _, tc := range []struct {
+		with map[string]any
+		want string
+	}{
+		{map[string]any{}, ""},
+		{map[string]any{"path": "/health"}, ""},
+		{map[string]any{"path": "{{ steps.a.output.path }}?x"}, ""},
+		{map[string]any{"path": "health"}, "path"},
+		{map[string]any{"path": "/health?verbose=1"}, "path"},
+		{map[string]any{"path": "/a#b"}, "path"},
+		{map[string]any{"path": "/a b"}, "path"},
+		{map[string]any{"path": `/a\b`}, "path"},
+		{map[string]any{"path": "/a", "body": map[string]any{}}, "body"},
+		{map[string]any{"method": "HEAD", "body": "x"}, "body"},
+		{map[string]any{"method": "POST", "body": "x"}, ""},
+	} {
+		ps := Request{}.CheckInputs(tc.with)
+		if (tc.want == "") != (len(ps) == 0) || (tc.want != "" && ps[0].Input != tc.want) {
+			t.Errorf("%v: %v, want %q", tc.with, ps, tc.want)
 		}
 	}
 }

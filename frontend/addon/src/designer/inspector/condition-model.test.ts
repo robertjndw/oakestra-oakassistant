@@ -4,7 +4,7 @@ import { sample } from '../../../test/designer';
 import { templateDefinition } from '../../../test/fixtures';
 import type { Condition, WorkflowDefinition } from '../../api/types';
 import { listSteps } from '../model';
-import { checkWords, choiceOf, choicesFor, comparisons, type Family, familyOf, fits, groupWords, readCheck, readGroup, withField, writeCheck, writeGroup } from './condition-model';
+import { checkWords, choiceOf, choicesFor, comparisons, type Family, familyOf, fits, groupWords, kindOf, readCheck, readGroup, readsRun, withField, writeCheck, writeGroup } from './condition-model';
 
 const TEMPLATES = ['review', 'triage', 'enrichment', 'fix-with-approval', 'alert-to-issue', 'weekly-docs', 'question-to-chat', 'pull-summary', 'docs-after-merge', 'task-to-pull', 'pull-labeler', 'needs-info-reminder', 'scheduled-check', 'webhook-to-chat', 'note-to-issue'];
 
@@ -38,6 +38,17 @@ describe('reading and writing a check', () => {
     // A not around a group stays a not.
     expect(readCheck({ not: { all: [] } })).toBeUndefined();
     expect(readCheck({ not: { not: { field: 'a', is: 1 } } })).toBeUndefined();
+  });
+
+  it('reads a condition the server wrote without its empty field or list as the row it was', () => {
+    // Go leaves an empty field and an empty list out, so this is what comes back from the YAML view.
+    expect(readCheck({ is: '' })).toEqual({ field: '', op: 'is', value: '', negated: false });
+    expect(readCheck({ contains: 'x' })).toMatchObject({ field: '', op: 'contains', value: 'x' });
+    expect(readCheck({ not: { is: '' } })).toMatchObject({ field: '', negated: true });
+    expect(readCheck({ field: 'item.state' })).toEqual({ field: 'item.state', op: 'in', value: [], negated: false });
+    // A mix the editor would lose stays as it is.
+    expect(kindOf({ is: 'a', in: ['b'] })).toBe('unsupported');
+    expect(kindOf({ field: 'a', is: 'a', odd: 1 })).toBe('unsupported');
   });
 
   it('reads exists false as "does not exist" and keeps it as written', () => {
@@ -75,9 +86,21 @@ describe('operators by type', () => {
     expect(familyOf({ type: 'integer' })).toBe('number');
     expect(familyOf({ type: 'list<string>' })).toBe('list');
     expect(familyOf({ type: 'map<string>' })).toBe('object');
-    expect(familyOf({ type: 'data' })).toBe('object');
+    expect(familyOf({ type: 'data' })).toBe('any');
     expect(familyOf({ type: 'issue', children: [{ path: 'item.x', name: 'x', type: 'string', description: '' }] })).toBe('object');
     expect(familyOf(undefined)).toBe('any');
+  });
+
+  it('compares data from outside with anything, and nothing with a value of the run', () => {
+    const ch = { field: 'event.body.x', op: 'is' as const, value: 'firing', negated: false };
+    expect(fits(ch, 'any')).toBe(true);
+    expect(fits({ ...ch, op: 'gt', value: '3' }, 'any')).toBe(false);
+    expect(fits({ ...ch, op: 'gt', value: 3 }, 'any')).toBe(true);
+    expect(fits({ ...ch, value: '{{ item.author }}' }, 'text')).toBe(false);
+    expect(fits({ ...ch, op: 'in', value: ['a', '{{ steps.x.y }}'] }, 'text')).toBe(false);
+    expect(fits({ ...ch, value: '{{ settings.who }}' }, 'login')).toBe(true);
+    expect(fits({ ...ch, op: 'in', value: ['{{ settings.n }}', 3] }, 'number')).toBe(true);
+    expect(readsRun('v{{ settings.a }} {{ event.name }}')).toBe(true);
   });
 
   it('keeps operator and value when a new field still fits, else starts over', () => {

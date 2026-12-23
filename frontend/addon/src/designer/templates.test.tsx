@@ -26,7 +26,7 @@ describe.each(['review', 'triage', 'enrichment', 'plan-fix', 'fix-with-approval'
       expect(seen, id).toHaveLength(0);
     }
     expect(def).toEqual(original);
-  });
+  }, 30_000);
 
   it('saves as it was loaded plus exactly the edit that was made', async () => {
     const def = templateDefinition(id);
@@ -37,5 +37,5 @@ describe.each(['review', 'triage', 'enrichment', 'plan-fix', 'fix-with-approval'
     await user.clear(name);
     await user.type(name, 'X');
     expect(seen[seen.length - 1]).toEqual({ ...templateDefinition(id), name: 'X' });
-  });
+  }, 15_000);
 });

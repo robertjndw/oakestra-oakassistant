@@ -22,7 +22,7 @@ func TestValidateCall(t *testing.T) {
 		{"calls itself", hookCaller + "  - {uses: workflow.call, with: {workflow: caller}}\n", "steps[1].with.workflow", "cannot start itself"},
 		{"templated target", hookCaller + "  - {uses: workflow.call, with: {workflow: '{{ event.body.w }}'}}\n", "steps[1].with.workflow", "must be written out"},
 		{"key that is no field name", hookCaller + "  - {uses: workflow.call, with: {workflow: Tell, inputs: {Title: x}}}\n", "steps[1].with.inputs.Title", "not a field name"},
-		{"no target", hookCaller + "  - {uses: workflow.call}\n", "steps[1].with", "needs the input workflow"},
+		{"no target", hookCaller + "  - {uses: workflow.call}\n", "steps[1].with.workflow", "input workflow is required"},
 		{"object inside text", hookCaller + "  - {uses: workflow.call, with: {workflow: Tell, inputs: {title: 'x {{ steps.sum.output }}'}}}\n", "steps[1].with.inputs.title", "cannot be placed inside text"},
 	} {
 		d, err := workflow.DecodeYAML([]byte(tc.src))

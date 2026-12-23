@@ -13,6 +13,7 @@ import {
   Tabs,
   TabsList,
   TabsTrigger,
+  toast,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -30,6 +31,7 @@ import {
   useSetWorkflowEnabled,
   useWorkflow,
   useWorkflowCatalog,
+  type RunDetail,
   type Workflow,
 } from '../api';
 import { RunRow } from '../components/run-row';
@@ -41,6 +43,14 @@ import { WorkflowVersions } from '../components/workflow-versions';
 import { triggersWithoutRepository } from '../designer/model';
 import { modeOf } from '../workflows/mode';
 import { SWITCH_ON_NEEDS_REPOSITORY } from '../workflows/templates';
+
+/** What deleting does, including to the workflows that start this one: their steps will be skipped without an error. */
+function deleteText({ used_by: users = [] }: Workflow): string {
+  const base = 'Runs in progress are cancelled. Switching the workflow off instead only stops new runs and lets those finish. Past runs stay readable.';
+  if (users.length === 0) return base;
+  const names = users.map((u) => u.name).join(', ');
+  return `${base} It is started by ${users.length === 1 ? 'the workflow' : `${users.length} workflows:`} ${names}. The steps that start it will be skipped.`;
+}
 
 /** The server lists triggers only for a workflow whose triggers have no issue or pull request. */
 const isItemLess = (w: Workflow) => (w.triggers?.length ?? 0) > 0;
@@ -151,6 +161,13 @@ export function WorkflowPage() {
   const [dialog, setDialog] = useState<'run' | 'delete'>();
   const [dirty, setDirty] = useState(false);
   const close = () => setDialog(undefined);
+  // Opening the run would ask to discard unsaved edits, so offer a link instead.
+  const started = (run: RunDetail) => {
+    close();
+    const open = () => void navigate(path('runs', run.id));
+    if (dirty) toast.success(run.dry_run ? 'Dry run started' : 'Run started', { duration: 10_000, action: { label: 'Open run', onClick: open } });
+    else open();
+  };
   const mode = workflow ? modeOf(workflow.definition, catalog.data) : undefined;
   const missing = workflow ? triggersWithoutRepository(workflow.definition).length > 0 : false;
 
@@ -192,7 +209,11 @@ export function WorkflowPage() {
                     <PlayIcon aria-hidden /> Run now
                   </Button>
                 </DisabledReason>
-                <Button variant="outline" onClick={() => setDialog('delete')}>
+                <Button variant="outline" onClick={() => {
+                    // Refresh used_by, which changes when other workflows are saved. This page does not poll.
+                    void query.refetch();
+                    setDialog('delete');
+                  }}>
                   <Trash2Icon aria-hidden /> Delete
                 </Button>
               </>
@@ -231,7 +252,7 @@ export function WorkflowPage() {
                 open={dialog === 'delete'}
                 onOpenChange={(open) => !open && close()}
                 title={`Delete ${found.name}?`}
-                description="Runs in progress are cancelled. Switching the workflow off instead only stops new runs and lets those finish. Past runs stay readable."
+                description={deleteText(found)}
                 confirmLabel="Delete"
                 pendingLabel="Deleting..."
                 destructive
@@ -244,10 +265,8 @@ export function WorkflowPage() {
                   onOpenChange={(open) => !open && close()}
                   workflow={found}
                   enabled={found.enabled}
-                  onStarted={(run) => {
-                    close();
-                    void navigate(path('runs', run.id));
-                  }}
+                  unsaved={dirty}
+                  onStarted={started}
                 />
               ) : (
                 <RunNowDialog
@@ -255,11 +274,15 @@ export function WorkflowPage() {
                   onOpenChange={(open) => !open && close()}
                   workflowId={found.id}
                   enabled={found.enabled}
-                  onStarted={(run) => {
-                    close();
-                    void navigate(path('runs', run.id));
+                  unsaved={dirty}
+                  onStarted={started}
+                  onViewRuns={(workflow, repository) => {
+                    if (dirty) {
+                      // The Runs tab lists them too, and the draft survives there.
+                      close();
+                      setTab(RUNS);
+                    } else void navigate(`${path('runs')}?workflow=${encodeURIComponent(workflow)}&repository=${encodeURIComponent(repository)}`);
                   }}
-                  onViewRuns={(workflow, repository) => void navigate(`${path('runs')}?workflow=${encodeURIComponent(workflow)}&repository=${encodeURIComponent(repository)}`)}
                 />
               )}
             </div>

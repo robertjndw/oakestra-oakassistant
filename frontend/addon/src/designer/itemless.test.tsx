@@ -190,6 +190,24 @@ describe('agent without a workspace', () => {
     expect(await screen.findByText(/checks out no repository and has no tools or context/)).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: /^Tools/ })).toBeNull();
     expect(screen.queryByRole('textbox', { name: /^Repository/ })).toBeNull();
+    expect(screen.queryByText(/^repository.labels/i)).toBeNull();
+  });
+
+  it('keeps the repository labels where the run has an item, and shows them as refused where they were set without one', async () => {
+    const steps = (labels?: boolean) => [{ id: 'think', uses: 'agent.run', with: { workspace: 'none', prompt: 'x', ...(labels === undefined ? {} : { repository_labels: labels }) } }];
+    const { unmount } = render(<Harness initial={def({ triggers: [repo({ repositories: [], events: [{ event: 'issue.opened' }] })], steps: steps() })} />);
+    await pick('Agent think, runs in its own container');
+    expect(await screen.findByText(/^repository.labels/i)).toBeInTheDocument();
+    unmount();
+    const without = render(<Harness initial={def({ triggers: [{ id: 'h', event: 'webhook.received' }], steps: steps(true) })} />);
+    await pick('Agent think, runs in its own container');
+    expect(await screen.findByText(/^This does not apply without a workspace/)).toBeInTheDocument();
+    without.unmount();
+    // The server accepts a switch that is off.
+    render(<Harness initial={def({ triggers: [{ id: 'h', event: 'webhook.received' }], steps: steps(false) })} />);
+    await pick('Agent think, runs in its own container');
+    await screen.findByText(/checks out no repository and has no tools or context/);
+    expect(screen.queryByText(/^This does not apply without a workspace/)).toBeNull();
   });
 });
 

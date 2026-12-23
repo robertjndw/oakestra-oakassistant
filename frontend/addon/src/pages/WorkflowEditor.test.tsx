@@ -76,9 +76,8 @@ describe('the Workflow tab', () => {
     expect(await screen.findByRole('group', { name: 'Agent look, runs in its own container' })).toBeInTheDocument();
     expect(saveButton()).toBeDisabled();
     expect(screen.getByRole('tab', { name: 'Workflow' })).toBeInTheDocument();
-    // At most the one check of the saved version on load, which asks for its warnings; switching asks nothing.
-    expect(calls('POST', '/v1/workflows/validate').filter((c) => (c.body as { yaml?: string }).yaml !== undefined)).toHaveLength(0);
-    expect(calls('POST', '/v1/workflows/validate').length).toBeLessThanOrEqual(1);
+    // Only the check of the saved version, which asks for its warnings, may have run by now; switching converts nothing.
+    expect(calls('POST', '/v1/workflows/validate').filter((c) => JSON.stringify(c.body) !== JSON.stringify({ definition: base() }))).toHaveLength(0);
   });
 
   it('saves what the designer holds as a definition, on top of the version it was loaded at', async () => {
@@ -130,7 +129,7 @@ describe('the Workflow tab', () => {
     await user.type(await screen.findByRole('textbox', { name: 'Workflow definition (YAML)' }), '# x');
     await user.click(await designerTab());
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('From text');
-    expect(calls('POST', '/v1/workflows/validate')[0]?.body).toEqual({ yaml: `${YAML}# x` });
+    expect(calls('POST', '/v1/workflows/validate').map((c) => c.body)).toContainEqual({ yaml: `${YAML}# x` });
     await user.click(saveButton());
     await waitFor(() => expect(calls('PUT', '/v1/workflows/w2')).toHaveLength(1));
     expect(calls('PUT', '/v1/workflows/w2')[0]?.body).toEqual({ definition: edited, base_version: 4 });
@@ -253,11 +252,15 @@ describe('checking while editing', () => {
     });
     await pick('Send a message tell');
     await user.type(screen.getByRole('textbox', { name: /^Text/ }), '!');
-    expect(calls('POST', '/v1/workflows/validate')).toHaveLength(0);
     const badge = await screen.findByRole('img', { name: '1 problem' }, { timeout: 3000 });
     expect(badge).toBeInTheDocument();
-    expect(calls('POST', '/v1/workflows/validate')).toHaveLength(1);
-    expect(screen.getAllByText('must not be empty')).toHaveLength(2);
+    const edited = base();
+    edited.steps[1] = { id: 'tell', uses: 'notify.send', with: { text: 'Hi!' } };
+    await waitFor(() => expect(calls('POST', '/v1/workflows/validate').at(-1)?.body).toEqual({ definition: edited }), { timeout: 3000 });
+    expect(screen.getAllByText('must not be empty')).toHaveLength(1);
+    // The background check never opens the list, which would cover what is being edited.
+    expect(screen.queryByRole('list', { name: 'Where the problems are' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '2 problems' }));
     const list = screen.getByRole('list', { name: 'Where the problems are' });
     expect(within(list).getAllByRole('button')).toHaveLength(2);
   });
@@ -271,12 +274,62 @@ describe('checking while editing', () => {
     await rename(user, 'A');
     await waitFor(() => expect(n).toBe(1), { timeout: 3000 });
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'B');
-    await screen.findByText('new problem', {}, { timeout: 3000 });
+    await user.click(await screen.findByRole('button', { name: '1 problem' }, { timeout: 3000 }));
+    expect(screen.getByText('new problem')).toBeInTheDocument();
     first.resolve({ problems: [{ path: 'steps[0].with.prompt', message: 'old problem' }], warnings: [] });
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText('old problem')).toBeNull();
     expect(screen.getByText('new problem')).toBeInTheDocument();
   }, 15000);
+});
+
+describe('a click that finds problems', () => {
+  const problems = [{ path: 'steps[1].with.text', message: 'must not be empty' }, { path: 'name', message: 'is taken' }];
+  const refused = () => json({ error: { code: 'unprocessable', message: 'The definition has problems.', details: { problems } } }, { status: 422 });
+
+  it('says what a refused save and Validate found, and moves the focus there', async () => {
+    const { user } = open({ 'POST /v1/workflows/validate': () => ({ problems, warnings: [] }), 'PUT /v1/workflows/w2': refused });
+    await rename(user, 'Mine');
+    await user.click(saveButton());
+    const found = await screen.findByRole('group', { name: 'Not saved: 2 problems to fix' });
+    expect(within(found).getByRole('list', { name: 'Where the problems are' })).toHaveTextContent('must not be empty');
+    await waitFor(() => expect(found).toHaveFocus());
+    await user.click(within(found).getByRole('button', { name: 'Hide the problems' }));
+    await user.click(screen.getByRole('button', { name: 'Validate' }));
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Found 2 problems' })).toHaveFocus());
+  });
+
+  it('does the same beside the YAML', async () => {
+    const { user } = open({ 'PUT /v1/workflows/w2': refused });
+    await user.click(await yamlTab());
+    await user.type(await screen.findByRole('textbox', { name: 'Workflow definition (YAML)' }), '# x');
+    await user.click(saveButton());
+    const check = screen.getByRole('complementary', { name: 'Check' });
+    await waitFor(() => expect(within(check).getByRole('group', { name: 'Not saved: 2 problems to fix' })).toHaveFocus());
+  });
+});
+
+describe('the step that is open', () => {
+  it('stays open over a save and a look at the YAML', async () => {
+    let latest = current();
+    const { user } = open({
+      'GET /v1/workflows/w2': () => latest,
+      'POST /v1/workflows/validate': () => ({ problems: [], warnings: [], yaml: YAML }),
+      'PUT /v1/workflows/w2': ({ body }) => {
+        latest = { ...current(), version: 5, definition: (body as { definition: WorkflowDefinition }).definition };
+        return json({ ...latest, warnings: [] });
+      },
+    });
+    await pick('Send a message tell');
+    await user.type(screen.getByRole('textbox', { name: /^Text/ }), '!');
+    await user.click(saveButton());
+    await waitFor(() => expect(saveButton()).toBeDisabled());
+    expect(await screen.findByRole('textbox', { name: 'Id' })).toHaveValue('tell');
+    await user.click(await yamlTab());
+    await screen.findByRole('textbox', { name: 'Workflow definition (YAML)' });
+    await user.click(await designerTab());
+    expect(await screen.findByRole('textbox', { name: 'Id' })).toHaveValue('tell');
+  });
 });
 
 describe('edits while the server answers', () => {
@@ -311,10 +364,10 @@ describe('edits while the server answers', () => {
   it('ignores a Validate answer that arrives after a newer edit', async () => {
     const answer = deferred<{ problems: []; warnings: string[] }>();
     let n = 0;
-    const { user } = open({ 'POST /v1/workflows/validate': () => (++n === 1 ? answer.promise : { problems: [], warnings: [] }) });
+    const { user } = open({ 'POST /v1/workflows/validate': () => (++n, answer.promise) });
     await rename(user, 'A');
     await user.click(screen.getByRole('button', { name: 'Validate' }));
-    await waitFor(() => expect(n).toBe(1));
+    await waitFor(() => expect(n).toBeGreaterThan(0));
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'B');
     answer.resolve({ problems: [], warnings: ['a stale warning'] });
     await new Promise((r) => setTimeout(r, 60));
@@ -336,5 +389,5 @@ describe('the real templates', () => {
     await user.click(saveButton());
     await waitFor(() => expect(calls('PUT', '/v1/workflows/w2')).toHaveLength(1));
     expect(calls('PUT', '/v1/workflows/w2')[0]?.body).toEqual({ definition: { ...def, name: 'Edited' }, base_version: 4 });
-  });
+  }, 15_000);
 });

@@ -34,27 +34,53 @@
       "with": {
         "excerpts": true,
         "kind": "issues",
-        "limit": 50,
+        "limit": 40,
         "repository": "{{ settings.repository }}"
       }
     },
     {
-      "id": "digest",
-      "uses": "agent.run",
-      "with": {
-        "output": {
-          "digest": "string"
-        },
-        "prompt": "Write a short weekly digest of the open issues of {{ settings.repository }} for its maintainers. Group it under three headings: what is new this week, what looks stuck (no update for a long time or waiting on someone), and what needs an owner (unassigned issues that matter). Name each issue by its number and link, say in a few words why it is listed, and leave out headings with nothing under them. Keep it under half a page and do not invent anything the list does not say.\n\nThe open issues ({{ steps.issues.count }} listed):\n{{ steps.issues.items }}",
-        "workspace": "none"
-      }
-    },
-    {
-      "id": "post",
-      "uses": "notify.send",
-      "with": {
-        "integration": "{{ settings.chat }}",
-        "text": "Weekly issue digest for {{ settings.repository }}\n\n{{ steps.digest.output.digest }}"
+      "id": "any_open",
+      "branch": {
+        "cases": [
+          {
+            "name": "some_open",
+            "if": {
+              "field": "steps.issues.count",
+              "gt": 0
+            },
+            "steps": [
+              {
+                "id": "oldest",
+                "uses": "forge.list_items",
+                "with": {
+                  "kind": "issues",
+                  "limit": 20,
+                  "order": "least_recently_updated",
+                  "repository": "{{ settings.repository }}"
+                }
+              },
+              {
+                "id": "digest",
+                "uses": "agent.run",
+                "with": {
+                  "output": {
+                    "digest": "string"
+                  },
+                  "prompt": "Write a short weekly digest of the open issues of {{ settings.repository }} for its maintainers. Today is {{ event.scheduled_at }}. Group it under three headings: what is new this week (opened in the last seven days), what looks stuck (no update for a long time or waiting on someone), and what needs an owner (unassigned issues that matter). Name each issue by its number and link, say in a few words why it is listed, and leave out headings with nothing under them. Keep it under half a page and do not invent anything the lists do not say. An issue can be in both lists; name it once.\n\nThe newest open issues ({{ steps.issues.count }} listed, others left out: {{ steps.issues.truncated }}):\n{{ steps.issues.items }}\n\nThe open issues nobody updated for the longest, the most forgotten first:\n{{ steps.oldest.items }}",
+                  "workspace": "none"
+                }
+              },
+              {
+                "id": "post",
+                "uses": "notify.send",
+                "with": {
+                  "integration": "{{ settings.chat }}",
+                  "text": "Weekly issue digest for {{ settings.repository }}\n\n{{ steps.digest.output.digest }}"
+                }
+              }
+            ]
+          }
+        ]
       }
     }
   ]

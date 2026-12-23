@@ -79,14 +79,14 @@ function Draft({ base, catalog, admin, startInAssistant }: { base: WorkflowDefin
     onView: setView,
     checkUnedited: true,
     quietWhenEmpty: true,
-    onSave: async (body) => {
+    onSave: async (body, { off }) => {
       // Text is judged as the server reads it, so a repository or a choice typed in the YAML counts.
       const def = 'definition' in body ? body.definition : (await read.mutateAsync({ yaml: body.yaml })).definition;
       const open = def ? unchosen(def) : [];
       setMissing(new Set(open.map(needKey)));
       if (open.length > 0) return false;
       // Switched off until every Repository trigger names a repository: the server refuses it switched on.
-      const saved = await create.mutateAsync({ ...body, enabled: !def || triggersWithoutRepository(def).length === 0 });
+      const saved = await create.mutateAsync({ ...body, enabled: !off && (!def || triggersWithoutRepository(def).length === 0) });
       void navigate(`${path('workflows', saved.id)}?tab=workflow`, { replace: true });
       return true;
     },
@@ -129,6 +129,7 @@ function Draft({ base, catalog, admin, startInAssistant }: { base: WorkflowDefin
         editor={editor}
         // Saved switched on as soon as every Repository trigger names a repository, so the label says so.
         saveLabel={definition === undefined ? 'Save' : off ? 'Save switched off' : 'Save and switch on'}
+        saveOff={off ? undefined : { label: 'Save switched off', description: 'Nothing runs until you switch it on.', helps: (p) => p.message.includes('switched on') }}
         notices={
           <>
             {!admin ? (

@@ -120,14 +120,12 @@ func markerOf(env steps.Env) (string, error) {
 		}
 		return MarkerPrefix + m, nil
 	}
-	m := fmt.Sprintf("%srun/%s/%s/%s", MarkerPrefix, env.Run.ID, steps.MarkerSafe(env.Step.Path), steps.MarkerSafe(iterationOf(env)))
+	m := fmt.Sprintf("%srun/%s/%s/%s", MarkerPrefix, env.Run.ID, steps.MarkerSafe(env.Step.Path), steps.MarkerSafe(env.Step.IterationPath))
 	if err := forge.ValidMarker(m); err != nil {
 		return "", steps.Fail("The comment's marker is not valid.", err)
 	}
 	return m, nil
 }
-
-func iterationOf(env steps.Env) string { return fmt.Sprint(env.Step.Iteration) }
 
 // CommentBlock is the catalog entry and implementation of the step type forge.comment.
 func CommentBlock() steps.Block {

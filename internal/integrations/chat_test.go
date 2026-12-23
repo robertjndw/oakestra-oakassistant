@@ -234,3 +234,42 @@ func TestErrorsNeverLeakSecrets(t *testing.T) {
 		}
 	})
 }
+
+func TestSlackMarkdown(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"## Risks\n- **Auth**: see [#12](https://x.y/12) now", "*Risks*\n- *Auth*: see #12 (https://x.y/12) now"},
+		{"# A **bold** [t](http://x.y/a_b) title ##", "*A bold t (http://x.y/a_b) title*"},
+		{"![logo](https://x.y/l.png)", "logo (https://x.y/l.png)"},
+		{"**see [a](https://x.y)**", "*see a (https://x.y)*"},
+		{"`**kept** [a](https://x.y)` **not**", "`**kept** [a](https://x.y)` *not*"},
+		{"```\n# kept\n**kept**\n```\n# not", "```\n# kept\n**kept**\n```\n*not*"},
+		{"2 ** 3 ** 4, #12, *it*", "2 ** 3 ** 4, #12, *it*"},
+		// Only http addresses, and nothing Slack would act on.
+		{"[a](javascript:x) [b](<!channel>)", "[a](javascript:x) [b](&lt;!channel&gt;)"},
+		{"[<!here>](https://x.y/a|b) **<@U1>**", "&lt;!here&gt; (https://x.y/a|b) *&lt;@U1&gt;*"},
+		// The mention only appears once the link is converted.
+		{"@[channel](https://x.y)", "@\u2060channel (https://x.y)"},
+		{"[x](https://a&b)", "x (https://a&amp;b)"},
+	} {
+		if got := strings.Join(slackChunks(tc.in), ""); got != tc.want {
+			t.Errorf("%q\n got %q\nwant %q", tc.in, got, tc.want)
+		}
+	}
+	// A converted link at the limit goes as a whole.
+	got := capText(slackChunks(strings.Repeat("a", 20)+"[text](https://x.y/long/path)"), 30)
+	if got != strings.Repeat("a", 20)+ellipsis {
+		t.Errorf("cut through a link: %q", got)
+	}
+}
+
+func TestMessageCut(t *testing.T) {
+	for _, tc := range []struct {
+		kind Kind
+		n    int
+		want int
+	}{{KindDiscord, 2000, 0}, {KindDiscord, 2001, 2000}, {KindMattermost, 16384, 16383}, {KindSlack, 40000, 0}, {KindSlack, 40001, 40000}, {KindHTTP, 9, 0}} {
+		if got := MessageCut(tc.kind, strings.Repeat("a", tc.n)); got != tc.want {
+			t.Errorf("%s, %d characters: %d, want %d", tc.kind, tc.n, got, tc.want)
+		}
+	}
+}

@@ -1,14 +1,15 @@
 import { Background, ConnectionLineType, Controls, type EdgeTypes, type NodeTypes, type OnConnectEnd, type OnInit, type OnNodesChange, Position, ReactFlow, type ReactFlowInstance } from '@xyflow/react';
 import baseCss from '@xyflow/react/dist/base.css?inline';
-import { type ReactNode, useEffect, useMemo, useRef } from 'react';
+import { type ReactNode, type Ref, useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef } from 'react';
 
-import { CONTAINER_TEXT, runsInContainer, titleOf, triggerTitle } from './catalog';
+import { conditionWords, CONTAINER_TEXT, isFilter, runsInContainer, titleOf, triggerTitle } from './catalog';
 import { useDesigner } from './context';
-import type { Layout } from './layout';
+import { type Layout, nodeKey } from './layout';
 import { triggerState } from './live';
 import { moveOnto, slotAfter, stepAt, triggerIndexOf } from './model';
 import { stateText } from './run-overlay';
 import { ConditionNode, EndNode, FrameNode, JoinNode, SectionNode, SlotEdge, SlotNode, StepNode, TriggerNode, TriggerSlotNode } from './nodes';
+import { type LookMemory, startViewport, viewWith } from './viewport';
 
 // base.css picks its dark colours with light-dark(), which follows the operating system. The
 // dashboard switches themes with a class on an ancestor, so the variables are pointed at its tokens.
@@ -27,6 +28,7 @@ const THEME_CSS = `
   --xy-connectionline-stroke: var(--ring);
   --xy-connectionline-stroke-width: 1.5;
 }
+.react-flow__node:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: 0.5rem; }
 .react-flow__edge-path { stroke-width: 1.5; }
 .react-flow__handle.source.connectable { z-index: 1; }
 .react-flow__handle.source.connectable::after {
@@ -51,10 +53,6 @@ const THEME_CSS = `
 }
 `;
 
-/** Below this the node text is too small to read, so a long flow starts at its top instead of shrinking further. */
-const MIN_START_ZOOM = 0.75;
-const MARGIN = 32;
-
 const NODE_TYPES: NodeTypes = {
   trigger: TriggerNode,
   trigger_slot: TriggerSlotNode,
@@ -72,14 +70,23 @@ const NODE_TYPES: NodeTypes = {
 
 const EDGE_TYPES: EdgeTypes = { smoothstep: SlotEdge };
 
-/** The key a node selects: a step path, `triggers[i]` or `if`. */
-const keyOf = (node: { data: { kind: string; path?: string } }): string | undefined =>
-  node.data.kind === 'condition' ? 'if' : node.data.kind === 'section' || node.data.kind === 'frame' ? undefined : node.data.path;
+// React Flow's default text tells screen readers that the arrow keys move nodes, which they do not here. Which of the
+// two it uses does not depend on whether the flow can be edited, so both get the same text.
+const nodeHelp = (text: string) => ({ 'node.a11yDescription.default': text, 'node.a11yDescription.keyboardDisabled': text });
+const EDIT_HELP = nodeHelp('Press Enter or Space to show the details. Delete removes it, Alt and the up or down arrow move a step, Control D duplicates it, and Insert adds a step after it.');
+const READ_HELP = nodeHelp('Press Enter or Space to show the details.');
 
 const STEP_KINDS = new Set(['step', 'repeat', 'branch', 'parallel']);
 
+export interface CanvasHandle {
+  /** Pans just enough to show a node; see `viewWith` for `whole` and `cover`. */
+  reveal: (key: string, options?: { whole?: boolean; cover?: Element | null }) => void;
+  /** Puts the keyboard focus on a node; false when there is none with this key. */
+  focus: (key: string | undefined) => boolean;
+}
+
 /** `tools` is drawn over the canvas, top left, and is the floating tool set of an editor. */
-export default function Canvas({ layout, tools }: { layout: Layout; tools?: ReactNode }) {
+export default function Canvas({ layout, tools, memory, ref }: { layout: Layout; tools?: ReactNode; /** Keeps the last view across mounts. */ memory?: LookMemory; ref?: Ref<CanvasHandle> }) {
   const { def, catalog, selected, actions, run, readOnly, marks, live } = useDesigner();
   const editable = !readOnly && !run;
   const nodes = useMemo(() => {
@@ -91,9 +98,9 @@ export default function Canvas({ layout, tools }: { layout: Layout; tools?: Reac
       return `${triggerTitle(catalog, t)} trigger${state ? `, ${state}` : ''}`;
     };
     return layout.nodes.map((n) => {
-      const key = keyOf(n);
+      const key = nodeKey(n);
       const step = n.data.kind === 'step' || n.data.kind === 'repeat' || n.data.kind === 'branch' || n.data.kind === 'parallel' ? stepAt(def, n.data.path ?? '') : undefined;
-      const named = step ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}${runsInContainer(catalog, step) ? `, ${CONTAINER_TEXT.toLowerCase()}` : ''}${run ? `, ${stateText(run.rowOf(n.data.path ?? '')?.state)}` : ''}` : n.data.kind === 'trigger' ? triggerLabel(n.data.path) : n.data.kind === 'condition' ? 'Only when' : undefined;
+      const named = step ? `${titleOf(catalog, step).title}${step.id ? ` ${step.id}` : ''}${runsInContainer(catalog, step) ? `, ${CONTAINER_TEXT.toLowerCase()}` : ''}${step.if && !isFilter(step) ? `, only if ${conditionWords(step.if)}` : ''}${run ? `, ${stateText(run.rowOf(n.data.path ?? '')?.state)}` : ''}` : n.data.kind === 'trigger' ? triggerLabel(n.data.path) : n.data.kind === 'condition' ? 'Only when' : undefined;
       const mark = key !== undefined ? marks?.get(key) : undefined;
       const ariaLabel = named && mark ? `${named}, ${mark} by the assistant` : named;
       const interactive = key !== undefined;
@@ -111,7 +118,7 @@ export default function Canvas({ layout, tools }: { layout: Layout; tools?: Reac
     for (const c of changes.getByType('select')) {
       if (!c.selected) continue;
       const node = layout.nodes.find((n) => n.id === c.id);
-      if (node) actions.select(keyOf(node));
+      if (node) actions.select(nodeKey(node));
     }
   };
   // A line let go over the pane ends in a click on the pane, which must not clear what the release just did.
@@ -121,7 +128,7 @@ export default function Canvas({ layout, tools }: { layout: Layout; tools?: Reac
   const onConnectEnd: OnConnectEnd = (_event, state) => {
     connectedAt.current = Date.now();
     const source = layout.nodes.find((n) => n.id === state.fromNode?.id);
-    const key = source && keyOf(source);
+    const key = source && nodeKey(source);
     const slot = key !== undefined && editable ? slotAfter(def, layout.edges, key) : undefined;
     const point = state.to;
     if (!slot || !point) return;
@@ -134,28 +141,55 @@ export default function Canvas({ layout, tools }: { layout: Layout; tools?: Reac
   const box = useRef<HTMLDivElement>(null);
   const flow = useRef<ReactFlowInstance>(undefined);
   const fitted = useRef(false);
-  // The whole flow, centred, at most at full size. fitView gives no room above the first nodes, and a flow too long to
-  // read fitted whole starts at its top at the smallest readable zoom instead. Done once, when the box and the nodes
-  // first have a size: the lazy canvas can initialise before its box is laid out.
+  // React Flow's fitView shrinks a long flow until nobody can read it. Done once, when the box and the nodes first have
+  // a size: the lazy canvas can initialise before its box is laid out.
   const fit = () => {
     const rect = box.current?.getBoundingClientRect();
-    const nodes = layout.nodes;
-    if (fitted.current || !flow.current || !rect || rect.width === 0 || rect.height === 0 || nodes.length === 0) return;
-    const left = Math.min(...nodes.map((n) => n.position.x));
-    const top = Math.min(...nodes.map((n) => n.position.y));
-    const right = Math.max(...nodes.map((n) => n.position.x + (n.width ?? 0)));
-    const bottom = Math.max(...nodes.map((n) => n.position.y + (n.height ?? 0)));
-    const zoom = Math.max(MIN_START_ZOOM, Math.min(1, (rect.width - 2 * MARGIN) / (right - left), (rect.height - 2 * MARGIN) / (bottom - top)));
-    const height = (bottom - top) * zoom;
-    const y = height + 2 * MARGIN <= rect.height ? (rect.height - height) / 2 - top * zoom : MARGIN - top * zoom;
+    if (fitted.current || !flow.current || !rect || rect.width === 0 || rect.height === 0 || layout.nodes.length === 0) return;
     fitted.current = true;
-    void flow.current.setViewport({ zoom, x: (rect.width - (right - left) * zoom) / 2 - left * zoom, y });
+    const kept = memory?.read().viewport;
+    void flow.current.setViewport(kept ? { zoom: kept.zoom, x: kept.x + (rect.width - kept.width) / 2, y: kept.y } : startViewport(rect, layout.nodes));
   };
   const onInit: OnInit = (instance) => {
     flow.current = instance;
     fit();
   };
-  useEffect(fit, [layout.nodes]);
+  useEffect(fit, [layout.nodes, memory]);
+  // Keeps the middle in place when the box changes width.
+  const seenWidth = useRef(0);
+  const onWidth = useEffectEvent((width: number) => {
+    const before = seenWidth.current;
+    if (width === 0 || width === before) return;
+    seenWidth.current = width;
+    if (!fitted.current) return fit();
+    if (before === 0 || !flow.current) return;
+    const view = flow.current.getViewport();
+    void flow.current.setViewport({ ...view, x: view.x + (width - before) / 2 });
+  });
+  useEffect(() => {
+    if (!box.current) return;
+    const observer = new ResizeObserver(([entry]) => entry && onWidth(entry.contentRect.width));
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, []);
+  useImperativeHandle(ref, () => ({
+    reveal: (key, { whole, cover } = {}) => {
+      const rect = box.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0 || !flow.current) return;
+      const over = cover?.getBoundingClientRect();
+      const next = viewWith(flow.current.getViewport(), rect, layout, key, {
+        whole,
+        cover: over && { left: over.left - rect.left, right: over.right - rect.left, top: over.top - rect.top, bottom: over.bottom - rect.top },
+      });
+      if (next) void flow.current.setViewport(next);
+    },
+    focus: (key) => {
+      const id = key === undefined ? undefined : layout.nodes.find((n) => nodeKey(n) === key)?.id;
+      const node = id === undefined ? undefined : [...(box.current?.querySelectorAll<HTMLElement>('.react-flow__node') ?? [])].find((n) => n.dataset.id === id);
+      node?.focus({ preventScroll: true });
+      return !!node;
+    },
+  }));
   return (
     <div ref={box} className="oas:size-full">
       <style>{baseCss}</style>
@@ -173,6 +207,8 @@ export default function Canvas({ layout, tools }: { layout: Layout; tools?: Reac
         }}
         onNodeClick={() => actions.popup?.(undefined)}
         onMoveStart={() => actions.popup?.(undefined)}
+        onMoveEnd={(_event, view) => memory?.write({ viewport: { ...view, width: box.current?.clientWidth ?? 0 } })}
+        ariaLabelConfig={editable ? EDIT_HELP : READ_HELP}
         nodesDraggable={false}
         elevateNodesOnSelect={false}
         elevateEdgesOnSelect={false}

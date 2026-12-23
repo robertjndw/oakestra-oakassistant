@@ -197,7 +197,7 @@ func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, n forge.NewIs
 		labels = []string{}
 	}
 	var out ghIssue
-	body := map[string]any{"title": n.Title, "body": forge.WithMarker(n.Marker, n.Body), "labels": labels}
+	body := map[string]any{"title": n.Title, "body": n.MarkedBody(), "labels": labels}
 	if err := c.repoDo(ctx, repo, permIssuesWrite, http.MethodPost, repoPath(repo)+"/issues", body, &out); err != nil {
 		return forge.Issue{}, issuesOff(err)
 	}

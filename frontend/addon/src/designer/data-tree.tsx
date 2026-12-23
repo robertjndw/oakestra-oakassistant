@@ -2,7 +2,7 @@ import { Button, Input } from '@oakestra/ui';
 import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { type DataNode, type Samples, sampleOf, typeWords } from './data';
+import { type DataNode, PATH_SEGMENT, type Samples, sampleOf, typeWords } from './data';
 
 /** What a path typed below open data is: the element of a map, else the same open data. */
 function openChild(node: DataNode): DataNode {
@@ -40,21 +40,23 @@ interface TreeOptions {
 function OpenPath({ node, onPick, verb }: { node: DataNode; onPick: (path: string) => void; verb: string }) {
   const [inside, setInside] = useState('');
   const rest = inside.trim().replace(/^\.+|\.+$/g, '');
+  const unreadable = rest !== '' && !rest.split('.').every((s) => PATH_SEGMENT.test(s));
   return (
     <form
-      className="oas:ml-6 oas:flex oas:gap-1.5 oas:py-1"
+      className="oas:ml-6 oas:flex oas:flex-wrap oas:gap-1.5 oas:py-1"
       onSubmit={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (rest === '') return;
+        if (rest === '' || unreadable) return;
         onPick(`${node.path}.${rest}`);
         setInside('');
       }}
     >
-      <Input aria-label={`Path inside ${node.path}`} placeholder="Path inside, such as alert.title" value={inside} onChange={(e) => setInside(e.target.value)} autoComplete="off" className="oas:h-7 oas:text-xs" />
-      <Button type="submit" variant="outline" size="sm" disabled={rest === ''}>
+      <Input aria-label={`Path inside ${node.path}`} placeholder="Path inside, such as alert.title" value={inside} onChange={(e) => setInside(e.target.value)} autoComplete="off" aria-invalid={unreadable || undefined} className="oas:h-7 oas:w-auto oas:flex-1 oas:text-xs" />
+      <Button type="submit" variant="outline" size="sm" disabled={rest === '' || unreadable}>
         {verb}
       </Button>
+      {unreadable ? <p className="oas:w-full oas:text-xs oas:text-destructive">A path can only name keys of letters, digits, _ and -, with dots between them.</p> : null}
     </form>
   );
 }

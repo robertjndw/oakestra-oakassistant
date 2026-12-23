@@ -158,6 +158,9 @@ func (e *Engine) runAction(ctx context.Context, st *state, s *workflow.Step, row
 	}
 	env, err := e.env(ctx, st, s, row, data, loop)
 	if err != nil {
+		return e.envFailed(ctx, st, s, row, err, finally)
+	}
+	if err := e.refreshInputs(ctx, row, env.Inputs); err != nil {
 		return err
 	}
 	claim := steps.NewClaim(row.Claim, func(ctx context.Context, raw json.RawMessage) error {
@@ -218,7 +221,7 @@ func (e *Engine) checkAgent(ctx context.Context, st *state, s *workflow.Step, ro
 	}
 	env, err := e.env(ctx, st, s, row, data, loop)
 	if err != nil {
-		return err
+		return e.envFailed(ctx, st, s, row, err, finally)
 	}
 	if err := e.o.Jobs.ValidateResult(json.RawMessage(row.JobSchema), job.Result); err != nil {
 		e.log.Warn("engine: a job's result does not match its schema", "run", st.run.ID, "job", job.ID, "err", err)
@@ -256,6 +259,9 @@ const fixedReasonWrongBase = "The change was made on another commit than the one
 func (e *Engine) queueJob(ctx context.Context, st *state, s *workflow.Step, row *stepRow, impl steps.AgentStep, data map[string]any, loop *loopCtx, finally bool) error {
 	env, err := e.env(ctx, st, s, row, data, loop)
 	if err != nil {
+		return e.envFailed(ctx, st, s, row, err, finally)
+	}
+	if err := e.refreshInputs(ctx, row, env.Inputs); err != nil {
 		return err
 	}
 	schema, err := impl.ResultSchema(env)
@@ -633,10 +639,10 @@ var errLost = errors.New("engine: the run moved on")
 func (e *Engine) dryRunWait(ctx context.Context, st *state, s *workflow.Step) error {
 	var parts []string
 	for _, name := range slices.Sorted(maps.Keys(s.Wait.For)) {
-		parts = append(parts, fmt.Sprintf("%s (%s)", name, describeMatchers(s.Wait.For[name])))
+		parts = append(parts, fmt.Sprintf("%s (%s)", name, e.describeCase(s.Wait.For[name])))
 	}
 	note := fmt.Sprintf("This dry run ends at the wait %s. A real run would wait up to %s for: %s.", s.ID,
-		time.Duration(s.Wait.Timeout).String(), strings.Join(parts, "; "))
+		durationText(time.Duration(s.Wait.Timeout)), strings.Join(parts, "; "))
 	return e.endRun(ctx, st, []string{StateRunning}, ending{state: StateDone, outcome: "dry_run", reason: note, step: s.ID, note: note})
 }
 
@@ -670,7 +676,7 @@ func (e *Engine) finishDelay(ctx context.Context, st *state, row *stepRow) error
 // dryRunDelay passes a delay at once in a dry run, with a note: nothing is
 // waited for, and the steps after it still show what they would do.
 func (e *Engine) dryRunDelay(ctx context.Context, st *state, s *workflow.Step, p, iter string) error {
-	note := fmt.Sprintf("Dry run: a real run would pause here for %s.", s.Delay.Duration.String())
+	note := fmt.Sprintf("Dry run: a real run would pause here for %s.", durationText(time.Duration(s.Delay.Duration)))
 	return e.insertRow(ctx, st, false, newRow{step: s, path: p, iter: iter, kind: kindDelay, state: StateDone,
 		outcome: workflow.OutcomeElapsed, note: note})
 }

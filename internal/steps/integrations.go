@@ -36,6 +36,10 @@ type IntegrationInfo struct {
 	Kind string
 	// Chat is true for the kinds that take messages.
 	Chat bool
+	// MessageCut is the length Send cuts text to for the chat service, 0
+	// when all of it fits; nil when unknown. It calls no service, so dry
+	// runs can use it.
+	MessageCut func(text string) int
 }
 
 // ErrNoIntegration is Lookup's answer for a name nobody set up.
@@ -80,6 +84,9 @@ type IntegrationError struct {
 	Status     int
 	RetryAfter time.Duration
 	Msg        string
+	// Permanent marks a NotSent call that a retry cannot fix: the request
+	// or the service's settings are wrong.
+	Permanent bool
 }
 
 func (e *IntegrationError) Error() string { return e.Msg }
@@ -135,10 +142,10 @@ func (readOnly) Send(context.Context, string, string) error { return ErrDryRun }
 const CreatedMarkerPrefix = "oakassistant:created/"
 
 // CreatedMarker is the marker of the issue a step of a run creates. It
-// depends only on the run, the step's place and the iteration, so a retry
-// finds the issue an earlier try opened.
-func CreatedMarker(runID, path string, iteration int) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%d", path, iteration))
+// depends only on the run, the step's place and the iteration
+// (Info.IterationPath), so a retry finds the issue an earlier try opened.
+func CreatedMarker(runID, path, iteration string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s", path, iteration))
 	return CreatedMarkerPrefix + MarkerSafe(runID) + "/" + hex.EncodeToString(sum[:8])
 }
 

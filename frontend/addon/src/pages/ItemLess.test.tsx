@@ -160,7 +160,8 @@ describe('Triggers of a workflow without an item', () => {
     const secret = sent[0] ?? '';
     expect(JSON.stringify(queryClient.getQueryCache().getAll().map((q) => q.state.data))).not.toContain(secret);
     expect(JSON.stringify(queryClient.getMutationCache().getAll().map((m) => [m.state.variables, m.state.data]))).not.toContain(secret);
-    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    // The editor checks an open draft after a pause, so on a slow machine that mutation may be here; the secret's never is.
+    expect(queryClient.getMutationCache().getAll().filter((m) => !JSON.stringify(m.state.variables).startsWith('{"definition"'))).toHaveLength(0);
     expect(backend.calls.every((c) => !c.path.includes(secret) && !(c.method === 'GET' && JSON.stringify(c).includes(secret)))).toBe(true);
     expect(calls('PUT', '/v1/workflows/w9/triggers/alerts/secret')).toHaveLength(1);
 

@@ -34,6 +34,8 @@ func Steps() []steps.Block {
 		steps.StartWorkflowBlock(),
 		steps.CallWorkflowBlock(),
 		forgeact.ListItemsBlock(),
+		forgeact.GetItemBlock(),
+		forgeact.ChangedFilesBlock(),
 		forgeact.CommentBlock(),
 		forgeact.AddLabelsBlock(),
 		forgeact.AssignBlock(),

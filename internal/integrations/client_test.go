@@ -256,6 +256,9 @@ func TestDoRefusesHeadersAndRequests(t *testing.T) {
 			wantErr(t, err, NotSent, ErrInvalidRequest)
 		})
 	}
+	if e := openError(it, errors.New("disk I/O error")); !errors.Is(e, ErrNotRead) || errors.Is(e, ErrInvalidRequest) {
+		t.Errorf("storage trouble: %v", e.Unwrap())
+	}
 	if err := c.SendMessage(t.Context(), it, "hi"); outcomeOf(err) != NotSent {
 		t.Fatalf("SendMessage to an http integration: %v", err)
 	}

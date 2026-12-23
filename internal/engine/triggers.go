@@ -118,16 +118,10 @@ func (e *Engine) startFromTrigger(ctx context.Context, s triggers.Start, parent 
 	var capped string
 	err = e.tx(ctx, "trigger-start", func(tx *sql.Tx) error {
 		out, capped = triggers.Started{}, ""
-		// Read again where the run is stored: a workflow deleted since the
-		// read above has cancelled its live runs already, so one inserted
-		// now would outlive it.
-		var enabled bool
-		err := tx.QueryRowContext(ctx, `SELECT enabled FROM workflows WHERE id = ? AND deleted_at IS NULL`, w.ID).Scan(&enabled)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && !enabled && !s.DryRun {
-			return triggers.ErrNotFound
-		}
-		if err != nil {
+		if open, err := stillOpen(ctx, tx, w.ID, s.DryRun); err != nil {
 			return err
+		} else if !open {
+			return triggers.ErrNotFound
 		}
 		if s.Advance != nil {
 			moved, err := e.advanceTx(ctx, tx, w.ID, s.TriggerKey, *s.Advance)
@@ -141,10 +135,15 @@ func (e *Engine) startFromTrigger(ctx context.Context, s triggers.Start, parent 
 		}
 		if skip {
 			out.Status, out.Reason = triggers.StatusSkipped, "The workflow's condition did not hold."
-			return nil
+			if s.Advance == nil {
+				// For a webhook the condition is an ordinary filter; only a
+				// schedule that did not run needs a note.
+				return nil
+			}
+			return e.triggerNoteTx(ctx, tx, w.ID, s.TriggerKey, "Skipped: the workflow's condition did not hold when the schedule was due.", false)
 		}
 		var id string
-		err = tx.QueryRowContext(ctx, `SELECT id FROM runs WHERE dedupe_key = ?`, key).Scan(&id)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM runs WHERE dedupe_key = ?`, key).Scan(&id)
 		switch {
 		case err == nil:
 			out.Status, out.RunID = triggers.StatusExists, id
@@ -159,7 +158,12 @@ func (e *Engine) startFromTrigger(ctx context.Context, s triggers.Start, parent 
 			}
 			if len(live) > 0 && def.IfRunning == workflow.IfRunningSkip {
 				out.Status, out.Reason = triggers.StatusSkipped, "A run of the workflow is in progress (if_running: skip)."
-				return nil
+				if !s.Automatic {
+					// A person gets the reason in the answer.
+					return nil
+				}
+				return e.triggerNoteTx(ctx, tx, w.ID, s.TriggerKey,
+					"Skipped: another run of the workflow was still in progress (if_running: skip).", false)
 			}
 			if err := e.replaceTx(ctx, tx, live); err != nil {
 				return err
@@ -195,6 +199,9 @@ func (e *Engine) startFromTrigger(ctx context.Context, s triggers.Start, parent 
 	if capped != "" {
 		e.log.WarnContext(ctx, "engine: trigger skipped by the flood cap", "workflow", w.Name, "trigger", s.TriggerKey)
 		return out, &triggers.CappedError{Reason: capped, RetryAfter: time.Minute}
+	}
+	if out.Status == triggers.StatusSkipped {
+		e.log.InfoContext(ctx, "engine: trigger started no run", "workflow", w.Name, "trigger", s.TriggerKey, "event", s.Event, "reason", out.Reason)
 	}
 	if out.Status == triggers.StatusStarted {
 		e.log.InfoContext(ctx, "run started", "workflow", w.Name, "trigger", s.TriggerKey, "event", s.Event)

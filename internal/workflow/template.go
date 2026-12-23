@@ -18,7 +18,13 @@ import (
 // maxTemplatesPerString bounds the templates in one string.
 const maxTemplatesPerString = 50
 
-var pathRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)*$`)
+// pathRe is loose about names because a webhook's sender or an API chooses
+// the keys (commonLabels, alert-name, 0 for a list's first element).
+// Validation refuses unknown names everywhere else.
+var (
+	pathRe  = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
+	indexRe = regexp.MustCompile(`^\d+$`)
+)
 
 // part is a piece of a parsed string: literal text, or a path when path is
 // set.
@@ -103,16 +109,28 @@ func IsMissing(err error) bool {
 
 // Lookup reads path from data, a plain tree of maps with string keys,
 // slices and scalars. A step's record (steps.<id>) whose "state" is
-// "skipped" makes every path into it missing with Skipped set. Walking into
-// a value that is not a map is an error, not a missing value: validation
-// rules that out, so it means the data is wrong.
+// "skipped" makes every path into it missing with Skipped set. A decimal
+// segment indexes a list. A path that leads nowhere below a field of an
+// event or a step is missing, since data from outside can have any shape;
+// anywhere else it is an error, since validation rules it out.
 func Lookup(data map[string]any, path string) (any, error) {
 	segs := strings.Split(path, ".")
 	var cur any = data
 	step := ""
 	for i, s := range segs {
+		if l, ok := cur.([]any); ok && indexRe.MatchString(s) {
+			n, err := strconv.Atoi(s)
+			if err != nil || n >= len(l) {
+				return nil, &MissingError{Path: path, Step: step}
+			}
+			cur = l[n]
+			continue
+		}
 		m, ok := asMap(cur)
 		if !ok {
+			if i > openDepth(segs) {
+				return nil, &MissingError{Path: path, Step: step}
+			}
 			return nil, fmt.Errorf("%s cannot be looked into at %s", path, strings.Join(segs[:i], "."))
 		}
 		isStep := (i == 1 && segs[0] == "steps") || (i == 2 && segs[0] == "loop" && segs[1] == "previous")
@@ -131,6 +149,21 @@ func Lookup(data map[string]any, path string) (any, error) {
 		cur = v
 	}
 	return cur, nil
+}
+
+// openDepth is the index of the segment below which segs may lead into data
+// from outside: the field of an event or of a step's record. It is the last
+// index when there is none.
+func openDepth(segs []string) int {
+	switch {
+	case segs[0] == "event":
+		return 1
+	case segs[0] == "steps":
+		return 2
+	case segs[0] == "loop" && len(segs) > 1 && segs[1] == "previous":
+		return 3
+	}
+	return len(segs) - 1
 }
 
 func asMap(v any) (map[string]any, bool) {

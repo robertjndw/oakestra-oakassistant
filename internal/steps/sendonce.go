@@ -36,10 +36,11 @@ const maxKeptResult = 12 << 10
 // Info.Attempt) makes the call afresh.
 //
 // Errors of send are judged by their outcome (OutcomeOf): nothing sent is
-// retried, a 429 or 503 the service answered with Retry-After is retried
-// after that time, any other answer fails the step, and an unknown outcome
-// is retried only when repeatable. what names the call in sentences, such
-// as "The request to billing".
+// retried, or fails the step at once when the error is Permanent; a 429 or
+// 503 the service answered with Retry-After is retried after that time; any
+// other answer fails the step; an unknown outcome is retried only when
+// repeatable. what names the call in sentences, such as "The request to
+// billing".
 func SendOnce[T any](ctx context.Context, env Env, claim *Claim, repeatable bool, what string, send func(ctx context.Context) (T, error)) (T, error) {
 	var zero T
 	var st sendState
@@ -97,6 +98,9 @@ func SendOnce[T any](ctx context.Context, env Env, claim *Claim, repeatable bool
 	case NotSent:
 		if serr := notSent(); serr != nil {
 			return zero, serr
+		}
+		if ie.Permanent {
+			return zero, Fail(msg, err)
 		}
 		return zero, Retry(msg, err)
 	case Answered:

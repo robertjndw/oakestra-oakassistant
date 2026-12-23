@@ -59,5 +59,8 @@ describe('DataTree', () => {
     await user.click(screen.getByRole('button', { name: 'Expand event.body' }));
     await user.type(screen.getByRole('textbox', { name: 'Path inside event.body' }), 'alert.title{Enter}');
     expect(onPick).toHaveBeenLastCalledWith('event.body.alert.title');
+    await user.type(screen.getByRole('textbox', { name: 'Path inside event.body' }), 'a b{Enter}');
+    expect(onPick).toHaveBeenLastCalledWith('event.body.alert.title');
+    expect(screen.getByText(/A path can only name keys of letters/)).toBeInTheDocument();
   });
 });

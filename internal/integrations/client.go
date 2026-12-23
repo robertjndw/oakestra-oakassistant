@@ -200,7 +200,7 @@ func openError(in Integration, err error) *Error {
 	if errors.Is(err, ErrNotFound) {
 		return newError(NotSent, ErrInvalidRequest, "The service %q does not exist any more.", in.Name)
 	}
-	return newError(NotSent, ErrInvalidRequest, "The service %q could not be read; nothing was sent.", in.Name)
+	return newError(NotSent, ErrNotRead, "The service %q could not be read; nothing was sent.", in.Name)
 }
 
 func invalid(it Integration, format string, args ...any) *Error {

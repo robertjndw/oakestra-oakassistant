@@ -30,10 +30,11 @@
       "with": {
         "output": {
           "actionable": "boolean",
+          "alert_key": "string",
           "description": "string",
           "title": "string"
         },
-        "prompt": "An alert was posted to the team's webhook. Decide whether a person needs to act on it. If so, write a short issue title and a description that says what happened, what is affected and what to look at first.\n\nThe alert: {{ event.body }}",
+        "prompt": "An alert was posted to the team's webhook. Decide whether a person needs to act on it. If so, write a short issue title and a description that says what happened, what is affected and what to look at first. Also give a short key for what the alert is about, such as its own id, or its rule and the machine: the same every time this alert comes again, so without dates, times or measured values.\n\nThe alert: {{ event.body }}",
         "workspace": "none"
       }
     },
@@ -53,12 +54,17 @@
                 "uses": "forge.open_issue",
                 "with": {
                   "body": "{{ steps.assess.output.description }}",
+                  "key": "{{ steps.assess.output.alert_key }}",
                   "repository": "{{ settings.repository }}",
                   "title": "{{ steps.assess.output.title }}"
                 }
               },
               {
                 "id": "tell",
+                "if": {
+                  "field": "steps.issue.existing",
+                  "is": false
+                },
                 "uses": "notify.send",
                 "with": {
                   "integration": "{{ settings.chat }}",

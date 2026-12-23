@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Message limits per service, counted in UTF-16 code units, the unit the
@@ -147,18 +149,18 @@ func chatPayload(kind Kind, text string) ([]byte, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, errors.New("it is empty")
 	}
+	chunks, limit := chatChunks(kind, text)
+	content := capText(chunks, limit)
 	var v any
 	switch kind {
-	case KindSlack:
-		v = map[string]any{"text": capText(defuseSlack(text), slackMaxText)}
-	case KindMattermost:
-		v = map[string]any{"text": capText(defuseMentions(text, false), mattermostMaxText)}
+	case KindSlack, KindMattermost:
+		v = map[string]any{"text": content}
 	case KindDiscord:
 		// allowed_mentions with an empty parse list is Discord's own switch
 		// for "notify nobody", covering @everyone, @here, users and roles
 		// whatever the text says.
 		v = map[string]any{
-			"content":          capText(chunksOf(text), discordMaxText),
+			"content":          content,
 			"allowed_mentions": map[string]any{"parse": []string{}},
 		}
 	case KindHTTP:
@@ -167,6 +169,31 @@ func chatPayload(kind Kind, text string) ([]byte, error) {
 		return nil, errors.New("it is not a chat service")
 	}
 	return json.Marshal(v)
+}
+
+// chatChunks returns the cleaned text as chunks for capText and the
+// service's limit; nil and 0 for a kind without messages.
+func chatChunks(kind Kind, text string) (chunks []string, limit int) {
+	switch kind {
+	case KindSlack:
+		return slackChunks(text), slackMaxText
+	case KindMattermost:
+		return defuseMentions(text, false), mattermostMaxText
+	case KindDiscord:
+		return chunksOf(text), discordMaxText
+	case KindHTTP:
+	}
+	return nil, 0
+}
+
+// MessageCut is the length SendMessage would cut text to for kind, 0 when
+// all of it fits. It calls no service.
+func MessageCut(kind Kind, text string) int {
+	chunks, limit := chatChunks(kind, cleanText(text))
+	if chunksLen(chunks) > limit {
+		return limit
+	}
+	return 0
 }
 
 // cleanText makes text valid UTF-8 without control characters other than
@@ -185,8 +212,9 @@ func cleanText(s string) string {
 }
 
 // The output of a defuser is a list of chunks, each from one input
-// character; capText cuts between chunks, so an escape such as "&lt;" or a
-// defused "@\u2060" is never split.
+// character or, for Slack, a converted link or bold text; capText cuts
+// between chunks, so an escape such as "&lt;", a defused "@\u2060" or an
+// address is never split.
 
 func chunksOf(s string) []string {
 	out := make([]string, 0, len(s))
@@ -194,6 +222,90 @@ func chunksOf(s string) []string {
 		out = append(out, string(r))
 	}
 	return out
+}
+
+// markdownRe matches code spans (kept as they are), links or images to
+// http(s) addresses, and bold text.
+var (
+	markdownRe = regexp.MustCompile("`[^`]+`|" + linkPattern + `|\*\*([^\s*](?:[^*]*[^\s*])?)\*\*`)
+	linkRe     = regexp.MustCompile(linkPattern)
+	headingRe  = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$`)
+)
+
+const linkPattern = `!?\[([^\[\]]+)\]\((https?://[^\s()<>]+)\)`
+
+// maxWholeChunk bounds, in runes, a converted piece kept as one chunk.
+// capText would drop a longer one whole, so it is left to be cut as text.
+const maxWholeChunk = 2000
+
+// slackMarkdown converts Markdown to Slack's markup: headings and **bold**
+// become *bold*, code is left alone. A link becomes "text (address)" instead
+// of Slack's <address|text>, because a model that read hostile input could
+// hide a bad address behind the text. whole are the converted pieces, as
+// ranges of runes of out.
+func slackMarkdown(s string) (out string, whole [][2]int) {
+	var b strings.Builder
+	n := 0
+	add := func(t string, keep bool) {
+		l := utf8.RuneCountInString(t)
+		if keep && l <= maxWholeChunk {
+			whole = append(whole, [2]int{n, n + l})
+		}
+		b.WriteString(t)
+		n += l
+	}
+	link := func(t string) string {
+		return linkRe.ReplaceAllString(t, "$1 ($2)")
+	}
+	fenced := false
+	for i, line := range strings.Split(s, "\n") {
+		if i > 0 {
+			add("\n", false)
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+			add(line, false)
+			continue
+		}
+		if fenced {
+			add(line, false)
+			continue
+		}
+		if m := headingRe.FindStringSubmatch(line); m != nil {
+			add("*"+link(strings.ReplaceAll(m[1], "**", ""))+"*", true)
+			continue
+		}
+		at := 0
+		for _, m := range markdownRe.FindAllStringSubmatchIndex(line, -1) {
+			add(line[at:m[0]], false)
+			switch {
+			case m[2] >= 0:
+				add(link(line[m[0]:m[1]]), true)
+			case m[6] >= 0:
+				add("*"+link(line[m[6]:m[7]])+"*", true)
+			default:
+				add(line[m[0]:m[1]], false)
+			}
+			at = m[1]
+		}
+		add(line[at:], false)
+	}
+	return b.String(), whole
+}
+
+// slackChunks defuses after converting, since the conversion can produce a
+// mention out of a link's text.
+func slackChunks(s string) []string {
+	s, whole := slackMarkdown(s)
+	chunks := defuseSlack(s)
+	out := make([]string, 0, len(chunks))
+	at := 0
+	for _, w := range whole {
+		out = append(out, chunks[at:w[0]]...)
+		out = append(out, strings.Join(chunks[w[0]:w[1]], ""))
+		at = w[1]
+	}
+	return append(out, chunks[at:]...)
 }
 
 // defuseSlack escapes &, < and >, as Slack asks, which turns every special
@@ -256,12 +368,8 @@ func startsMass(rest []rune) bool {
 // capText joins chunks up to limit UTF-16 code units, ending with an
 // ellipsis when anything was left out.
 func capText(chunks []string, limit int) string {
-	total := 0
-	for _, c := range chunks {
-		total += utf16Len(c)
-	}
 	var b strings.Builder
-	if total <= limit {
+	if chunksLen(chunks) <= limit {
 		for _, c := range chunks {
 			b.WriteString(c)
 		}
@@ -279,6 +387,14 @@ func capText(chunks []string, limit int) string {
 	}
 	b.WriteString(ellipsis)
 	return b.String()
+}
+
+func chunksLen(chunks []string) int {
+	n := 0
+	for _, c := range chunks {
+		n += utf16Len(c)
+	}
+	return n
 }
 
 func utf16Len(s string) int {

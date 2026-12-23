@@ -61,7 +61,10 @@
 // item). In cancel_on and wait cases a matcher is about the run's item, or
 // with of about the comment or pull request an earlier step posted or
 // opened; from narrows who may cause it to listed logins, on top of the
-// write access that commands, reactions and feedback always need. early
+// write access that commands, reactions and feedback always need. by:
+// item_author (ByItemAuthor, comment.created only, never with a command or
+// of) takes only comments of whoever opened the item, who needs no write
+// access. early
 // (commands in wait cases only) also takes a command that arrived while
 // the run was busy before the wait opened: the engine keeps it for the run
 // and offers such commands, oldest first, when the wait opens, each once;
@@ -91,8 +94,10 @@
 // output, a literal mapping of at most 20 field names to string, integer,
 // number, boolean or list<string> (decisions is reserved). Its output
 // output has those fields and is model text, never rendered; changes
-// exists only with tools edit or edit_run. item.diff on a workflow that
-// only triggers on issues is a problem.
+// exists only with tools edit or edit_run. Any step type may tie an output
+// to a literal input's value (Output.Requires: decide.ask gives yes only with
+// kind yes_no); reading an output the step will not give is a problem, and so
+// is item.diff on a workflow that only triggers on issues.
 //
 // Problems name their place and say what to do: an unknown step type,
 // input or step id suggests the closest one and lists the others, a field
@@ -215,9 +220,10 @@
 // anyway and say in their descriptions that they are untrusted data.
 // Paths start with:
 //
-//   - event and item: what started the run. item is typed issue or pull
-//     when every trigger agrees, item (pull request fields missing on
-//     issues) otherwise.
+//   - event and item: what started the run. item is read once, so a check
+//     after a wait or delay sees the old state (Warnings reports it). It is
+//     typed issue or pull when every trigger agrees, item (pull request
+//     fields missing on issues) otherwise.
 //   - steps.<id>: a step's record: state (done, skipped, failed), outcome
 //     where the step has one, and its outputs. A step can only read steps
 //     before it in document order that are not repeats still running
@@ -226,22 +232,34 @@
 //   - loop.index (from 0) and loop.previous.<id>, a step of the innermost
 //     repeat's previous iteration, which is how a plan sees the previous
 //     plan and the change asked of it.
-//   - run: only in finally.
+//   - run: run.id and run.url (the run's page) in every step, the rest
+//     only in finally. run.url is missing when the server does not know the
+//     dashboard's address.
+//
+// Path segments are letters, digits, _ and -. Declared fields are lower
+// case; upper case names and list indexes only work below an open value
+// (data, any, a map), as in event.body.alerts.0.labels.severity. Keys with
+// dots, slashes or spaces cannot be reached.
 //
 // At run time a missing value is a *MissingError, which says whether its
-// step was skipped. A required input whose value is missing skips its step
-// (and so on down the chain); an optional one falls back to its default or
-// stays unset (ResolveInputs).
+// step was skipped. A path that leads nowhere below an event's or a step's
+// field is missing too. A required input whose value is missing skips its
+// step (and so on down the chain); an optional one falls back to its default
+// or stays unset (ResolveInputs).
 //
 // # Conditions
 //
 // A condition is all, any, not, a field check (field plus exactly one of
 // is, in, contains, exists, gt, gte, lt, lte) or ask. Text compares
 // without regard to case, as labels and logins do on the forges. A missing
-// value only satisfies exists: false. Field checks are free and always
-// settle first; ask questions go to the decision model (threshold 0.7 by
-// default) only when the free checks cannot decide, in order and stopping
-// as soon as the result is known (Evaluate with the caller's AskFunc).
+// value only satisfies exists: false. The value compared with is written out
+// or a setting; a template that reads the run is a problem, since it would
+// be compared literally. Data from outside compares with text, numbers and
+// booleans; a value of another type is no match (the text "5" is not the
+// number 5). Field checks are free and always settle first; ask questions go
+// to the decision model (threshold 0.7 by default) only when the free checks
+// cannot decide, in order and stopping as soon as the result is known
+// (Evaluate with the caller's AskFunc).
 // ask is only allowed in the workflow's if, at most 5 per workflow, with
 // its question written out: the engine asks once per run and keeps the
 // answer. To ask in the middle of a run, use the decide.ask step and check
@@ -250,9 +268,9 @@
 // # Validation
 //
 // Validate checks a decoded definition against a Catalog and returns all
-// problems, on its expansion (see Settings). Besides shapes, names, bounds and the reference rules above,
-// it enforces that where a step writes is configuration and what it
-// writes may be data: literal inputs (repository, branch prefix, protected
+// problems, on its expansion (see Settings). Besides shapes, names, bounds
+// and the reference rules above, it enforces that where a step writes is
+// configuration and what it writes may be data: literal inputs (repository, branch prefix, protected
 // paths, command names, approvers, label lists, the admins' instructions,
 // the workflow to start) refuse templates, so untrusted text can never
 // redirect a write or reach the model as trusted text. Types do the rest:
@@ -262,6 +280,10 @@
 // what a definition reads and writes (private to public flows, existing
 // repositories) and ListensTo tells who listens to
 // issue.assigned_to_assistant; both take the expanded definition.
+//
+// Warnings takes an expanded, valid definition and returns likely mistakes: a
+// comment command that runs once per item, and a condition after a wait or
+// delay on a field of item that may have changed meanwhile.
 //
 // # Workflows without an item
 //
@@ -276,9 +298,10 @@
 // item (unless their on input names an item an earlier step produced) and
 // step types that need a repository without their repository input naming
 // one (an agent with workspace: none needs none, and then takes neither a
-// repository nor tools). event.* is the name plus the fields of the
-// triggers' events (EventType.Fields); a manual trigger's form fields
-// (ParseFields, FillForm, TypeFields and TypeForm) are typed as declared.
+// repository, tools nor repository_labels). event.* is the name plus the
+// fields of the triggers' events (EventType.Fields); a manual trigger's form
+// fields (ParseFields, FillForm, TypeFields and TypeForm) are typed as
+// declared.
 // A webhook trigger needs an id (EventType.NeedsID); TriggerKey names every
 // trigger (its id, or event#index).
 //
@@ -300,9 +323,9 @@
 // for agents and defused in comments, so values another run hands over
 // (a webhook's body, a model's answer) meet the care untrusted text gets.
 //
-// TypeData is data from outside, a webhook's body: assignable only to
-// text, number and boolean inputs and prompt values, never to a login,
-// label, branch, repository, issue, pull, command or an input with an enum
+// TypeData is data from outside, a webhook's body: comparable in any
+// condition, assignable only to text, number and boolean inputs and prompt
+// values, never to a login, label, branch, repository, issue, pull, command or an input with an enum
 // or a format, not even inside templated text. Where a value's shape is
 // only known at run time, ResolveInputs refuses a list or object for text
 // and anything but a number or boolean for those inputs with a

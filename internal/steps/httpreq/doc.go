@@ -13,12 +13,17 @@
 // happened. Any other request whose outcome is unknown, or whose claim
 // says it may have gone out without an answer, fails the step with a
 // sentence and is never sent again; a person's retry is a new attempt and
-// sends it afresh. Every request carries an Idempotency-Key derived from
-// the run, the step's place and the attempt.
+// sends it afresh. A request the client refuses (a path with a query in it,
+// a blocked address) fails at once; CheckInputs catches a wrong literal path
+// or a GET with a body on save. Every request carries an Idempotency-Key
+// derived from the run, the step's place and the attempt.
 //
-// Outputs: status, ok and body (the JSON answer up to MaxBodyOutput;
-// otherwise missing, with a note). on_error_status continue turns a status
-// that is not success into ok false instead of a failed step. A dry run
+// Outputs: status, ok and body, all set once an answer came. body is the
+// JSON value, else the text ("" for none), cut at MaxBodyOutput with a note;
+// it is data from outside and not Rendered. on_error_status continue turns a
+// status that is not success into ok false instead of a failed step; a
+// service that gives no answer still fails it once the tries are used up. A
+// dry run
 // sends nothing and previews the method, the integration's name and the
 // path with the names, never the values, of its query.
 package httpreq

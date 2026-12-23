@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { catalogFixture, sample } from '../../test/designer';
 import { templateDefinition } from '../../test/fixtures';
 import type { WorkflowDefinition } from '../api/types';
-import { accepts, assignable, dataAt, type DataNode, findData, flatten, outputsOf, settingsGroup, textual, typeWords } from './data';
+import { accepts, assignable, dataAt, dataAtUntil, type DataNode, findData, flatten, outputsOf, settingsGroup, textual, typeWords, withSampleFields } from './data';
 import { listSteps } from './model';
 
 const catalog = catalogFixture();
@@ -80,6 +80,46 @@ describe('what a step can read', () => {
     expect(ids.at(-1)).toBe('settings');
   });
 
+  it('gives every step the id and address of its run, and how it ended only to finally', () => {
+    const d = sample();
+    expect(paths(d, 'steps[0]')).toEqual(expect.arrayContaining(['run.id', 'run.url']));
+    expect(paths(d, 'steps[0]')).not.toContain('run.state');
+    expect(paths(d, 'finally[0]')).toEqual(expect.arrayContaining(['run.id', 'run.url', 'run.state']));
+    expect(paths(d, undefined)).not.toContain('run.id');
+  });
+
+  it('lets the condition a repeat stops on read its body and rounds, never its own outcome', () => {
+    const until = flatten(dataAtUntil(sample(), catalog, 'steps[3]')).map((n) => n.path);
+    expect(until).toEqual(expect.arrayContaining(['steps.look.state', 'steps.check.state', 'steps.next.state', 'loop.index', 'loop.previous.check.state']));
+    expect(until).not.toContain('steps.loop.outcome');
+    // The repeat's own "Run only if" is judged before any round.
+    expect(paths(sample(), 'steps[3]')).not.toContain('steps.check.state');
+    expect(paths(sample(), 'steps[3]')).not.toContain('loop.index');
+  });
+
+  it.each(['plan-fix', 'fix-now', 'fix-with-approval'])('finds every field the stop conditions of %s read', (id) => {
+    const def = templateDefinition(id);
+    const repeats = listSteps(def).filter((s) => s.step.repeat?.until);
+    if (id !== 'plan-fix') expect(repeats.length).toBeGreaterThan(0);
+    for (const { step, path } of repeats) {
+      const groups = dataAtUntil(def, catalog, path);
+      for (const m of JSON.stringify(step.repeat!.until).matchAll(/"field":"([^"]+)"/g)) expect(findData(groups, m[1]!), `${path}: ${m[1]}`).toBeDefined();
+    }
+  });
+
+  it('leaves out an output that needs another value of an input', () => {
+    const own = catalogFixture();
+    const ask = own.steps.find((s) => s.id === 'decide.ask')!;
+    for (const [name, value] of [['yes', 'yes_no'], ['choice', 'choice']]) ask.outputs!.find((o) => o.name === name)!.requires = { input: 'kind', value: value! };
+    const names = (w?: Record<string, string>) => outputsOf(own, { id: 'q', uses: 'decide.ask', ...(w ? { with: w } : {}) }).map((n) => n.name);
+    expect(names({ kind: 'choice' })).toContain('choice');
+    expect(names({ kind: 'choice' })).not.toContain('yes');
+    // Left out, the input has its default.
+    expect(names()).toContain('yes');
+    expect(names()).not.toContain('choice');
+    expect(names({ kind: '{{ settings.k }}' })).toEqual(expect.arrayContaining(['yes', 'choice']));
+  });
+
   it('types the settings as the server does, with their values', () => {
     const d: WorkflowDefinition = {
       name: 's',
@@ -149,6 +189,19 @@ describe('what a step can read', () => {
     const groups = dataAt(hook, catalog, 'steps[0]');
     expect(findData(groups, 'event.body.alert.title')).toMatchObject({ type: 'data', open: true });
     expect(findData(groups, 'event.nothing')).toBeUndefined();
+    expect(findData(groups, 'event.body.commonLabels.alert-name')).toMatchObject({ type: 'data' });
+    expect(findData(groups, 'event.body.alerts.0.labels')).toMatchObject({ type: 'data' });
+    // No template can name a key with a space or a slash.
+    expect(findData(groups, 'event.body.a b')).toBeUndefined();
+    expect(findData(groups, 'event.body.app.io/x')).toBeUndefined();
+  });
+
+  it('offers the keys a recent run held below open data, but none a template cannot name', () => {
+    const hook: WorkflowDefinition = { name: 'h', triggers: [{ event: 'webhook.received' }], steps: [{ id: 'x', uses: 'notify.send' }] };
+    const samples = { label: 'run', values: { 'event.body': { status: 'firing', 'app.io/x': 1, alerts: [{ labels: { severity: 'critical' } }] } } };
+    const found = flatten(withSampleFields(dataAt(hook, catalog, 'steps[0]'), samples)).map((n) => n.path);
+    expect(found).toEqual(expect.arrayContaining(['event.body', 'event.body.status', 'event.body.alerts.0.labels.severity']));
+    expect(found.some((p) => p.includes('app.io'))).toBe(false);
   });
 
   it.each(['review', 'triage', 'enrichment', 'fix-with-approval', 'alert-to-issue', 'weekly-docs', 'question-to-chat', 'pull-summary', 'docs-after-merge', 'task-to-pull', 'pull-labeler', 'needs-info-reminder', 'scheduled-check', 'webhook-to-chat', 'note-to-issue', 'issue-digest', 'stale-pulls', 'alert-to-issue-approved'])('finds every field the %s template reads', (id) => {

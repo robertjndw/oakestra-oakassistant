@@ -1,6 +1,8 @@
 import { useState } from 'react';
 
 import type { CatalogInput, CatalogStep, Json, WorkflowStep } from '../../api/types';
+import { lacksItem } from '../catalog';
+import { useDesigner } from '../context';
 import type { DataGroup } from '../data';
 import { fieldProblem, type Placed } from '../problems';
 import { ReadOnlyValue } from './controls';
@@ -24,11 +26,27 @@ function arrangeInputs(type: CatalogStep, withValues: Record<string, Json>): { p
   return { prompt, main: [...required, ...set], more };
 }
 
+/**
+ * Whether the input does not apply: without a workspace nothing is checked out, and the server refuses it.
+ * Labels come from the forge, so they work without a checkout as long as the run has an item.
+ */
+const isMoot = (type: CatalogStep, withValues: Record<string, Json>, name: string, itemless: boolean) =>
+  type.kind === 'agent' && withValues.workspace === 'none' && (NEEDS_WORKSPACE.includes(name) || (itemless && name === 'repository_labels'));
+
+/** The server accepts a switch that is off anywhere. */
+const isSet = (value: Json | undefined) => value !== undefined && value !== false;
+
+/** The fields the form shows a problem at; the inspector lists the rest. */
+export function shownInputs(type: CatalogStep, withValues: Record<string, Json>, itemless: boolean): string[] {
+  return type.inputs.filter((i) => !isMoot(type, withValues, i.name, itemless) || isSet(withValues[i.name])).map((i) => `with.${i.name}`);
+}
+
 /** One control per input the catalog lists for the step type; inputs it does not list are shown as they are. */
 export function InputsForm({
   type,
   step,
   onWith,
+  onRenameField,
   readOnly,
   placed,
   data,
@@ -36,10 +54,14 @@ export function InputsForm({
   type: CatalogStep;
   step: WorkflowStep;
   onWith: (next: Record<string, Json> | undefined) => void;
+  /** Renames a field of the input that declares an agent's output, together with what reads it. */
+  onRenameField: (input: string, from: string, to: string) => void;
   readOnly: boolean;
   placed: readonly Placed[] | undefined;
   data: readonly DataGroup[];
 }) {
+  const { def, catalog } = useDesigner();
+  const itemless = lacksItem(def, catalog);
   const withValues = step.with ?? {};
   // Kept for as long as the form is open, so an input does not jump out of view the moment it is set or cleared.
   const [order] = useState(() => arrangeInputs(type, withValues));
@@ -49,13 +71,12 @@ export function InputsForm({
     const next = value === undefined ? rest : { ...withValues, [name]: value };
     onWith(Object.keys(next).length === 0 ? undefined : next);
   };
-  // With no workspace nothing is checked out, so these inputs mean nothing and the server refuses them.
   const noWorkspace = type.kind === 'agent' && withValues.workspace === 'none';
   const idPrefix = `input-${step.id ?? 'step'}`;
   const control = (input: CatalogInput) => {
-    if (noWorkspace && NEEDS_WORKSPACE.includes(input.name)) {
-      return withValues[input.name] !== undefined ? (
-        <ReadOnlyValue key={input.name} label={input.name} value={withValues[input.name]} why="This does not apply without a workspace and the server refuses it. Remove it in the YAML view." />
+    if (isMoot(type, withValues, input.name, itemless)) {
+      return isSet(withValues[input.name]) ? (
+        <ReadOnlyValue key={input.name} label={input.name} value={withValues[input.name]} error={fieldProblem(placed, `with.${input.name}`)} why="This does not apply without a workspace and the server refuses it. Remove it in the YAML view." />
       ) : null;
     }
     return (
@@ -68,6 +89,7 @@ export function InputsForm({
         data={data}
         error={fieldProblem(placed, `with.${input.name}`)}
         onChange={(v) => set(input.name, v)}
+        onRenameField={input.name === type.dynamic_output ? (from, to) => onRenameField(input.name, from, to) : undefined}
       />
     );
   };
@@ -75,7 +97,7 @@ export function InputsForm({
   const callForm = step.uses === 'workflow.call' && settingOf(withValues.workflow) === undefined && settingOf(withValues.inputs) === undefined;
   const prompt = order.prompt;
   const moreHasProblem = order.more.some((i) => fieldProblem(placed, `with.${i.name}`) !== undefined);
-  const moreShown = order.more.filter((i) => !(callForm && i.name === 'inputs')).filter((i) => !(noWorkspace && NEEDS_WORKSPACE.includes(i.name) && withValues[i.name] === undefined));
+  const moreShown = order.more.filter((i) => !(callForm && i.name === 'inputs')).filter((i) => !(isMoot(type, withValues, i.name, itemless) && !isSet(withValues[i.name])));
   return (
     <div className="oas:flex oas:flex-col oas:gap-4">
       {noWorkspace ? <p className="oas:text-sm oas:text-muted-foreground">Without a workspace the model works on the prompt alone, so it checks out no repository and has no tools or context.</p> : null}

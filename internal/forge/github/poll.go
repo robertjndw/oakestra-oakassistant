@@ -67,6 +67,7 @@ type ghIssue struct {
 	HTMLURL     string          `json:"html_url"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
+	ClosedAt    time.Time       `json:"closed_at"`
 	PullRequest json.RawMessage `json:"pull_request"`
 }
 
@@ -80,7 +81,7 @@ type ghIssueType struct {
 
 func (i ghIssue) issue() forge.Issue {
 	is := forge.Issue{Number: i.Number, Title: clipTitle(i.Title), Body: forge.ClipText(i.Body, forge.MaxTextBytes), State: state(i.State), Author: i.User.user(),
-		Labels: labelNames(i.Labels), Assignees: logins(i.Assignees), URL: i.HTMLURL, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt}
+		Labels: labelNames(i.Labels), Assignees: logins(i.Assignees), URL: i.HTMLURL, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, ClosedAt: i.ClosedAt}
 	if i.Type != nil {
 		is.Type = i.Type.Name
 	}
@@ -109,30 +110,32 @@ type ghRef struct {
 }
 
 type ghPull struct {
-	Number             int        `json:"number"`
-	Title              string     `json:"title"`
-	Body               string     `json:"body"`
-	State              string     `json:"state"`
-	Draft              bool       `json:"draft"`
-	MergedAt           *time.Time `json:"merged_at"`
-	User               ghUser     `json:"user"`
-	Labels             []ghLabel  `json:"labels"`
-	Head               ghRef      `json:"head"`
-	Base               ghRef      `json:"base"`
-	RequestedReviewers []ghUser   `json:"requested_reviewers"`
-	HTMLURL            string     `json:"html_url"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	Number             int       `json:"number"`
+	Title              string    `json:"title"`
+	Body               string    `json:"body"`
+	State              string    `json:"state"`
+	Draft              bool      `json:"draft"`
+	MergedAt           time.Time `json:"merged_at"`
+	ClosedAt           time.Time `json:"closed_at"`
+	User               ghUser    `json:"user"`
+	Labels             []ghLabel `json:"labels"`
+	Assignees          []ghUser  `json:"assignees"`
+	Head               ghRef     `json:"head"`
+	Base               ghRef     `json:"base"`
+	RequestedReviewers []ghUser  `json:"requested_reviewers"`
+	HTMLURL            string    `json:"html_url"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 func (p ghPull) pull() forge.PullRequest {
 	// A head without a repository is a fork that was deleted; treat it as
 	// foreign like any other fork.
 	fork := p.Head.Repo == nil || p.Base.Repo == nil || !strings.EqualFold(p.Head.Repo.FullName, p.Base.Repo.FullName)
-	return forge.PullRequest{Number: p.Number, Title: clipTitle(p.Title), Body: forge.ClipText(p.Body, forge.MaxTextBytes), State: state(p.State), Merged: p.MergedAt != nil,
-		Draft: p.Draft, Author: p.User.user(), Labels: labelNames(p.Labels), HeadSHA: p.Head.SHA, BaseSHA: p.Base.SHA,
+	return forge.PullRequest{Number: p.Number, Title: clipTitle(p.Title), Body: forge.ClipText(p.Body, forge.MaxTextBytes), State: state(p.State), Merged: !p.MergedAt.IsZero(),
+		Draft: p.Draft, Author: p.User.user(), Labels: labelNames(p.Labels), Assignees: logins(p.Assignees), HeadSHA: p.Head.SHA, BaseSHA: p.Base.SHA,
 		HeadRef: p.Head.Ref, BaseRef: p.Base.Ref, IsFork: fork, RequestedReviewers: logins(p.RequestedReviewers),
-		URL: p.HTMLURL, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		URL: p.HTMLURL, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ClosedAt: p.ClosedAt, MergedAt: p.MergedAt}
 }
 
 type ghComment struct {

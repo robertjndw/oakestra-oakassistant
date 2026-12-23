@@ -3,6 +3,8 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -209,4 +211,44 @@ func testCatalog(t *testing.T) *workflow.Catalog {
 		t.Fatal(err)
 	}
 	return c
+}
+
+func TestRepositoryLabels(t *testing.T) {
+	f := setup(t)
+	f.docs.SetLabels(repoD, forge.Label{Name: "guide", Description: strings.Repeat("d", 300)}, forge.Label{Name: "typo"})
+	for _, ws := range []string{"repository", "none"} {
+		env := f.envFor(t, `{"prompt":"x","workspace":"`+ws+`","repository_labels":true}`, nil)
+		p, err := New().Prepare(t.Context(), env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in kit.AgentInputs
+		if err := json.Unmarshal(p.Inputs, &in); err != nil {
+			t.Fatal(err)
+		}
+		if len(in.Labels) != 2 || len(in.Labels[0].Description) != kit.MaxAgentLabelDesc || in.Cut.Labels != 0 ||
+			!slices.Equal(p.Needs, []string{jobapi.CapabilityRepositoryLabels}) {
+			t.Errorf("%s: labels %+v, needs %v", ws, in.Labels, p.Needs)
+		}
+	}
+	calls := f.docs.Calls("ListLabels")
+	p, err := New().Prepare(t.Context(), f.envFor(t, `{"prompt":"x"}`, nil))
+	if err != nil || len(p.Needs) != 0 || strings.Contains(string(p.Inputs), "labels") || f.docs.Calls("ListLabels") != calls {
+		t.Errorf("without: %v, needs %v, inputs %s", err, p.Needs, p.Inputs)
+	}
+	var many []forge.Label
+	for i := range 300 {
+		many = append(many, forge.Label{Name: fmt.Sprintf("l%d", i), Description: strings.Repeat("d", 90)})
+	}
+	f.docs.SetLabels(repoD, many...)
+	p, err = New().Prepare(t.Context(), f.envFor(t, `{"prompt":"x","repository_labels":true}`, nil))
+	var in kit.AgentInputs
+	if err != nil || json.Unmarshal(p.Inputs, &in) != nil || in.Cut.Labels != 300 || len(in.Labels) == 0 || len(in.Labels) >= 300 {
+		t.Errorf("many: %v, %d labels, cut %d", err, len(in.Labels), in.Cut.Labels)
+	}
+	env := f.envFor(t, `{"prompt":"x","workspace":"none","repository_labels":true}`, nil)
+	env.Target, env.TargetForge = forge.Repository{}, nil
+	if _, err := New().Prepare(t.Context(), env); err == nil {
+		t.Error("no repository: no error")
+	}
 }

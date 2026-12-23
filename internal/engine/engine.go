@@ -104,6 +104,9 @@ type Options struct {
 	// Integrations reaches the outside services steps send to; nil has
 	// none, so steps that name one fail with a sentence.
 	Integrations steps.Integrations
+	// RunURL is the dashboard's page of a run (run.url in templates), which
+	// has no value when this is nil or returns "".
+	RunURL func(runID string) string
 }
 
 // Engine stores workflows and runs them. It is safe for concurrent use;

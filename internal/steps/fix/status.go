@@ -164,6 +164,9 @@ func setStatus(ctx context.Context, env steps.Env, claim *steps.Claim, posted bo
 		return steps.Result{}, err
 	}
 	switch {
+	case !found && posted && env.Run.DryRun:
+		return steps.Result{Preview: &steps.Preview{Kind: "plan", Body: line},
+			Note: "Dry run: the plan comment was not posted, so only its status line is shown."}, nil
 	case !found && posted:
 		return steps.Result{Note: "The plan comment was deleted, so the status was not posted again."}, nil
 	case !found:
