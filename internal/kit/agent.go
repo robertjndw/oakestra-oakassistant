@@ -49,6 +49,8 @@ const (
 	MaxAgentCommentBytes  = 3 << 10
 	MaxAgentCommentsBytes = 16 << 10
 	MaxAgentComments      = 30
+	MaxAgentLabelsBytes   = 12 << 10
+	MaxAgentLabelDesc     = 100
 	maxAgentValueBytes    = 16 << 10
 	maxAgentValuesBytes   = 64 << 10
 )
@@ -59,6 +61,9 @@ const (
 	AgentContextItem     = "item"
 	AgentContextDiff     = "item.diff"
 	AgentContextComments = "item.comments"
+	// AgentContextLabels is not in the catalog; the server adds it when the
+	// step's repository_labels input is on.
+	AgentContextLabels = "repository.labels"
 )
 
 // AgentInputs are what the server prepares for an agent job. The item and
@@ -76,6 +81,8 @@ type AgentInputs struct {
 	Source string `json:"source,omitempty"`
 	// Diff is a pull request's changed files, with item.diff.
 	Diff []AgentFile `json:"diff,omitempty"`
+	// Labels are the repository's labels, with repository.labels.
+	Labels []LabelInfo `json:"labels,omitempty"`
 	// Cut says what the server left out to keep the prompt in bounds.
 	Cut AgentCut `json:"cut,omitzero"`
 }
@@ -118,6 +125,8 @@ type AgentCut struct {
 	// and CommentText true when comments were shortened.
 	Comments    int  `json:"comments,omitempty"`
 	CommentText bool `json:"comment_text,omitempty"`
+	// Labels is how many labels the repository has when not all are shown.
+	Labels int `json:"labels,omitempty"`
 }
 
 type agentKit struct{}
@@ -252,12 +261,14 @@ func (agentKit) Prompt(ctx context.Context, spec jobapi.Spec, ws Workspace) (Pro
 	u.WriteString("\n")
 	writeValues(&u, values)
 	if bare {
+		writeAgentLabels(&u, in)
 		u.WriteString("\n## How to work\n\nThere is no repository and no checkout in this job, and you have no tools: " +
 			"work from the task and its values alone, and call finish when you have the answer.\n")
 		writeResultSection(&u, in)
 		return Prompt{System: system, User: u.String()}, nil
 	}
 	writeAgentContext(&u, spec, in)
+	writeAgentLabels(&u, in)
 
 	fmt.Fprintf(&u, "\n## How to work\n\nThe checkout is %s of %s, the head of its default branch. ", checkout(spec), oneLine(spec.Repo.FullName))
 	if edits {
@@ -418,6 +429,33 @@ func writeAgentContext(u *strings.Builder, spec jobapi.Spec, in AgentInputs) {
 	}
 	if has(AgentContextComments) {
 		writeAgentComments(u, spec, in)
+	}
+}
+
+// writeAgentLabels lists the labels to choose from. They are fenced because
+// anyone who may edit labels can write their names and descriptions.
+func writeAgentLabels(u *strings.Builder, in AgentInputs) {
+	if !slices.Contains(in.Context, AgentContextLabels) {
+		return
+	}
+	u.WriteString("\n## The repository's labels\n\n")
+	if len(in.Labels) == 0 {
+		u.WriteString("The repository has no labels.\n")
+		return
+	}
+	var b strings.Builder
+	for _, l := range in.Labels {
+		b.WriteString(oneLine(l.Name))
+		if d := oneLine(l.Description); d != "" {
+			b.WriteString(" - " + d)
+		}
+		b.WriteString("\n")
+	}
+	u.WriteString("One label per line, its exact name first, then its description if it has one:\n\n")
+	u.WriteString(agent.Fence("repository labels", b.String(), MaxAgentLabelsBytes+1<<10))
+	u.WriteString("\n")
+	if in.Cut.Labels > 0 {
+		fmt.Fprintf(u, "\n(Only %d of its %d labels are shown.)\n", len(in.Labels), in.Cut.Labels)
 	}
 }
 

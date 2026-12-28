@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { sample } from '../../test/designer';
-import { fieldProblem, mapProblems, placeProblem } from './problems';
+import { catalogFixture, sample } from '../../test/designer';
+import { fieldProblem, mapProblems, placeProblem, unclaimed, whereText } from './problems';
 
 describe('placeProblem', () => {
   const def = sample();
@@ -22,6 +22,15 @@ describe('placeProblem', () => {
     expect(placeProblem(def, { path: '', message: 'm' }).key).toBe('');
   });
 
+  it('places a problem under a key that is no identifier on its step and its input', () => {
+    const placed = placeProblem(def, { path: 'steps[0].with.query.per-page', message: 'm' });
+    expect(placed).toEqual({ key: 'steps[0]', field: 'with.query.per-page', message: 'm' });
+    expect(fieldProblem([placed], 'with.query')).toBe('m');
+    expect(whereText(def, catalogFixture(), placed)).toBe('Agent look, Query');
+    expect(placeProblem(def, { path: 'steps[0].with.label_instructions.good first issue', message: 'm' })).toMatchObject({ key: 'steps[0]', field: 'with.label_instructions.good first issue' });
+    expect(placeProblem(def, { path: 'steps[9].with.query.per-page', message: 'm' })).toMatchObject({ key: '' });
+  });
+
   it('puts what is inside a Repository trigger on its node, with the event as the field', () => {
     const repo = { ...def, triggers: [{ repository: { repositories: ['gh:o/a'], events: [{ event: 'issue.opened' }, { command: 'fix' }, { event: 'pull.opened', from: ['x'] }] } }] };
     expect(placeProblem(repo, { path: 'triggers[0].repository.events[2].from', message: 'm' })).toEqual({ key: 'triggers[0]', field: 'repository.events[2].from', message: 'm' });
@@ -40,5 +49,6 @@ describe('placeProblem', () => {
     expect(fieldProblem(placed, 'with.prompt')).toBe('a');
     expect(fieldProblem(placed, 'with.output')).toBe('b');
     expect(fieldProblem(placed, 'with.text')).toBeUndefined();
+    expect(unclaimed(placed, ['with.prompt']).map((p) => p.message)).toEqual(['b']);
   });
 });

@@ -209,12 +209,15 @@ export function Palette({
   title,
   entries,
   onPick,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   entries: readonly PickerEntry[];
   onPick: (id: string) => void;
+  /** Prevent the event to move the focus somewhere other than what opened the picker. */
+  onCloseAutoFocus?: (e: Event) => void;
 }) {
   const base = useId();
   const search = useRef<HTMLInputElement>(null);
@@ -348,6 +351,7 @@ export function Palette({
           e.preventDefault();
           search.current?.focus();
         }}
+        onCloseAutoFocus={onCloseAutoFocus}
         onKeyDown={onDialogKey}
         // The list scrolls inside; a fixed height keeps the dialog from jumping between groups and while searching.
         // The kit's widest size is 56rem, which leaves a large screen mostly empty, so the step picker grows with the

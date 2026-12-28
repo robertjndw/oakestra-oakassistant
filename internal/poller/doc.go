@@ -39,8 +39,10 @@
 // events, and a Sink error stores the progress made so far and clears
 // that stream's ETag. An event the Sink keeps failing on is skipped after
 // MaxRedeliveries attempts (rate limits do not count) with a warning, and
-// a *forge.SkippedEvent from the Sink (a flood cap) is accepted with its
-// reason as a warning, so no single item wedges a stream. Polls of one
+// a *forge.SkippedEvent from the Sink (a flood cap) is accepted, so no
+// single item wedges a stream. A poll's skips give one sentence, a warning in
+// last_error until the next poll and kept in repositories.cap_skips
+// (CapSkips) until another poll has skips. Polls of one
 // repository never overlap: each holds the repository's poll lock.
 //
 // A Sink that implements PollObserver hears about every successful poll

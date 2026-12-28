@@ -808,15 +808,29 @@ func contractCreateIssue(t *testing.T, e Env) {
 	if other.Number == first.Number {
 		t.Error("a different marker returned the first issue")
 	}
+	// CreateIssue must not treat a matching KeyMarker as the same issue.
+	const key = "oakassistant:contract_key"
+	for _, m := range []string{"oakassistant:third", "oakassistant:fourth"} {
+		if _, err := f.CreateIssue(ctx, repo, forge.NewIssue{Title: "keyed", Marker: m, KeyMarker: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	open, _, err := f.ListOpenIssues(ctx, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(open) != 3 {
-		t.Errorf("%d open issues, want mallory's and the bot's two", len(open))
+	keyed := 0
+	for _, is := range open {
+		if forge.HasMarker(is.Body, key) {
+			keyed++
+		}
+	}
+	if len(open) != 5 || keyed != 2 {
+		t.Errorf("%d open issues, %d with the key, want mallory's and the bot's four, two with it", len(open), keyed)
 	}
 	bad := []forge.NewIssue{
 		{Title: "x", Marker: "not a marker!"},
+		{Title: "x", Marker: marker, KeyMarker: "not a marker!"},
 		{Title: " ", Marker: marker},
 		{Title: "x", Body: forge.MarkerText(marker), Marker: marker},
 		{Title: "x <!-- y -->", Marker: marker},
@@ -938,6 +952,13 @@ func contractAssignees(t *testing.T, e Env) {
 	set()
 	if got := assignees(); len(got) != 0 {
 		t.Errorf("assignees after clearing = %q, want none", got)
+	}
+	pr := e.AddPull("erin", "a pull request", "abc123", contractDiff)
+	if err := f.SetAssignees(ctx, repo, forge.PullSubject(pr), []string{"alice"}); err != nil {
+		t.Fatalf("SetAssignees on a pull request: %v", err)
+	}
+	if p, err := f.GetPull(ctx, repo, pr); err != nil || !slices.Equal(p.Assignees, []string{"alice"}) {
+		t.Errorf("pull request assignees = %q, %v, want alice", p.Assignees, err)
 	}
 }
 

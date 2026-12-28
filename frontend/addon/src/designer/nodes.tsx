@@ -1,11 +1,12 @@
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, type EdgeProps, type NodeProps, Position, useConnection } from '@xyflow/react';
 import { plural, StatusDot } from '@oakestra/ui';
-import { CircleAlertIcon, ContainerIcon, PlusIcon } from 'lucide-react';
+import { CircleAlertIcon, ContainerIcon, FilterIcon, PlusIcon } from 'lucide-react';
 import { type DragEvent, type MouseEvent, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 
-import type { Condition, Trigger, WorkflowStep } from '../api/types';
+import type { Condition, Trigger, WorkflowDefinition, WorkflowStep } from '../api/types';
 import type { Mark } from '../assistant/changes';
 import { upperFirst } from '../values';
+import { settingValue } from '../workflows/settings';
 import { CONTAINER_TEXT, conditionWords, eventOf, isFilter, matchWords, runsInContainer, titleOf, triggerTitle } from './catalog';
 import { DRAG_TYPE, useDesigner } from './context';
 import { EdgeData } from './edge-data';
@@ -126,9 +127,16 @@ function Card({
   );
 }
 
+/** Text with the settings it names filled in, as a run would read it; one that is not there stays as written. */
+function filled(def: WorkflowDefinition, text: string): string {
+  return text.replace(/\{\{\s*settings\.([a-z0-9_]+)\s*\}\}/g, (written, name: string) => {
+    const value = settingValue(def, name);
+    return typeof value === 'string' || typeof value === 'number' ? String(value) : written;
+  });
+}
 
 /** One line on what a control step does, for the card's subtitle. */
-function detailOf(step: WorkflowStep, fallback?: string): string | undefined {
+function detailOf(def: WorkflowDefinition, step: WorkflowStep, fallback?: string): string | undefined {
   if (step.repeat) return `Up to ${plural(step.repeat.max ?? 0, 'round')}${step.repeat.until ? ', or until its condition holds' : ''}`;
   if (step.branch) {
     const names = (step.branch.cases ?? []).map((c) => c.name);
@@ -137,9 +145,9 @@ function detailOf(step: WorkflowStep, fallback?: string): string | undefined {
   if (step.parallel) return `${plural(step.parallel.lanes?.length ?? 0, 'lane')} side by side`;
   if (step.wait) {
     const cases = Object.keys(step.wait.for ?? {});
-    return `For ${cases.join(' or ') || 'an event'}${step.wait.timeout ? `, at most ${step.wait.timeout}` : ''}`;
+    return `For ${cases.join(' or ') || 'an event'}${step.wait.timeout ? `, at most ${filled(def, step.wait.timeout)}` : ''}`;
   }
-  if (step.delay !== undefined) return step.delay ? `For ${String(step.delay)}` : 'No duration yet';
+  if (step.delay !== undefined) return step.delay ? `For ${filled(def, String(step.delay))}` : 'No duration yet';
   if (step.end) return `As ${step.end.state}${step.end.outcome ? `, ${step.end.outcome}` : ''}`;
   return fallback;
 }
@@ -156,8 +164,12 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
   const t = titleOf(catalog, step);
   const placed = problems.byNode.get(path);
   const draggable = !readOnly;
-  const detail = isFilter(step) ? t.subtitle : detailOf(step, t.subtitle);
-  const subtitle = [step.id, detail].filter(Boolean).join(' · ');
+  const detail = isFilter(step) ? t.subtitle : detailOf(def, step, t.subtitle);
+  // A filter's title and line are its condition already.
+  const onlyIf = step.if && !isFilter(step) ? conditionWords(step.if) : undefined;
+  const line = [step.id, detail].filter(Boolean).join(' · ');
+  // An end with a condition may not end the run, so the card shows the condition first.
+  const subtitle = step.end && onlyIf ? [step.id, `If ${onlyIf}`].filter(Boolean).join(' · ') : line;
   return (
     <>
       <Handles after={afterOf(data)} />
@@ -168,9 +180,16 @@ export function StepNode({ data }: NodeProps<FlowNode>) {
         icon={t.icon}
         title={t.title}
         subtitle={subtitle}
+        subtitleTitle={onlyIf ? `${line}\nOnly if ${onlyIf}` : undefined}
         aside={
           <>
-            {runsInContainer(catalog, step) ? (
+            {onlyIf ? (
+              <FilterIcon role="img" aria-label={`Only if ${onlyIf}`} className="oas:size-3.5 oas:shrink-0 oas:text-muted-foreground">
+                <title>{`Only if ${onlyIf}`}</title>
+              </FilterIcon>
+            ) : null}
+            {/* A run's card also shows the state, and three icons would squeeze the title. */}
+            {runsInContainer(catalog, step) && !(run && onlyIf) ? (
               <ContainerIcon role="img" aria-label={CONTAINER_TEXT} className="oas:size-3.5 oas:shrink-0 oas:text-muted-foreground">
                 <title>{CONTAINER_TEXT}</title>
               </ContainerIcon>

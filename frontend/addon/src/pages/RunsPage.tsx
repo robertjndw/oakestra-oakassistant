@@ -4,6 +4,7 @@ import { InfoIcon, ListChecksIcon, RefreshCwIcon } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
 import { type Run, type RunState, useRepositories, useRuns, useWorkflows } from '../api';
+import { CapSkipsNotes } from '../components/cap-skips';
 import { RunRow } from '../components/run-row';
 import { SetupBanner } from '../components/setup-banner';
 import { RUN_STATE_LABELS } from '../lib';
@@ -82,6 +83,7 @@ export function RunsPage() {
   return (
     <Page title="Runs" description="Runs of the workflows, newest first. Open one to see its steps and what each one did.">
       <SetupBanner />
+      <CapSkipsNotes repositoryId={repositoryId === ALL ? undefined : repositoryId} />
       <QueryState query={query} skeleton="list" errorTitle="Could not load the runs">
         {(rows) => (
           <Stack>

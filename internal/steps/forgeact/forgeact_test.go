@@ -238,10 +238,18 @@ func TestAssign(t *testing.T) {
 		t.Errorf("assignees = %v", got.Assignees)
 	}
 
-	// A pull request has no assignees here.
-	env.Item.Subject = forge.PullSubject(is.Number)
-	if _, err := run(t, NewAssign(), env, map[string]any{"assignees": []any{"bob"}}, nil, &memClaim{}); err == nil {
-		t.Error("assigned a pull request")
+	// The same goes for pull requests.
+	pr := f.AddPull(repoA, forge.PullRequest{Title: "p", Author: forge.User{Login: "erin"}, Assignees: []string{"alice"}})
+	env.Item.Subject = forge.PullSubject(pr.Number)
+	res, err = run(t, NewAssign(), env, map[string]any{"assignees": []any{"bob"}}, nil, &memClaim{})
+	if err != nil || res.Preview.Posted || !strings.Contains(strings.Join(res.Preview.Notes, " "), "pull request is assigned already") {
+		t.Errorf("assigned pull request: %+v %v", res, err)
+	}
+	if _, err := run(t, NewAssign(), env, map[string]any{"assignees": []any{"bob"}, "only_if_unassigned": false}, nil, &memClaim{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.GetPull(t.Context(), repoA, pr.Number); !slices.Equal(got.Assignees, []string{"alice", "bob"}) {
+		t.Errorf("pull request assignees = %v", got.Assignees)
 	}
 
 	// A retry after the write reports the assignee as its own, though the
@@ -292,5 +300,18 @@ func TestSetIssueType(t *testing.T) {
 	f2.FailNext("SetIssueType", errors.New("forge is down"))
 	if _, err := run(t, NewSetIssueType(), env2, map[string]any{"issue_type": "Bug"}, nil, &memClaim{}); err == nil {
 		t.Error("a transient failure was swallowed")
+	}
+}
+
+func TestAddLabelsNamesTheDropped(t *testing.T) {
+	_, env, _ := setup(t)
+	for _, in := range [][]any{{"bug", "invented"}, {"invented"}} {
+		for _, dry := range []bool{false, true} {
+			env.Run.DryRun = dry
+			res, err := run(t, NewAddLabels(), env, map[string]any{"labels": in}, nil, &memClaim{})
+			if err != nil || !strings.Contains(res.Note, "`invented`") {
+				t.Errorf("%v, dry %v: note %q, %v", in, dry, res.Note, err)
+			}
+		}
 	}
 }

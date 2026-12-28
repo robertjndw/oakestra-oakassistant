@@ -153,6 +153,7 @@ describe('the Assistant view of a workflow', () => {
     expect(await screen.findByRole('button', { name: 'Use it anyway' })).toBeInTheDocument();
     expect(screen.getByText('It still has 1 problem', { exact: false })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Proposal' })).toHaveTextContent('1 problem');
+    await user.click(await screen.findByRole('button', { name: '1 problem' }));
     expect(screen.getByRole('list', { name: 'Where the problems are' })).toHaveTextContent('is empty');
     expect(await screen.findByRole('img', { name: '1 problem' })).toBeInTheDocument();
   });

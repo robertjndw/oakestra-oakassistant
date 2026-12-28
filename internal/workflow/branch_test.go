@@ -114,3 +114,16 @@ func TestBranchPathsAndArms(t *testing.T) {
 		t.Errorf("StepAt else = %+v", s)
 	}
 }
+
+// The editor sends drafts through YAML, and a case without a condition must
+// survive that so Validate can ask for it.
+func TestCaseWithoutConditionRoundTrip(t *testing.T) {
+	d := mustDecode(t, "name: T\ntriggers: [{id: a, event: webhook.received}]\nsteps:\n  - {id: br, branch: {cases: [{name: one, steps: []}]}}\n")
+	y, err := d.EncodeYAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back := mustDecode(t, string(y)); back.Steps[0].Branch.Cases[0].If != nil {
+		t.Errorf("a condition appeared:\n%s", y)
+	}
+}

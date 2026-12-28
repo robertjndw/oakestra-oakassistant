@@ -179,7 +179,7 @@ describe('condition fields and values', () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.state', is: 'open' };
     const { last, seen, user } = open(def);
-    await pick('Post comment tell');
+    await pick(/^Post comment tell/);
     expect(row()).toHaveTextContent('Issue state is open');
     expect(screen.queryByRole('combobox', { name: 'Comparison' })).toBeNull();
     await user.click(within(row()).getByRole('button', { expanded: false }));
@@ -200,7 +200,7 @@ describe('condition fields and values', () => {
     const def = issues({ settings: { wanted: { value: 'x', type: 'text', label: 'Wanted state' } } });
     def.steps[1]!.if = { field: 'item.title', is: 'x' };
     const { last, user } = open(def);
-    await pick('Post comment tell');
+    await pick(/^Post comment tell/);
     await user.click(within(row()).getByRole('button', { expanded: false }));
     await user.click(screen.getByRole('button', { name: /^Field: item\.title/ }));
     await user.type(await screen.findByRole('textbox', { name: 'Search fields' }), 'wanted');
@@ -217,7 +217,7 @@ describe('condition fields and values', () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.nope', is: 'x' };
     const { seen } = open(def);
-    await pick('Post comment tell');
+    await pick(/^Post comment tell/);
     expect(screen.getByText('item.nope is not available to this step. It is kept as written.')).toBeInTheDocument();
     expect(seen).toHaveLength(0);
   });
@@ -226,7 +226,7 @@ describe('condition fields and values', () => {
     const def = issues();
     def.steps[1]!.if = { field: 'item.by_assistant', is: true };
     const { last, user } = open(def);
-    await pick('Post comment tell');
+    await pick(/^Post comment tell/);
     expect(row()).toHaveTextContent('is true');
     await user.click(within(row()).getByRole('button', { expanded: false }));
     expect(screen.queryByRole('combobox', { name: 'Value' })).toBeNull();

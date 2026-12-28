@@ -6,7 +6,7 @@
 # workflow cannot be saved until it names a Slack, Mattermost or Discord
 # service set up under Integrations.
 name: Question to chat
-description: Answers a question from a form and posts the answer to the team's chat.
+description: Answers a question from a form and posts both to the team's chat.
 settings:
   chat:
     value: team-chat
@@ -38,4 +38,7 @@ steps:
     uses: notify.send
     with:
       integration: "{{ settings.chat }}"
-      text: "{{ steps.answer.output.answer }}"
+      text: |-
+        Question: {{ event.inputs.question }}
+
+        {{ steps.answer.output.answer }}

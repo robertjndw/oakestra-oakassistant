@@ -81,6 +81,9 @@ interface Built {
   exit: string;
 }
 
+/** The key a node selects: a step path, `triggers[i]` or `if`. */
+export const nodeKey = (node: FlowNode): string | undefined => (node.data.kind === 'condition' ? 'if' : node.data.kind === 'section' || node.data.kind === 'frame' ? undefined : node.data.path);
+
 const listBelow = (n: number, list: string): string => `${list}[${n}]`;
 
 const isContainer = (step: WorkflowStep): boolean => stepKind(step) === 'repeat' || stepKind(step) === 'branch' || stepKind(step) === 'parallel';
@@ -207,10 +210,10 @@ export function layoutDefinition(def: WorkflowDefinition): Layout {
   const triggers = def.triggers ?? [];
   const steps = def.steps ?? [];
   const finallySteps = def.finally ?? [];
-  
+
   const triggersWidth = Math.max(1, triggers.length) * SIZE.trigger.width + SIZE.gapX * Math.max(0, triggers.length - 1);
-  const width = Math.max(triggersWidth, sizeList(steps, 'steps').width, sizeList(finallySteps, 'finally').width, SIZE.step.width);
-  const cx = width / 2;
+  // x = 0 is the middle of the flow, so nodes stay in place when it gets wider.
+  const cx = 0;
 
   const nodes: FlowNode[] = [];
   const edges: FlowEdge[] = [];

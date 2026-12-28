@@ -95,6 +95,17 @@ func (e *Engine) Save(ctx context.Context, req SaveRequest) (Saved, error) {
 	if err != nil {
 		return Saved{}, err
 	}
+	var before *Workflow
+	if req.ID != "" {
+		w, err := e.Workflow(ctx, req.ID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			e.removeRepositories(ctx, req.Repositories, added)
+			return Saved{}, err
+		}
+		if err == nil {
+			before = &w
+		}
+	}
 	var id string
 	err = e.tx(ctx, "save-workflow", func(tx *sql.Tx) error {
 		var err error
@@ -111,7 +122,11 @@ func (e *Engine) Save(ctx context.Context, req SaveRequest) (Saved, error) {
 		return Saved{}, err
 	}
 	warnings, err := e.startTargetWarnings(ctx, req.Definition)
-	return Saved{Workflow: w, Warnings: warnings}, err
+	if err != nil || before == nil {
+		return Saved{Workflow: w, Warnings: warnings}, err
+	}
+	broken, err := e.userWarnings(ctx, *before, w)
+	return Saved{Workflow: w, Warnings: append(warnings, broken...)}, err
 }
 
 // Validate runs every check Save runs that does not depend on other
@@ -816,6 +831,7 @@ func (e *Engine) startTargetWarnings(ctx context.Context, d *workflow.Definition
 	for _, name := range workflow.UnusedSettings(d, e.catalog) {
 		out = append(out, fmt.Sprintf("settings.%s: nothing in the workflow uses this setting.", name))
 	}
+	out = append(out, workflow.Warnings(x, e.catalog)...)
 	iw, err := e.integrationWarnings(ctx, x)
 	if err != nil {
 		return nil, err

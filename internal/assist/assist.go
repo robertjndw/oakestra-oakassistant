@@ -314,6 +314,14 @@ func (a *Assistant) reply(r Reply, modelQs []Question, names Names) Reply {
 	}
 	r.Questions = qs
 	r.Message = sanitize(r.Message, maxMessage)
+	if strings.TrimSpace(r.Message) == "" {
+		// The client sends this back as the assistant's turn, and
+		// CheckMessages refuses an empty one.
+		r.Message = "I need to know a few things first."
+		if r.Definition != nil {
+			r.Message = "Here is the workflow."
+		}
+	}
 	if r.Problems == nil {
 		r.Problems = workflow.Problems{}
 	}

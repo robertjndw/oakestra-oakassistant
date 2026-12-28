@@ -15,6 +15,7 @@ import (
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
 	"github.com/robertjndw/oakestra-oakassistant/internal/llm"
+	"github.com/robertjndw/oakestra-oakassistant/internal/poller"
 	"github.com/robertjndw/oakestra-oakassistant/internal/store"
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
@@ -58,11 +59,14 @@ type repositoryJSON struct {
 	Model               string             `json:"model"`
 	LastPolledAt        *int64             `json:"last_polled_at,omitempty"`
 	LastError           string             `json:"last_error,omitempty"`
-	CreatedAt           int64              `json:"created_at"`
-	UpdatedAt           int64              `json:"updated_at"`
+	// CapSkips is the last poll in which a cap on automatic runs skipped
+	// triggers, null when there was none. Later polls do not clear it.
+	CapSkips  *poller.CapSkips `json:"cap_skips"`
+	CreatedAt int64            `json:"created_at"`
+	UpdatedAt int64            `json:"updated_at"`
 }
 
-func repositoryView(r forge.Repository, wfs []repoWorkflowJSON) repositoryJSON {
+func repositoryView(r forge.Repository, wfs []repoWorkflowJSON, skips map[string]poller.CapSkips) repositoryJSON {
 	if wfs == nil {
 		wfs = []repoWorkflowJSON{}
 	}
@@ -71,12 +75,16 @@ func repositoryView(r forge.Repository, wfs []repoWorkflowJSON) repositoryJSON {
 		s := int64(r.PollInterval / time.Second)
 		interval = &s
 	}
+	var capSkips *poller.CapSkips
+	if s, ok := skips[r.ID]; ok {
+		capSkips = &s
+	}
 	return repositoryJSON{
 		ID: r.ID, ConnectionID: r.ConnectionID, FullName: r.Repo.FullName(), Owner: r.Repo.Owner, Name: r.Repo.Name,
 		Enabled: r.Enabled, Workflows: wfs, PollIntervalSeconds: interval, ReproductionEnabled: r.Reproduce,
 		SetupCommand: r.SetupCommand, TestCommand: r.TestCommand, AgentNotes: r.AgentNotes,
 		PlacementCluster: r.PlacementCluster, PlacementNode: r.PlacementNode, LLMEndpointID: r.LLMEndpointID,
-		Model: r.Model, LastPolledAt: optMillis(r.LastPolledAt), LastError: r.LastError,
+		Model: r.Model, LastPolledAt: optMillis(r.LastPolledAt), LastError: r.LastError, CapSkips: capSkips,
 		CreatedAt: store.Millis(r.CreatedAt), UpdatedAt: store.Millis(r.UpdatedAt),
 	}
 }
@@ -103,7 +111,11 @@ func (a *API) repositoryJSON(ctx context.Context, r forge.Repository) (repositor
 	if err != nil {
 		return repositoryJSON{}, err
 	}
-	return repositoryView(r, all[r.ID]), nil
+	skips, err := poller.ListCapSkips(ctx, a.opts.DB)
+	if err != nil {
+		return repositoryJSON{}, err
+	}
+	return repositoryView(r, all[r.ID], skips), nil
 }
 
 func (a *API) listRepositories(w http.ResponseWriter, r *http.Request) {
@@ -117,9 +129,14 @@ func (a *API) listRepositories(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	skips, err := poller.ListCapSkips(r.Context(), a.opts.DB)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	out := make([]repositoryJSON, 0, len(repos))
 	for _, repo := range repos {
-		out = append(out, repositoryView(repo, all[repo.ID]))
+		out = append(out, repositoryView(repo, all[repo.ID], skips))
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }

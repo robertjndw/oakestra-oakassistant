@@ -16,7 +16,7 @@ import { useState } from 'react';
 
 import { type RunDetail, useRepositories, useWorkflowCatalog, useWorkflows } from '../api';
 import { BulkRun } from './bulk-run';
-import { RunWorkflowForm, runTargets, usableRepositoriesOf } from './run-workflow-form';
+import { RunWorkflowForm, runTargets, SavedVersionNote, usableRepositoriesOf } from './run-workflow-form';
 
 type Scope = 'one' | 'many';
 
@@ -31,6 +31,7 @@ export function RunNowDialog({
   onOpenChange,
   workflowId,
   enabled,
+  unsaved = false,
   onStarted,
   onViewRuns,
 }: {
@@ -39,11 +40,19 @@ export function RunNowDialog({
   workflowId: string;
   /** Whether the workflow is switched on; the server only accepts a dry run for one that is off. */
   enabled: boolean;
+  /** The page has unsaved edits, which the run does not include. */
+  unsaved?: boolean;
   onStarted: (run: RunDetail) => void;
   /** After a batch was started: show the runs of that workflow and repository. */
   onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
-  const [chosen, setScope] = useState<Scope>();
+  const [chosen, setChosen] = useState<Scope>();
+  // The handled issue to run on again; prefills the form.
+  const [again, setAgain] = useState<{ repositoryId: string; number: number }>();
+  const setScope = (scope: Scope | undefined, issue?: { repositoryId: string; number: number }) => {
+    setChosen(scope);
+    setAgain(issue);
+  };
   const workflows = useWorkflows();
   const catalog = useWorkflowCatalog();
   const current = workflows.data?.find((w) => w.id === workflowId);
@@ -75,6 +84,7 @@ export function RunNowDialog({
               : 'Pick the open issues to run on, one or many.'}
           </DialogDescription>
         </DialogHeader>
+        {unsaved && current ? <SavedVersionNote version={current.version} /> : null}
         {loading ? (
           <DialogBody aria-busy="true">
             <Skeleton className="oas:h-40 oas:w-full" />
@@ -83,7 +93,8 @@ export function RunNowDialog({
           <>
             <RunWorkflowForm
               idPrefix="run-now"
-              autoFocusNumber
+              autoFocusNumber={!again}
+              initial={again}
               workflowId={workflowId}
               enabled={enabled}
               onStarted={(run) => {
@@ -104,6 +115,7 @@ export function RunNowDialog({
               workflowId={workflowId}
               enabled={enabled}
               onCancel={close}
+              onRunOne={(repositoryId, number) => setScope('one', number === undefined ? undefined : { repositoryId, number })}
               onViewRuns={(w, r) => {
                 setScope(undefined);
                 onViewRuns(w, r);
@@ -119,7 +131,7 @@ export function RunNowDialog({
   );
 }
 
-function ManyIssues({ workflowId, enabled, onCancel, onViewRuns }: { workflowId: string; enabled: boolean; onCancel: () => void; onViewRuns: (workflowId: string, repositoryId: string) => void }) {
+function ManyIssues({ workflowId, enabled, onCancel, onRunOne, onViewRuns }: { workflowId: string; enabled: boolean; onCancel: () => void; onRunOne: (repositoryId: string, number?: number) => void; onViewRuns: (workflowId: string, repositoryId: string) => void }) {
   const repositories = useRepositories();
   const workflows = useWorkflows();
   const current = workflows.data?.find((w) => w.id === workflowId);
@@ -137,7 +149,7 @@ function ManyIssues({ workflowId, enabled, onCancel, onViewRuns }: { workflowId:
         </Field>
       </div>
       {repository ? (
-        <BulkRun key={repository} workflowId={workflowId} repositoryId={repository} enabled={enabled} onCancel={onCancel} onViewRuns={onViewRuns} />
+        <BulkRun key={repository} workflowId={workflowId} repositoryId={repository} enabled={enabled} onCancel={onCancel} onRunOne={(number) => onRunOne(repository, number)} onViewRuns={onViewRuns} />
       ) : (
         <>
           <DialogBody>

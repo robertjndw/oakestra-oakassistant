@@ -7,7 +7,7 @@ import { Link } from 'react-router';
 import { type Catalog, type Preview, type RunStep, type StepUsage, useIsAdmin, useWorkflowCatalog, useWorkflowVersion, type WorkflowDefinition, type WorkflowStep } from '../api';
 import { eventOf, titleOf } from '../designer/catalog';
 import { formatPath, listSteps, parsePath, stepAt } from '../designer/model';
-import { describeCases, formatCount, formatDuration, formatTime, formatTimeout, isSent, StepStateBadge, usageLine } from '../lib';
+import { describeCases, formatCount, formatDuration, formatTime, formatTimeout, isDraft, isSent, StepStateBadge, usageLine } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 import { StepData } from '../designer/value-view';
 import { isDryRunNote, JobPreview } from './job-preview';
@@ -210,10 +210,19 @@ function StepList({ nodes, repositoryId, dryRun, runId, ...props }: { nodes: rea
   );
 }
 
-function previewHeading(preview: Preview, dryRun: boolean): string {
+function previewHeading(preview: Preview, dryRun: boolean, draft: boolean): string {
   if (preview.kind === 'agent') return 'What it changed in its checkout';
+  if (draft) return 'What it drafted';
   if (isSent(preview)) return dryRun ? 'What it would have sent' : 'What it sent';
   return dryRun || !preview.posted ? 'What it would have written' : 'What it wrote';
+}
+
+/** Why a running agent step is not working yet; nothing once its job runs. */
+function jobText(job: RunStep['job']): string | undefined {
+  if (job?.state === 'launching') return 'Starting its container.';
+  if (job?.state !== 'queued') return undefined;
+  if (job.attempt === 0) return 'Waiting for a free slot.';
+  return `${job.error || 'Its last try did not finish.'} Try ${job.attempt + 1} starts when a slot is free.`;
 }
 
 /** One step with what it did. `bare` leaves out its rounds and arms, for a view that shows them elsewhere. */
@@ -230,6 +239,8 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
   const skipped = step.state === 'skipped';
   // An agent that changed no files has nothing to show here: its result is in the job log.
   const preview = step.preview?.kind === 'agent' && !step.preview.body && !step.preview.files?.length ? undefined : step.preview;
+  const draft = !!step.job_id && !!preview && isDraft(preview, dryRun);
+  const job = step.state === 'running' ? jobText(step.job) : undefined;
   return (
     <li className="oas:space-y-1.5 oas:py-2">
       <div className="oas:flex oas:flex-wrap oas:items-center oas:gap-x-2 oas:gap-y-1">
@@ -259,6 +270,7 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
       {step.state === 'cancelled' && failedInside(node) ? <p className="oas:text-sm oas:text-muted-foreground">Stopped because {label(failedInside(node)!)} inside it failed.</p> : null}
       {step.note && !(dryRun && preview && isDryRunNote(step.note)) ? <p className="oas:text-sm oas:text-muted-foreground">{step.note}</p> : null}
       {step.error ? <p className={skipped ? 'oas:text-sm oas:text-muted-foreground' : 'oas:text-sm oas:text-destructive'}>{step.error}</p> : null}
+      {job ? <p className="oas:text-sm oas:text-muted-foreground">{job}</p> : null}
       {waiting && step.waits_for ? (
         <div className="oas:text-sm" aria-label={`What ${label(step)} waits for`}>
           <p>
@@ -295,12 +307,12 @@ export function StepLine({ node, repositoryId, dryRun, runId, bare = false }: { 
       {preview ? (
         <Collapsible defaultOpen className="oas:rounded-md oas:border">
           <CollapsibleTrigger className="oas:group oas:flex oas:w-full oas:items-center oas:justify-between oas:px-3 oas:py-2 oas:text-sm">
-            <span>{previewHeading(preview, dryRun)}</span>
+            <span>{previewHeading(preview, dryRun, draft)}</span>
             <ChevronDownIcon className="oas:size-4 oas:transition-transform oas:group-data-[state=open]:rotate-180" aria-hidden />
           </CollapsibleTrigger>
           <CollapsibleContent className="oas:border-t oas:p-3">
             <LabelsRepository value={admin ? repositoryId || undefined : undefined}>
-              <JobPreview preview={preview} dryRun={dryRun} headingLevel={4} forge={forge} />
+              <JobPreview preview={preview} dryRun={dryRun} draft={draft} headingLevel={4} forge={forge} />
             </LabelsRepository>
           </CollapsibleContent>
         </Collapsible>

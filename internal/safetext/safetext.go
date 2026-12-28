@@ -42,6 +42,13 @@ func SafeText(s string) string {
 // otherwise make another step edit the wrong comment.
 func NoMarkers(s string) string { return strings.ReplaceAll(s, "<!--", "<\u200b!--") }
 
+var commentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// WithoutComments removes the complete HTML comments of s, such as markers
+// and an issue form's hints. An unclosed opener stays; SafeText and NoMarkers
+// break it.
+func WithoutComments(s string) string { return commentRe.ReplaceAllString(s, " ") }
+
 // OneLine collapses whitespace, for list items and titles.
 func OneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 

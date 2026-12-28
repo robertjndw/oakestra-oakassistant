@@ -1,16 +1,16 @@
 # Scheduled check: every hour the workflow calls one address of an HTTP
-# service (a status or health endpoint, say), and a model, without any
-# repository, decides from the answer whether something is wrong. Only
-# when so, the team's chat gets one message saying what. Nothing is
-# written when all is well.
+# service, such as a health endpoint. An error status goes straight to the
+# team's chat. Otherwise a model reads the answer, without any repository, and
+# the chat hears about it if something looks wrong.
 #
 # The HTTP service, the path and the chat service are settings whose values
 # are placeholders: the workflow cannot be saved until the services exist
-# under Integrations. The call is one GET and is repeated on its own only
-# when it never left. Change the cron expression in the trigger for another
-# rhythm (the least spacing is five minutes). A call that fails is an
-# error of the run, which shows on its page; make the step
-# on_error_status continue to have the model judge a failing status too.
+# under Integrations. Change the cron expression in the trigger for another
+# rhythm (the least spacing is five minutes).
+#
+# A service that does not answer, or answers 429 or 503 with Retry-After, is
+# tried again for some minutes. Then the run fails and the step under finally
+# tells the chat why.
 name: Scheduled check
 description: Calls an HTTP endpoint every hour and tells the team's chat when the answer shows a problem.
 settings:
@@ -45,10 +45,11 @@ steps:
       on_error_status: continue
   - id: assess
     uses: agent.run
+    if: {field: steps.fetch.ok, is: true}
     with:
       workspace: none
       prompt: |-
-        An automated check called a service and got this answer. Decide whether it shows a problem a person should look at: an error status, an unhealthy or degraded state, or values that look wrong. If all is well, say so.
+        An automated check called a service, which answered with a success status. Decide whether the answer still shows a problem a person should look at: an unhealthy or degraded state, or values that look wrong. If all is well, say so.
 
         Status: {{ steps.fetch.status }}
         Answer: {{ steps.fetch.body }}
@@ -58,6 +59,14 @@ steps:
   - id: route
     branch:
       cases:
+        - name: error_status
+          if: {field: steps.fetch.ok, is: false}
+          steps:
+            - id: tell_status
+              uses: notify.send
+              with:
+                integration: "{{ settings.chat }}"
+                text: "The scheduled check of {{ settings.service }} got an error: {{ settings.path }} answered with status {{ steps.fetch.status }}."
         - name: problem
           if: {field: steps.assess.output.problem, is: true}
           steps:
@@ -65,4 +74,11 @@ steps:
               uses: notify.send
               with:
                 integration: "{{ settings.chat }}"
-                text: "The scheduled check found a problem: {{ steps.assess.output.summary }}"
+                text: "The scheduled check of {{ settings.service }} found a problem: {{ steps.assess.output.summary }}"
+finally:
+  - id: tell_failed
+    uses: notify.send
+    if: {field: run.state, is: failed}
+    with:
+      integration: "{{ settings.chat }}"
+      text: "The scheduled check of {{ settings.service }} could not be done: {{ run.reason }}"

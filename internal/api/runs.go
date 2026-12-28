@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/robertjndw/oakestra-oakassistant/internal/auth"
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/httpx"
@@ -65,9 +67,15 @@ type runJSON struct {
 	Author       string                     `json:"author,omitempty"`
 	DryRun       bool                       `json:"dry_run"`
 	ParentRunID  string                     `json:"parent_run_id,omitempty"`
-	CreatedAt    int64                      `json:"created_at"`
-	UpdatedAt    int64                      `json:"updated_at"`
-	EndedAt      *int64                     `json:"ended_at,omitempty"`
+	// Waiting, NothingDone (done with every step skipped,
+	// finally included; never a dry run or one with a reason) and StartedWith
+	// (a form's first values, for admins) are set in lists only.
+	Waiting     *waitingJSON `json:"waiting,omitempty"`
+	NothingDone bool         `json:"nothing_done,omitempty"`
+	StartedWith string       `json:"started_with,omitempty"`
+	CreatedAt   int64        `json:"created_at"`
+	UpdatedAt   int64        `json:"updated_at"`
+	EndedAt     *int64       `json:"ended_at,omitempty"`
 }
 
 // runStepJSON is one step row. waits_for is set on an open wait: its cases
@@ -92,11 +100,14 @@ type runStepJSON struct {
 	JobID     string          `json:"job_id,omitempty"`
 	// Usage sums up the job of an agent step once it has one, so a run's
 	// page needs no request per step.
-	Usage      *stepUsageJSON `json:"usage,omitempty"`
-	Deadline   *int64         `json:"deadline,omitempty"`
-	WaitsFor   *waitJSON      `json:"waits_for,omitempty"`
-	StartedAt  int64          `json:"started_at"`
-	FinishedAt *int64         `json:"finished_at,omitempty"`
+	Usage *stepUsageJSON `json:"usage,omitempty"`
+	// Job is where an agent step's job stands while the step runs: it may
+	// still wait for a slot or a new attempt.
+	Job        *stepJobJSON `json:"job,omitempty"`
+	Deadline   *int64       `json:"deadline,omitempty"`
+	WaitsFor   *waitJSON    `json:"waits_for,omitempty"`
+	StartedAt  int64        `json:"started_at"`
+	FinishedAt *int64       `json:"finished_at,omitempty"`
 }
 
 // stepUsageJSON is what an agent step's job used against its limits.
@@ -112,15 +123,23 @@ type stepUsageJSON struct {
 	DurationMS    int64  `json:"duration_ms"`
 }
 
-// stepUsages reads the jobs of a run's agent steps in one query.
-func (a *API) stepUsages(ctx context.Context, rows []engine.RunStep) (map[string]*stepUsageJSON, error) {
+// stepJobJSON is an agent step's live job. attempt is 0 before its first
+// launch; error is why the last attempt has to be repeated.
+type stepJobJSON struct {
+	State   jobs.State `json:"state"`
+	Attempt int        `json:"attempt"`
+	Error   string     `json:"error,omitempty"`
+}
+
+// stepJobs reads the jobs of a run's agent steps in one query, by id.
+func (a *API) stepJobs(ctx context.Context, rows []engine.RunStep) (map[string]jobs.Job, error) {
 	ids := []string{}
 	for _, s := range rows {
 		if s.JobID != "" {
 			ids = append(ids, s.JobID)
 		}
 	}
-	out := map[string]*stepUsageJSON{}
+	out := map[string]jobs.Job{}
 	if a.opts.Jobs == nil || len(ids) == 0 {
 		return out, nil
 	}
@@ -129,14 +148,18 @@ func (a *API) stepUsages(ctx context.Context, rows []engine.RunStep) (map[string
 		return nil, err
 	}
 	for _, j := range list {
-		u := &stepUsageJSON{Model: j.Model, DecisionModel: j.DecisionModel, TokensUsed: j.LLMPromptTokens + j.LLMCompletionTokens,
-			TokenCeiling: j.Limits.TokenCeiling, TurnsUsed: j.Steps(), MaxTurns: j.Limits.MaxSteps}
-		if !j.StartedAt.IsZero() && !j.FinishedAt.IsZero() {
-			u.DurationMS = j.FinishedAt.Sub(j.StartedAt).Milliseconds()
-		}
-		out[j.ID] = u
+		out[j.ID] = j
 	}
 	return out, nil
+}
+
+func stepUsage(j jobs.Job) *stepUsageJSON {
+	u := &stepUsageJSON{Model: j.Model, DecisionModel: j.DecisionModel, TokensUsed: j.LLMPromptTokens + j.LLMCompletionTokens,
+		TokenCeiling: j.Limits.TokenCeiling, TurnsUsed: j.Steps(), MaxTurns: j.Limits.MaxSteps}
+	if !j.StartedAt.IsZero() && !j.FinishedAt.IsZero() {
+		u.DurationMS = j.FinishedAt.Sub(j.StartedAt).Milliseconds()
+	}
+	return u
 }
 
 // waitJSON is an open wait. answers are the cases the dashboard answers
@@ -154,6 +177,9 @@ type waitJSON struct {
 type runDetailJSON struct {
 	runJSON
 	Steps []runStepJSON `json:"steps"`
+	// Event is for admins only: it can hold a webhook's body or a form's
+	// values.
+	Event *runEventJSON `json:"event,omitempty"`
 }
 
 // runNames caches the names of pinned versions while one request renders
@@ -263,6 +289,16 @@ func (a *API) listRuns(w http.ResponseWriter, r *http.Request) {
 	for _, run := range list {
 		out = append(out, runView(run, names.def(r.Context(), run.WorkflowID, run.Version)))
 	}
+	if err := a.addRowFacts(r.Context(), names, list, out); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if u, _ := auth.UserFrom(r.Context()); u.Admin {
+		if err := a.addFormValues(r.Context(), names, list, out); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -292,7 +328,7 @@ func (a *API) writeRun(w http.ResponseWriter, r *http.Request, en Engine, status
 		httpx.WriteError(w, r, err)
 		return
 	}
-	usage, err := a.stepUsages(r.Context(), rows)
+	jobOf, err := a.stepJobs(r.Context(), rows)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -300,10 +336,27 @@ func (a *API) writeRun(w http.ResponseWriter, r *http.Request, en Engine, status
 	names := &runNames{en: en, defs: map[string]*workflow.Definition{}}
 	def := names.def(r.Context(), run.WorkflowID, run.Version)
 	out := runDetailJSON{runJSON: runView(run, def), Steps: make([]runStepJSON, 0, len(rows))}
+	if u, _ := auth.UserFrom(r.Context()); u.Admin {
+		out.Event = runEvent(run)
+	}
+	// The definition as written may still name settings in an open wait;
+	// the expansion has the same paths.
+	waits := def
+	if def != nil && slices.ContainsFunc(rows, func(s engine.RunStep) bool { return s.State == engine.StateWaiting }) {
+		if x, err := workflow.Expand(def, en.Catalog()); err == nil {
+			waits = x
+		}
+	}
 	for _, s := range rows {
 		sj := runStepJSON{ID: s.ID, Path: s.Path, Iteration: s.Iteration, StepID: s.StepID, Kind: s.Kind, Uses: s.Uses,
 			State: s.State, Outcome: s.Outcome, Outputs: s.Outputs, Event: s.Event, Preview: s.Preview, Error: s.Error,
-			Note: s.Note, Attempt: s.Attempt, JobID: s.JobID, Usage: usage[s.JobID], StartedAt: store.Millis(s.StartedAt), FinishedAt: optMillis(s.FinishedAt)}
+			Note: s.Note, Attempt: s.Attempt, JobID: s.JobID, StartedAt: store.Millis(s.StartedAt), FinishedAt: optMillis(s.FinishedAt)}
+		if j, ok := jobOf[s.JobID]; ok {
+			sj.Usage = stepUsage(j)
+			if s.State == engine.StateRunning {
+				sj.Job = &stepJobJSON{State: j.State, Attempt: j.Attempt, Error: j.Error}
+			}
+		}
 		if sj.Outputs == nil {
 			sj.Outputs = map[string]any{}
 		}
@@ -315,7 +368,7 @@ func (a *API) writeRun(w http.ResponseWriter, r *http.Request, en Engine, status
 		}
 		if s.State == engine.StateWaiting {
 			sj.Deadline = optMillis(s.Deadline)
-			if st := def.StepAt(s.Path); st != nil && st.Wait != nil {
+			if st := waits.StepAt(s.Path); st != nil && st.Wait != nil {
 				sj.WaitsFor = &waitJSON{Cases: st.Wait.For, Timeout: st.Wait.Timeout.String(), OnTimeout: st.Wait.OnTimeout,
 					Message: s.WaitMessage(), Answers: st.Wait.DashboardCases()}
 			}

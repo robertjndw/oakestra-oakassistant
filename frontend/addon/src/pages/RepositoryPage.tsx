@@ -25,6 +25,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { errorText, type Repository, useConnections, useDeleteRepository, useIsAdmin, useLLMEndpoints, useRepository, useVerifyRepository } from '../api';
+import { CapSkipsAlert } from '../components/cap-skips';
 import { CheckDialog } from '../components/checks';
 import { RepositorySettings } from '../components/repository-settings';
 import { RepositoryStatus } from '../components/repository-status';
@@ -177,6 +178,7 @@ export function RepositoryPage() {
                 <AlertDescription>{found.last_error}</AlertDescription>
               </Alert>
             ) : null}
+            {found.cap_skips ? <CapSkipsAlert skips={found.cap_skips} /> : null}
             <StatusFacts repository={found} accountName={connections.data?.find((c) => c.id === found.connection_id)?.name} />
             <UsedBy repository={found} />
             {/* The servers only fill a drop-down, so the form does not wait for them. */}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
@@ -105,5 +106,37 @@ func TestSendDryRun(t *testing.T) {
 	res, err := Send{}.Run(t.Context(), e, (&memClaim{}).claim())
 	if err != nil || len(f.sent) != 0 || res.Preview == nil || res.Preview.Body != "Hello" {
 		t.Fatalf("%v, %d sent, %+v", err, len(f.sent), res.Preview)
+	}
+}
+
+type cutting struct{ *fake }
+
+func (cutting) Lookup(context.Context, string) (steps.IntegrationInfo, error) {
+	return steps.IntegrationInfo{Name: "chat", Kind: "discord", Chat: true, MessageCut: func(s string) int {
+		if len(s) > 2000 {
+			return 2000
+		}
+		return 0
+	}}, nil
+}
+
+func TestSendSaysWhatWasCut(t *testing.T) {
+	const want = "Discord takes at most 2000 characters"
+	m, f := &memClaim{}, cutting{&fake{}}
+	e := env(f, "chat", strings.Repeat("x", 3000))
+	dry := e
+	dry.Run.DryRun = true
+	for _, x := range []struct {
+		env steps.Env
+		m   *memClaim
+	}{{e, m}, {e, m}, {dry, &memClaim{}}} {
+		res, err := Send{}.Run(t.Context(), x.env, x.m.claim())
+		if err != nil || !strings.Contains(res.Note, want) || len(res.Preview.Notes) != 1 {
+			t.Errorf("dry %v: %v, note %q, preview notes %v", x.env.Run.DryRun, err, res.Note, res.Preview.Notes)
+		}
+	}
+	res, err := Send{}.Run(t.Context(), env(f, "chat", "short"), (&memClaim{}).claim())
+	if err != nil || strings.Contains(res.Note, "at most") || len(res.Preview.Notes) != 0 {
+		t.Errorf("short: %v, %+v", err, res)
 	}
 }

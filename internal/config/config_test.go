@@ -238,3 +238,22 @@ func TestValidateReportsAllProblems(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardURL(t *testing.T) {
+	c, err := LoadFrom(base())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.RunURL("u_1"); got != "" {
+		t.Errorf("RunURL without OAS_DASHBOARD_URL = %q", got)
+	}
+	if c, err = LoadFrom(with(base(), "OAS_DASHBOARD_URL", "https://dash.example.org/ui/")); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.RunURL("u_1"); got != "https://dash.example.org/ui/addons/oakassistant/runs/u_1" {
+		t.Errorf("RunURL = %q", got)
+	}
+	if _, err := LoadFrom(with(base(), "OAS_DASHBOARD_URL", "dash.example.org")); err == nil || !strings.Contains(err.Error(), "OAS_DASHBOARD_URL") {
+		t.Errorf("an address without a scheme = %v", err)
+	}
+}

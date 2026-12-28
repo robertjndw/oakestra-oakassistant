@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Run, RunDetail, RunStep } from '../api/types';
-import { newestDoneRun, samplesOfRun } from './samples';
+import { sampleOf } from './data';
+import { newestDoneRun, sampleRun, samplesOfRun } from './samples';
 
 const run = (over: Partial<RunDetail>): RunDetail => ({
   id: 'run_1',
@@ -32,7 +33,23 @@ describe('newestDoneRun', () => {
   });
 });
 
+describe('sampleRun', () => {
+  it('prefers a run that finished well, and takes a failed one before none', () => {
+    const failed = run({ id: 'failed', state: 'failed', ended_at: 40 });
+    expect(sampleRun([failed, run({ id: 'done', ended_at: 10 })])?.id).toBe('done');
+    expect(sampleRun([failed, run({ id: 'older', state: 'failed', ended_at: 20 }), run({ id: 'live', state: 'running' })])?.id).toBe('failed');
+    expect(sampleRun([run({ state: 'running' })])).toBeUndefined();
+  });
+});
+
 describe('samplesOfRun', () => {
+  it('holds what a webhook or a form sent, where the steps read it', () => {
+    const samples = samplesOfRun(run({ trigger_event: 'webhook.received', event: { name: 'webhook.received', data: { body: { alerts: [{ labels: { severity: 'critical' } }] } }, truncated: false } }));
+    expect(sampleOf(samples, 'event.body.alerts.0.labels.severity')).toBe('critical');
+    expect(sampleOf(samples, 'event.body.alerts.1.labels')).toBeUndefined();
+    expect(sampleOf(samples, 'event.name')).toBe('webhook.received');
+  });
+
   it('puts each main step under its id, the last round winning, with the run item', () => {
     const detail = run({
       item: { kind: 'issue', number: 7, title: 'Crash', url: 'https://example.test/7' },

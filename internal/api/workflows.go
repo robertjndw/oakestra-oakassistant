@@ -28,6 +28,7 @@ type Engine interface {
 	Validate(ctx context.Context, d *workflow.Definition) (workflow.Problems, []string, error)
 	SetEnabled(ctx context.Context, id string, enabled bool) error
 	Delete(ctx context.Context, id, by string) error
+	WorkflowUsers(ctx context.Context, id string) ([]engine.WorkflowRef, error)
 	Versions(ctx context.Context, id string) ([]engine.Version, error)
 	Version(ctx context.Context, id string, n int) (engine.Version, error)
 	RepositoryIDs(ctx context.Context, workflowID string) ([]string, error)
@@ -107,9 +108,17 @@ type workflowJSON struct {
 	// Triggers are the triggers without an item (webhook, schedule,
 	// manual) of the current version; only the workflow's own route fills
 	// them, lists leave them out.
-	Triggers  []triggerJSON `json:"triggers,omitempty"`
-	CreatedAt int64         `json:"created_at"`
-	UpdatedAt int64         `json:"updated_at"`
+	Triggers []triggerJSON `json:"triggers,omitempty"`
+	// UsedBy are the workflows that start or call this one by its name;
+	// like Triggers only on the workflow's own route.
+	UsedBy    []workflowRefJSON `json:"used_by,omitzero"`
+	CreatedAt int64             `json:"created_at"`
+	UpdatedAt int64             `json:"updated_at"`
+}
+
+type workflowRefJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // savedJSON is a workflow after a save, with the warnings that did not
@@ -198,6 +207,15 @@ func (a *API) getWorkflow(w http.ResponseWriter, r *http.Request) {
 	if v.Triggers, err = a.triggerViews(r.Context(), wf.ID); err != nil {
 		httpx.WriteError(w, r, err)
 		return
+	}
+	users, err := en.WorkflowUsers(r.Context(), wf.ID)
+	if err != nil {
+		httpx.WriteError(w, r, workflowError(err))
+		return
+	}
+	v.UsedBy = make([]workflowRefJSON, 0, len(users))
+	for _, u := range users {
+		v.UsedBy = append(v.UsedBy, workflowRefJSON{ID: u.ID, Name: u.Name})
 	}
 	httpx.WriteJSON(w, http.StatusOK, v)
 }

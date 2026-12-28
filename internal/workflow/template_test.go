@@ -34,7 +34,9 @@ func TestParseTemplate(t *testing.T) {
 		{"{{ }}", nil, "not a template"},
 		{"{{ item..title }}", nil, "not a template"},
 		{"{{ item.title() }}", nil, "not a template"},
-		{"{{ item.labels.0 }}", nil, "not a template"},
+		{"{{ event.body.commonLabels.alert-name }}", []part{{path: "event.body.commonLabels.alert-name"}}, ""},
+		{"{{ event.body.alerts.0.state }}", []part{{path: "event.body.alerts.0.state"}}, ""},
+		{"{{ event.body.a b }}", nil, "not a template"},
 		{"}} {{ x }}", []part{{text: "}} "}, {path: "x"}}, ""},
 		{strings.Repeat("{{ x }}", 51), nil, "at most 50"},
 	} {
@@ -117,6 +119,8 @@ func cond(t *testing.T, y string) *Condition {
 
 func TestEvaluate(t *testing.T) {
 	data := testData()
+	item, _ := data["item"].(map[string]any)
+	item["assignees"] = []any{}
 	for _, c := range []struct {
 		name string
 		cond string
@@ -132,6 +136,10 @@ func TestEvaluate(t *testing.T) {
 		{"numbers", "{all: [{field: item.number, gte: 7}, {field: item.number, lt: 8}, {field: item.score, gt: 0.4}]}", true, nil, nil},
 		{"missing is false", "{field: item.merged, is: false}", false, nil, nil},
 		{"missing not exists", "{field: item.merged, exists: false}", true, nil, nil},
+		{"filled list exists", "{field: item.labels, exists: true}", true, nil, nil},
+		{"empty list does not exist", "{field: item.assignees, exists: true}", false, nil, nil},
+		{"not exists on an empty list", "{not: {field: item.assignees, exists: true}}", true, nil, nil},
+		{"exists false on an empty list", "{field: item.assignees, exists: false}", true, nil, nil},
 		{"skipped step", "{field: steps.skipped.outcome, exists: true}", false, nil, nil},
 		{"not", "{not: {field: item.merged, is: true}}", true, nil, nil},
 		{"field check settles all before asking", "{all: [{ask: q1}, {field: item.draft, is: true}]}", false, nil, nil},

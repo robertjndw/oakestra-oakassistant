@@ -1,7 +1,8 @@
 # Needs-info reminder: when an issue gets the needs-info label, the run
-# waits for someone to comment on it. If nobody does within the waiting
-# time, the assistant posts one reminder comment, once. Closing the issue
-# meanwhile ends the wait without a reminder. It writes nothing else and
+# waits for its reporter to comment on it. Only their comment counts, so a
+# maintainer can ask the question after setting the label. If the reporter
+# writes nothing within the waiting time, the assistant posts one reminder
+# comment. Closing the issue meanwhile ends the wait without a reminder. It writes nothing else and
 # never closes the issue. The run only sees the issue as it was when the
 # label was set, so a label taken off again does not stop the reminder.
 #
@@ -10,7 +11,7 @@
 # triage template can add it). Issues the assistant opened itself are left
 # alone.
 name: Needs-info reminder
-description: Reminds the reporter once when an issue labeled needs-info got no answer within a few days.
+description: Reminds the reporter once when an issue labeled needs-info got no answer from them within a few days.
 settings:
   needs_info_label:
     value: needs-info
@@ -21,7 +22,7 @@ settings:
     value: 7
     type: integer
     label: Days to wait
-    help: How long to wait for a comment before the reminder is posted.
+    help: How long to wait for the reporter's comment before the reminder is posted.
     min: 1
     max: 90
 triggers:
@@ -46,6 +47,7 @@ steps:
       for:
         commented:
           - event: comment.created
+            by: item_author
         closed:
           - event: issue.closed
       timeout: "{{ settings.days }}d"

@@ -1,6 +1,6 @@
 {
   "name": "Question to chat",
-  "description": "Answers a question from a form and posts the answer to the team's chat.",
+  "description": "Answers a question from a form and posts both to the team's chat.",
   "settings": {
     "chat": {
       "value": "team-chat",
@@ -44,7 +44,7 @@
       "uses": "notify.send",
       "with": {
         "integration": "{{ settings.chat }}",
-        "text": "{{ steps.answer.output.answer }}"
+        "text": "Question: {{ event.inputs.question }}\n\n{{ steps.answer.output.answer }}"
       }
     }
   ]

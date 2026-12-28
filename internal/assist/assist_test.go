@@ -174,6 +174,22 @@ func TestUndecodableKeepsQuestions(t *testing.T) {
 	}
 }
 
+// Small models sometimes answer without a message; CheckMessages must still
+// accept the reply as the next turn.
+func TestReplyNeverEmpty(t *testing.T) {
+	good := `{"name":"x","triggers":[{"id":"ask","event":"manual.started","with":{"fields":{"q":{"type":"text"}}}}],"steps":[{"id":"a","uses":"agent.run","with":{"prompt":"x","workspace":"none"}}]}`
+	for _, turn := range []agenttest.Turn{answer("", good), answer(" \n", "null", `{"topic":"t","question":"Which one?"}`)} {
+		a, _ := newAssistant(t, nil, turn)
+		r, err := a.Turn(t.Context(), ask("do it"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckMessages([]Message{{Role: RoleUser, Content: "do it"}, {Role: RoleAssistant, Content: r.Message}, {Role: RoleUser, Content: "more"}}); err != nil {
+			t.Errorf("message %q: %v", r.Message, err)
+		}
+	}
+}
+
 func TestParseReply(t *testing.T) {
 	obj := `{"message": "m", "definition": {"name": "x"}, "questions": []}`
 	yamlDef := "name: Answer\ntriggers:\n  - id: ask\n    event: manual.started\nsteps:\n  - id: answer\n    uses: agent.run\n    with: {workspace: none, prompt: hi}\n"

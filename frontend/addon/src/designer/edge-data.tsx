@@ -108,7 +108,8 @@ export function EdgeData({ from, slot }: { from: string; slot?: Slot }) {
     text = triggerData(def, catalog).map((g) => (g.id === 'item' ? g.title.toLowerCase() : g.id)).join(', ');
     title = 'the trigger';
   } else if (from === 'run') {
-    text = objectText('run', ['state', 'outcome', 'reason', 'step', 'event']);
+    const given = dataAt(def, catalog, slot ? `${slot.list}[${slot.index}]` : 'finally[0]').find((g) => g.id === 'run');
+    text = objectText('run', given?.nodes.map((n) => n.name) ?? []);
     title = 'the run';
   } else {
     const names = step ? outputNames(outputsOf(catalog, step)) : [];

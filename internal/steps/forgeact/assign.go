@@ -8,7 +8,6 @@ import (
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 
-	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 	"github.com/robertjndw/oakestra-oakassistant/internal/safetext"
 	"github.com/robertjndw/oakestra-oakassistant/internal/steps"
 )
@@ -37,18 +36,19 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 	if err != nil {
 		return steps.Result{}, err
 	}
-	if s.Pull {
-		return steps.Result{}, steps.Skip("Pull requests have no assignees here, so nobody was assigned.")
-	}
 	fg, repo := env.Forge, env.Repository.Repo
 	var earlier assignClaim
 	tried, err := claim.Load(&earlier)
 	if err != nil {
 		return steps.Result{}, err
 	}
-	is, err := fg.GetIssue(ctx, repo, s.Number)
+	current, err := assigneesOf(ctx, env, s)
 	if err != nil {
 		return steps.Result{}, err
+	}
+	word := "issue"
+	if s.Pull {
+		word = "pull request"
 	}
 	var add, notes []string
 	if tried && len(earlier.Assignees) > 0 {
@@ -79,8 +79,8 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 				add = append(add, canon)
 			}
 		}
-		if len(add) > 0 && len(is.Assignees) > 0 && steps.BoolInput(env.Inputs, "only_if_unassigned", true) {
-			notes = append(notes, "The issue is assigned already, so nobody else was assigned.")
+		if len(add) > 0 && len(current) > 0 && steps.BoolInput(env.Inputs, "only_if_unassigned", true) {
+			notes = append(notes, "The "+word+" is assigned already, so nobody else was assigned.")
 			add = nil
 		}
 	}
@@ -96,26 +96,26 @@ func (*Assign) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (step
 			return steps.Result{}, err
 		}
 	}
-	// The forge replaces the list, so the people already on the issue are
+	// The forge replaces the list, so the people already on the item are
 	// part of what is sent: nobody is taken off.
-	all := slices.Clone(is.Assignees)
+	all := slices.Clone(current)
 	for _, a := range add {
 		if !slices.ContainsFunc(all, func(o string) bool { return strings.EqualFold(o, a) }) {
 			all = append(all, a)
 		}
 	}
-	if err := fg.SetAssignees(ctx, repo, forge.IssueSubject(s.Number), all); err != nil {
+	if err := fg.SetAssignees(ctx, repo, s, all); err != nil {
 		return steps.Result{}, err
 	}
 	pv.Posted = true
-	return steps.Result{Outputs: map[string]any{"assigned": steps.AnyList(add)}, Preview: &pv, Note: "Assigned the issue."}, nil
+	return steps.Result{Outputs: map[string]any{"assigned": steps.AnyList(add)}, Preview: &pv, Note: "Assigned the " + word + "."}, nil
 }
 
 // AssignBlock is the catalog entry and implementation of the step type forge.assign.
 func AssignBlock() steps.Block {
 	return steps.Block{Impl: NewAssign(), Type: workflow.StepType{ID: AssignStep, Kind: workflow.KindAction,
 		Title: "Assign", Category: workflow.CategoryRepository, Icon: "user-plus", Needs: workflow.NeedsItem, Writes: true, Changes: true,
-		Description: "Assigns assignable users; anyone else is dropped and named in the preview. Never unassigns.",
+		Description: "Assigns assignable users to an issue or pull request; anyone else is dropped and named in the preview. Never unassigns.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),
 			{Name: "assignees", Type: "list<login>", Required: true, MaxItems: 10, Description: "Who to assign."},

@@ -138,6 +138,14 @@ func TestCallSaveChecks(t *testing.T) {
 			t.Errorf("%s: %v, want a problem at %s saying %q", tc.name, err, tc.path, tc.text)
 		}
 	}
+	// A step whose workflow is not chosen yet has that one problem.
+	for _, with := range []string{"{}", "{workflow: ''}"} {
+		src := "name: Caller\ntriggers: [{id: hook, event: webhook.received}]\nsteps:\n  - {id: c, uses: workflow.call, with: " + with + "}\n"
+		_, err := h.e.Save(t.Context(), SaveRequest{Definition: yamlDef(t, src), By: "admin"})
+		if got := problemPaths(err); !slices.Equal(got, []string{"steps[0].with.workflow"}) {
+			t.Errorf("with %s: %v", with, err)
+		}
+	}
 	// Data into a text field and a number field is fine, as for an input.
 	ok := "name: Caller\ntriggers: [{id: hook, event: webhook.received}]\nsteps:\n  - {id: c, uses: workflow.call, with: {workflow: Tell, inputs: {title: '{{ event.body.msg }}'}}}\n"
 	if _, err := h.e.Save(t.Context(), SaveRequest{Definition: yamlDef(t, ok), By: "admin"}); err != nil {

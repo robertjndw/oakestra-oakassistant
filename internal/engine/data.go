@@ -59,8 +59,7 @@ func issueData(is forge.Issue, repoRef string, me self) map[string]any {
 	}
 }
 
-// pullData is a pull request as the catalog type pull. Pull requests have
-// no assignees in forge.PullRequest, so the list is empty.
+// pullData is a pull request as the catalog type pull.
 func pullData(p forge.PullRequest, repoRef string, me self) map[string]any {
 	return map[string]any{
 		"kind":         itemPull,
@@ -72,7 +71,7 @@ func pullData(p forge.PullRequest, repoRef string, me self) map[string]any {
 		"author":       p.Author.Login,
 		"by_assistant": me.is(p.Author.Login),
 		"labels":       steps.AnyList(p.Labels),
-		"assignees":    []any{},
+		"assignees":    steps.AnyList(p.Assignees),
 		"repository":   repoRef,
 		"draft":        p.Draft,
 		"merged":       p.Merged,

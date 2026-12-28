@@ -635,3 +635,45 @@ func TestPollsOfOneRepositoryAreSerialized(t *testing.T) {
 		t.Fatalf("delivered %v, want the issue once", kinds(evs))
 	}
 }
+
+// The next good poll clears last_error but keeps the skips.
+func TestCapSkipsOutliveThePoll(t *testing.T) {
+	e := setup(t)
+	e.poll(t)
+	stored := func() (CapSkips, bool) {
+		t.Helper()
+		all, err := ListCapSkips(t.Context(), e.p.o.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := all[e.repo.ID]
+		return c, ok
+	}
+	if c, ok := stored(); ok {
+		t.Fatalf("skips before any = %+v", c)
+	}
+	for range 12 {
+		e.fake.AddIssue(repoA, "mallory", "spam", "")
+	}
+	e.sink.failIf = func(ev forge.Event) error {
+		return &forge.SkippedEvent{Reason: fmt.Sprintf("Too many runs, #%d was skipped.", ev.Subject.Number)}
+	}
+	if err := e.p.PollRepository(t.Context(), e.repo.ID); !isWarning(err) {
+		t.Fatalf("poll = %v, want a warning", err)
+	}
+	r, _ := e.repos.GetRepository(t.Context(), e.repo.ID)
+	first, ok := stored()
+	if !ok || first.Count != 12 || first.At == 0 || first.Text != r.LastError ||
+		!strings.Contains(first.Text, "12 triggers were skipped") || !strings.Contains(first.Text, "and 2 more") ||
+		strings.Count(first.Text, "Too many runs") != 1 {
+		t.Fatalf("skips = %+v, last_error %q", first, r.LastError)
+	}
+	e.sink.failIf = nil
+	e.poll(t)
+	if r, _ := e.repos.GetRepository(t.Context(), e.repo.ID); r.LastError != "" {
+		t.Errorf("last_error after a good poll = %q", r.LastError)
+	}
+	if c, _ := stored(); c != first {
+		t.Errorf("skips after a good poll = %+v, want %+v", c, first)
+	}
+}

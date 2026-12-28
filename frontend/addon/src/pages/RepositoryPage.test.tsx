@@ -56,6 +56,13 @@ describe('RepositoryPage', () => {
     expect(screen.getByText('GitHub rejected the token.')).toBeInTheDocument();
   });
 
+  it('keeps showing the triggers a limit skipped after later checks went fine', async () => {
+    renderRepository(withRepository({ cap_skips: { at: Date.now(), count: 1, text: 'A trigger on #30 was skipped.' } }));
+    expect(await screen.findByText('Automatic runs were skipped')).toBeInTheDocument();
+    expect(screen.getByText('A trigger on #30 was skipped.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Dismiss/ })).toBeNull();
+  });
+
   it('says so when there is no repository with this id', async () => {
     renderRepository({ 'GET /v1/repositories': () => [] });
     expect(await screen.findByText('Repository not found')).toBeInTheDocument();

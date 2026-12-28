@@ -137,6 +137,8 @@ type GHIssue struct {
 	StateReason string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// ClosedAt is set by the fake.
+	ClosedAt time.Time
 }
 
 // GHPull is a pull request in the fake. Its labels and assignees live on
@@ -159,6 +161,8 @@ type GHPull struct {
 	Reviewers []string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// ClosedAt is set by the fake, on a merge too.
+	ClosedAt time.Time
 }
 
 // GHComment is a conversation comment in the fake.
@@ -403,6 +407,7 @@ func (g *GitHub) AddIssue(full string, is GHIssue) int {
 	if is.UpdatedAt.IsZero() {
 		is.UpdatedAt = is.CreatedAt
 	}
+	is.ClosedAt = closedAt(is.State == "closed", is.ClosedAt, is.UpdatedAt)
 	r.issues[is.Number] = &is
 	return is.Number
 }
@@ -424,6 +429,7 @@ func (g *GitHub) AddPull(full string, p GHPull) int {
 	if p.UpdatedAt.IsZero() {
 		p.UpdatedAt = p.CreatedAt
 	}
+	p.ClosedAt = closedAt(p.State == "closed", p.ClosedAt, p.UpdatedAt)
 	r.pulls[p.Number] = &p
 	r.issues[p.Number] = &GHIssue{Number: p.Number, Title: p.Title, State: p.State, User: p.User,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
@@ -456,6 +462,7 @@ func (g *GitHub) CloseIssue(full string, n int, reason string) {
 	}
 	is.State, is.StateReason = "closed", reason
 	is.UpdatedAt = g.tick()
+	is.ClosedAt = closedAt(true, is.ClosedAt, is.UpdatedAt)
 }
 
 // UpdateIssue changes issue (or the issue side of pull request) n through
@@ -469,6 +476,7 @@ func (g *GitHub) UpdateIssue(full string, n int, fn func(*GHIssue)) {
 	}
 	fn(is)
 	is.UpdatedAt = g.tick()
+	is.ClosedAt = closedAt(is.State == "closed", is.ClosedAt, is.UpdatedAt)
 }
 
 // SetCommentReactions sets the thumbs up and down counts reported with
@@ -626,6 +634,7 @@ func (g *GitHub) UpdatePull(full string, n int, fn func(*GHPull)) {
 	p := g.repo(full).pulls[n]
 	fn(p)
 	p.UpdatedAt = g.tick()
+	p.ClosedAt = closedAt(p.State == "closed", p.ClosedAt, p.UpdatedAt)
 	g.repo(full).issues[n].UpdatedAt = p.UpdatedAt
 }
 
@@ -1181,14 +1190,10 @@ func (g *GitHub) issueJSON(r *ghRepo, is *GHIssue) map[string]any {
 	for _, l := range is.Labels {
 		labels = append(labels, map[string]string{"name": l})
 	}
-	assignees := []map[string]string{}
-	for _, a := range is.Assignees {
-		assignees = append(assignees, map[string]string{"login": a})
-	}
 	kind := "issues"
 	out := map[string]any{"number": is.Number, "title": is.Title, "body": is.Body, "state": is.State,
-		"user": map[string]string{"login": is.User, "type": "User"}, "labels": labels, "assignees": assignees,
-		"created_at": is.CreatedAt, "updated_at": is.UpdatedAt, "type": nil, "state_reason": nil}
+		"user": map[string]string{"login": is.User, "type": "User"}, "labels": labels, "assignees": loginsJSON(is.Assignees),
+		"created_at": is.CreatedAt, "updated_at": is.UpdatedAt, "type": nil, "state_reason": nil, "closed_at": timeJSON(is.ClosedAt)}
 	if is.StateReason != "" {
 		out["state_reason"] = is.StateReason
 	}
@@ -1209,13 +1214,9 @@ func (g *GitHub) pullJSON(r *ghRepo, p *GHPull) map[string]any {
 	if p.Fork {
 		headRepo = "someone/" + r.name
 	}
-	reviewers := []map[string]string{}
-	for _, l := range p.Reviewers {
-		reviewers = append(reviewers, map[string]string{"login": l})
-	}
 	var merged any
 	if p.Merged {
-		merged = p.UpdatedAt
+		merged = cmp.Or(p.ClosedAt, p.UpdatedAt)
 	}
 	labels := []map[string]string{}
 	for _, l := range r.issues[p.Number].Labels {
@@ -1224,9 +1225,25 @@ func (g *GitHub) pullJSON(r *ghRepo, p *GHPull) map[string]any {
 	return map[string]any{"number": p.Number, "title": p.Title, "state": p.State, "draft": p.Draft, "merged_at": merged,
 		"body": p.Body, "user": map[string]string{"login": p.User, "type": userType(p.User)}, "labels": labels,
 		"head": map[string]any{"ref": cmp.Or(p.HeadRef, "feature"), "sha": p.HeadSHA, "repo": map[string]string{"full_name": headRepo}},
-		"base": base, "requested_reviewers": reviewers,
+		"base": base, "requested_reviewers": loginsJSON(p.Reviewers), "assignees": loginsJSON(r.issues[p.Number].Assignees),
 		"html_url":   fmt.Sprintf("https://github.test/%s/%s/pull/%d", r.owner, r.name, p.Number),
-		"created_at": p.CreatedAt, "updated_at": p.UpdatedAt}
+		"created_at": p.CreatedAt, "updated_at": p.UpdatedAt, "closed_at": timeJSON(p.ClosedAt)}
+}
+
+func loginsJSON(logins []string) []map[string]string {
+	out := []map[string]string{}
+	for _, l := range logins {
+		out = append(out, map[string]string{"login": l})
+	}
+	return out
+}
+
+// timeJSON encodes an unset time as null, as GitHub does.
+func timeJSON(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
 }
 
 func (g *GitHub) commentJSON(r *ghRepo, c *GHComment) map[string]any {

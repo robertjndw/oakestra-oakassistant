@@ -71,10 +71,10 @@ func (*AddLabels) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (s
 	}
 	pv := steps.Preview{Kind: "labels", Labels: add, Notes: notes}
 	if len(add) == 0 {
-		return steps.Result{Outputs: map[string]any{"added": []any{}}, Preview: &pv, Note: "There was no label to add."}, nil
+		return steps.Result{Outputs: map[string]any{"added": []any{}}, Preview: &pv, Note: labelsNote("There was no label to add.", notes)}, nil
 	}
 	if env.Run.DryRun {
-		return steps.Result{Outputs: map[string]any{"added": steps.AnyList(add)}, Preview: &pv, Note: "Dry run: nothing was added."}, nil
+		return steps.Result{Outputs: map[string]any{"added": steps.AnyList(add)}, Preview: &pv, Note: labelsNote("Dry run: nothing was added.", notes)}, nil
 	}
 	if !tried {
 		if err := claim.Save(ctx, labelsClaim{Labels: add}); err != nil {
@@ -85,14 +85,20 @@ func (*AddLabels) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (s
 		return steps.Result{}, err
 	}
 	pv.Posted = true
-	return steps.Result{Outputs: map[string]any{"added": steps.AnyList(add)}, Preview: &pv, Note: "Added the labels."}, nil
+	return steps.Result{Outputs: map[string]any{"added": steps.AnyList(add)}, Preview: &pv, Note: labelsNote("Added the labels.", notes)}, nil
+}
+
+// labelsNote is the step's note with the dropped labels added, so the
+// run's page shows them outside the preview.
+func labelsNote(note string, dropped []string) string {
+	return safetext.ClipText(strings.Join(append([]string{note}, dropped...), " "), 480)
 }
 
 // AddLabelsBlock is the catalog entry and implementation of the step type forge.add_labels.
 func AddLabelsBlock() steps.Block {
 	return steps.Block{Impl: NewAddLabels(), Type: workflow.StepType{ID: AddLabelsStep, Kind: workflow.KindAction,
 		Title: "Add labels", Category: workflow.CategoryRepository, Icon: "tag", Needs: workflow.NeedsItem, Writes: true, Changes: true,
-		Description: "Adds labels the repository has; unknown ones are dropped and named in the preview. Never removes a label.",
+		Description: "Adds labels the repository has; unknown ones are dropped and named in the step's note. Never removes a label.",
 		Inputs: []workflow.Input{
 			workflow.OnInput(),
 			{Name: "labels", Type: "list<string>", Required: true, MaxItems: workflow.MaxLabels, MaxLength: workflow.MaxLabelLength, Format: workflow.FormatLabel, Description: "The labels."},

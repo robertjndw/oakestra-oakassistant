@@ -42,7 +42,9 @@
 //	POST   /connections/{id}/verify         admin; {checks: [{id, ok, message, hint}]}
 //	GET    /repositories                    list (bare array); each carries workflows:
 //	                                        [{id, name, enabled}], the workflows whose
-//	                                        current version listens there
+//	                                        current version listens there, and cap_skips:
+//	                                        {at, count, text} or null, the last poll in
+//	                                        which a cap on automatic runs skipped triggers
 //	POST   /repositories                    admin; adds a repository (a workflow listens to
 //	                                        it only by naming it in a repository trigger)
 //	GET    /repositories/{id}
@@ -118,7 +120,9 @@
 //	                                        definition (as written, settings included),
 //	                                        repositories (refs, the union over its
 //	                                        repository triggers), repository_ids,
-//	                                        triggers?, created_at, updated_at}; triggers
+//	                                        triggers?, used_by: [{id, name}], created_at,
+//	                                        updated_at}; used_by (not in lists) are the
+//	                                        workflows that start or call it by name; triggers
 //	                                        lists a workflow without an item's triggers:
 //	                                        [{key, event, url?, has_secret, needs_secret,
 //	                                        min_secret?, next_due_at?, last_error?,
@@ -229,7 +233,10 @@
 //
 // The setup checklist runs the steps oakestra, public_url, forge_connection,
 // forge_access, llm_endpoint, decision_model, workflow and test_run in that
-// order; a step is blocked until the required step before it is done.
+// order; a step is blocked until the required step before it is done. The
+// steps that only read stored state (llm_endpoint, decision_model, workflow,
+// test_run) still show done behind an unfinished step; forcing one stays
+// blocked.
 // forge_connection, forge_access and decision_model are optional: they never
 // count against complete and never block later steps (only repository
 // triggers need an account). workflow is done once a workflow is enabled; it
@@ -283,16 +290,26 @@
 // manual, workflow, backfill), name, trigger? (the trigger's key for a run
 // without an item)} for every run (engine.StartedByOf), state, finally_state?, outcome?, reason?, end_step?, note?, problem?,
 // problem_since?, decisions, automatic, author?, dry_run, parent_run_id?,
-// created_at, updated_at, ended_at?}; GET /runs/{id} adds steps: [{id,
+// created_at, updated_at, ended_at?}. A list adds
+// waiting? {kind (dashboard: an admin answers on the run's page,
+// event, delay), deadline?} for a live run in an open wait or a delay,
+// nothing_done? (done with every step skipped, the finally steps included;
+// never set for a dry run or a run with a reason) and, for admins,
+// started_with? (the first values of a form). GET /runs/{id} adds event?
+// {name, data, truncated} (admins only, since it can hold a webhook's body or
+// a form's values; at most 64 KiB, truncated when texts were cut or data
+// left out) and steps: [{id,
 // path, iteration?, step_id?, kind (uses, wait, delay, repeat, end, branch,
 // parallel; a branch's outcome is the arm it took), uses?, state, outcome?, outputs,
-// event?, preview?, inputs?, error?, note?, attempt, job_id?, usage?,
+// event?, preview?, inputs?, error?, note?, attempt, job_id?, usage?, job?,
 // deadline?, waits_for?, started_at, finished_at?}], where usage sums up an
 // agent step's job ({model?, decision_model?, tokens_used, token_ceiling, turns_used,
 // max_turns, duration_ms}; ceilings 0 before its first launch, duration_ms
-// 0 until it started and finished; all jobs of a run read in one query) and an open wait carries its
+// 0 until it started and finished; all jobs of a run read in one query), job is where that job stands while
+// the step runs ({state, attempt, error?}; attempt 0 before the first launch,
+// error why it has to be tried again) and an open wait carries its
 // deadline and waits_for {cases, timeout, on_timeout, message?, answers?}
-// from the pinned version: answers are the cases POST /runs/{id}/answer
+// from the pinned version with its settings filled in: answers are the cases POST /runs/{id}/answer
 // takes, message the text the run's page shows above them, rendered when
 // the wait opened (plain text that may carry a model's or a webhook's
 // words). A delay that still pauses (state waiting) carries its deadline. A run that cannot be retried or cancelled in its state is a 409

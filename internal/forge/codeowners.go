@@ -65,6 +65,11 @@ func (c Codeowners) UserOwners(path string) []string {
 
 var matchAll = regexp.MustCompile(`^.*$`)
 
+// PathPattern compiles a CODEOWNERS pattern into a matcher of
+// slash-separated repository paths: docs/** or docs/ for everything beneath
+// docs, *.md for a name at any depth, /*.md at the top only.
+func PathPattern(p string) (*regexp.Regexp, error) { return codeownersPattern(p) }
+
 // codeownersPattern turns a gitignore-style pattern into a regexp over
 // slash-separated repository paths. A pattern matches a path or any path
 // below it; without a slash other than a trailing one it matches at any
@@ -101,7 +106,7 @@ func codeownersPattern(p string) (*regexp.Regexp, error) {
 		case ch == '?':
 			b.WriteString("[^/]")
 		default:
-			b.WriteString(regexp.QuoteMeta(string(ch)))
+			b.WriteString(regexp.QuoteMeta(p[i : i+1]))
 		}
 	}
 	b.WriteString("(?:/.*)?$")

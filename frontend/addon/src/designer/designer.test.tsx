@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -143,6 +143,15 @@ describe('Designer', () => {
     expect(seen.at(-1)).not.toHaveProperty('if');
   });
 
+  it('counts on the label above finally every field the run gives there', async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={sample()} />);
+    const label = await screen.findByRole('button', { name: 'Data from the run: run { state, outcome, +6 }' });
+    await user.click(label);
+    const dialog = await screen.findByRole('dialog', { name: 'Data from the run' });
+    for (const field of ['id', 'url', 'uses']) expect(within(dialog).getAllByText(field).length).toBeGreaterThan(0);
+  });
+
   it('offers one add control in an empty finally section', async () => {
     render(<Harness initial={small()} />);
     expect(await screen.findAllByRole('button', { name: 'Add a step at the start of finally' })).toHaveLength(1);
@@ -164,11 +173,110 @@ describe('Designer', () => {
     render(<Harness initial={small()} onChange={(d) => seen.push(d)} />);
     await pick('Agent look, runs in its own container');
     await user.click(screen.getByRole('button', { name: 'Delete' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('look is read by steps[1]');
+    let dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByRole('list', { name: 'What reads it' })).toHaveTextContent('Send a message tell reads look');
+    expect(dialog).not.toHaveTextContent('steps[1]');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toHaveFocus());
+    await user.keyboard('{Enter}');
+    dialog = await screen.findByRole('alertdialog');
     expect(seen).toHaveLength(0);
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
     expect(ids(seen[0]!)).toEqual(['tell']);
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Workflow designer' })).toHaveFocus());
+    await user.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByRole('group', { name: 'Agent look, runs in its own container' })).toBeInTheDocument();
+  });
+
+  it('names each reader once, and the conditions of the workflow by their titles', async () => {
+    const user = userEvent.setup();
+    const def = small();
+    def.steps[1]!.with = { text: '{{ steps.look.summary }} {{ steps.look.state }}' };
+    def.cancel_on = { closed: { event: 'issue.closed', if: { field: 'steps.look.state', is: 'done' } } } as never;
+    def.if = { field: 'steps.look.state', is: 'done' };
+    render(<Harness initial={def} />);
+    await pick('Agent look, runs in its own container');
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    const list = within(await screen.findByRole('alertdialog')).getByRole('list', { name: 'What reads it' });
+    const lines = within(list).getAllByRole('listitem').map((li) => li.textContent?.replace(/\s+/g, ' ').trim());
+    expect(lines.filter((l) => l?.startsWith('Send a message'))).toHaveLength(1);
+    expect(lines).toContain('Only when reads look');
+  });
+
+  it('acts on the node that has the keyboard focus, not on the selected one', async () => {
+    const user = userEvent.setup();
+    const seen: WorkflowDefinition[] = [];
+    render(<Harness initial={{ ...small(), steps: [{ id: 'a', uses: 'agent.run' }, { id: 'b', uses: 'agent.run' }, { id: 'c', uses: 'agent.run' }] }} onChange={(d) => seen.push(d)} />);
+    await pick('Agent a, runs in its own container');
+    screen.getByRole('group', { name: 'Agent c, runs in its own container' }).focus();
+    await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    expect(ids(seen.at(-1)!)).toEqual(['a', 'c', 'b']);
+    await pick('Agent a, runs in its own container');
+    screen.getByRole('group', { name: 'Agent b, runs in its own container' }).focus();
+    await user.keyboard('{Delete}');
+    expect(ids(seen.at(-1)!)).toEqual(['a', 'c']);
+    // A tool over the canvas is no node, so its keys go by the selection.
+    await pick('Agent a, runs in its own container');
+    screen.getByRole('button', { name: 'Move down' }).focus();
+    await user.keyboard('{Delete}');
+    expect(ids(seen.at(-1)!)).toEqual(['c']);
+  });
+
+  it('tells a screen reader the keys that work here, not that arrows move a node', async () => {
+    const { rerender } = render(<Harness initial={small()} />);
+    await screen.findByRole('group', { name: 'Send a message tell' });
+    expect(screen.getByText(/Alt and the up or down arrow move a step/)).toBeInTheDocument();
+    expect(screen.queryByText(/use the arrow keys to move/)).toBeNull();
+    rerender(<Harness initial={small()} readOnly />);
+    expect(screen.queryByText(/Alt and the up or down arrow/)).toBeNull();
+  });
+
+  it('moves the focus to a step it added, so undo works at once and keeps working', async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={{ ...small(), steps: [] }} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a step at the start of the flow' }));
+    await user.type(within(await screen.findByRole('dialog', { name: 'Add a step' })).getByRole('textbox', { name: 'Search' }), 'message{Enter}');
+    await waitFor(() => expect(screen.getByRole('group', { name: /^Send a message/ })).toHaveFocus());
+    await user.keyboard('{Control>}z{/Control}');
+    expect(screen.queryByRole('group', { name: /^Send a message/ })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Workflow designer' })).toHaveFocus());
+    await user.keyboard('{Control>}y{/Control}');
+    expect(await screen.findByRole('group', { name: /^Send a message/ })).toBeInTheDocument();
+  });
+
+  it('says on the card and in its name when a step runs only under a condition', async () => {
+    const def: WorkflowDefinition = {
+      ...small(),
+      settings: { days: { value: 14, type: 'integer' } },
+      steps: [
+        { id: 'look', uses: 'agent.run', if: { field: 'event.name', is: 'manual' } },
+        { id: 'gone', end: { state: 'cancelled', outcome: 'closed' }, if: { field: 'steps.look.state', is: 'failed' } },
+        { id: 'hold', wait: { for: { yes: [{ event: 'dashboard.answered' }] }, timeout: '{{ settings.days }}d' } },
+        { id: 'other', wait: { for: { yes: [{ event: 'dashboard.answered' }] }, timeout: '{{ settings.nope }}d' } },
+      ],
+    };
+    render(<Harness initial={def} />);
+    const look = await screen.findByRole('group', { name: 'Agent look, runs in its own container, only if event.name is manual' });
+    expect(within(look).getByRole('img', { name: 'Only if event.name is manual' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /gone, only if steps\.look\.state is failed$/ })).toHaveTextContent('gone · If steps.look.state is failed');
+    expect(screen.getByRole('group', { name: /hold$/ })).toHaveTextContent('For yes, at most 14d');
+    expect(screen.getByRole('group', { name: /other$/ })).toHaveTextContent('at most {{ settings.nope }}d');
+  });
+
+  it('keeps the problems behind a button until someone opens them, and picks the node of one', async () => {
+    const user = userEvent.setup();
+    const seen: WorkflowDefinition[] = [];
+    render(<Harness initial={small()} problems={[{ path: 'steps[1].with.text', message: 'is empty' }]} onChange={(d) => seen.push(d)} />);
+    const flow = screen.getByLabelText('Flow');
+    expect(screen.queryByRole('list', { name: 'Where the problems are' })).toBeNull();
+    await user.click(await within(flow).findByRole('button', { name: '1 problem' }));
+    await user.click(within(within(flow).getByRole('list', { name: 'Where the problems are' })).getByRole('button', { name: /is empty/ }));
+    expect(screen.getByRole('textbox', { name: 'Id' })).toHaveValue('tell');
+    // The list is no node: a Delete pressed in it is not meant for the step it selected.
+    await user.keyboard('{Delete}');
+    expect(seen).toHaveLength(0);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(within(flow).getByRole('button', { name: '1 problem' })).toHaveFocus());
   });
 
   it('is read-only for someone who may not edit: no plus, no toolbar actions, locked fields', async () => {

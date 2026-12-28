@@ -48,6 +48,7 @@ export function BulkRun({
   repositoryId,
   enabled,
   onCancel,
+  onRunOne,
   onViewRuns,
 }: {
   workflowId: string;
@@ -55,6 +56,8 @@ export function BulkRun({
   /** Whether the workflow is switched on; the server only accepts a dry run for one that is off. */
   enabled: boolean;
   onCancel: () => void;
+  /** Opens the form for one issue, filled in when a number is given. */
+  onRunOne: (number?: number) => void;
   onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
   const { name: forge } = useRepositoryWording(repositoryId);
@@ -95,6 +98,7 @@ export function BulkRun({
         pending={backfill.isPending}
         error={backfill.error}
         onCancel={onCancel}
+        onRunOne={onRunOne}
         onSubmit={(numbers, dryRun) =>
           backfill.mutate(
             { workflowId, repository_id: repositoryId, numbers, dry_run: dryRun },
@@ -130,6 +134,7 @@ function BulkPicker({
   pending,
   error,
   onCancel,
+  onRunOne,
   onSubmit,
 }: {
   forge: string;
@@ -138,10 +143,11 @@ function BulkPicker({
   pending: boolean;
   error: unknown;
   onCancel: () => void;
+  onRunOne: (number?: number) => void;
   onSubmit: (numbers: number[], dryRun: boolean) => void;
 }) {
   const settings = useSettings();
-  const [filter, setFilter] = useState<Filter | null>('todo');
+  const [filter, setFilter] = useState<Filter | null>(() => (plan.items.some(queueable) ? 'todo' : null));
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [dryRun, setDryRun] = useState(true);
 
@@ -219,68 +225,81 @@ function BulkPicker({
             icon={<CircleCheckIcon />}
             title="Every open issue was handled"
             description={counts.active > 0 ? `${plural(counts.active, 'issue')} still in progress.` : 'Nothing left to catch up on.'}
+            size="sm"
             framed
+            actions={
+              <Button variant="outline" size="sm" onClick={() => onRunOne()}>
+                Run on one issue again
+              </Button>
+            }
           />
-        ) : (
-          <>
-            <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
-              <FilterChips
-                label="Which issues to show"
-                value={filter}
-                onValueChange={(v) => setFilter(v as Filter | null)}
-                allLabel="All open"
-                options={[
-                  { value: 'todo', label: 'Not handled', count: counts.todo },
-                  { value: 'unlabeled', label: 'Without labels', count: counts.unlabeled },
-                ]}
-              />
-              <div className="oas:flex oas:items-center oas:gap-1 oas:text-sm" role="group" aria-label="Quick selection">
-                <span className="oas:text-muted-foreground">Select</span>
-                {QUICK_PICKS.filter((n) => n < pickable.length).map((n) => (
-                  <Button key={n} variant="ghost" size="sm" onClick={() => pickNewest(n)}>
-                    newest {n}
-                  </Button>
-                ))}
-                <Button variant="ghost" size="sm" onClick={() => (allVisibleSelected ? setSelected(new Set()) : pickNewest(plan.max_batch))} disabled={pickable.length === 0}>
-                  {allVisibleSelected ? 'none' : pickable.length > plan.max_batch ? `first ${plan.max_batch}` : 'all'}
+        ) : null}
+        <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
+          <FilterChips
+            label="Which issues to show"
+            value={filter}
+            onValueChange={(v) => setFilter(v as Filter | null)}
+            allLabel="All open"
+            options={[
+              { value: 'todo', label: 'Not handled', count: counts.todo },
+              { value: 'unlabeled', label: 'Without labels', count: counts.unlabeled },
+            ]}
+          />
+          {counts.todo === 0 ? null : (
+            <div className="oas:flex oas:items-center oas:gap-1 oas:text-sm" role="group" aria-label="Quick selection">
+              <span className="oas:text-muted-foreground">Select</span>
+              {QUICK_PICKS.filter((n) => n < pickable.length).map((n) => (
+                <Button key={n} variant="ghost" size="sm" onClick={() => pickNewest(n)}>
+                  newest {n}
                 </Button>
-              </div>
+              ))}
+              <Button variant="ghost" size="sm" onClick={() => (allVisibleSelected ? setSelected(new Set()) : pickNewest(plan.max_batch))} disabled={pickable.length === 0}>
+                {allVisibleSelected ? 'none' : pickable.length > plan.max_batch ? `first ${plan.max_batch}` : 'all'}
+              </Button>
             </div>
-            <ul aria-label="Open issues" className="oas:min-h-0 oas:flex-1 oas:divide-y oas:overflow-y-auto oas:rounded-md oas:border">
-              {visible.length === 0 ? (
-                <li className="oas:p-6 oas:text-center oas:text-sm oas:text-muted-foreground">No issue matches this filter.</li>
-              ) : (
-                visible.map((item) => (
-                  <IssueRow key={item.number} forge={forge} item={item} checked={selected.has(item.number)} disabled={!selected.has(item.number) && full} onCheckedChange={(on) => toggle(item.number, on)} />
-                ))
-              )}
-            </ul>
-          </>
-        )}
+          )}
+        </div>
+        <ul aria-label="Open issues" className="oas:min-h-0 oas:flex-1 oas:divide-y oas:overflow-y-auto oas:rounded-md oas:border">
+          {visible.length === 0 ? (
+            <li className="oas:p-6 oas:text-center oas:text-sm oas:text-muted-foreground">No issue matches this filter.</li>
+          ) : (
+            visible.map((item) => (
+              <IssueRow key={item.number} forge={forge} item={item} checked={selected.has(item.number)} disabled={!selected.has(item.number) && full} onCheckedChange={(on) => toggle(item.number, on)} onRunAgain={() => onRunOne(item.number)} />
+            ))
+          )}
+        </ul>
         <BackendErrorAlert title="Could not start the runs" error={error} />
       </DialogBody>
-      <DialogFooter className="oas:flex-col oas:items-stretch oas:gap-3 oas:sm:flex-row oas:sm:items-center oas:sm:justify-between">
-        <DryRunSwitch id="backfill-dry-run" checked={dryRun} onCheckedChange={setDryRun} locked={locked} />
-        <div className="oas:flex oas:flex-col oas:items-stretch oas:gap-1 oas:sm:items-end">
-          <div className="oas:flex oas:gap-2">
-            <Button variant="outline" onClick={onCancel} disabled={pending}>
-              Cancel
-            </Button>
-            <Button onClick={() => onSubmit(orderOf(plan.items, selected), dryRun || locked)} disabled={selected.size === 0} loading={pending}>
-              {selected.size === 0 ? `${verb} issues` : `${verb} ${plural(selected.size, 'issue')}`}
-            </Button>
+      {counts.todo === 0 ? (
+        <DialogFooter>
+          <Button variant="outline" onClick={onCancel}>
+            Done
+          </Button>
+        </DialogFooter>
+      ) : (
+        <DialogFooter className="oas:flex-col oas:items-stretch oas:gap-3 oas:sm:flex-row oas:sm:items-center oas:sm:justify-between">
+          <DryRunSwitch id="backfill-dry-run" checked={dryRun} onCheckedChange={setDryRun} locked={locked} />
+          <div className="oas:flex oas:flex-col oas:items-stretch oas:gap-1 oas:sm:items-end">
+            <div className="oas:flex oas:gap-2">
+              <Button variant="outline" onClick={onCancel} disabled={pending}>
+                Cancel
+              </Button>
+              <Button onClick={() => onSubmit(orderOf(plan.items, selected), dryRun || locked)} disabled={selected.size === 0} loading={pending}>
+                {selected.size === 0 ? `${verb} issues` : `${verb} ${plural(selected.size, 'issue')}`}
+              </Button>
+            </div>
+            <p className="oas:text-xs oas:text-muted-foreground oas:sm:text-right">
+              {selected.size === 0
+                ? `Choose up to ${plan.max_batch} per batch.`
+                : full
+                  ? `That is the most for one batch (${plan.max_batch}).`
+                  : concurrency
+                    ? `One run per issue, and its jobs go ${concurrency} at a time.`
+                    : 'One run per issue.'}
+            </p>
           </div>
-          <p className="oas:text-xs oas:text-muted-foreground oas:sm:text-right">
-            {selected.size === 0
-              ? `Choose up to ${plan.max_batch} per batch.`
-              : full
-                ? `That is the most for one batch (${plan.max_batch}).`
-                : concurrency
-                  ? `One run per issue, and its jobs go ${concurrency} at a time.`
-                  : 'One run per issue.'}
-          </p>
-        </div>
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </>
   );
 }
@@ -296,12 +315,15 @@ function IssueRow({
   checked,
   disabled,
   onCheckedChange,
+  onRunAgain,
 }: {
   forge: string;
   item: BackfillItem;
   checked: boolean;
   disabled: boolean;
   onCheckedChange: (on: boolean) => void;
+  /** Handled issues cannot be in a batch, so this opens the form for a single issue. */
+  onRunAgain: () => void;
 }) {
   const path = useAddonPath();
   const href = safeHref(item.url);
@@ -332,6 +354,11 @@ function IssueRow({
       </div>
       <div className="oas:flex oas:shrink-0 oas:items-center oas:gap-1">
         <StatusFor item={item} runHref={item.run_id ? path('runs', item.run_id) : undefined} />
+        {item.status === 'done' ? (
+          <Button variant="ghost" size="sm" onClick={onRunAgain}>
+            Run again <span className="oas:sr-only">on #{item.number}</span>
+          </Button>
+        ) : null}
         {href ? (
           <Button asChild variant="ghost" size="icon" className="oas:size-7">
             <a href={href} target="_blank" rel="noreferrer" aria-label={`Open #${item.number} on ${forge} (opens in a new tab)`} title={`Open on ${forge}`}>

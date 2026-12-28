@@ -94,6 +94,10 @@ func (s startWorkflow) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (
 			note = fmt.Sprintf("The workflow %q has a run for this item already.", name)
 			return nil
 		}
+		if open, err := stillOpen(ctx, tx, t.ID, false); err != nil || !open {
+			note = fmt.Sprintf("The workflow %q is switched off or was deleted.", name)
+			return err
+		}
 		live, err := liveRunsOf(ctx, tx, t.ID, repo.ID, st.run.Subject)
 		if err != nil {
 			return err

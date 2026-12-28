@@ -239,7 +239,8 @@ func (a *API) runStep(ctx context.Context, st setupStep, force bool, ttl time.Du
 
 // evaluate runs the steps in order up to and including upTo ("" means all)
 // and returns their JSON. A step whose predecessor is not done is blocked
-// without running. forceID names the one step whose cache is bypassed.
+// without running, except that one which only reads stored state can still
+// be done. forceID names the one step whose cache is bypassed.
 // Without admin, steps that would call out to Oakestra, the forge or the
 // public URL report only cached or stored results, so a reader of the
 // checklist cannot make the server send requests.
@@ -262,6 +263,12 @@ func (a *API) evaluate(ctx context.Context, upTo, forceID string, admin bool) []
 		switch {
 		case required >= 0 && out[required].Status != stepDone:
 			res = stepResult{Status: stepBlocked, Message: "Finish the step \"" + steps[required].title + "\" first."}
+			// A forced check may call the model, so it stays blocked.
+			if st.local && st.id != forceID {
+				if got := a.runStep(ctx, st, false, ttl); got.Status == stepDone {
+					res = got
+				}
+			}
 		case admin || st.local:
 			res = a.runStep(ctx, st, st.id == forceID, ttl)
 		default:

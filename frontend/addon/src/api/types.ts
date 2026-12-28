@@ -143,8 +143,18 @@ export interface Repository {
   /** Unix milliseconds. */
   last_polled_at?: number;
   last_error?: string;
+  /** The last poll whose triggers met a cap on automatic runs. Kept when later polls go fine. */
+  cap_skips?: CapSkips | null;
   created_at: number;
   updated_at: number;
+}
+
+export interface CapSkips {
+  /** When it happened, unix milliseconds. */
+  at: number;
+  count: number;
+  /** A sentence that names the cap and the issues or pull requests. */
+  text: string;
 }
 
 /** PATCH body; `null` for the two nullable fields clears them back to the default. */
@@ -494,6 +504,8 @@ export interface Match {
   on?: string;
   of?: string;
   from?: string[];
+  /** `item_author`: only a comment of the item's own author (comment.created, never with a command). */
+  by?: string;
   early?: boolean;
   once_per?: string;
   /** What an event type with inputs needs (cron, secret, form fields). */
@@ -613,6 +625,8 @@ export interface Workflow {
   repositories: string[];
   /** What the references resolved to. */
   repository_ids: string[];
+  /** The workflows that start or call this one by its name; only on the workflow's own route. */
+  used_by?: { id: string; name: string }[];
   created_at: number;
   updated_at: number;
 }
@@ -713,6 +727,8 @@ export interface CatalogOutput {
   description: string;
   enum?: string[];
   rendered?: boolean;
+  /** The output exists only when that input (or its default) has this value. */
+  requires?: { input: string; value: string };
 }
 
 export interface CatalogStep {
@@ -850,9 +866,20 @@ export interface Run {
   author?: string;
   dry_run: boolean;
   parent_run_id?: string;
+  /** What a live run waits for, on lists only: an admin's answer on its page, an event, or a delay to pass. */
+  waiting?: RunWaiting;
+  /** The run ended done with every step skipped, on lists only. */
+  nothing_done?: boolean;
+  /** The first values of the form it was started with, on lists and for admins only. */
+  started_with?: string;
   created_at: number;
   updated_at: number;
   ended_at?: number;
+}
+
+export interface RunWaiting {
+  kind: 'dashboard' | 'event' | 'delay' | (string & {});
+  deadline?: number;
 }
 
 export type RunStepState = 'pending' | 'running' | 'waiting' | 'done' | 'skipped' | 'failed' | 'cancelled' | (string & {});
@@ -910,14 +937,26 @@ export interface RunStep {
   job_id?: string;
   /** What the step's agent used; set once the step has a job. */
   usage?: StepUsage;
+  /** Where the job of an agent step stands while the step has not ended. */
+  job?: { state: JobState; attempt: number; error?: string };
   deadline?: number;
   waits_for?: RunWait;
   started_at: number;
   finished_at?: number;
 }
 
+/** The event a run was started by, as its steps read it under `event`: a form's `inputs`, a webhook's `body`, a comment. */
+export interface RunEvent {
+  name: string;
+  data: Record<string, unknown>;
+  /** Values were cut or left out because they are too large to show. */
+  truncated: boolean;
+}
+
 export interface RunDetail extends Run {
   steps: RunStep[];
+  /** For admins only: it can hold what an outside service or a form sent. */
+  event?: RunEvent;
 }
 
 export interface RunFilter {

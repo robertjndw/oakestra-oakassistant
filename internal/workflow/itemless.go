@@ -158,4 +158,7 @@ func (v *validator) agentWorkspace(si *stepInfo, path string) {
 	if t, _ := with["tools"].(string); t != "" && t != AgentToolsRead {
 		v.ps.add(path+".with.tools", "An agent with workspace: none has no files to read, change or run, so it has no tools but finish; leave tools out.")
 	}
+	if on, _ := with["repository_labels"].(bool); on && v.itemLess {
+		v.ps.add(path+".with.repository_labels", "Runs of this workflow have no repository to read labels from; leave repository_labels out, or use workspace: repository with a repository.")
+	}
 }

@@ -84,3 +84,17 @@ func TestFenceOutlastsBackticks(t *testing.T) {
 		t.Errorf("fence = %q", got)
 	}
 }
+
+func TestWithoutComments(t *testing.T) {
+	for in, want := range map[string]string{
+		"<!-- a\nb -->text": " text", "x <!-- a --> y <!-- b --> z": "x   y   z", "open <!-- never ends": "open <!-- never ends", "plain": "plain",
+	} {
+		if got := WithoutComments(in); got != want {
+			t.Errorf("WithoutComments(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Removing a comment can leave a new opener behind.
+	if got := SafeText(WithoutComments("<!<!-- a -->-- b -->")); strings.Contains(got, "<!--") {
+		t.Errorf("%q", got)
+	}
+}

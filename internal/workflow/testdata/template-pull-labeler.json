@@ -39,7 +39,8 @@
         "output": {
           "labels": "list<string>"
         },
-        "prompt": "Pick labels for this pull request from what it changes, such as its area of the code or its kind (feature, fix, docs, refactor). Use the names the repository's own labels have, as you can see them in its documentation and contribution guide; pick none rather than guess. At most three labels."
+        "prompt": "Pick labels for this pull request from what it changes, such as its area of the code or its kind (feature, fix, docs, refactor). Choose only from the repository's labels listed below, by their exact names; pick none rather than guess. At most three labels.",
+        "repository_labels": true
       }
     },
     {

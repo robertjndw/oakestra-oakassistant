@@ -67,6 +67,9 @@ func (v *validator) call(si *stepInfo, path string, sc scope) {
 	if strings.EqualFold(name, v.d.Name) {
 		v.ps.add(path+".with.workflow", "A workflow cannot start itself.")
 	}
+	if name == "" && s.With["workflow"] == "" {
+		v.ps.add(path+".with.workflow", "Name the workflow to start.")
+	}
 	call := Call{Path: path, Workflow: name}
 	in, _ := s.With["inputs"].(map[string]any)
 	for _, k := range slices.Sorted(maps.Keys(in)) {

@@ -26,9 +26,9 @@
 // an admin set up: Lookup, Request (HTTP) and Send (chat), by name only.
 // SendOnce makes such a call at most once where repeating it is unsafe: it
 // marks the call pending in the claim before making it and keeps the
-// answer after, retries what never left, retries a 429 or 503 with
-// Retry-After, and fails with a sentence when a write may have gone out
-// without an answer. ReadOnlyIntegrations refuses every call in dry runs.
+// answer after, retries what never left (unless the IntegrationError is
+// Permanent), retries a 429 or 503 with Retry-After, and fails with a
+// sentence when a write may have gone out without an answer. ReadOnlyIntegrations refuses every call in dry runs.
 // CreatedMarker and CreatedByRun are the marker forge.open_issue puts on
 // an issue and how the engine reads the run back from it.
 //

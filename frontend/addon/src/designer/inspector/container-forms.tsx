@@ -1,9 +1,10 @@
-import { Button, ConfirmDialog, Input, plural } from '@oakestra/ui';
+import { Button, ConfirmDialog, FieldError, Input, plural } from '@oakestra/ui';
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
 import type { BranchCase, Condition, ParallelLane, WorkflowStep } from '../../api/types';
 import type { DataGroup } from '../data';
+import { fieldProblem, type Placed, unclaimed } from '../problems';
 import { ConditionEditor } from './condition-editor';
 import { FieldRow } from './controls';
 
@@ -12,6 +13,14 @@ interface Props {
   onStep: (next: WorkflowStep, key?: string) => void;
   readOnly: boolean;
   data: readonly DataGroup[];
+  placed: readonly Placed[] | undefined;
+}
+
+/** What is wrong with one case or lane beside its name and its condition, such as having no steps. */
+function ListProblems({ placed, at }: { placed: readonly Placed[] | undefined; at: string }) {
+  const own = unclaimed(placed, [`${at}.name`, `${at}.if`]);
+  const text = fieldProblem(own, at);
+  return text ? <FieldError>{text}</FieldError> : null;
 }
 
 const swap = <T,>(list: readonly T[], i: number, j: number): T[] => {
@@ -48,10 +57,11 @@ function nameError(names: readonly string[], i: number): string | undefined {
 }
 
 /** Cases of a branch: a name, a condition and the steps that run, which are edited on the canvas. */
-export function BranchForm({ step, onStep, readOnly, data }: Props) {
+export function BranchForm({ step, onStep, readOnly, data, placed }: Props) {
   const cases = step.branch?.cases ?? [];
   const [removing, setRemoving] = useState<number>();
-  const write = (next: BranchCase[]) => onStep({ ...step, branch: { ...step.branch, cases: next } });
+  // Text a person types passes a key, so a run of keystrokes is one undo step; adding, removing and moving do not.
+  const write = (next: BranchCase[], key?: string) => onStep({ ...step, branch: { ...step.branch, cases: next } }, key);
   const names = cases.map((c) => c.name ?? '');
   return (
     <div className="oas:flex oas:flex-col oas:gap-3">
@@ -59,8 +69,8 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
         <div key={i} role="group" aria-label={`Case ${c.name || i + 1}`} className="oas:flex oas:flex-col oas:gap-2 oas:rounded-lg oas:border oas:p-2">
           <div className="oas:flex oas:items-start oas:gap-1">
             <div className="oas:flex-1">
-              <FieldRow label="Case name" htmlFor={`case-${i}`} error={nameError(names, i)}>
-                <Input id={`case-${i}`} value={c.name ?? ''} readOnly={readOnly} onChange={(e) => write(cases.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <FieldRow label="Case name" htmlFor={`case-${i}`} error={nameError(names, i) ?? fieldProblem(placed, `branch.cases[${i}].name`)}>
+                <Input id={`case-${i}`} value={c.name ?? ''} readOnly={readOnly} onChange={(e) => write(cases.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)), `case:${i}:name`)} />
               </FieldRow>
             </div>
             <RowActions
@@ -79,6 +89,7 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
             value={c.if}
             readOnly={readOnly}
             data={data}
+            error={fieldProblem(placed, `branch.cases[${i}].if`)}
             onChange={(next: Condition | undefined) =>
               write(
                 cases.map((x, j) => {
@@ -86,10 +97,12 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
                   const { if: _old, ...rest } = x;
                   return next === undefined ? rest : { ...rest, if: next };
                 }),
+                `case-if:${i}`,
               )
             }
           />
           <p className="oas:text-xs oas:text-muted-foreground">{(c.steps ?? []).length === 0 ? 'No steps yet. Add them on the canvas.' : `${plural(c.steps.length, 'step')}.`}</p>
+          <ListProblems placed={placed} at={`branch.cases[${i}]`} />
         </div>
       ))}
       {readOnly ? null : (
@@ -125,19 +138,20 @@ export function BranchForm({ step, onStep, readOnly, data }: Props) {
 }
 
 /** Lanes of a parallel block: names and order; the steps are edited on the canvas. */
-export function ParallelForm({ step, onStep, readOnly }: Omit<Props, 'data'>) {
+export function ParallelForm({ step, onStep, readOnly, placed }: Omit<Props, 'data'>) {
   const lanes = step.parallel?.lanes ?? [];
   const [removing, setRemoving] = useState<number>();
-  const write = (next: ParallelLane[]) => onStep({ ...step, parallel: { ...step.parallel, lanes: next } });
+  const write = (next: ParallelLane[], key?: string) => onStep({ ...step, parallel: { ...step.parallel, lanes: next } }, key);
   const names = lanes.map((l) => l.name ?? '');
   return (
     <div className="oas:flex oas:flex-col oas:gap-3">
       {lanes.map((l, i) => (
         <div key={i} role="group" aria-label={`Lane ${l.name || i + 1}`} className="oas:flex oas:items-start oas:gap-1">
           <div className="oas:flex-1">
-            <FieldRow label="Lane name" htmlFor={`lane-${i}`} error={nameError(names, i)}>
-              <Input id={`lane-${i}`} value={l.name ?? ''} readOnly={readOnly} onChange={(e) => write(lanes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+            <FieldRow label="Lane name" htmlFor={`lane-${i}`} error={nameError(names, i) ?? fieldProblem(placed, `parallel.lanes[${i}].name`)}>
+              <Input id={`lane-${i}`} value={l.name ?? ''} readOnly={readOnly} onChange={(e) => write(lanes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)), `lane:${i}:name`)} />
             </FieldRow>
+            <ListProblems placed={placed} at={`parallel.lanes[${i}]`} />
           </div>
           <RowActions
             index={i}

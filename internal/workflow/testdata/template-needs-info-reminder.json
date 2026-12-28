@@ -1,6 +1,6 @@
 {
   "name": "Needs-info reminder",
-  "description": "Reminds the reporter once when an issue labeled needs-info got no answer within a few days.",
+  "description": "Reminds the reporter once when an issue labeled needs-info got no answer from them within a few days.",
   "settings": {
     "needs_info_label": {
       "value": "needs-info",
@@ -12,7 +12,7 @@
       "value": 7,
       "type": "integer",
       "label": "Days to wait",
-      "help": "How long to wait for a comment before the reminder is posted.",
+      "help": "How long to wait for the reporter's comment before the reminder is posted.",
       "min": 1,
       "max": 90
     }
@@ -63,7 +63,8 @@
           ],
           "commented": [
             {
-              "event": "comment.created"
+              "event": "comment.created",
+              "by": "item_author"
             }
           ]
         },

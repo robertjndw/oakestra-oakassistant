@@ -100,6 +100,7 @@ func (e *Engine) handle(ctx context.Context, repo forge.Repository, ev forge.Eve
 	}
 	if in.author != "" {
 		in.writer = writerCheck(fg, repo.Repo, in.author)
+		in.itemAuthor = e.openerOf(fg, repo, in)
 	}
 	var res settled
 	if err := e.offerAll(ctx, fg, repo, in, &res); err != nil {
@@ -254,10 +255,10 @@ func isForgeError(err error) bool {
 	return false
 }
 
-// liveRunsAt lists the live runs on an item: its own, and those whose
+// liveRunsAt lists the live real runs on an item: its own, and those whose
 // steps opened it, whatever repository the run is about.
 func (e *Engine) liveRunsAt(ctx context.Context, repoID string, s forge.Subject) ([]string, error) {
-	return queryIDs(ctx, e.o.DB, `SELECT id FROM runs WHERE state IN ('running', 'waiting')
+	return queryIDs(ctx, e.o.DB, `SELECT id FROM runs WHERE state IN ('running', 'waiting') AND dry_run = 0
 		AND ((repository_id = ? AND item_kind = ? AND item_number = ?) OR id IN (SELECT run_id FROM run_targets
 			WHERE repository_id = ? AND item_kind = ? AND item_number = ?))
 		ORDER BY created_at, id`, repoID, kindOf(s), s.Number, repoID, kindOf(s), s.Number)
@@ -575,7 +576,9 @@ func (e *Engine) offerOnce(ctx context.Context, fg forge.Forge, repo forge.Repos
 func ahead(st *state, path string) bool {
 	pos := ""
 	for _, r := range st.list {
-		if strings.HasPrefix(r.Path, "finally") || container(r.Kind) {
+		if strings.HasPrefix(r.Path, "finally") || container(r.Kind) || untaken(st, r.Path, r.Iteration) {
+			// A branch writes the rows of its untaken arms when it starts, so
+			// they do not show how far the run is.
 			continue
 		}
 		if pos == "" || pathLess(pos, r.Path) {
@@ -598,6 +601,27 @@ func ahead(st *state, path string) bool {
 		return true
 	}
 	return insideRunningRepeat(st, path)
+}
+
+// untaken reports whether the step at path in iteration iter is in an arm
+// its branch did not take there.
+func untaken(st *state, path, iter string) bool {
+	for _, r := range st.list {
+		if r.Kind != kindBranch || !strings.HasPrefix(path, r.Path+".branch.") || !within(iter, r.Iteration) {
+			continue
+		}
+		if s := st.def.StepAt(r.Path); s != nil {
+			if l := armList(s, r.Path, r.Outcome); l == nil || !strings.HasPrefix(path, l.Path+"[") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// within reports whether iteration iter is outer or an iteration inside it.
+func within(iter, outer string) bool {
+	return outer == "" || iter == outer || strings.HasPrefix(iter, outer+".")
 }
 
 // insideRunningRepeat reports whether path is inside a repeat the run is
@@ -851,6 +875,9 @@ func (e *Engine) tryStart(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	var state string
 	err = e.tx(ctx, "start-run", func(tx *sql.Tx) error {
 		verdict, state = "", ""
+		if open, err := stillOpen(ctx, tx, wf.ID, false); err != nil || !open {
+			return err
+		}
 		var id, cur, supersede string
 		err := tx.QueryRowContext(ctx, `SELECT id, state FROM runs WHERE dedupe_key = ?`, nr.key).Scan(&id, &cur)
 		switch {
@@ -915,6 +942,9 @@ func (e *Engine) tryStart(ctx context.Context, fg forge.Forge, repo forge.Reposi
 	}
 	if err != nil {
 		return err
+	}
+	if verdict == "" {
+		return nil
 	}
 	switch verdict {
 	case steps.VerdictQueued:
@@ -991,9 +1021,9 @@ func capCheck(ctx context.Context, tx *sql.Tx, c floodCaps, nr newRun, now time.
 		return err
 	}
 	if live >= c.perRepo {
-		return &forge.SkippedEvent{Reason: fmt.Sprintf("%d automatic runs are running on this repository "+
+		return &forge.SkippedEvent{Reason: fmt.Sprintf("This repository already has %d of at most %d automatic runs "+
 			"(setting max_auto_runs_per_repo), so a trigger of %q on #%d was skipped. Run it by hand or with a comment command if it is needed.",
-			live, name, nr.subject.Number)}
+			live, c.perRepo, name, nr.subject.Number)}
 	}
 	if nr.author == "" {
 		return nil

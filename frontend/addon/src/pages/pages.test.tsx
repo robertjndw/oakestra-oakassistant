@@ -1319,6 +1319,24 @@ describe('language model step', () => {
     await waitFor(() => expect(calls(made, 'POST', '/v1/setup/llm_endpoint/verify')).toHaveLength(1));
   });
 
+  it('says why a finished step behind an unfinished one is not checked again', async () => {
+    const checklist = setupFixture({ oakestra: 'done', public_url: 'failing', llm_endpoint: 'done' });
+    const message = 'Finish the step "Make the addon reachable from your worker nodes" first.';
+    const { backend } = createBackend({
+      ...common(),
+      'GET /v1/setup': () => checklist,
+      'GET /v1/llm-endpoints': () => [endpoint()],
+      'POST /v1/setup/:step/verify': () => ({ ...checklist.steps.find((s) => s.id === 'llm_endpoint'), status: 'blocked', message }),
+    });
+    const user = userEvent.setup();
+    const { container } = render(<SetupPage />, backend);
+    await waitFor(() => expect(container.querySelector('[data-step="llm_endpoint"] h2 button')).not.toBeNull());
+    await user.click(container.querySelector('[data-step="llm_endpoint"] h2 button')!);
+    expect(screen.queryByText(message)).toBeNull();
+    await user.click(await screen.findByRole('button', { name: /^Check/ }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
   it('shows the stored result with its age to readers', async () => {
     const { backend } = createBackend({
       ...common(false),

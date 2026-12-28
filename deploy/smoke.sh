@@ -6,7 +6,7 @@
 #
 # First the parts that need no forge or model: health and readiness, the listener split (no
 # admin API on the public port, the job API refuses unknown tokens), the removed feature routes,
-# the eleven built-in workflow templates and the catalog, the setup checklist states, runtime
+# the built-in workflow templates and the catalog, the setup checklist states, runtime
 # settings (validation is all-or-nothing), a GitHub connection and LLM endpoints whose
 # self-checks fail and must say why in plain words without echoing a secret (they point at the
 # fake Oakestra, which answers like a server that is neither GitHub nor a model), workflows
@@ -40,7 +40,7 @@
 #
 # Before any item workflow exists, the triggers without an item are exercised, with the fake
 # forge's recorder standing in for outside services (an HTTP integration and a Mattermost one, on
-# the private network): the four templates without an item are refused at their placeholder
+# the private network): the templates without an item are refused at their placeholder
 # settings; a webhook workflow (an agent with workspace none, whose result the scripted model
 # fills, a branch on it, forge.open_issue, a parallel of http.request and notify.send, the other
 # arm skipped) answers 404 without a secret, 401 for a wrong bearer token or signature, 202 for a
@@ -222,7 +222,7 @@ jq -e '([.steps[].id] | index("agent.run") != null and index("review.post") != n
 jq -e '[.triggers[].id] == ["repository", "webhook", "schedule", "manual"]
   and (.triggers[0] | .requires == "connection" and (.events | index("issue.opened") != null and index("webhook.received") == null))' <<<"$body" >/dev/null ||
   fail "the catalog's trigger nodes are not repository, webhook, schedule and manual: $(jq -c .triggers <<<"$body")"
-step "templates: eleven, each with YAML and a definition; the catalog lists the trigger nodes and step types"
+step "templates: each with YAML and a definition; the catalog lists the trigger nodes and step types"
 
 acall GET /settings
 expect 200 "GET /settings"

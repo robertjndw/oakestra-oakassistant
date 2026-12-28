@@ -1,3 +1,4 @@
+import { createMemoryPreferenceStore, type PreferenceStore } from '@oakestra/dashboard-sdk';
 import { createFakeBackend, type FakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -33,7 +34,7 @@ const base = (admin: boolean): FakeRoutes => ({
   'GET /v1/workflows': () => [workflow(), workflow({ id: 'w2', name: 'Issue triage' })],
 });
 
-const renderRuns = (routes: FakeRoutes = {}, { admin = true, search = '' } = {}) => {
+const renderRuns = (routes: FakeRoutes = {}, { admin = true, search = '', preferences }: { admin?: boolean; search?: string; preferences?: PreferenceStore } = {}) => {
   const backend = createFakeBackend({ ...base(admin), ...routes });
   const host = renderInHost(
     <TooltipProvider>
@@ -42,7 +43,7 @@ const renderRuns = (routes: FakeRoutes = {}, { admin = true, search = '' } = {})
         <Search />
       </PageChromeProvider>
     </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, route: `/addons/${ADDON_ID}/runs${search}` },
+    { addon: { addonId: ADDON_ID }, backend, preferences, route: `/addons/${ADDON_ID}/runs${search}` },
   );
   return { ...host, backend, user: userEvent.setup() };
 };
@@ -89,6 +90,58 @@ describe('RunsPage', () => {
     expect(screen.getByText('Skipped')).toBeInTheDocument();
     expect(screen.getByText('Waiting')).toBeInTheDocument();
     expect(screen.getByText('Dry run')).toBeInTheDocument();
+  });
+
+  it('says what holds a live run up, who has to act, and that a done one did nothing', async () => {
+    const at = Date.now() + 86_400_000;
+    const { unmount } = renderRuns({
+      'GET /v1/runs': () => [
+        run({ id: 'a', state: 'waiting', waiting: { kind: 'dashboard', deadline: at } }),
+        run({ id: 'b', state: 'waiting', waiting: { kind: 'event', deadline: at } }),
+        run({ id: 'c', state: 'running', waiting: { kind: 'delay', deadline: at } }),
+        run({ id: 'd', nothing_done: true }),
+        run({ id: 'e', started_with: 'Version: 1.2' }),
+      ],
+    });
+    expect(await screen.findByText(/^Needs your answer until /)).toBeInTheDocument();
+    expect(screen.getByText(/^Waiting for an event until /)).toBeInTheDocument();
+    expect(screen.getByText(/^Paused until /)).toBeInTheDocument();
+    expect(screen.getByText('Nothing was done: every step was skipped.')).toBeInTheDocument();
+    expect(screen.getByText('Version: 1.2')).toBeInTheDocument();
+    unmount();
+    renderRuns({ 'GET /v1/runs': () => [run({ state: 'waiting', waiting: { kind: 'dashboard' } })] }, { admin: false });
+    expect(await screen.findByText('Needs an answer from an admin')).toBeInTheDocument();
+  });
+
+  it('notes triggers a limit skipped until someone dismisses it, and again after newer ones', async () => {
+    const preferences = createMemoryPreferenceStore();
+    let at = Date.now() - 60_000;
+    const routes = {
+      'GET /v1/runs': () => [run()],
+      'GET /v1/repositories': () => [repository({ cap_skips: { at, count: 40, text: '40 triggers were skipped by a limit.' } })],
+    };
+    const { user, unmount } = renderRuns(routes, { preferences });
+    // The title is cut off after one line, so where and when are below it.
+    expect(await screen.findByText('Automatic runs were skipped')).toBeInTheDocument();
+    expect(screen.getByText(/^oakestra\/oakestra, .*\d/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'automation settings' })).toHaveAttribute('href', `/addons/${ADDON_ID}/settings/automation`);
+    await user.click(screen.getByRole('button', { name: /^Dismiss/ }));
+    expect(screen.queryByText(/^Automatic runs were skipped/)).toBeNull();
+    unmount();
+    const second = renderRuns(routes, { preferences });
+    await screen.findByRole('link', { name: '#42 Fix the scheduler' });
+    expect(screen.queryByText(/^Automatic runs were skipped/)).toBeNull();
+    second.unmount();
+    at += 1000;
+    renderRuns(routes, { preferences });
+    expect(await screen.findByText(/^Automatic runs were skipped/)).toBeInTheDocument();
+  }, 15_000);
+
+  it('offers no retry for a run whose workflow was deleted', async () => {
+    const { user } = renderRuns({ 'GET /v1/runs': () => [run({ state: 'failed', workflow_id: 'gone' })] });
+    await screen.findByRole('link', { name: '#42 Fix the scheduler' });
+    await user.click(screen.getByRole('button', { name: 'Actions for #42 Fix the scheduler' }));
+    expect(await screen.findByRole('menuitem', { name: 'Retry run (its workflow was deleted)' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('filters by repository, workflow and state through the query', async () => {
@@ -243,6 +296,97 @@ describe('RunPage', () => {
     });
     const pause = await screen.findByLabelText(/^How long .* pauses$/);
     expect(pause).toHaveTextContent(/^Paused until .*, then the run goes on\.$/);
+  });
+
+  it('says at the top what an open wait or a delay holds up, with the comment to react to', async () => {
+    const deadline = Date.now() + 86_400_000;
+    const { unmount } = renderRun({
+      'GET /v1/runs/run1': () =>
+        runDetail({
+          state: 'waiting',
+          steps: [
+            runStep({ step_id: 'post', preview: { kind: 'plan', body: 'Plan', posted: true, url: 'https://github.com/o/r/issues/1#c' } }),
+            runStep({ id: 'w', path: 'steps[1]', state: 'waiting', kind: 'wait', step_id: 'approval', uses: undefined, deadline, waits_for: { cases: { approved: [{ event: 'comment.thumbs_up', of: 'post' }] }, timeout: '1d', on_timeout: 'end' } }),
+          ],
+        }),
+    });
+    const callout = (await screen.findByText(/^Waiting for an event until /)).closest('[role="alert"], [role="status"], [data-slot="alert"]') as HTMLElement;
+    expect(callout).toHaveTextContent('approved: a thumbs-up on the comment of the step post by anyone with write access');
+    expect(within(callout).getByRole('link', { name: /^Open the comment on/ })).toHaveAttribute('href', 'https://github.com/o/r/issues/1#c');
+    unmount();
+    renderRun({ 'GET /v1/runs/run1': () => runDetail({ state: 'running', steps: [runStep({ state: 'waiting', kind: 'delay', step_id: 'cool', uses: undefined, deadline })] }) });
+    expect(await screen.findByText('The run continues on its own after that.')).toBeInTheDocument();
+  });
+
+  it('says that an agent step waits for a slot or is tried again', async () => {
+    const at = (job: NonNullable<RunDetail['steps'][number]['job']>) => ({ 'GET /v1/runs/run1': () => runDetail({ state: 'running', steps: [runStep({ state: 'running', job_id: 'j1', job })] }) });
+    const { unmount } = renderRun(at({ state: 'queued', attempt: 0 }));
+    expect(await screen.findByText('Waiting for a free slot.')).toBeInTheDocument();
+    unmount();
+    renderRun(at({ state: 'queued', attempt: 1, error: 'The model server kept failing. It will be retried.' }));
+    expect(await screen.findByText('The model server kept failing. It will be retried. Try 2 starts when a slot is free.')).toBeInTheDocument();
+  });
+
+  it('shows what a form or webhook sent as plain text, a form open and a body folded', async () => {
+    const { unmount } = renderRun({ 'GET /v1/runs/run1': () => runDetail({ event: { name: 'manual.started', data: { by: 'dev', inputs: { version: '<b>1.2</b>' } }, truncated: false } }) });
+    expect(await screen.findByText('Started with')).toBeInTheDocument();
+    expect(screen.getByText('<b>1.2</b>')).toBeInTheDocument();
+    unmount();
+    const { user } = renderRun({ 'GET /v1/runs/run1': () => runDetail({ event: { name: 'webhook.received', data: { body: { level: 'high' } }, truncated: true } }) });
+    await user.click(await screen.findByRole('button', { name: /^Event data/ }));
+    expect(screen.getByText('high')).toBeInTheDocument();
+    expect(screen.getByText(/too large to show here/)).toBeInTheDocument();
+  });
+
+  it('links the run that started this one and leaves out the internal event', async () => {
+    renderRun({
+      'GET /v1/runs/run1': () => runDetail({ parent_run_id: 'run0', started_by: { kind: 'workflow', name: 'workflow.call' } }),
+      'GET /v1/runs/run0': () => runDetail({ id: 'run0', workflow_name: 'Release train' }),
+    });
+    expect(await screen.findByRole('link', { name: 'A run of Release train' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run0`);
+    expect(screen.getByText('Pull request review, started by another workflow')).toBeInTheDocument();
+  });
+
+  it('says so when a done run skipped every step, and mentions finally steps that did run', async () => {
+    const skipped = { state: 'skipped' as const, error: 'The review needs a pull request.' };
+    const { unmount } = renderRun({ 'GET /v1/runs/run1': () => runDetail({ steps: [runStep(skipped), runStep({ ...skipped, id: 'f', path: 'finally[0]', step_id: 'tell' })] }) });
+    expect(await screen.findByText('Nothing was done: every step was skipped')).toBeInTheDocument();
+    unmount();
+    const after = renderRun({ 'GET /v1/runs/run1': () => runDetail({ steps: [runStep(skipped), runStep({ id: 'f', path: 'finally[0]', step_id: 'tell' })] }) });
+    expect(await screen.findByText('Every main step was skipped, only the finally steps ran')).toBeInTheDocument();
+    expect(screen.queryByText(/^Nothing was done/)).toBeNull();
+    after.unmount();
+    renderRun({ 'GET /v1/runs/run1': () => runDetail({ steps: [runStep(skipped), runStep({ id: 'b', path: 'steps[1]', step_id: 'post' })] }) });
+    await screen.findByRole('list', { name: 'Steps' });
+    expect(screen.queryByText('Nothing was done: every step was skipped')).toBeNull();
+  });
+
+  it('lets a long run ID wrap in its card, so the card beside it never covers the copy button', async () => {
+    renderRun({ 'GET /v1/runs/run1': () => runDetail() });
+    const button = await screen.findByRole('button', { name: 'Copy run ID' });
+    expect(button).toHaveClass('oas:shrink-0');
+    expect(button.parentElement).toHaveClass('oas:max-w-full');
+    expect(within(button.parentElement!).getByText('run1')).toHaveClass('oas:break-all', 'oas:min-w-0');
+  });
+
+  it('says once how a dry run ended at a wait that is the first step', async () => {
+    const note = 'This dry run ends at the wait ask.';
+    renderRun({ 'GET /v1/runs/run1': () => runDetail({ dry_run: true, outcome: 'dry_run', reason: note, note, steps: [] }) });
+    expect(await screen.findByText('The wait is the first step, so nothing ran before it.')).toBeInTheDocument();
+    expect(screen.getAllByText(note)).toHaveLength(1);
+  });
+
+  it('calls the text of an agent step a draft in a real run', async () => {
+    renderRun({ 'GET /v1/runs/run1': () => runDetail({ steps: [runStep({ job_id: 'j1', preview: { kind: 'comment', body: 'Analysis', posted: false } })] }) });
+    expect(await screen.findByText('What it drafted')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing was posted')).toBeNull();
+  });
+
+  it('offers no retry and no link for a run whose workflow was deleted', async () => {
+    renderRun({ 'GET /v1/runs/run1': () => runDetail({ state: 'failed', workflow_id: 'gone' }) });
+    expect(await screen.findByText(/Pull request review \(deleted\)/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Retry run/ })).toBeDisabled();
+    expect(screen.queryByRole('link', { name: 'Pull request review' })).toBeNull();
   });
 
   describe('answering a wait on the page', () => {

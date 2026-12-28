@@ -7,7 +7,7 @@ const MAX_SHOWN = 50;
 
 /** An open `{{` before the caret: where it starts and what was typed after it. */
 export function openTemplate(text: string, caret: number): { start: number; query: string } | undefined {
-  const m = /\{\{\s*([\w.]*)$/.exec(text.slice(0, caret));
+  const m = /\{\{\s*([\w.-]*)$/.exec(text.slice(0, caret));
   return m ? { start: m.index, query: m[1] ?? '' } : undefined;
 }
 

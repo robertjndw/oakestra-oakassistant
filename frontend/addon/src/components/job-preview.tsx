@@ -86,6 +86,7 @@ export function JobPreview({
   dryRun,
   decisions,
   headingLevel,
+  draft = false,
   forge = 'the code host',
 }: {
   preview: Preview;
@@ -93,6 +94,8 @@ export function JobPreview({
   decisions?: Decisions;
   /** For a preview placed below a heading the page cannot see, such as a setup step's. */
   headingLevel?: HeadingLevel;
+  /** The step only drafted this (see `isDraft`), so no notice about posting applies. */
+  draft?: boolean;
   /** What to call the forge the job wrote to: the platform's name, from the repository's connection. */
   forge?: string;
 }) {
@@ -102,7 +105,9 @@ export function JobPreview({
   return (
     <Stack>
       {/* An agent writes nothing itself; a later step may, and has a preview of its own. */}
-      {preview.kind === 'agent' ? null : isSent(preview) ? (
+      {preview.kind === 'agent' ? null : draft ? (
+        <p className="oas:text-sm oas:text-muted-foreground">This step writes nothing itself. A later step may post it.</p>
+      ) : isSent(preview) ? (
         <Alert variant={dryRun ? 'info' : 'success'}>
           {dryRun ? <ShieldCheckIcon aria-hidden /> : <CircleCheckIcon aria-hidden />}
           <AlertTitle>{dryRun ? 'Nothing was sent' : 'Sent'}</AlertTitle>

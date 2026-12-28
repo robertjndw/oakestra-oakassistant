@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -157,18 +156,7 @@ func (e *Engine) Retry(ctx context.Context, runID string) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
-	for _, row := range st.list {
-		if !reset[row.ID] {
-			continue
-		}
-		var ids []string
-		collectChanges(decodeMap(string(row.Inputs)), &ids)
-		for _, p := range st.list {
-			if p.JobID != "" && !held[p.JobID] && slices.Contains(ids, p.JobID) {
-				reset[p.ID] = true
-			}
-		}
-	}
+	resetProducers(st, held, reset)
 	now := store.Millis(e.now())
 	var refused *StateError
 	err = e.tx(ctx, "retry-run", func(tx *sql.Tx) error {
@@ -197,7 +185,7 @@ func (e *Engine) Retry(ctx context.Context, runID string) (Run, error) {
 					return nil
 				}
 			}
-		} else {
+		} else if !r.DryRun {
 			live, err := liveRunsOf(ctx, tx, r.WorkflowID, r.RepositoryID, r.Subject)
 			if err != nil {
 				return err
@@ -354,6 +342,11 @@ func (e *Engine) Start(ctx context.Context, req StartRequest) (Run, error) {
 	}
 	var id string
 	err = e.tx(ctx, "start-run", func(tx *sql.Tx) error {
+		if open, err := stillOpen(ctx, tx, w.ID, req.DryRun); err != nil {
+			return err
+		} else if !open {
+			return errClosed
+		}
 		if !req.DryRun {
 			live, err := liveRunsOf(ctx, tx, w.ID, repo.ID, req.Subject)
 			if err != nil {
@@ -375,6 +368,22 @@ func (e *Engine) Start(ctx context.Context, req StartRequest) (Run, error) {
 	}
 	e.Wake()
 	return getRun(ctx, e.o.DB, id)
+}
+
+// errClosed is the refusal when stillOpen says no.
+var errClosed = &StateError{Msg: "The workflow was switched off or deleted in the meantime, so no run was started."}
+
+// stillOpen reports whether a workflow may still get a run. It is asked in
+// the transaction that inserts the run: a delete since the workflow was read
+// has cancelled its live runs already, so a run inserted now would outlive
+// it. A dry run may use a workflow that is off.
+func stillOpen(ctx context.Context, tx *sql.Tx, workflowID string, dryRun bool) (bool, error) {
+	var enabled bool
+	err := tx.QueryRowContext(ctx, `SELECT enabled FROM workflows WHERE id = ? AND deleted_at IS NULL`, workflowID).Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && (enabled || dryRun), err
 }
 
 // newRun is a run to insert.
@@ -419,10 +428,11 @@ func (e *Engine) insertRunTx(ctx context.Context, tx *sql.Tx, nr newRun) (string
 	return id, nil
 }
 
-// liveRunsOf lists the live runs of a workflow on one item.
+// liveRunsOf lists the live real runs of a workflow on one item. A dry run
+// writes nothing, so it neither holds up a real run nor is replaced by one.
 func liveRunsOf(ctx context.Context, q store.Querier, workflowID, repoID string, s forge.Subject) ([]string, error) {
 	return queryIDs(ctx, q, `SELECT id FROM runs WHERE workflow_id = ? AND repository_id = ? AND item_kind = ?
-		AND item_number = ? AND state IN ('running', 'waiting')`, workflowID, repoID, kindOf(s), s.Number)
+		AND item_number = ? AND state IN ('running', 'waiting') AND dry_run = 0`, workflowID, repoID, kindOf(s), s.Number)
 }
 
 // livePeopleRunsOf reports whether one of the live runs of a workflow on an
@@ -433,7 +443,8 @@ func liveRunsOf(ctx context.Context, q store.Querier, workflowID, repoID string,
 func livePeopleRunsOf(ctx context.Context, q store.Querier, workflowID, repoID string, s forge.Subject) (bool, error) {
 	var n int
 	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE workflow_id = ? AND repository_id = ? AND item_kind = ?
-		AND item_number = ? AND state IN ('running', 'waiting') AND automatic = 0 AND parent_run_id = ''`,
+		AND item_number = ? AND state IN ('running', 'waiting') AND automatic = 0 AND parent_run_id = ''
+		AND dry_run = 0`,
 		workflowID, repoID, kindOf(s), s.Number).Scan(&n)
 	return n > 0, err
 }

@@ -60,6 +60,7 @@
 // run waits for approval the engine ends it quietly (outcome
 // comment_deleted). A status that only says where a live run stands
 // (approved, opened) never replaces one that ended a run (fixplan.Final).
+// In a dry run nothing was posted, so a status shows its line alone.
 //
 // # Feedback rounds
 //

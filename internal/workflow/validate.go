@@ -485,6 +485,15 @@ func (v *validator) match(m Match, path string, sc scope, kind string) {
 			v.of(m.Of, want, path+".of", sc)
 		}
 	}
+	switch {
+	case m.By == "":
+	case m.By != ByItemAuthor:
+		v.ps.add(path+".by", "by must be %s, not %q; name logins under from.", ByItemAuthor, clip(m.By, 40))
+	case m.Event != EventCommentCreated:
+		v.ps.add(path+".by", "by only goes with %s; to limit who may give a command, use from.", EventCommentCreated)
+	case m.Of != "":
+		v.ps.add(path+".by", "by refers to the run's own item, so it cannot go with of; leave one of them out.")
+	}
 	if len(m.From) > maxFrom {
 		v.ps.add(path+".from", "from may list at most %d logins.", maxFrom)
 	}
@@ -683,6 +692,9 @@ func (v *validator) step(s *Step, path string, finally bool) {
 			return
 		}
 		v.with(si, path, sc)
+		if on, ok := si.typ.Input("on"); ok && on.Type == OnPull && !on.Required && v.itemType() == OnIssue && s.With["on"] == nil {
+			v.ps.add(path+".uses", "%s works on a pull request, and this workflow is only about issues. Name the pull request in the input on, or listen to a pull request event.", s.Uses)
+		}
 	case s.Wait != nil:
 		v.wait(s.Wait, path+".wait", sc)
 	case s.Delay != nil:
@@ -891,7 +903,14 @@ func (v *validator) condition(c *Condition, path string, sc scope, depth int) {
 			ops++
 		}
 	}
-	if kinds != 1 {
+	switch {
+	case kinds == 0 && ops == 1:
+		v.ps.add(path+".field", "Choose the field this condition checks.")
+		return
+	case kinds == 0:
+		v.ps.add(path, "Choose what this condition checks: a field, a question for the model, or a group (all, any, not).")
+		return
+	case kinds > 1:
 		v.ps.add(path, "A condition is exactly one of all, any, not, a field check or ask.")
 		return
 	}
@@ -952,28 +971,34 @@ func (v *validator) ask(c *Condition, path string, sc scope) {
 }
 
 func (v *validator) operator(c *Condition, t vtype, path string) {
+	// Data from outside may be compared with anything; a value of another
+	// type at run time just makes the check false.
+	open := func(t string) bool { return t == TypeAny || t == TypeData }
 	scalar := func(val any, p string, elem vtype) {
 		switch x := val.(type) {
 		case nil:
 			return
 		case string:
-			if !slices.Contains([]string{TypeString, TypeLogin, TypeBranch, TypeRepository, TypeAny}, elem.name) {
+			switch {
+			case strings.Contains(x, "{{"):
+				v.comparedTemplate(x, p)
+			case !open(elem.name) && !slices.Contains([]string{TypeString, TypeLogin, TypeBranch, TypeRepository}, elem.name):
 				v.ps.add(p, "%s is %s, so compare it with %s, not text.", c.Field, typeWord(elem.name), typeWord(elem.name))
-			} else if len(elem.enum) > 0 && !slices.ContainsFunc(elem.enum, func(e string) bool { return strings.EqualFold(e, x) }) {
+			case len(elem.enum) > 0 && !slices.ContainsFunc(elem.enum, func(e string) bool { return strings.EqualFold(e, x) }):
 				v.ps.add(p, "%s is one of %s, never %q.", c.Field, strings.Join(elem.enum, ", "), clip(x, 40))
 			}
 		case bool:
-			if elem.name != TypeBoolean && elem.name != TypeAny {
+			if elem.name != TypeBoolean && !open(elem.name) {
 				v.ps.add(p, "%s is %s, not true or false.", c.Field, typeWord(elem.name))
 			}
 		default:
-			if elem.name != TypeNumber && elem.name != TypeInteger && elem.name != TypeAny {
+			if elem.name != TypeNumber && elem.name != TypeInteger && !open(elem.name) {
 				v.ps.add(p, "%s is %s, not a number.", c.Field, typeWord(elem.name))
 			}
 		}
 	}
 	listy, _ := elemOf(t.name)
-	compare := listy == "" && (t.fields == nil) && (textual(t.name) || t.name == TypeAny)
+	compare := listy == "" && (t.fields == nil) && textual(t.name)
 	switch {
 	case c.Is != nil, c.In != nil:
 		if !compare {
@@ -993,8 +1018,13 @@ func (v *validator) operator(c *Condition, t vtype, path string) {
 		switch k, e := elemOf(t.name); {
 		case k == "list":
 			scalar(c.Contains.V, path+".contains", vtype{name: e})
-		case t.name == TypeString || t.name == TypeAny:
-			if _, ok := c.Contains.V.(string); !ok {
+		case open(t.name):
+			// It may be a list at run time, which can hold any scalar.
+			scalar(c.Contains.V, path+".contains", t)
+		case t.name == TypeString:
+			if s, ok := c.Contains.V.(string); ok && strings.Contains(s, "{{") {
+				v.comparedTemplate(s, path+".contains")
+			} else if !ok {
 				v.ps.add(path+".contains", "%s is text, so contains takes text.", c.Field)
 			}
 		default:
@@ -1002,10 +1032,21 @@ func (v *validator) operator(c *Condition, t vtype, path string) {
 		}
 	case c.Exists != nil:
 	default:
-		if t.name != TypeNumber && t.name != TypeInteger && t.name != TypeAny {
+		if t.name != TypeNumber && t.name != TypeInteger && !open(t.name) {
 			v.ps.add(path+".field", "%s is %s; gt, gte, lt and lte compare numbers.", c.Field, typeWord(t.name))
 		}
 	}
+}
+
+// comparedTemplate refuses a template as a compared value: conditions
+// compare literally, so the check would always be false. Settings are
+// expanded by now, and Expand already reported any that are unknown.
+func (v *validator) comparedTemplate(s, path string) {
+	refs := References(s)
+	if len(refs) > 0 && !slices.ContainsFunc(refs, func(r string) bool { return !IsSettingField(r) }) {
+		return
+	}
+	v.ps.add(path, "A condition can only compare with a value you write out or a setting, not with a template.")
 }
 
 func typeWord(t string) string {
@@ -1102,18 +1143,27 @@ func (v *validator) path(p, at string, sc scope) (vtype, bool) {
 			return vtype{}, false
 		}
 	case "run":
-		if !sc.finally {
-			v.ps.add(at, "run only exists in finally, once the run has ended.")
+		if !sc.steps {
+			v.ps.add(at, "run is only available in steps.")
 			return vtype{}, false
 		}
-		t = vtype{name: "run", fields: map[string]vtype{
+		t = vtype{name: "run", fields: map[string]vtype{"id": {name: TypeString}, "url": {name: TypeString}}}
+		ended := map[string]vtype{
 			"state":   {name: TypeString, enum: []string{StateDone, StateFailed, StateCancelled}},
 			"outcome": {name: TypeString},
 			"reason":  {name: TypeString},
 			"step":    {name: TypeString},
 			"uses":    {name: TypeString},
 			"event":   {name: "event"},
-		}}
+		}
+		if sc.finally {
+			maps.Copy(t.fields, ended)
+		} else if len(rest) > 0 {
+			if _, ok := ended[rest[0]]; ok {
+				v.ps.add(at, "run.%s is only available in finally; other steps can use run.id and run.url.", rest[0])
+				return vtype{}, false
+			}
+		}
 	default:
 		v.ps.add(at, "%s is not something a workflow can read; paths start with event, item, steps, loop, run or settings.", segs[0])
 		return vtype{}, false
@@ -1193,7 +1243,9 @@ func (v *validator) record(si *stepInfo) vtype {
 			f["outcome"] = vtype{name: TypeString, enum: si.typ.Outcomes}
 		}
 		for _, o := range si.typ.Outputs {
-			f[o.Name] = vtype{name: o.Type, enum: o.Enum}
+			if o.Requires == nil || o.Requires.met(si.typ, s.With) {
+				f[o.Name] = vtype{name: o.Type, enum: o.Enum}
+			}
 		}
 		if si.typ.DynamicOutput != "" {
 			f["output"] = schemaType(s.With[si.typ.DynamicOutput])
@@ -1262,7 +1314,7 @@ func (v *validator) inputs(owner string, ins []Input, with map[string]any, path 
 		p := path + ".with." + in.Name
 		if !ok {
 			if in.Required && in.Default == nil {
-				v.ps.add(path+".with", "%s needs the input %s: add it under with (%s).", owner, in.Name, strings.TrimSuffix(in.Description, "."))
+				v.ps.add(p, "The input %s is required (%s).", in.Name, strings.TrimSuffix(in.Description, "."))
 			}
 			continue
 		}
@@ -1630,6 +1682,16 @@ func (v *validator) fieldHint(t vtype, walked, name string) string {
 	if t.name == "step" && name == "changes" {
 		return " Only an agent step with tools: edit or edit_run changes files; set tools on the step " + strings.TrimPrefix(walked, "steps.") + "."
 	}
+	if t.name == "step" {
+		id := walked[strings.LastIndex(walked, ".")+1:]
+		if si := v.ids[id]; si != nil && si.typ != nil {
+			for _, o := range si.typ.Outputs {
+				if o.Name == name && o.Requires != nil {
+					return fmt.Sprintf(" The step %s only gives %s with %s: %s.", id, name, o.Requires.Input, o.Requires.Value)
+				}
+			}
+		}
+	}
 	if t.name == "output" {
 		names := slices.Sorted(maps.Keys(t.fields))
 		if len(names) == 0 {
@@ -1679,7 +1741,7 @@ func didYouMean(s string, options []string) string {
 	best, bestD := "", 0
 	for _, o := range options {
 		d := editDistance(strings.ToLower(s), strings.ToLower(o))
-		if d > 0 && (best == "" || d < bestD) {
+		if o != s && (best == "" || d < bestD) {
 			best, bestD = o, d
 		}
 	}

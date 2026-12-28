@@ -229,8 +229,9 @@ func (e *oldRunnerError) Error() string {
 // runnerNeeds names what a runner without each capability cannot run, for
 // the job's error.
 var runnerNeeds = map[string]string{
-	jobapi.CapabilityWorkspaceNone: "an agent without a workspace",
-	jobapi.CapabilityCustomPrompt:  "a step whose prompt was changed",
+	jobapi.CapabilityWorkspaceNone:    "an agent without a workspace",
+	jobapi.CapabilityCustomPrompt:     "a step whose prompt was changed",
+	jobapi.CapabilityRepositoryLabels: "an agent that is shown the repository's labels",
 }
 
 // sentence is the job error: the reason the runner image is refused and

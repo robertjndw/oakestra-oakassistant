@@ -58,4 +58,4 @@ steps:
                 text: |-
                   Open pull requests in {{ settings.repository }} with no update for {{ settings.stale_after }} days or more ({{ steps.stale.count }}):
 
-                  {{ steps.stale.items }}
+                  {{ steps.stale.text }}

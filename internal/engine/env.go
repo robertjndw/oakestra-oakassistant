@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -25,10 +26,11 @@ func (e *Engine) env(ctx context.Context, st *state, s *workflow.Step, row *step
 	if !ok {
 		return steps.Env{}, fmt.Errorf("engine: unknown step type %q", s.Uses)
 	}
-	inputs, err := workflow.ResolveInputs(typ, s.With, data)
-	if err != nil {
-		return steps.Env{}, fmt.Errorf("engine: resolve inputs of %s: %w", stepLabel(s), err)
+	inputs, bad := e.resolveInputs(st, s, typ, data)
+	if bad != nil {
+		return steps.Env{}, bad
 	}
+	var err error
 	// A run without an item has no repository: Repository and Forge stay
 	// zero, and a step reaches only the repository its input names.
 	var repo forge.Repository
@@ -71,6 +73,9 @@ func (e *Engine) env(ctx context.Context, st *state, s *workflow.Step, row *step
 	if loop != nil {
 		iteration = loop.index
 	}
+	// Markers and scopes already written hold "0" outside a repeat, so this
+	// has to stay "0" there.
+	iterPath := cmp.Or(row.Iteration, "0")
 	runID := st.run.ID
 	var repoRef string
 	if repo.ID != "" {
@@ -88,7 +93,7 @@ func (e *Engine) env(ctx context.Context, st *state, s *workflow.Step, row *step
 		Run: steps.Run{ID: runID, WorkflowID: st.run.WorkflowID, WorkflowName: st.name, Version: st.run.Version,
 			DryRun: st.run.DryRun, Automatic: st.run.Automatic, Author: st.run.Author, ParentRunID: st.run.ParentRunID,
 			AllowPrivateToPublic: st.def.AllowPrivateToPublic, ItemLess: st.run.ItemLess},
-		Step:          steps.Info{ID: s.ID, Path: row.Path, Uses: s.Uses, Iteration: iteration, Attempt: row.Attempt},
+		Step:          steps.Info{ID: s.ID, Path: row.Path, Uses: s.Uses, Iteration: iteration, IterationPath: iterPath, Attempt: row.Attempt},
 		Repository:    repo,
 		RepositoryRef: repoRef,
 		Forge:         fg,

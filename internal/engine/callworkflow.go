@@ -97,7 +97,7 @@ func (c callWorkflow) Run(ctx context.Context, env steps.Env, _ *steps.Claim) (s
 			Note: fmt.Sprintf("Dry run: the workflow %q was not started.", name)}, nil
 	}
 	res, err := e.startFromTrigger(ctx, triggers.Start{WorkflowID: t.ID, TriggerKey: key, Event: trig.Event,
-		Scope: callScope(st.run.ID, env.Step.Path, env.Step.Iteration), Fields: fields, Automatic: st.run.Automatic}, st.run.ID)
+		Scope: callScope(st.run.ID, env.Step.Path, env.Step.IterationPath), Fields: fields, Automatic: st.run.Automatic}, st.run.ID)
 	var capped *triggers.CappedError
 	switch {
 	case errors.Is(err, triggers.ErrNotFound):
@@ -174,8 +174,8 @@ func asFieldText(f workflow.Field, v any) any {
 // place and its iteration, hashed so a deep path is never cut short into
 // another step's scope. The attempt is left out on purpose: a person's
 // retry of the calling run finds the run this step started.
-func callScope(runID, path string, iteration int) string {
-	sum := sha256.Sum256([]byte(runID + "|" + path + "|" + strconv.Itoa(iteration)))
+func callScope(runID, path, iteration string) string {
+	sum := sha256.Sum256([]byte(runID + "|" + path + "|" + iteration))
 	return "call:" + hex.EncodeToString(sum[:20])
 }
 
@@ -210,6 +210,9 @@ func (e *Engine) checkCallTargets(ctx context.Context, x *workflow.Definition) (
 	for i, c := range calls {
 		t := targets[i]
 		at := c.Path + ".with.workflow"
+		if c.Workflow == "" {
+			continue // Validate asks for the name
+		}
 		if t == nil {
 			ps = append(ps, workflow.Problem{Path: at, Message: fmt.Sprintf(
 				"No workflow is named %q. Save the workflow to call first, or name one that exists.", c.Workflow)})
@@ -259,6 +262,91 @@ func (e *Engine) callWarnings(ctx context.Context, x *workflow.Definition) ([]st
 		}
 	}
 	return out, nil
+}
+
+// WorkflowRef names a workflow for people.
+type WorkflowRef struct {
+	ID   string
+	Name string
+}
+
+// WorkflowUsers lists the workflows whose current version (expanded, deleted
+// workflows left out) starts or calls the workflow id by its name; those
+// steps are skipped once it is renamed or deleted.
+func (e *Engine) WorkflowUsers(ctx context.Context, id string) ([]WorkflowRef, error) {
+	w, err := e.Workflow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return e.usersOf(ctx, id, w.Name, startWorkflowStep, callWorkflowStep)
+}
+
+// usersOf lists the workflows other than id with a step of one of the types
+// uses that names name, without regard to case.
+func (e *Engine) usersOf(ctx context.Context, id, name string, uses ...string) ([]WorkflowRef, error) {
+	ws, err := e.Workflows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []WorkflowRef{}
+	for _, w := range ws {
+		if w.ID == id || w.run == nil {
+			continue
+		}
+		found := false
+		eachStep(w.run, func(s *workflow.Step, _ string) {
+			target, _ := s.With["workflow"].(string)
+			found = found || slices.Contains(uses, s.Uses) && strings.EqualFold(target, name)
+		})
+		if found {
+			out = append(out, WorkflowRef{ID: w.ID, Name: w.Name})
+		}
+	}
+	return out, nil
+}
+
+// userWarnings names the workflows a save broke by renaming the workflow they
+// start or removing the form they call it through. They are not rewritten:
+// the name can come from one of their settings.
+func (e *Engine) userWarnings(ctx context.Context, before, after Workflow) ([]string, error) {
+	var out []string
+	if !strings.EqualFold(before.Name, after.Name) {
+		users, err := e.usersOf(ctx, after.ID, before.Name, startWorkflowStep, callWorkflowStep)
+		if err != nil {
+			return nil, err
+		}
+		if len(users) > 0 {
+			out = append(out, fmt.Sprintf("name: other workflows still start this one by its old name %q: %s. Those steps are skipped until you change the name there.",
+				before.Name, refNames(users)))
+		}
+	}
+	if e.hasForm(before) && !e.hasForm(after) {
+		users, err := e.usersOf(ctx, after.ID, before.Name, callWorkflowStep)
+		if err != nil {
+			return nil, err
+		}
+		if len(users) > 0 {
+			out = append(out, fmt.Sprintf("triggers: this workflow no longer has a form (a manual.started trigger), but other workflows call it through one: %s. Add the form again or remove those steps.",
+				refNames(users)))
+		}
+	}
+	return out, nil
+}
+
+func (e *Engine) hasForm(w Workflow) bool {
+	if w.run == nil {
+		return false
+	}
+	_, _, ok := workflow.FormTrigger(w.run)
+	return ok && workflow.IsItemLess(w.run, e.catalog)
+}
+
+func refNames(refs []WorkflowRef) string {
+	names := make([]string, len(refs))
+	for i, r := range refs {
+		names[i] = strconv.Quote(r.Name)
+	}
+	return strings.Join(names, ", ")
 }
 
 // callLeak is one way a call can carry private content out: the caller

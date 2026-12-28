@@ -44,8 +44,15 @@ func (Send) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.R
 		return steps.Result{}, steps.Fail(fmt.Sprintf("The service %q is an HTTP service; notify.send needs a Slack, Mattermost or Discord one (http.request calls HTTP APIs).", name), nil)
 	}
 	pv := steps.Preview{Kind: "message", Title: name, Body: text}
+	cut := ""
+	if info.MessageCut != nil {
+		if limit := info.MessageCut(text); limit > 0 {
+			cut = fmt.Sprintf("%s takes at most %d characters, so the end of the text was cut.", serviceTitle(info.Kind), limit)
+			pv.Notes = append(pv.Notes, cut)
+		}
+	}
 	if env.Run.DryRun {
-		return steps.Result{Preview: &pv, Note: "Dry run: the message is only shown, nothing was sent."}, nil
+		return steps.Result{Preview: &pv, Note: strings.TrimSpace("Dry run: the message is only shown, nothing was sent. " + cut)}, nil
 	}
 	what := "The message to " + name
 	if _, err := steps.SendOnce(ctx, env, claim, false, what, func(ctx context.Context) (sent, error) {
@@ -54,7 +61,19 @@ func (Send) Run(ctx context.Context, env steps.Env, claim *steps.Claim) (steps.R
 		return steps.Result{}, err
 	}
 	pv.Posted = true
-	return steps.Result{Outputs: map[string]any{"sent": true}, Preview: &pv, Note: "Sent the message to " + name + "."}, nil
+	return steps.Result{Outputs: map[string]any{"sent": true}, Preview: &pv, Note: strings.TrimSpace("Sent the message to " + name + ". " + cut)}, nil
+}
+
+func serviceTitle(kind string) string {
+	switch kind {
+	case "slack":
+		return "Slack"
+	case "mattermost":
+		return "Mattermost"
+	case "discord":
+		return "Discord"
+	}
+	return "The service"
 }
 
 // Block is the catalog entry and implementation of notify.send.
@@ -67,7 +86,7 @@ func Block() steps.Block {
 			{Name: "integration", Type: workflow.TypeString, Required: true, Literal: true, Format: workflow.FormatChat,
 				MaxLength: workflow.MaxIntegrationName, Description: "The chat service's name, as it is called under Integrations."},
 			{Name: "text", Type: workflow.TypeString, Required: true, MaxLength: MaxText,
-				Description: "The message; cut to what the service takes."},
+				Description: "The message. Longer texts are cut (Discord 2000 characters, Mattermost 16383, Slack 40000) and the step's note says so. For Slack, Markdown headings, bold text and links are converted."},
 		},
 		Outputs: []workflow.Output{
 			{Name: "sent", Type: workflow.TypeBoolean, Description: "True once the service took the message."},

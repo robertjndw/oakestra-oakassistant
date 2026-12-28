@@ -67,7 +67,7 @@ func Events() []EventType {
 		{Name: "pull.updated", Title: "Pull request updated", Category: CategoryPulls, Icon: "pencil", Source: SourceRepository, ForgeEvent: "pull_updated", Item: OnPull, Description: "A pull request changed in a way no other event covers."},
 		{Name: "pull.closed", Title: "Pull request closed", Category: CategoryPulls, Icon: "git-pull-request-closed", Source: SourceRepository, ForgeEvent: "pull_closed", Item: OnPull,
 			Description: "A pull request was closed or merged; item.merged tells which. A wait with of also sees it from the pull request's state on each poll, when the event came while the run was busy or the pull request was deleted (then item.merged is false)."},
-		{Name: "comment.created", Title: "Comment", Category: CategoryComments, Icon: "message-square", Source: SourceRepository, ForgeEvent: "comment_created", Item: "any", Sender: true,
+		{Name: EventCommentCreated, Title: "Comment", Category: CategoryComments, Icon: "message-square", Source: SourceRepository, ForgeEvent: "comment_created", Item: "any", Sender: true,
 			Description: "Someone other than the assistant commented on an issue or pull request. Use command to match a comment command."},
 		{Name: "workflow.started", Title: "Started by a workflow", Category: CategoryOtherWorkflows, Icon: "workflow", Source: SourceWorkflow, Item: "any",
 			Description: "Another workflow's workflow.start step started this one on its item. Only workflows with this trigger can be started that way."},
@@ -83,29 +83,30 @@ func Events() []EventType {
 // ObjectTypes are the named types values in a definition can have, in the
 // order the catalog lists them.
 func ObjectTypes() []ObjectType {
+	const read = " The run's own item is read once, when the run starts."
 	issue := []Output{
 		{Name: "kind", Type: TypeString, Enum: []string{OnIssue, OnPull}, Description: "Whether the item is an issue or a pull request."},
 		{Name: "number", Type: TypeInteger, Description: "The item's number."},
 		{Name: "title", Type: TypeString, Description: "Title, written by whoever opened it."},
 		{Name: "body", Type: TypeString, Description: "Description, written by whoever opened it."},
 		{Name: "url", Type: TypeString, Description: "Link to the item."},
-		{Name: "state", Type: TypeString, Enum: []string{"open", "closed"}, Description: "Open or closed."},
+		{Name: "state", Type: TypeString, Enum: []string{"open", "closed"}, Description: "Open or closed." + read},
 		{Name: "author", Type: TypeLogin, Description: "Who opened it."},
 		{Name: "by_assistant", Type: TypeBoolean, Description: "True when the assistant opened it."},
-		{Name: "labels", Type: "list<string>", Description: "Its labels."},
-		{Name: "assignees", Type: "list<login>", Description: "Who is assigned."},
+		{Name: "labels", Type: "list<string>", Description: "Its labels." + read},
+		{Name: "assignees", Type: "list<login>", Description: "Who is assigned." + read},
 		{Name: "repository", Type: TypeRepository, Description: "The repository, as account:owner/name."},
 	}
 	pull := append(append([]Output{}, issue...),
-		Output{Name: "draft", Type: TypeBoolean, Description: "True for a draft."},
-		Output{Name: "merged", Type: TypeBoolean, Description: "True once merged."},
+		Output{Name: "draft", Type: TypeBoolean, Description: "True for a draft." + read},
+		Output{Name: "merged", Type: TypeBoolean, Description: "True once merged." + read},
 		Output{Name: "fork", Type: TypeBoolean, Description: "True when the head lives in another repository."},
 		Output{Name: "head_sha", Type: TypeString, Description: "The head commit."},
 		Output{Name: "head_ref", Type: TypeString, Description: "The head branch, named by the pull request's author."},
 		Output{Name: "base_ref", Type: TypeString, Description: "The branch it would merge into."},
 	)
 	return []ObjectType{
-		{Name: "item", Description: "The issue or pull request a run is about. Pull request fields are missing on issues.", Fields: pull},
+		{Name: "item", Description: "The issue or pull request a run is about, as it was when the run started. Pull request fields are missing on issues.", Fields: pull},
 		{Name: OnIssue, Description: "An issue.", Fields: issue},
 		{Name: OnPull, Description: "A pull request.", Fields: pull},
 		{Name: "comment", Description: "A comment.", Fields: []Output{

@@ -42,14 +42,19 @@
 // status that is not success, with Status and RetryAfter). Its text is a
 // sentence for people that names the integration but never a URL, a
 // credential or the transport's own error. Answers are capped at
-// MaxResponseBytes; a larger one is an error, not a cut.
+// MaxResponseBytes; a larger one is an error, not a cut. Among
+// NotSent errors, ErrInvalidRequest and ErrAddressRefused need a person to
+// change something; ErrNotRead (the store) and connection errors may pass.
 //
 // SendMessage builds each chat service's payload from plain text: Slack's
 // &, < and > are escaped (defusing <!channel>, <!here>, <@U...> and
 // <!subteam^...>) and plain mass mentions broken with a word joiner,
 // Mattermost's @mentions (@all, @channel, @here, users) are broken the same
-// way, and Discord gets allowed_mentions with an empty parse list. Text is
-// cut to the service's limit on a character boundary. Slack can report a
+// way, and Discord gets allowed_mentions with an empty parse list. For Slack,
+// Markdown headings, bold text and links are converted before the defusing;
+// a link becomes its text with the address beside it, so a model cannot hide
+// where it leads. Text is cut to the service's limit on a character boundary
+// (MessageCut gives the length beforehand). Slack can report a
 // failure with status 200 or a plain-text body; only "ok" or {"ok":true}
 // count as posted.
 package integrations

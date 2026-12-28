@@ -159,7 +159,7 @@ func TestDelayInADryRunPassesWithANote(t *testing.T) {
 	h.settle()
 	h.wantRun(res.RunID, StateDone, StateDone)
 	rows := h.stepRows(res.RunID, "cool_down")
-	if len(rows) != 1 || rows[0].State != StateDone || rows[0].Outcome != "elapsed" || !strings.Contains(rows[0].Note, "pause here for 2h") {
+	if len(rows) != 1 || rows[0].State != StateDone || rows[0].Outcome != "elapsed" || !strings.Contains(rows[0].Note, "pause here for 2 hours") {
 		t.Fatalf("dry-run delay = %+v", rows)
 	}
 	if h.callCount("forge.open_issue") != 1 {

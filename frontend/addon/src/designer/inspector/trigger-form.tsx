@@ -46,7 +46,7 @@ export function TriggerInspector({ index }: { index: number }) {
   return (
     <div className="oas:flex oas:flex-col oas:gap-4">
       <p className="oas:text-sm oas:text-muted-foreground">{event?.description ?? 'This server does not know this event.'}</p>
-      <NodeProblems placed={placed} />
+      <NodeProblems placed={placed} shown={['id', ...(event?.source === 'schedule' ? ['cron', 'timezone'] : event?.source === 'manual' ? [] : (event?.inputs ?? []).map((i) => i.name)).map((n) => `with.${n}`)]} />
       {saved && triggerExtra ? triggerExtra(saved, trigger) : null}
       {event?.source === 'webhook' && !saved ? (
         <p className="oas:text-sm oas:text-muted-foreground">Save the workflow to get this webhook&apos;s address and set its secret.</p>
@@ -62,7 +62,7 @@ export function TriggerInspector({ index }: { index: number }) {
           onTimezone={(z) => setWith('timezone', z === '' ? undefined : z, `timezone:${key}`)}
         />
       ) : event?.source === 'manual' ? (
-        <FieldsEditor value={withValues.fields} readOnly={readOnly} onChange={(f) => setWith('fields', f)} />
+        <FieldsEditor value={withValues.fields} readOnly={readOnly} onChange={(f, edit) => setWith('fields', f, edit && `fields:${key}:${edit}`)} />
       ) : (
         (event?.inputs ?? []).map((input) => (
           <InputControl

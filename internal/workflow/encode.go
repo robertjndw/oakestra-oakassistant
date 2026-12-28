@@ -99,10 +99,15 @@ func yamlNode(dec *json.Decoder) (*yaml.Node, error) {
 }
 
 // strNode is a string scalar. The encoder quotes it when it would read as
-// another type; multi-line text becomes a literal block.
+// another type; multi-line text becomes a literal block. Text that starts
+// with a tab is quoted, because the library's literal block for it cannot be
+// read back.
 func strNode(s string) *yaml.Node {
 	n := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
-	if strings.Contains(s, "\n") && !strings.ContainsAny(s, "\r\t") && strings.TrimRight(s, " \n") == strings.TrimRight(s, "\n") {
+	switch {
+	case strings.Contains(s, "\n") && strings.HasPrefix(s, "\t"):
+		n.Style = yaml.DoubleQuotedStyle
+	case strings.Contains(s, "\n") && !strings.ContainsAny(s, "\r\t") && strings.TrimRight(s, " \n") == strings.TrimRight(s, "\n"):
 		n.Style = yaml.LiteralStyle
 	}
 	return n

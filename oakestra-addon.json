@@ -17,7 +17,8 @@
         "OAS_OAKESTRA_API": "http://system_manager:10000",
         "OAS_AUTH_URL": "http://system_manager:10000/api",
         "OAS_RUNNER_IMAGE": "ghcr.io/robertjndw/oakestra-oakassistant-runner:latest",
-        "OAS_WEBHOOK_URL": ""
+        "OAS_WEBHOOK_URL": "",
+        "OAS_DASHBOARD_URL": ""
       }
     },
     {

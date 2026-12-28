@@ -13,6 +13,19 @@ type Operator = (typeof OPERATORS)[number];
 
 const isRecord = (v: unknown): v is Condition => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/**
+ * A condition that is still being filled in, as a check. The server drops empty fields and lists, so they
+ * are missing after a trip through the YAML view.
+ */
+function unfinished(c: Condition): Condition | undefined {
+  const keys = Object.keys(c);
+  const [key] = keys;
+  if (keys.length > 1) return undefined;
+  if (key === undefined) return { field: '', is: '' };
+  if (key === 'field') return typeof c.field === 'string' ? { field: c.field, in: [] } : undefined;
+  return (OPERATORS as readonly string[]).includes(key) ? { field: '', ...c } : undefined;
+}
+
 /** Which shape a condition has, or `unsupported` when it has keys or a mix the editor would lose. */
 export function kindOf(c: unknown): Kind {
   if (!isRecord(c)) return 'unsupported';
@@ -23,6 +36,7 @@ export function kindOf(c: unknown): Kind {
   if (keys.includes('ask')) return typeof c.ask === 'string' && only('ask', 'threshold') ? 'ask' : 'unsupported';
   const ops = keys.filter((k) => (OPERATORS as readonly string[]).includes(k));
   if (typeof c.field === 'string' && ops.length === 1 && keys.length === 2) return 'check';
+  if (unfinished(c)) return 'check';
   return 'unsupported';
 }
 
@@ -42,8 +56,9 @@ export function readCheck(c: Condition): Check | undefined {
     return inner && { ...inner, negated: true };
   }
   if (kindOf(c) !== 'check') return undefined;
-  const op = OPERATORS.find((o) => o in c)!;
-  return { field: c.field!, op, value: c[op as keyof Condition] as Json, negated: false };
+  const whole = unfinished(c) ?? c;
+  const op = OPERATORS.find((o) => o in whole)!;
+  return { field: whole.field!, op, value: whole[op as keyof Condition] as Json, negated: false };
 }
 
 export function writeCheck(ch: Check): Condition {
@@ -57,7 +72,8 @@ export type Family = 'text' | 'login' | 'enum' | 'number' | 'boolean' | 'list' |
 export function familyOf(node: Pick<DataNode, 'type' | 'enum' | 'children'> | undefined): Family {
   if (!node) return 'any';
   const t = node.type;
-  if (t === 'any') return 'any';
+  // Data from outside may be compared with anything: another type just does not match.
+  if (t === 'any' || t === 'data') return 'any';
   if (elemOf(t)[0] === 'list') return 'list';
   if (node.children?.length || elemOf(t)[0] === 'map') return 'object';
   if (t === 'boolean') return 'boolean';
@@ -66,7 +82,7 @@ export function familyOf(node: Pick<DataNode, 'type' | 'enum' | 'children'> | un
   if (t === 'string') return 'text';
   // A login, a branch or a repository is compared like text, but only text has contains.
   if (t === 'login' || t === 'branch' || t === 'repository') return 'login';
-  // Data from outside and objects are only ever checked for being there.
+  // An object can only be checked for being there.
   return 'object';
 }
 
@@ -111,12 +127,23 @@ export function choiceOf(ch: Check): Choice {
   return ALL_CHOICES.find((c) => c.op === ch.op && c.negated === negated) ?? choice(ch.op, negated, ch.op);
 }
 
+const SETTING = /\{\{\s*settings\.[A-Za-z_][A-Za-z0-9_]*\s*\}\}/g;
+
+/** Whether a value reads the run. Conditions only resolve settings, so the template would be compared as plain text. */
+export function readsRun(value: Json): boolean {
+  if (Array.isArray(value)) return value.some(readsRun);
+  return typeof value === 'string' && value.replace(SETTING, '').includes('{{');
+}
+
 /** True when the check's operator and value still make sense for a field of this family. */
 export function fits(ch: Check, family: Family, node?: Pick<DataNode, 'enum'>): boolean {
   if (!choicesFor(family).some((c) => c.op === ch.op)) return false;
   if (ch.op === 'exists') return typeof ch.value === 'boolean';
+  if (readsRun(ch.value)) return false;
   if (typeof ch.value === 'string' && ch.value.includes('{{')) return true;
+  if (ch.op === 'gt' || ch.op === 'gte' || ch.op === 'lt' || ch.op === 'lte') return typeof ch.value === 'number';
   const scalar = (v: Json): boolean => {
+    if (typeof v === 'string' && v.includes('{{')) return true;
     switch (family) {
       case 'number':
         return typeof v === 'number';

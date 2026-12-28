@@ -53,6 +53,13 @@ func (o owner) Prepare(ctx context.Context, j jobs.Job) (jobs.Prepared, error) {
 		return jobs.Prepared{}, &jobs.SkipError{Reason: fmt.Sprintf("The step type %s is not available on this server.", f.step.Uses)}
 	}
 	env, err := e.env(ctx, st, f.step, row, f.data, f.loop)
+	if bad, ok := errors.AsType[*inputsError](err); ok {
+		// The next try would find the same data, so the step and its job end.
+		if serr := e.envFailed(ctx, st, f.step, row, bad, strings.HasPrefix(row.Path, "finally")); serr != nil {
+			return jobs.Prepared{}, serr
+		}
+		return jobs.Prepared{}, &jobs.SkipError{Reason: bad.reason}
+	}
 	if err != nil {
 		return jobs.Prepared{}, err
 	}

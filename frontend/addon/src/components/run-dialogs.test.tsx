@@ -110,6 +110,24 @@ describe('RunNowDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 
+  it('still lists the issues when all were handled, and runs on one again as a dry run', async () => {
+    const plan = backfillPlan({ workflow_id: 'w2' });
+    const { user, calls } = renderDialog(runNow(true), {
+      'GET /v1/workflows/w2/backfill': () => ({ ...plan, items: plan.items.map((i) => ({ ...i, status: 'done' })) }),
+      'POST /v1/workflows/w2/runs': () => json(runDetail({ id: 'run8' }), { status: 201 }),
+    });
+    const dialog = await screen.findByRole('dialog');
+    const list = await within(dialog).findByRole('list', { name: 'Open issues' });
+    expect(within(dialog).getByText('Every open issue was handled')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Run on one issue again' })).toBeInTheDocument();
+    // A batch still refuses handled issues.
+    expect(within(list).getByRole('checkbox', { name: /#20/ })).toBeDisabled();
+    await user.click(within(list).getByRole('button', { name: 'Run again on #20' }));
+    expect(await within(dialog).findByLabelText('Issue number')).toHaveValue('20');
+    await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
+    await waitFor(() => expect(calls('POST', '/v1/workflows/w2/runs')[0]?.body).toEqual({ repository_id: 'r1', kind: 'issue', number: 20, dry_run: true }));
+  });
+
   it('has one Close button when there are no open issues', async () => {
     renderDialog(runNow(true), { 'GET /v1/workflows/w2/backfill': () => backfillPlan({ workflow_id: 'w2', items: [] }) });
     const dialog = await screen.findByRole('dialog');
@@ -207,11 +225,34 @@ describe('RunItemLessDialog', () => {
     await waitFor(() => expect(calls('POST', '/v1/workflows/w9/runs')[0]?.body).toMatchObject({ dry_run: true }));
   });
 
-  it('cannot start a schedule-only workflow and says why', async () => {
+  it('starts a schedule once by hand, as a dry run by default', async () => {
     const w = itemless({ triggers: [{ key: 'nightly', event: 'schedule.due', has_secret: false, needs_secret: false }] });
+    const { user, calls } = renderDialog(itemlessDialog(w, true), { 'POST /v1/workflows/w9/runs': () => json(runDetail({ id: 'run9' }), { status: 201 }) });
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Runs once now. The schedule does not change.')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
+    await waitFor(() => expect(calls('POST', '/v1/workflows/w9/runs')[0]?.body).toEqual({ inputs: {}, dry_run: true }));
+  });
+
+  it('starts on the form when there are several triggers', async () => {
+    renderDialog(itemlessDialog(itemless(), true));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: 'Start it as' })).toHaveTextContent('Form'));
+    expect(within(dialog).getByLabelText(/Reason/)).toBeInTheDocument();
+  });
+
+  it('asks for the required fields first, since the names come back sorted', async () => {
+    const w = itemless({ triggers: [{ key: 'by_hand', event: 'manual.started', has_secret: false, needs_secret: false }] });
+    w.definition.triggers = [{ id: 'by_hand', event: 'manual.started', with: { fields: { channel: { type: 'text' }, count: { type: 'integer' }, version: { type: 'text', required: true } } } }];
     renderDialog(itemlessDialog(w, true));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Start run' })).toBeDisabled();
-    expect(within(dialog).getAllByText(/Schedules start on their own and cannot be started by hand here\./).length).toBeGreaterThan(0);
+    const names = within(dialog).getAllByRole('textbox').concat(within(dialog).getAllByRole('spinbutton'));
+    expect(within(dialog).getByLabelText(/version/).compareDocumentPosition(within(dialog).getByLabelText('channel'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(names).toHaveLength(3);
+  });
+
+  it('says that a run takes the saved version while the page has edits', async () => {
+    renderDialog(<RunItemLessDialog open onOpenChange={noop} workflow={itemless({ version: 4 })} enabled unsaved onStarted={noop} />);
+    expect(await screen.findByText('You have unsaved changes. This runs the saved version 4.')).toBeInTheDocument();
   });
 });

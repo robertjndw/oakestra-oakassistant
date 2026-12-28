@@ -7,13 +7,14 @@ import { eventOf, matchWords, ONCE_PER_WORDS, repositoryEventGroups } from '../c
 import { useDesigner } from '../context';
 import { repositoryOf, updateRepository, updateTrigger, withKey } from '../model';
 import { fieldProblem, type Placed } from '../problems';
+import { AuthorOnly } from './author-only';
 import { FieldRow, ListRows, NodeProblems, UnknownKeys } from './controls';
 import { DeleteTriggerButton } from './delete-trigger-button';
 import { RepositoryPicker } from './repository-picker';
 
 const TRIGGER_KEYS = ['id', 'repository'];
 const REPOSITORY_KEYS = ['repositories', 'events'];
-const MATCH_KEYS = ['event', 'command', 'on', 'from', 'once_per'];
+const MATCH_KEYS = ['event', 'command', 'on', 'from', 'by', 'once_per'];
 
 const ON_WORDS: Record<string, string> = { issue: 'issues only', pull: 'pull requests only' };
 
@@ -22,6 +23,7 @@ export function optionsSummary(m: Match): string {
   const parts: string[] = [];
   if (m.on) parts.push(ON_WORDS[m.on] ?? `on ${m.on}`);
   if (m.from?.length) parts.push(`only from ${m.from.join(', ')}`);
+  if (m.by) parts.push('only from the person who opened it');
   if (m.once_per) parts.push(ONCE_PER_WORDS[m.once_per]?.toLowerCase() ?? `one run per ${m.once_per}`);
   return parts.join('; ');
 }
@@ -89,6 +91,7 @@ function MatchOptions({ match, index, event, idPrefix, placed, readOnly, onChang
             <ListRows label={`${idPrefix} login`} value={match.from ?? []} readOnly={readOnly} onChange={(next) => set('from', next.length === 0 ? undefined : next, `${idPrefix}:from`)} />
           </FieldRow>
         ) : null}
+        <AuthorOnly id={`${idPrefix}-by`} match={match} itemless={false} readOnly={readOnly} onChange={onChange} />
         <FieldRow label="Runs" htmlFor={`${idPrefix}-once-per`} error={error('once_per')}>
           <OptionSelect
             id={`${idPrefix}-once-per`}
@@ -159,12 +162,12 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
   return (
     <div className="oas:flex oas:flex-col oas:gap-5">
       <p className="oas:text-sm oas:text-muted-foreground">Starts a run when something happens in the chosen repositories.</p>
-      <NodeProblems placed={placed} />
+      <NodeProblems placed={placed} shown={['id', 'repository.repositories', 'repository.events']} />
       <FieldRow label="Repositories" labelId={`${uid}-repositories`} error={fieldProblem(placed, 'repository.repositories')}>
         <RepositoryPicker value={repository.repositories} readOnly={readOnly} labelledBy={`${uid}-repositories`} onChange={(next) => setRepository((r) => ({ ...r, repositories: next }))} />
       </FieldRow>
 
-      <fieldset className="oas:flex oas:flex-col oas:gap-4">
+      <fieldset className="oas:flex oas:min-w-0 oas:flex-col oas:gap-4">
         <legend className="oas:mb-2 oas:text-sm oas:font-medium">What starts a run</legend>
         {eventsError ? <p className="oas:text-sm oas:text-destructive">{eventsError}</p> : null}
         {groups.map((g, gi) => (
@@ -237,8 +240,9 @@ export function RepositoryTriggerInspector({ index }: { index: number }) {
               <MatchProblems placed={placed} index={i} />
             </div>
           ))}
+          {/* once_per: event, because with the default a command would work only once per issue. */}
           {readOnly ? null : (
-            <Button type="button" variant="outline" size="sm" className="oas:self-start" onClick={() => setRepository((r) => ({ ...r, events: [...r.events, { command: freshCommand(), on: 'issue' }] }))}>
+            <Button type="button" variant="outline" size="sm" className="oas:self-start" onClick={() => setRepository((r) => ({ ...r, events: [...r.events, { command: freshCommand(), on: 'issue', once_per: 'event' }] }))}>
               <PlusIcon aria-hidden /> Add a command
             </Button>
           )}

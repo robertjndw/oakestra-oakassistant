@@ -4,18 +4,39 @@ import { ArrowRightIcon, ExternalLinkIcon, RotateCcwIcon, SquareIcon } from 'luc
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { errorText, isLiveRun, type Run, useCancelRun, useIsAdmin, useRetryRun, useWorkflowCatalog } from '../api';
+import { errorText, isLiveRun, type Run, useCancelRun, useIsAdmin, useRetryRun, useWorkflowCatalog, useWorkflows } from '../api';
 import { eventOf } from '../designer/catalog';
-import { RunStateBadge, safeHref, SubjectTitle, subjectName } from '../lib';
+import { formatTime, RunStateBadge, safeHref, SubjectTitle, subjectName } from '../lib';
 import { useRepositoryWording } from '../platforms/wording';
 
 /** What the backend lets an admin do with a run in each state; the same rules as its 409s. */
 export const canRetry = (run: Pick<Run, 'state'>) => run.state === 'failed' || run.state === 'cancelled';
 export const canCancel = (run: Pick<Run, 'state'>) => isLiveRun(run.state);
 
+/** Whether the run's workflow was deleted. False until the list of workflows has loaded. */
+export function useWorkflowDeleted(run: Pick<Run, 'workflow_id'> | undefined): boolean {
+  const workflows = useWorkflows().data;
+  return !!run && !!workflows && !workflows.some((w) => w.id === run.workflow_id);
+}
+
+/** What a live run waits for and who has to act. */
+export function waitingText(run: Run, admin: boolean): string | undefined {
+  if (!run.waiting) return undefined;
+  const until = run.waiting.deadline ? ` until ${formatTime(run.waiting.deadline)}` : '';
+  switch (run.waiting.kind) {
+    case 'dashboard':
+      return `${admin ? 'Needs your answer' : 'Needs an answer from an admin'}${until}`;
+    case 'delay':
+      return `Paused${until}`;
+    default:
+      return `Waiting for an event${until}`;
+  }
+}
+
 /** The one line that says why a run ended the way it did, or what is wrong with it now. */
 export function runReason(run: Run): string | undefined {
   if (run.problem && isLiveRun(run.state)) return run.problem;
+  if (run.nothing_done) return 'Nothing was done: every step was skipped.';
   return run.state === 'running' || run.state === 'waiting' || run.state === 'done' ? undefined : run.reason || undefined;
 }
 
@@ -47,7 +68,9 @@ export function RunRow({ run, repository, showWorkflow = true }: { run: Run; rep
   const path = useAddonPath();
   const { name: forge } = useRepositoryWording(run.repository_id || undefined);
   const href = safeHref(run.item?.url);
+  const deleted = useWorkflowDeleted(run);
   const reason = runReason(run);
+  const waiting = waitingText(run, admin);
   const name = subjectName(run.item, run.workflow_name);
   return (
     <Item size="sm" className="oas:relative oas:flex-nowrap oas:gap-4">
@@ -64,7 +87,9 @@ export function RunRow({ run, repository, showWorkflow = true }: { run: Run; rep
           {run.dry_run ? <span>Dry run</span> : null}
           {!run.item && run.trigger_event ? <span>{(catalog && eventOf(catalog, run.trigger_event)?.title) || run.trigger_event}</span> : null}
           {run.automatic ? <span>Automatic</span> : null}
+          {run.started_with ? <span className="oas:min-w-0 oas:truncate">{run.started_with}</span> : null}
         </MetaList>
+        {waiting ? <p className={cn('oas:truncate oas:text-xs', run.waiting?.kind === 'dashboard' ? 'oas:font-medium' : 'oas:text-muted-foreground')}>{waiting}</p> : null}
         {reason ? <p className={cn('oas:truncate oas:text-xs', run.state === 'failed' || run.problem ? 'oas:text-destructive' : 'oas:text-muted-foreground')}>{reason}</p> : null}
       </ItemContent>
       <span className="oas:w-28 oas:shrink-0">
@@ -91,8 +116,8 @@ export function RunRow({ run, repository, showWorkflow = true }: { run: Run; rep
             </DropdownMenuItem>
           ) : null}
           {admin && canRetry(run) ? (
-            <DropdownMenuItem onSelect={() => retry.mutate(run.id)}>
-              <RotateCcwIcon aria-hidden /> Retry run
+            <DropdownMenuItem disabled={deleted} onSelect={() => retry.mutate(run.id)}>
+              <RotateCcwIcon aria-hidden /> {deleted ? 'Retry run (its workflow was deleted)' : 'Retry run'}
             </DropdownMenuItem>
           ) : null}
         </RowMenu>

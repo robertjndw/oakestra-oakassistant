@@ -57,6 +57,9 @@ const (
 	IfRunningAllow   = "allow"
 )
 
+// ByItemAuthor is the value of Match.By.
+const ByItemAuthor = "item_author"
+
 // Trigger is one entry of Definition.Triggers. A repository trigger
 // (Repository set) starts runs on events of the repositories it names; any
 // other trigger is an event trigger on an event without an item, held in
@@ -187,6 +190,10 @@ type Match struct {
 	// From narrows who may cause it to these logins. Commands, reactions
 	// and feedback already need write access; From only narrows further.
 	From []string `json:"from,omitempty"`
+	// By narrows comment.created to whoever opened the run's item
+	// (ByItemAuthor). They need no write access, so By cannot go with a
+	// command, nor with Of.
+	By string `json:"by,omitempty"`
 	// Early, only on commands in wait cases, lets the command count when it
 	// arrived while the run was busy before this wait opened (a plan or
 	// feedback job running). The engine keeps such commands for the run
@@ -293,6 +300,9 @@ func (w *Wait) DashboardCases() []string {
 // a button on the run's page in the dashboard.
 const EventDashboardAnswered = "dashboard.answered"
 
+// EventCommentCreated is the event of a comment on an issue or pull request.
+const EventCommentCreated = "comment.created"
+
 // The events of the triggers without an item. They are defined here because
 // the engine and the validator cannot import the trigger packages.
 const (
@@ -359,8 +369,10 @@ type Branch struct {
 
 // BranchCase is one arm of a branch.
 type BranchCase struct {
-	Name  string     `json:"name"`
-	If    *Condition `json:"if"`
+	Name string `json:"name"`
+	// If is required but omitted when nil, since a draft may lack it and
+	// Decode refuses null.
+	If    *Condition `json:"if,omitempty"`
 	Steps []Step     `json:"steps"`
 }
 

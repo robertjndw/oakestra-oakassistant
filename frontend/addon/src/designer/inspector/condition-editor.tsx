@@ -1,4 +1,4 @@
-import { Button, cn, Input, OptionSelect, Textarea } from '@oakestra/ui';
+import { Button, cn, FieldError, Input, OptionSelect, Textarea } from '@oakestra/ui';
 import { CheckIcon, PlusIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useId, useState } from 'react';
 
@@ -6,7 +6,7 @@ import type { Condition } from '../../api/types';
 import { useDesigner } from '../context';
 import { type DataGroup, findData, sampleOf } from '../data';
 import { sampleText } from '../data-tree';
-import { type Check, checkWords, comparisons, familyOf, fits, type Group, groupWords, kindOf, readCheck, readGroup, withField, writeCheck, writeGroup } from './condition-model';
+import { type Check, checkWords, comparisons, familyOf, fits, type Group, groupWords, kindOf, readCheck, readsRun, readGroup, withField, writeCheck, writeGroup } from './condition-model';
 import { ConditionValue } from './condition-value';
 import { FieldRow, ReadOnlyValue } from './controls';
 import { FieldName, FieldPicker, sourceOf } from './field-picker';
@@ -174,7 +174,7 @@ function Item({ value, onChange, onRemove, place, depth }: { value: Condition; o
   if (check) {
     const node = check.field === '' ? undefined : findData(data, check.field);
     const warning =
-      check.field === '' ? undefined : !node ? `${check.field} is not available to this step. It is kept as written.` : !fits(check, familyOf(node), node) ? 'This comparison does not fit the field, so the server will refuse it.' : undefined;
+      check.field === '' ? undefined : !node ? `${check.field} is not available to this step. It is kept as written.` : readsRun(check.value) ? 'A condition cannot compare with a value of the run. Use a fixed value or a setting.' : !fits(check, familyOf(node), node) ? 'This comparison does not fit the field, so the server will refuse it.' : undefined;
     return <Row place={place} text={<CheckText check={check} />} warning={warning} form={<CheckForm check={check} onChange={onChange} />} onRemove={onRemove} />;
   }
   const group = readGroup(value);
@@ -323,6 +323,7 @@ export function ConditionEditor({
   label,
   addLabel = 'Add a condition',
   headed = true,
+  error,
 }: {
   value: Condition | undefined;
   onChange: (next: Condition | undefined) => void;
@@ -336,26 +337,34 @@ export function ConditionEditor({
   addLabel?: string;
   /** False where the label is already the heading above. */
   headed?: boolean;
+  /** What the server says about the condition. */
+  error?: string;
 }) {
   const [open, setOpen] = useState<string>();
   // A setting is a constant, not something a run reveals: it can be the value compared with, never the field looked at.
   const fields = data.filter((g) => g.id !== 'settings');
-  if (value === undefined) {
-    return readOnly ? (
-      <p className="oas:text-sm oas:text-muted-foreground">{label}: none.</p>
-    ) : (
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="oas:self-start"
-        onClick={() => {
-          onChange(blank());
-          setOpen('0');
-        }}
-      >
-        <PlusIcon aria-hidden /> {addLabel}
-      </Button>
+  // A definition written by hand can hold `if: null`, which is no condition either.
+  if (value == null) {
+    return (
+      <>
+        {readOnly ? (
+          <p className="oas:text-sm oas:text-muted-foreground">{label}: none.</p>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="oas:self-start"
+            onClick={() => {
+              onChange(blank());
+              setOpen('0');
+            }}
+          >
+            <PlusIcon aria-hidden /> {addLabel}
+          </Button>
+        )}
+        {error ? <FieldError>{error}</FieldError> : null}
+      </>
     );
   }
   const group = readGroup(value);
@@ -369,6 +378,7 @@ export function ConditionEditor({
           // A condition on its own is stored without a group around it until a second one joins it.
           <Items items={[value]} join="all" place="" depth={1} keepLast={!removable} onJoin={() => undefined} onItems={(next) => onChange(next.length === 0 ? undefined : next.length === 1 ? next[0] : { all: next })} />
         )}
+        {error ? <FieldError>{error}</FieldError> : null}
       </div>
     </SharedContext.Provider>
   );

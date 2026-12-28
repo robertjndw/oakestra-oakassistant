@@ -23,6 +23,12 @@ describe('JobPreview', () => {
     expect(screen.getByText('Nothing was sent')).toBeTruthy();
   });
 
+  it('shows no posting notice for the draft of an agent step', () => {
+    render(<JobPreview draft dryRun={false} preview={{ kind: 'comment', body: 'Hi', posted: false }} />);
+    expect(screen.getByText('This step writes nothing itself. A later step may post it.')).toBeTruthy();
+    expect(screen.queryByText('Nothing was posted')).toBeNull();
+  });
+
   it('does not call a read request unposted', () => {
     render(<JobPreview dryRun={false} preview={{ kind: 'request', title: 'GET billing /x', body: 'The service answered 200.', posted: false }} />);
     expect(screen.getByText('Sent')).toBeTruthy();

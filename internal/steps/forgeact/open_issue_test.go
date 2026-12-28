@@ -99,3 +99,47 @@ func TestOpenIssueWithoutRepository(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+// The key must not match another workflow's issue, a closed one, or a
+// stranger's issue with the marker copied into it.
+func TestOpenIssueKey(t *testing.T) {
+	f, env := issueSetup(t)
+	env.Run.WorkflowID = "wf_1"
+	env.Inputs["key"] = "disk-full/node-1"
+	first, m := env, &memClaim{}
+	res, err := NewOpenIssue().Run(t.Context(), first, m.claim(nil))
+	if err != nil || res.Outputs["existing"] != false {
+		t.Fatalf("first: %v, %v", err, res.Outputs)
+	}
+	number := res.Outputs["number"]
+	// A retry finds its own issue, which does not count as existing.
+	res, err = NewOpenIssue().Run(t.Context(), first, m.claim(nil))
+	if err != nil || res.Outputs["existing"] != false || res.Outputs["number"] != number {
+		t.Fatalf("own retry: %v, %v", err, res.Outputs)
+	}
+	for _, dry := range []bool{true, false} {
+		env.Run.ID, env.Run.DryRun = "run_2", dry
+		res, err = NewOpenIssue().Run(t.Context(), env, (&memClaim{}).claim(nil))
+		if err != nil || res.Outputs["existing"] != true || res.Outputs["number"] != number || res.Preview.Posted || len(openedIssues(t, f)) != 1 {
+			t.Fatalf("again, dry %v: %v, %v, %d issues", dry, err, res.Outputs, len(openedIssues(t, f)))
+		}
+	}
+	other := env
+	other.Run.ID, other.Run.WorkflowID = "run_3", "wf_2"
+	if res, err = NewOpenIssue().Run(t.Context(), other, (&memClaim{}).claim(nil)); err != nil || res.Outputs["existing"] != false {
+		t.Fatalf("another workflow: %v, %v", err, res.Outputs)
+	}
+	n, _ := steps.Int(number)
+	copied, _ := f.GetIssue(t.Context(), repoA, n)
+	f.UpdateIssue(repoA, n, func(is *forge.Issue) { is.State = forge.StateClosed })
+	f.AddIssue(repoA, "mallory", "Copy", copied.Body)
+	env.Run.ID = "run_4"
+	res, err = NewOpenIssue().Run(t.Context(), env, (&memClaim{}).claim(nil))
+	if err != nil || res.Outputs["existing"] != false {
+		t.Fatalf("after closing: %v, %v", err, res.Outputs)
+	}
+	n, _ = steps.Int(res.Outputs["number"])
+	if is, _ := f.GetIssue(t.Context(), repoA, n); steps.CreatedByRun(is.Body) != "run_4" || strings.Contains(is.Body, "node-1") {
+		t.Errorf("body %q", is.Body)
+	}
+}

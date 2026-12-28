@@ -64,7 +64,7 @@ func TestTriggerIDAndWith(t *testing.T) {
 		{"with on a repository event", triggerDoc("", "[{event: issue.opened, with: {x: 1}}]"), "triggers[0].repository.events[0].with", "not a key"},
 		{"with on an event without inputs", hookDoc("[{id: a, event: webhook.received, with: {x: 1}}]"), "triggers[0].with", "takes no inputs"},
 		{"with that is no mapping", hookDoc("[{event: test.timer, with: [1]}]"), "triggers[0].with", "with must map input names"},
-		{"missing input", hookDoc("[{event: test.timer}]"), "triggers[0].with", "test.timer needs the input cron"},
+		{"missing input", hookDoc("[{event: test.timer}]"), "triggers[0].with.cron", "input cron is required"},
 		{"unknown input", hookDoc("[{event: test.timer, with: {cron: x, cronn: y}}]"), "triggers[0].with.cronn", `"cronn" is not an input of test.timer`},
 		{"templated literal", hookDoc("[{event: test.timer, with: {cron: '{{ item.title }}'}}]"), "triggers[0].with.cron", "must be written out"},
 		{"too long", hookDoc("[{event: test.timer, with: {cron: x, note: abcdefghijklmnop}}]"), "triggers[0].with.note", "at most 10"},

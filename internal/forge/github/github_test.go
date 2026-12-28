@@ -524,6 +524,18 @@ func TestPollMapping(t *testing.T) {
 	if cs.Items[0].Subject != forge.IssueSubject(is) || cs.Items[1].Subject != forge.PullSubject(pr) || !cs.Items[1].Author.Bot {
 		t.Errorf("comment subjects = %+v / %+v", cs.Items[0], cs.Items[1])
 	}
+	g.UpdateIssue("acme/widgets", pr, func(i *forgetest.GHIssue) { i.Assignees = []string{"dave"} })
+	g.CloseIssue("acme/widgets", is, "")
+	closed, err := e.c.GetIssue(ctx, repo, is)
+	if err != nil || closed.ClosedAt.IsZero() || !issues.Items[0].ClosedAt.IsZero() {
+		t.Errorf("closed issue = %+v, %v; open one closed at %v", closed, err, issues.Items[0].ClosedAt)
+	}
+	if got, err := e.c.GetPull(ctx, repo, pr); err != nil || !slices.Equal(got.Assignees, []string{"dave"}) || !got.ClosedAt.IsZero() || !got.MergedAt.IsZero() {
+		t.Errorf("assigned pull = %+v, %v", got, err)
+	}
+	if q := pulls.Items[1]; q.MergedAt.IsZero() || !q.MergedAt.Equal(q.ClosedAt) {
+		t.Errorf("merged at %v, closed at %v", q.MergedAt, q.ClosedAt)
+	}
 	open, truncated, err := e.c.ListOpenPulls(ctx, repo)
 	if err != nil || truncated || len(open) != 1 || open[0].Number != pr {
 		t.Fatalf("open pulls = %+v, %v, %v", open, truncated, err)

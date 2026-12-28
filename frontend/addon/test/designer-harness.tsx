@@ -98,7 +98,7 @@ export function render(ui: ReactElement, routes: FakeRoutes = {}) {
 
 
 // jsdom gives d3's mousedown handler no window, so a node is picked with a bare click instead.
-export const pick = async (name: string) => {
+export const pick = async (name: string | RegExp) => {
   const node = await screen.findByRole('group', { name });
   fireEvent.click(node);
   node.focus();

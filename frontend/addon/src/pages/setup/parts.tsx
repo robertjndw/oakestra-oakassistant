@@ -25,7 +25,10 @@ export function useStepVerifier(step: SetupStep, onDone: () => void) {
       return undefined;
     }
   };
-  return { verify, pending: mutation.isPending, error: mutation.error };
+  // The backend does not check a finished step behind an unfinished one. The checklist still says done, so
+  // without this message the button would seem to do nothing.
+  const blocked = mutation.data?.status === 'blocked' && step.status !== 'blocked' ? new Error(mutation.data.message) : null;
+  return { verify, pending: mutation.isPending, error: mutation.error ?? blocked };
 }
 
 /**

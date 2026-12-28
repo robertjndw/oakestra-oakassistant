@@ -45,6 +45,8 @@ func (o Outcome) String() string {
 var (
 	// ErrInvalidRequest: the request was refused before anything was sent.
 	ErrInvalidRequest = errors.New("integrations: invalid request")
+	// ErrNotRead: the store could not read the integration; a retry may.
+	ErrNotRead = errors.New("integrations: integration not read")
 	// ErrAddressRefused: the service's address is one the guard does not
 	// allow.
 	ErrAddressRefused = errors.New("integrations: address refused")

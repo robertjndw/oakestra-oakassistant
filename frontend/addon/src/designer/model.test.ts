@@ -11,6 +11,7 @@ import {
   duplicateStep,
   formatPath,
   insertStep,
+  insertTrigger,
   listAt,
   listSteps,
   moveOnto,
@@ -20,6 +21,8 @@ import {
   referencesTo,
   removalImpact,
   removeStep,
+  removeTrigger,
+  renameOutputField,
   renameStep,
   slotAfter,
   stepAt,
@@ -442,4 +445,74 @@ describe('the built-in templates the backend writes as test data', () => {
       expect(def).toEqual(load(name));
     });
   }
+});
+
+describe('what follows a rename besides step ids', () => {
+  it('rewrites run.step when a step is renamed, and counts it as read', () => {
+    const def: WorkflowDefinition = {
+      name: 'n',
+      triggers: [],
+      steps: [{ id: 'plan', uses: 'agent.run' }],
+      finally: [
+        { id: 'a', uses: 'notify.send', if: { field: 'run.step', is: 'plan' } },
+        { id: 'b', uses: 'notify.send', if: { all: [{ field: 'run.step', in: ['plan', 'agent.run'] }, { field: 'run.outcome', is: 'plan' }] } },
+      ],
+    };
+    expect(referencesTo(def, 'plan')).toEqual(['finally[0]', 'finally[1]']);
+    const next = renameStep(def, 'steps[0]', 'draft')!;
+    expect(next.finally!.map((s) => s.if)).toEqual([{ field: 'run.step', is: 'draft' }, { all: [{ field: 'run.step', in: ['draft', 'agent.run'] }, { field: 'run.outcome', is: 'plan' }] }]);
+  });
+
+  it('renames a field an agent is asked for in its place, with what reads it', () => {
+    const def: WorkflowDefinition = {
+      name: 'n',
+      triggers: [],
+      steps: [
+        {
+          id: 'r',
+          repeat: {
+            max: 2,
+            until: { field: 'steps.look.output.ok', is: true },
+            steps: [
+              { id: 'look', uses: 'agent.run', with: { prompt: '{{ loop.previous.look.output.ok }}', output: { ok: 'boolean', ok_why: 'string' } } },
+              { id: 'say', uses: 'notify.send', with: { text: '{{ steps.look.output.ok }} {{ steps.look.output.ok_why }} {{ steps.look2.output.ok }} steps.look.output.ok' } },
+            ],
+          },
+        },
+      ],
+    };
+    const next = renameOutputField(def, 'steps[0].repeat.steps[0]', 'output', 'ok', 'good')!;
+    const [look, say] = next.steps[0]!.repeat!.steps;
+    expect(Object.entries(look!.with!.output as object)).toEqual([['good', 'boolean'], ['ok_why', 'string']]);
+    expect(look!.with!.prompt).toBe('{{ loop.previous.look.output.good }}');
+    expect(say!.with!.text).toBe('{{ steps.look.output.good }} {{ steps.look.output.ok_why }} {{ steps.look2.output.ok }} steps.look.output.ok');
+    expect(next.steps[0]!.repeat!.until).toEqual({ field: 'steps.look.output.good', is: true });
+    expect(renameOutputField(def, 'steps[0].repeat.steps[0]', 'output', 'ok', 'ok_why')).toBeUndefined();
+  });
+});
+
+describe('the run defaults when the triggers change kind', () => {
+  const repository = { repository: { repositories: [], events: [] } };
+  const schedule = { event: 'schedule.due' };
+  const withRuns = (triggers: WorkflowDefinition['triggers'], once_per?: string, if_running?: string): WorkflowDefinition => ({ name: 'n', triggers, ...(once_per ? { once_per } : {}), ...(if_running ? { if_running } : {}), steps: [] });
+  const swap = (def: WorkflowDefinition, to: WorkflowDefinition['triggers'][number]) => {
+    const { once_per, if_running } = insertTrigger(removeTrigger(def, 0)!, 0, to)!;
+    return [once_per, if_running];
+  };
+
+  it('drops the defaults of the old kind, both ways', () => {
+    expect(swap(withRuns([repository], 'item', 'skip'), schedule)).toEqual([undefined, undefined]);
+    expect(swap(withRuns([schedule], 'event', 'allow'), repository)).toEqual([undefined, undefined]);
+  });
+
+  it('keeps what the author chose, but not a once_per that needs an item', () => {
+    expect(swap(withRuns([repository], 'head', 'replace'), schedule)).toEqual([undefined, 'replace']);
+    expect(swap(withRuns([schedule], 'event', 'skip'), repository)).toEqual(['event', 'skip']);
+  });
+
+  it('leaves both alone when the same kind comes back or another trigger joins', () => {
+    expect(swap(withRuns([repository], 'item', 'skip'), repository)).toEqual(['item', 'skip']);
+    expect(swap(withRuns([schedule], 'event', 'allow'), schedule)).toEqual(['event', 'allow']);
+    expect(insertTrigger(withRuns([repository], 'item', 'skip'), 1, repository)).toMatchObject({ once_per: 'item', if_running: 'skip' });
+  });
 });

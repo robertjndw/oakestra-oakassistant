@@ -106,7 +106,7 @@ func run() error {
 	// manager before anything runs.
 	eng := engine.New(engine.Options{DB: db, Jobs: jobMgr, Repos: forges, Forges: factory, Steps: reg,
 		Triggers: trigs, Box: box, Integrations: blocks.Integrations(integrationStore, integrationClient),
-		Decider: decider.New(decider.Options{Endpoints: endpoints, Logger: logger}), Logger: logger})
+		Decider: decider.New(decider.Options{Endpoints: endpoints, Logger: logger}), RunURL: cfg.RunURL, Logger: logger})
 	// Schedules fire from their own loop; a save that moves a due time
 	// wakes it. Webhooks are served on the public listener below.
 	sched := schedule.NewRunner(eng.TriggerHost(), logger)

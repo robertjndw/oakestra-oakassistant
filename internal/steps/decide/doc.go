@@ -12,9 +12,9 @@
 // item.comments, read through the run's forge with caps like the agent
 // step's, the assistant's own comments left out), then the about input
 // (templated values, anything that is not text as JSON). A run without an
-// item fetches no context and, when about is empty, uses the run's event,
-// as an ask condition does. The whole is capped at MaxSubject; the step's
-// note says what was cut or ignored.
+// item fetches no context and, when about renders to nothing, uses the
+// run's event, as an ask condition does. The whole is capped at MaxSubject;
+// the step's note says what was cut or ignored.
 //
 // The step writes nothing, so it saves no claim: asking again after a
 // crash only costs a model call, and a dry run decides like a real one.
