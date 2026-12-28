@@ -1,13 +1,12 @@
 import { createFakeBackend, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen } from '@testing-library/react';
 import { Route, Routes, useLocation } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { jobDetail } from '../test/fixtures';
 import { ConnectionsRedirect, JobRedirect, JobsRedirect, ModelsRedirect, RepositoriesRedirect, RepositoryRedirect } from './redirects';
 
-const base = `/addons/${ADDON_ID}`;
+const base = '/addons/test-addon';
 
 function Where() {
   const { pathname, search, hash } = useLocation();
@@ -26,7 +25,7 @@ function open(address: string, routes: Parameters<typeof createFakeBackend>[0] =
       <Route path={`${base}/llm-endpoints`} element={<ModelsRedirect />} />
       <Route path="*" element={<Where />} />
     </Routes>,
-    { addon: { addonId: ADDON_ID }, backend: createFakeBackend(routes), route: address },
+    { backend: createFakeBackend(routes), route: address },
   );
 }
 

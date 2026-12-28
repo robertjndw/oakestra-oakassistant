@@ -1,13 +1,12 @@
 import {
-  addonQueryKey,
   describeError,
   type AddonClient,
   useAddonClient,
   useAddonMutation,
+  useAddonQueryKey,
 } from '@oakestra/dashboard-sdk';
 import { keepPreviousData, type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 
 import type {
   AssistReply,
@@ -201,9 +200,6 @@ export function useClient(): Client {
   return useMemo(() => createClient(json), [json]);
 }
 
-// The shell and all addons share one QueryClient, so the addon id keeps the keys apart.
-const key = (...parts: string[]) => addonQueryKey(ADDON_ID, ...parts);
-
 const POLL_MS = 10_000;
 const ACTIVE_JOB_POLL_MS = 3_000;
 
@@ -212,6 +208,7 @@ export const isActiveJob = (state: string) => ACTIVE_STATES.has(state);
 
 export const useMe = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('me'),
     queryFn: ({ signal }) => client.me(signal),
@@ -224,6 +221,7 @@ export const useIsAdmin = (): boolean => useMe().data?.admin ?? false;
 
 export const useSetup = (options: { enabled?: boolean; retryOnMount?: boolean } = {}) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('setup'),
     queryFn: ({ signal }) => client.setup(signal),
@@ -236,6 +234,7 @@ export const useSetup = (options: { enabled?: boolean; retryOnMount?: boolean } 
 // The registry only changes with a backend release.
 export const usePlatforms = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('platforms'),
     queryFn: ({ signal }) => client.platforms(signal),
@@ -245,6 +244,7 @@ export const usePlatforms = () => {
 
 export const useConnections = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({ queryKey: key('connections'), queryFn: ({ signal }) => client.connections(signal) });
 };
 
@@ -254,6 +254,7 @@ export const useConnections = () => {
  */
 export const useDiscovery = (connectionId: string | undefined, enabled: boolean) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('discovery', connectionId ?? ''),
     queryFn: () => client.syncConnection(connectionId as string),
@@ -266,6 +267,7 @@ export const useDiscovery = (connectionId: string | undefined, enabled: boolean)
 
 export const useRepositories = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('repositories'),
     queryFn: ({ signal }) => client.repositories(signal),
@@ -276,6 +278,7 @@ export const useRepositories = () => {
 /** One repository out of the polled list, `null` when there is none with this id. */
 export const useRepository = (id: string | undefined) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('repositories'),
     queryFn: ({ signal }) => client.repositories(signal),
@@ -286,6 +289,7 @@ export const useRepository = (id: string | undefined) => {
 
 export const useLLMEndpoints = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('llm-endpoints'),
     queryFn: ({ signal }) => client.llmEndpoints(signal),
@@ -294,6 +298,7 @@ export const useLLMEndpoints = () => {
 
 export const useIntegrations = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('integrations'),
     queryFn: ({ signal }) => client.integrations(signal),
@@ -307,6 +312,7 @@ export const isLiveRun = (state: string) => ACTIVE_RUN_STATES.has(state);
 /** Pass `poll: false` to fetch the list without refreshing it on a timer. */
 export const useRuns = (filter: RunFilter = {}, { poll = true }: { poll?: boolean } = {}) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('runs', filter.repositoryId ?? '', filter.workflowId ?? '', filter.state ?? '', String(filter.limit ?? '')),
     queryFn: ({ signal }) => client.runs(filter, signal),
@@ -317,6 +323,7 @@ export const useRuns = (filter: RunFilter = {}, { poll = true }: { poll?: boolea
 
 export const useRun = (id: string | undefined) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('run', id ?? ''),
     queryFn: ({ signal }) => client.run(id as string, signal),
@@ -334,16 +341,19 @@ export const useRun = (id: string | undefined) => {
 // The templates only change with a backend release.
 export const useWorkflowTemplates = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({ queryKey: key('workflow-templates'), queryFn: ({ signal }) => client.workflowTemplates(signal), staleTime: Infinity });
 };
 
 export const useWorkflowCatalog = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({ queryKey: key('workflow-catalog'), queryFn: ({ signal }) => client.workflowCatalog(signal), staleTime: Infinity });
 };
 
 export const useWorkflows = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('workflows'),
     queryFn: ({ signal }) => client.workflows(signal),
@@ -354,6 +364,7 @@ export const useWorkflows = () => {
 /** One workflow by id. Not polled: the mutations that change it refresh it. */
 export const useWorkflow = (id: string | undefined) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('workflow', id ?? ''),
     queryFn: ({ signal }) => client.workflow(id as string, signal),
@@ -363,6 +374,7 @@ export const useWorkflow = (id: string | undefined) => {
 
 export const useWorkflowVersions = (id: string | undefined) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('workflow-versions', id ?? ''),
     queryFn: ({ signal }) => client.workflowVersions(id as string, signal),
@@ -373,6 +385,7 @@ export const useWorkflowVersions = (id: string | undefined) => {
 /** One version of a workflow, also of a deleted one: what a run pinned. Versions never change, so it is never refetched. */
 export const useWorkflowVersion = (id: string | undefined, version: number | undefined) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('workflow-version', id ?? '', String(version ?? '')),
     queryFn: ({ signal }) => client.workflowVersion(id as string, version as number, signal),
@@ -384,6 +397,7 @@ export const useWorkflowVersion = (id: string | undefined, version: number | und
 /** The YAML of one version. Not refetched on focus, so the text and the version it was read at stay a pair. */
 export const useWorkflowExport = (id: string | undefined, version?: number) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('workflow-export', id ?? '', String(version ?? 'current')),
     queryFn: ({ signal }) => client.exportWorkflow(id as string, version, signal),
@@ -399,6 +413,7 @@ export const useWorkflowExport = (id: string | undefined, version?: number) => {
  */
 export const useBackfillPlan = (workflowId: string, repositoryId: string, enabled: boolean) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('backfill', workflowId, repositoryId),
     queryFn: ({ signal }) => client.backfillPlan(workflowId, repositoryId, signal),
@@ -413,6 +428,7 @@ export const useBackfillPlan = (workflowId: string, repositoryId: string, enable
 /** Outcomes are checked once a day at most, so there is no polling and no refetch on focus. */
 export const useWorkflowOutcomes = (workflowId: string, repositoryId: string, days: number) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('outcomes', workflowId, repositoryId, String(days)),
     queryFn: ({ signal }) => client.workflowOutcomes(workflowId, repositoryId, days, signal),
@@ -426,6 +442,7 @@ export const useWorkflowOutcomes = (workflowId: string, repositoryId: string, da
 /** `poll: false` reads the record once, for a summary that does not follow a live step. */
 export const useJob = (id: string | undefined, { poll = true }: { poll?: boolean } = {}) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('job', id ?? ''),
     queryFn: ({ signal }) => client.job(id as string, signal),
@@ -441,6 +458,7 @@ export const useJob = (id: string | undefined, { poll = true }: { poll?: boolean
 
 export const useSettings = () => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({ queryKey: key('settings'), queryFn: ({ signal }) => client.settings(signal) });
 };
 
@@ -459,6 +477,7 @@ function useApiMutation<V, R>(
   },
 ) {
   const client = useClient();
+  const key = useAddonQueryKey();
   const keys: QueryKey[] = [...options.invalidate, 'setup'].map((part) => key(part));
   return useAddonMutation({
     mutationFn: (variables: V) => run(client, variables),
@@ -549,6 +568,7 @@ export const useSaveLLMEndpoint = () =>
  */
 export const useEndpointModels = (endpoint: LLMEndpoint | undefined, enabled: boolean) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('models', endpoint?.id ?? '', endpoint?.base_url ?? ''),
     queryFn: () => client.probeModels({ base_url: endpoint?.base_url ?? '', endpoint_id: endpoint?.id }),
@@ -618,6 +638,7 @@ export const useVerifyDecision = () =>
  */
 export const useRepositoryLabels = (repositoryId: string | undefined, enabled = true) => {
   const client = useClient();
+  const key = useAddonQueryKey();
   return useQuery({
     queryKey: key('labels', repositoryId ?? ''),
     queryFn: ({ signal }) => client.repositoryLabels(repositoryId ?? '', signal),
@@ -695,6 +716,7 @@ export function fieldProblemsOf(error: unknown): FieldProblem[] {
 export function useSetTriggerSecret() {
   const client = useClient();
   const queryClient = useQueryClient();
+  const key = useAddonQueryKey();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const set = async (workflowId: string, triggerKey: string, secret: string): Promise<boolean> => {
@@ -748,6 +770,7 @@ export const useAnswerRun = () =>
 /** Fetches a run again, for when an action on it found it changed. */
 export function useRefreshRun() {
   const queryClient = useQueryClient();
+  const key = useAddonQueryKey();
   return (id: string) => queryClient.invalidateQueries({ queryKey: key('run', id) });
 }
 

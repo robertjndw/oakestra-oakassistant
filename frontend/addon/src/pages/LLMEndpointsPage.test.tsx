@@ -1,8 +1,6 @@
 import { createFakeBackend, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { TooltipProvider } from '@oakestra/ui';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { adminMe, endpoint, setupFixture } from '../../test/fixtures';
@@ -24,10 +22,8 @@ describe('LLMEndpointsPage, saving a model server whose check cannot run', () =>
       },
     });
     renderInHost(
-      <TooltipProvider>
-        <LLMEndpointsPage />
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend },
+      <LLMEndpointsPage />,
+      { backend },
     );
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Add model server' }));

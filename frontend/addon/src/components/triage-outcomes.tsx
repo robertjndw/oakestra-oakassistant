@@ -246,7 +246,7 @@ export function TriageOutcomesSection({
           {repositories.length > 1 ? (
             <OptionSelect
               className="oas:w-48"
-              aria-label="Repository of the results"
+              label="Repository of the results"
               value={repositoryId}
               options={repositories.map((r) => ({ value: r.id, label: r.full_name }))}
               onValueChange={setPicked}

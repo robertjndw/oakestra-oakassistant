@@ -298,7 +298,7 @@ export function DecisionModelDialog({
                     <OptionSelect
                       id="decision-endpoint"
                       className="oas:w-full"
-                      aria-label="Model server"
+                      label="Model server"
                       value={endpointId}
                       options={endpoints.map((e) => ({ value: e.id, label: `${e.name} (${e.base_url})` }))}
                       placeholder="Choose a model server"
@@ -375,7 +375,7 @@ export function DecisionModelDialog({
               />
               {source === 'new' ? (
                 <DisabledReason className="oas:w-fit" reason={validAddress ? undefined : 'Enter the address first.'}>
-                  <Button type="button" variant="outline" size="sm" className="oas:w-fit" onClick={loadNew} disabled={!validAddress} loading={probe.isPending}>
+                  <Button type="button" variant="outline" size="sm" className="oas:w-fit" onClick={loadNew} disabled={!validAddress} pending={probe.isPending}>
                     <RefreshCwIcon aria-hidden />
                     Load models
                   </Button>

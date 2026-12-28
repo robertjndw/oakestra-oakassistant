@@ -1,10 +1,6 @@
 import { createFakeBackend, json, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
@@ -12,10 +8,6 @@ import { adminMe, backfillPlan, connection, githubPlatform, repository, run, run
 import type { Repository, Workflow } from '../api';
 import { RunItemLessDialog } from './run-itemless-form';
 import { RunNowDialog } from './run-now-dialog';
-
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
 
 const SWITCHED_OFF = 'The workflow is switched off, so only a dry run can start.';
 const NOTHING_WRITTEN = 'Nothing is written. You only see what would have been done.';
@@ -34,10 +26,8 @@ function renderDialog(ui: React.ReactElement, routes: FakeRoutes = {}) {
     ...routes,
   });
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>{ui}</PageChromeProvider>
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/x`, route: `/addons/${ADDON_ID}/x` },
+    ui,
+    { backend, path: '/addons/test-addon/x', route: '/addons/test-addon/x' },
   );
   const calls = (method: string, path: string) => backend.calls.filter((c) => c.method === method && c.path.split('?')[0] === path);
   return { ...host, backend, calls, user: userEvent.setup() };

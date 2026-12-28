@@ -1,8 +1,7 @@
 import { createFakeBackend, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { Button, TooltipProvider } from '@oakestra/ui';
+import { Button } from '@oakestra/ui';
 import { fireEvent, screen } from '@testing-library/react';
 import { type ComponentProps, type ReactElement, useState } from 'react';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { beforeAll, vi } from 'vitest';
 
 import Designer from '../src/designer/designer';
@@ -61,7 +60,7 @@ export function Harness({
   };
   // The editor around the designer owns these buttons; the harness stands in for it.
   return (
-    <TooltipProvider>
+    <>
       <Button type="button" disabled={past.length === 0} onClick={undo}>
         Undo
       </Button>
@@ -86,14 +85,14 @@ export function Harness({
           onChange?.(next);
         }}
       />
-    </TooltipProvider>
+    </>
   );
 }
 
 /** The designer reads repositories, accounts and integrations for its forms, so it needs a host; `routes` replace the empty answers. */
 export function render(ui: ReactElement, routes: FakeRoutes = {}) {
   const backend = createFakeBackend({ 'GET /v1/repositories': () => [], 'GET /v1/connections': () => [], 'GET /v1/integrations': () => [], 'GET /v1/workflows': () => [], ...routes });
-  return { ...renderInHost(ui, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' }), backend };
+  return { ...renderInHost(ui, { backend, path: '/', route: '/' }), backend };
 }
 
 

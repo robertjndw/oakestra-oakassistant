@@ -1,7 +1,6 @@
 import { createFakeBackend, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Platform } from '../api';
@@ -16,7 +15,7 @@ function setup(platforms: Platform[], props: Partial<React.ComponentProps<typeof
     ...routes,
   });
   const onSaved = vi.fn();
-  renderInHost(<ConnectionForm idPrefix="t" onSaved={onSaved} submitLabel="Save and check" {...props} />, { addon: { addonId: ADDON_ID }, backend });
+  renderInHost(<ConnectionForm idPrefix="t" onSaved={onSaved} submitLabel="Save and check" {...props} />, { backend });
   const bodies = () => backend.calls.filter((c) => c.method === 'POST' && c.path === '/v1/connections').map((c) => c.body);
   return { backend, onSaved, bodies, user: userEvent.setup() };
 }

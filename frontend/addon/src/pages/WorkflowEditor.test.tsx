@@ -1,10 +1,6 @@
 import { createFakeBackend, deferred, json, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
@@ -14,10 +10,6 @@ import type { WorkflowDefinition } from '../api';
 import { WorkflowPage } from './WorkflowPage';
 
 stubFlowDom();
-
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
 
 const YAML = 'name: Review\ntriggers:\n  - command: review\n';
 const base = (): WorkflowDefinition => ({
@@ -45,12 +37,8 @@ function open(routes: FakeRoutes = {}, { admin = true }: { admin?: boolean } = {
     ...routes,
   });
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>
-        <WorkflowPage />
-      </PageChromeProvider>
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/workflows/:workflowId`, route: `/addons/${ADDON_ID}/workflows/w2?tab=workflow` },
+    <WorkflowPage />,
+    { backend, path: '/addons/test-addon/workflows/:workflowId', route: '/addons/test-addon/workflows/w2?tab=workflow' },
   );
   const calls = (method: string, path: string) => backend.calls.filter((c) => c.method === method && c.path.split('?')[0] === path);
   return { ...host, backend, calls, user: userEvent.setup() };

@@ -117,7 +117,7 @@ function TestDialog({ integration, onClose }: { integration: Integration; onClos
           <Button variant="outline" onClick={onClose}>
             Close
           </Button>
-          <Button onClick={() => test.mutate({ id: integration.id, path: chat ? undefined : path.trim() })} loading={test.isPending}>
+          <Button onClick={() => test.mutate({ id: integration.id, path: chat ? undefined : path.trim() })} pending={test.isPending}>
             <PlayIcon aria-hidden /> {chat ? 'Post a test message' : 'Run test'}
           </Button>
         </DialogFooter>

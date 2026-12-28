@@ -1,13 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { createFakeBackend, type FakeBackend, type FakeCall, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
+import { createFakeBackend, createMemoryPreferenceStore, type FakeBackend, type FakeCall, type FakeRoutes, json, preferenceKey, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor, within } from '@testing-library/react';
-import { createMemoryPreferenceStore, preferenceKey } from '@oakestra/dashboard-sdk';
-import { TooltipProvider } from '@oakestra/ui';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -37,15 +34,13 @@ import { StepPage } from './StepPage';
 
 // The shell provides the tooltip provider (DisabledReason needs one); the test host does not.
 const render = (ui: React.ReactElement, backend: FakeBackend) =>
-  renderInHost(<TooltipProvider>{ui}</TooltipProvider>, { addon: { addonId: ADDON_ID }, backend });
+  renderInHost(ui, { backend });
 
 /** The detail of one step at its own URL below its run, so `useParams()` has both ids. */
 const renderStep = (backend: FakeBackend, id = 'j1', runId = 'run1') =>
   renderInHost(
-    <TooltipProvider>
-      <StepPage />
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/runs/:runId/jobs/:jobId`, route: `/addons/${ADDON_ID}/runs/${runId}/jobs/${id}` },
+    <StepPage />,
+    { backend, path: '/addons/test-addon/runs/:runId/jobs/:jobId', route: `/addons/test-addon/runs/${runId}/jobs/${id}` },
   );
 
 /** Waits until the checklist was read again after the step's verification. */
@@ -76,7 +71,7 @@ const createBackend = (routes: FakeRoutes) => {
 const errorResponse = (status: number, code: string, message: string) => json({ error: { code, message } }, { status });
 
 // The definition's route types are a union of literal shapes; the tests only read these fields.
-const routes = [...addon.routes] as { path?: string; roles?: readonly string[]; children?: { path?: string; children?: { path?: string }[] }[] }[];
+const routes = [...(addon.routes ?? [])] as { path?: string; roles?: readonly string[]; children?: { path?: string; children?: { path?: string }[] }[] }[];
 
 /** The routes every page reads. */
 const common = (admin = true) => ({
@@ -381,11 +376,11 @@ describe('SetupPage', () => {
       },
     });
     renderInHost(
-      <TooltipProvider>
+      <>
         <SetupPage />
         <Search />
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/setup`, route: `/addons/${ADDON_ID}/setup?code=c0de&state=return-1&tab=x` },
+      </>,
+      { backend, path: '/addons/test-addon/setup', route: '/addons/test-addon/setup?code=c0de&state=return-1&tab=x' },
     );
 
     await settled(made);
@@ -408,11 +403,11 @@ describe('SetupPage', () => {
     });
     const user = userEvent.setup();
     renderInHost(
-      <TooltipProvider>
+      <>
         <SetupPage />
         <Search />
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/setup`, route: `/addons/${ADDON_ID}/setup?code=c0de&state=return-2` },
+      </>,
+      { backend, path: '/addons/test-addon/setup', route: '/addons/test-addon/setup?code=c0de&state=return-2' },
     );
 
     expect(await screen.findByText(/could not fetch its key/)).toBeTruthy();
@@ -525,7 +520,7 @@ describe('SetupPage', () => {
     });
     render(<SetupPage />, backend);
     expect(await screen.findByText(/Start a dry run from the workflow's page/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Nightly report' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows/w5`);
+    expect(screen.getByRole('link', { name: 'Nightly report' }).getAttribute('href')).toBe('/addons/test-addon/workflows/w5');
     expect(screen.queryByRole('button', { name: 'Run test' })).toBeNull();
   });
 
@@ -536,8 +531,8 @@ describe('SetupPage', () => {
     });
     render(<SetupPage />, backend);
     expect(await screen.findByRole('button', { name: /Switch on a first workflow/, expanded: true })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Open the workflows' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows`);
-    expect(screen.getByRole('link', { name: 'Create a workflow' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows/new`);
+    expect(screen.getByRole('link', { name: 'Open the workflows' }).getAttribute('href')).toBe('/addons/test-addon/workflows');
+    expect(screen.getByRole('link', { name: 'Create a workflow' }).getAttribute('href')).toBe('/addons/test-addon/workflows/new');
     expect(screen.queryByRole('button', { name: /Add a repository/ })).toBeNull();
   });
 
@@ -559,14 +554,12 @@ describe('SetupPage', () => {
     const { backend } = createBackend({ ...common(), 'GET /v1/setup': () => setupFixture(all) });
     const preferences = createMemoryPreferenceStore();
     renderInHost(
-      <TooltipProvider>
-        <SetupPage />
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } },
+      <SetupPage />,
+      { backend, preferences, user: { username: 'admin' } },
     );
     expect(await screen.findByText('Setup is complete')).toBeTruthy();
     expect(screen.getByText('5/5 steps done')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Go to the workflows' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/workflows`);
+    expect(screen.getByRole('link', { name: 'Go to the workflows' }).getAttribute('href')).toBe('/addons/test-addon/workflows');
     expect(screen.queryAllByRole('button', { expanded: true })).toHaveLength(0);
   });
 });
@@ -673,7 +666,7 @@ describe('StepPage', () => {
     });
     renderStep(backend, 'gone');
     expect(await screen.findByText('Step not found')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Back to the run' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/runs/run1`);
+    expect(screen.getByRole('link', { name: 'Back to the run' }).getAttribute('href')).toBe('/addons/test-addon/runs/run1');
   });
 
   it('shows the plain error of a failed step and offers no retry, only the way back to the run', async () => {
@@ -704,7 +697,7 @@ describe('StepPage', () => {
     expect(screen.queryByRole('heading', { level: 1, name: 'review' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel step' })).toBeNull();
     expect(screen.queryByText(/Pull request review/)).toBeNull();
-    expect(screen.getByRole('link', { name: 'Back to the run' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/runs/run1`);
+    expect(screen.getByRole('link', { name: 'Back to the run' }).getAttribute('href')).toBe('/addons/test-addon/runs/run1');
   });
 
   it('words a stopped step as a step, and never as a job', async () => {
@@ -792,10 +785,8 @@ describe('StepPage', () => {
 /** One account's page at its own URL, so `useParams()` has the id. */
 const renderAccount = (backend: FakeBackend, id = 'c1') =>
   renderInHost(
-    <TooltipProvider>
-      <AccountPage />
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/integrations/accounts/:connectionId`, route: `/addons/${ADDON_ID}/integrations/accounts/${id}` },
+    <AccountPage />,
+    { backend, path: '/addons/test-addon/integrations/accounts/:connectionId', route: `/addons/test-addon/integrations/accounts/${id}` },
   );
 
 describe('AccountPage', () => {
@@ -819,7 +810,7 @@ describe('AccountPage', () => {
     const { backend } = createBackend(routesFor());
     renderAccount(backend);
     const list = within(await screen.findByRole('list', { name: 'Repositories in use' }));
-    expect(list.getByRole('link', { name: 'oakestra/oakestra' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/integrations/repositories/r1`);
+    expect(list.getByRole('link', { name: 'oakestra/oakestra' }).getAttribute('href')).toBe('/addons/test-addon/integrations/repositories/r1');
     expect(list.queryByText('other/elsewhere')).toBeNull();
     expect(list.getByText('1 workflow')).toBeTruthy();
   });
@@ -889,7 +880,7 @@ describe('AccountPage', () => {
     const { backend } = createBackend(routesFor());
     renderAccount(backend, 'gone');
     expect(await screen.findByText('Account not found')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Back to integrations' }).getAttribute('href')).toBe(`/addons/${ADDON_ID}/integrations`);
+    expect(screen.getByRole('link', { name: 'Back to integrations' }).getAttribute('href')).toBe('/addons/test-addon/integrations');
   });
 
   it('is read-only for a non-admin', async () => {
@@ -1108,17 +1099,15 @@ describe('optional setup step', () => {
     const user = userEvent.setup();
     const preferences = createMemoryPreferenceStore();
     renderInHost(
-      <TooltipProvider>
-        <SetupPage />
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } },
+      <SetupPage />,
+      { backend, preferences, user: { username: 'admin' } },
     );
     expect(await screen.findByText('Setup is complete')).toBeTruthy();
     expect(screen.getByText('5/5 steps done')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /Add a decision model/ }));
     expect(screen.getByRole('button', { name: 'Set up decision model' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Skip for now' }));
-    expect(preferences.get(preferenceKey('admin', ADDON_ID, 'setup.skipped.decision_model'))).toBe('true');
+    expect(preferences.get(preferenceKey('admin', 'test-addon', 'setup.skipped.decision_model'))).toBe('true');
     expect(screen.getByRole('button', { name: /Add a decision model/ }).getAttribute('aria-expanded')).toBe('false');
   });
 });

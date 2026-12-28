@@ -333,7 +333,7 @@ export function RunPage() {
         ) : undefined
       }
       fallbackTitle={run ? subjectName(run.item, run.workflow_name) : 'Run'}
-      pending={query.isPending}
+      loading={query.isPending}
       description={run ? `${run.workflow_name}, started ${startedByText(run, names.event)}` : undefined}
       meta={
         run ? (
@@ -355,7 +355,7 @@ export function RunPage() {
             ) : null}
             {admin && canRetry(run) ? (
               <DisabledReason reason={deleted ? 'The workflow was deleted.' : undefined}>
-                <Button type="button" variant="outline" onClick={() => retry.mutate(run.id)} loading={retry.isPending} disabled={deleted}>
+                <Button type="button" variant="outline" onClick={() => retry.mutate(run.id)} pending={retry.isPending} disabled={deleted}>
                   <RotateCcwIcon aria-hidden /> Retry run
                 </Button>
               </DisabledReason>

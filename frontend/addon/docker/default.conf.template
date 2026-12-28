@@ -15,14 +15,9 @@ server {
     # entrypoint when NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1.
     resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
 
-    # These keep their names across releases. If browsers cached them, the shell would keep
-    # loading the previous addon version after an upgrade.
+    # Never cached: it points to the hashed files, so a stale copy would load the old addon after an
+    # upgrade.
     location = /mf-manifest.json {
-        add_header Cache-Control "no-cache" always;
-        add_header X-Content-Type-Options "nosniff" always;
-    }
-
-    location = /remoteEntry.js {
         add_header Cache-Control "no-cache" always;
         add_header X-Content-Type-Options "nosniff" always;
     }

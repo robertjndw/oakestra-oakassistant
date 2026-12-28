@@ -13,8 +13,8 @@ import { RUN_STATE_LABELS } from '../lib';
 const searchValue = (run: Run) => `${run.item?.title ?? ''} ${run.item ? `#${run.item.number}` : ''} ${run.workflow_name}`;
 
 const SORT_OPTIONS: readonly DataListSortOption<Run>[] = [
-  { id: 'newest', label: 'Newest', value: (run) => run.created_at, desc: true },
-  { id: 'updated', label: 'Last change', value: (run) => run.updated_at, desc: true },
+  { value: 'newest', label: 'Newest', sortValue: (run) => run.created_at, desc: true },
+  { value: 'updated', label: 'Last change', sortValue: (run) => run.updated_at, desc: true },
 ];
 
 const ALL = '__all';
@@ -54,27 +54,27 @@ export function RunsPage() {
     <Inline gap="sm">
       <OptionSelect
         className="oas:w-48"
-        aria-label="Filter by repository"
+        label="Filter by repository"
         value={repositoryId}
         options={[{ value: ALL, label: 'All repositories' }, ...(repositories.data ?? []).map((r) => ({ value: r.id, label: r.full_name }))]}
         onValueChange={setFilter('repository')}
       />
       <OptionSelect
         className="oas:w-48"
-        aria-label="Filter by workflow"
+        label="Filter by workflow"
         value={workflowId}
         options={[{ value: ALL, label: 'All workflows' }, ...(workflows.data ?? []).map((w) => ({ value: w.id, label: w.name }))]}
         onValueChange={setFilter('workflow')}
       />
       <OptionSelect
         className="oas:w-36"
-        aria-label="Filter by state"
+        label="Filter by state"
         value={state}
         options={[{ value: ALL, label: 'All states' }, ...Object.entries(RUN_STATE_LABELS).map(([value, label]) => ({ value, label }))]}
         onValueChange={setFilter('state')}
       />
       {/* The list polls by itself; this is for when someone does not want to wait. */}
-      <Button variant="ghost" size="icon" aria-label="Refresh" title="Refresh" onClick={() => void query.refetch()} loading={query.isFetching}>
+      <Button variant="ghost" size="icon" aria-label="Refresh" title="Refresh" onClick={() => void query.refetch()} pending={query.isFetching}>
         <RefreshCwIcon aria-hidden />
       </Button>
     </Inline>

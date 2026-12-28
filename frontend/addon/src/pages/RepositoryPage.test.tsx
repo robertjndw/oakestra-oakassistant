@@ -1,20 +1,12 @@
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { createFakeBackend, json, renderInHost, type FakeRoutes } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink, Route, Routes, useLocation } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
+import { Route, Routes, useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import type { Repository } from '../api';
 import { adminMe, connection, endpoint, githubPlatform, memberMe, repository, setupFixture } from '../../test/fixtures';
 import { RepositoryPage } from './RepositoryPage';
-
-// The test host lends no router link to page components (the shell does), so page links get one here.
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
 
 function renderRepository(routes: FakeRoutes, { admin = true }: { admin?: boolean } = {}) {
   const backend = createFakeBackend({
@@ -28,16 +20,11 @@ function renderRepository(routes: FakeRoutes, { admin = true }: { admin?: boolea
   });
   const host = renderInHost(
     // The shell provides the tooltip provider; the test host does not.
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>
-        <RepositoryPage />
-      </PageChromeProvider>
-    </TooltipProvider>,
+    <RepositoryPage />,
     {
-      addon: { addonId: ADDON_ID },
       backend,
-      path: `/addons/${ADDON_ID}/integrations/repositories/:repositoryId`,
-      route: `/addons/${ADDON_ID}/integrations/repositories/r1`,
+      path: '/addons/test-addon/integrations/repositories/:repositoryId',
+      route: '/addons/test-addon/integrations/repositories/r1',
     },
   );
   const patches = () => backend.calls.filter((c) => c.method === 'PATCH' && c.path === '/v1/repositories/r1');
@@ -66,16 +53,16 @@ describe('RepositoryPage', () => {
   it('says so when there is no repository with this id', async () => {
     renderRepository({ 'GET /v1/repositories': () => [] });
     expect(await screen.findByText('Repository not found')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to integrations' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations`);
+    expect(screen.getByRole('link', { name: 'Back to integrations' })).toHaveAttribute('href', '/addons/test-addon/integrations');
   });
 
   it('shows its status with a link to the account, and the workflows that use it as plain links', async () => {
     renderRepository(withRepository({ workflows: [{ id: 'w1', name: 'Pull request review', enabled: true }, { id: 'w2', name: 'Issue triage', enabled: false }] }));
     const health = within(await section('Status'));
     expect(health.getByText('Working')).toBeInTheDocument();
-    expect(await health.findByRole('link', { name: 'GitHub App' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/accounts/c1`);
+    expect(await health.findByRole('link', { name: 'GitHub App' })).toHaveAttribute('href', '/addons/test-addon/integrations/accounts/c1');
     const used = within(await screen.findByRole('list', { name: 'Workflows that use this repository' }));
-    expect(used.getByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', `/addons/${ADDON_ID}/workflows/w1`);
+    expect(used.getByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', '/addons/test-addon/workflows/w1');
     expect(used.getByText('Off')).toBeInTheDocument();
   });
 
@@ -94,7 +81,7 @@ describe('RepositoryPage', () => {
 
   it('links to its runs', async () => {
     renderRepository(withRepository());
-    expect(await screen.findByRole('link', { name: 'View runs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs?repository=r1`);
+    expect(await screen.findByRole('link', { name: 'View runs' })).toHaveAttribute('href', '/addons/test-addon/runs?repository=r1');
   });
 
   it('shows its own settings, with the placement collapsed and the reproduction commands until it is switched on', async () => {
@@ -204,15 +191,11 @@ describe('RepositoryPage, removing the repository', () => {
       ...routes,
     });
     renderInHost(
-      <TooltipProvider>
-        <PageChromeProvider Link={RouterLink}>
-          <Routes>
-            <Route path="integrations/repositories/:repositoryId" element={<RepositoryPage />} />
-            <Route path="*" element={<Elsewhere />} />
-          </Routes>
-        </PageChromeProvider>
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/*`, route: `/addons/${ADDON_ID}/integrations/repositories/r1` },
+      <Routes>
+        <Route path="integrations/repositories/:repositoryId" element={<RepositoryPage />} />
+        <Route path="*" element={<Elsewhere />} />
+      </Routes>,
+      { backend, path: '/addons/test-addon/*', route: '/addons/test-addon/integrations/repositories/r1' },
     );
     return { backend, user: userEvent.setup() };
   }
@@ -232,7 +215,7 @@ describe('RepositoryPage, removing the repository', () => {
     expect(dialog.getByText(/taken out of the Repository trigger of 2 workflows \(Pull request review, Issue triage\)/)).toBeInTheDocument();
     expect(dialog.queryByText(/adds it again/)).toBeNull();
     await user.click(dialog.getByRole('button', { name: 'Remove repository' }));
-    expect(await screen.findByLabelText('Location')).toHaveTextContent(`/addons/${ADDON_ID}/integrations/accounts/c1`);
+    expect(await screen.findByLabelText('Location')).toHaveTextContent('/addons/test-addon/integrations/accounts/c1');
     expect(backend.calls.filter((c) => c.method === 'DELETE')).toHaveLength(1);
   });
 

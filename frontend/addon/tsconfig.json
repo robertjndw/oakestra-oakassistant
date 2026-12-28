@@ -22,7 +22,6 @@
     "types": [
       "vite/client",
       "node",
-      "@oakestra/dashboard-sdk/vite/client",
       "@testing-library/jest-dom/vitest"
     ]
   },

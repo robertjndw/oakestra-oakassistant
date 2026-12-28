@@ -228,7 +228,7 @@ export function InputControl({
     return row(
       <OptionSelect
         id={id}
-        aria-label={words}
+        label={words}
         disabled={readOnly}
         value={(value as string | undefined) ?? ''}
         options={(input.enum ?? []).map((v) => ({ value: v, label: v }))}

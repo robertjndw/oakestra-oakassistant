@@ -94,7 +94,7 @@ export function WorkflowCallInputs({
       <FieldRow label="Workflow" htmlFor={`${idPrefix}-workflow`} description="The workflow to start. It needs a Form trigger; its form says which values it takes." error={fieldProblem(placed, 'with.workflow')}>
         <OptionSelect
           id={`${idPrefix}-workflow`}
-          aria-label="Workflow"
+          label="Workflow"
           disabled={readOnly || options.length === 0}
           value={target}
           options={options}

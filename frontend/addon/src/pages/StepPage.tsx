@@ -218,7 +218,7 @@ export function StepPage() {
     <Page
       title={job ? name : undefined}
       fallbackTitle={job ? name : 'Step'}
-      pending={query.isPending}
+      loading={query.isPending}
       description={job ? [subjectName(job.subject, ''), run?.workflow_name, repository].filter(Boolean).join(', ') : undefined}
       meta={
         job ? (

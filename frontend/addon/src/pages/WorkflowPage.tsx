@@ -1,4 +1,4 @@
-import { type AddonCrumbProps, useAddonPath, useTabParam } from '@oakestra/dashboard-sdk';
+import { type AddonCrumbProps, useAddonPath, useNotify, useTabParam } from '@oakestra/dashboard-sdk';
 import {
   Button,
   ConfirmDialog,
@@ -13,7 +13,6 @@ import {
   Tabs,
   TabsList,
   TabsTrigger,
-  toast,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -151,6 +150,7 @@ export function WorkflowPage() {
   const { workflowId } = useParams();
   const path = useAddonPath();
   const navigate = useNavigate();
+  const notify = useNotify();
   const admin = useIsAdmin();
   const query = useWorkflow(workflowId);
   const catalog = useWorkflowCatalog();
@@ -165,7 +165,7 @@ export function WorkflowPage() {
   const started = (run: RunDetail) => {
     close();
     const open = () => void navigate(path('runs', run.id));
-    if (dirty) toast.success(run.dry_run ? 'Dry run started' : 'Run started', { duration: 10_000, action: { label: 'Open run', onClick: open } });
+    if (dirty) notify.success(run.dry_run ? 'Dry run started' : 'Run started', { action: { label: 'Open run', onClick: open } });
     else open();
   };
   const mode = workflow ? modeOf(workflow.definition, catalog.data) : undefined;
@@ -175,7 +175,7 @@ export function WorkflowPage() {
     <Page
       title={workflow?.name}
       fallbackTitle="Workflow"
-      pending={query.isPending}
+      loading={query.isPending}
       // Only the editor fills the screen; Runs and Versions are lists that scroll the page.
       fill={tab === WORKFLOW && workflow !== undefined}
       meta={workflow ? [<span key="version">Version {workflow.version}</span>, ...(mode ? [<span key="mode" data-testid="workflow-mode">{mode.text}</span>] : [])] : null}

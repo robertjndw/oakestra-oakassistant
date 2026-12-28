@@ -38,7 +38,7 @@ function NeedsCard({ base, definition, needs, missing, onChoose }: { base: Workf
           return (
             <div key={key} className="oas:space-y-1.5" data-invalid={missing.has(key) || undefined}>
               <FieldLabel htmlFor={`need-${key}`}>{label}</FieldLabel>
-              <OptionSelect id={`need-${key}`} aria-label={label} value={value} options={options} placeholder={`Choose ${article} ${noun}`} disabled={options.length === 0} onValueChange={(v) => onChoose(n, v)} />
+              <OptionSelect id={`need-${key}`} label={label} value={value} options={options} placeholder={`Choose ${article} ${noun}`} disabled={options.length === 0} onValueChange={(v) => onChoose(n, v)} />
               {options.length === 0 ? (
                 <FieldDescription>
                   {n.kind === 'integration' ? 'There is no fitting service yet. ' : 'No repository is added yet. '}
@@ -188,7 +188,7 @@ export function NewWorkflowPage() {
   }
   if (!base || base.id !== id || !catalog.data) {
     return (
-      <Page title="New workflow" pending>
+      <Page title="New workflow" loading>
         <Skeleton className="oas:h-[42rem] oas:w-full" />
       </Page>
     );

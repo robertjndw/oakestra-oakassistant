@@ -79,7 +79,7 @@ export function ForgeAccessStep({ step, admin, onDone }: StepProps) {
               title={`Could not load the repositories ${subject} can see`}
               error={discovery.error}
               onRetry={() => void discovery.refetch()}
-              retrying={discovery.isFetching}
+              pending={discovery.isFetching}
             />
           ) : null}
           {repositories.length > 0 ? (

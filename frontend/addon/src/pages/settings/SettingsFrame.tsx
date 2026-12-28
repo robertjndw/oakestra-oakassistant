@@ -14,7 +14,7 @@ export function SettingsFrame({ children }: { children: React.ReactNode }) {
       title="Settings"
       description="Limits and defaults for every workflow and repository. A job is the container one agent step runs in."
       tabs={
-        <TabNav aria-label="Settings sections">
+        <TabNav label="Settings sections">
           <TabNavLink href={path('settings')} end>
             Capacity
           </TabNavLink>

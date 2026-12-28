@@ -2,7 +2,6 @@ import { createFakeBackend, json, renderInHost, type FakeRoutes } from '@oakestr
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { adminMe, memberMe, setupFixture } from '../../../test/fixtures';
@@ -18,7 +17,7 @@ function renderSettings(page: ReactElement, stored: Record<string, string>, rout
     'PATCH /v1/settings': ({ body }) => ({ ...stored, ...(body as object) }),
     ...routes,
   });
-  const host = renderInHost(page, { addon: { addonId: ADDON_ID }, backend });
+  const host = renderInHost(page, { backend });
   const patches = () => backend.calls.filter((c) => c.method === 'PATCH' && c.path === '/v1/settings');
   return { ...host, backend, patches, user: userEvent.setup() };
 }

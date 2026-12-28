@@ -32,7 +32,7 @@ export function JobRedirect() {
   const job = useJob(jobId, { poll: false });
   if (job.isPending) {
     return (
-      <Page title={undefined} fallbackTitle="Step" pending>
+      <Page title={undefined} fallbackTitle="Step" loading>
         <BodySkeleton preset="detail" />
       </Page>
     );

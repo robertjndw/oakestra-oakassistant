@@ -54,7 +54,7 @@ function MatcherEditor({ ctx, match, onChange, onRemove, id, problem }: { ctx: C
     <div className="oas:flex oas:flex-col oas:gap-3 oas:rounded-md oas:border oas:p-2" role="group" aria-label={`Event or command ${id}`}>
       <div className="oas:flex oas:items-center oas:gap-1.5">
         <OptionSelect
-          aria-label={`${id} kind`}
+          label={`${id} kind`}
           disabled={readOnly}
           value={current}
           options={[

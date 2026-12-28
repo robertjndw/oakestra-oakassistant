@@ -158,7 +158,7 @@ export function MapRows({
         <MapRow key={i} label={label} index={i} name={k} readOnly={readOnly} taken={(n) => Object.hasOwn(value, n)} rule={nameRule} onName={(to) => rename(k, to)}>
           {types ? (
             <OptionSelect
-              aria-label={`${label} type ${i + 1}`}
+              label={`${label} type ${i + 1}`}
               disabled={readOnly}
               value={typeof v === 'string' ? v : ''}
               options={(typeof v === 'string' && !types.includes(v) ? [v, ...types] : types).map((t) => ({ value: t, label: t }))}

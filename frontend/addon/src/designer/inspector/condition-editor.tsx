@@ -67,7 +67,7 @@ function CheckForm({ check, onChange }: { check: Check; onChange: (c: Condition)
         <>
           <div className="oas:flex oas:flex-wrap oas:gap-1.5 oas:*:min-w-32 oas:*:flex-1">
             <OptionSelect
-              aria-label="Comparison"
+              label="Comparison"
               disabled={readOnly}
               value={current}
               options={list.map((c) => ({ value: c.key, label: c.words }))}

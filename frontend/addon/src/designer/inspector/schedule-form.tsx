@@ -118,7 +118,7 @@ export function ScheduleForm({
           options={PRESETS}
           onValueChange={(v) => {
             setCustom(v === 'custom');
-            if (v !== 'custom') onCron(cronOf({ ...read, preset: v as Preset }));
+            if (v !== 'custom') onCron(cronOf({ ...read, preset: v }));
           }}
         />
       </FieldRow>

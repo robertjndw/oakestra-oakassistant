@@ -1,21 +1,13 @@
-import { createMemoryPreferenceStore } from '@oakestra/dashboard-sdk';
-import { createFakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
+import { createFakeBackend, createMemoryPreferenceStore, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink, useLocation } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
+import { useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
 import { adminMe, connection, githubPlatform, memberMe, repository, setupFixture, templateDefinition, workflow, workflowTemplates } from '../../test/fixtures';
 import type { WorkflowDefinition } from '../api';
 import { WorkflowsPage } from './WorkflowsPage';
-
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
 
 function Location() {
   const location = useLocation();
@@ -40,13 +32,11 @@ const render = (routes: FakeRoutes = {}, { admin = true, preferences = createMem
     ...routes,
   });
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>
-        <WorkflowsPage />
-        <Location />
-      </PageChromeProvider>
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, preferences, user: { username: 'admin' } },
+    <>
+      <WorkflowsPage />
+      <Location />
+    </>,
+    { backend, preferences, user: { username: 'admin' } },
   );
   const calls = (method: string, path: string) => backend.calls.filter((c) => c.method === method && c.path === path);
   return { ...host, backend, calls, user: userEvent.setup() };
@@ -84,7 +74,7 @@ describe('WorkflowsPage', () => {
       'GET /v1/workflows': () => [workflow(), workflow({ id: 'w2', name: 'Issue triage', description: '', repository_ids: [], enabled: false })],
       'POST /v1/workflows/w1/disable': () => workflow({ enabled: false }),
     });
-    expect(await screen.findByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', `/addons/${ADDON_ID}/workflows/w1`);
+    expect(await screen.findByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', '/addons/test-addon/workflows/w1');
     expect(screen.getByText('Reviews each new head commit of a pull request.')).toBeInTheDocument();
     expect(screen.getAllByText('Version 3').length).toBeGreaterThan(0);
     expect(screen.getByText('oakestra/oakestra')).toBeInTheDocument();
@@ -117,7 +107,7 @@ describe('WorkflowsPage', () => {
     expect(within(dialog).queryByRole('checkbox')).toBeNull();
     await user.click(await within(dialog).findByRole('option', { name: /^Issue triage/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Open the designer' }));
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' }).textContent).toBe(`/addons/${ADDON_ID}/workflows/new`));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' }).textContent).toBe('/addons/test-addon/workflows/new'));
     expect(screen.getByLabelText('Query')).toHaveTextContent('?template=triage');
     expect(calls('POST', '/v1/workflows')).toHaveLength(0);
   });

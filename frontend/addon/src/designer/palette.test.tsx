@@ -1,7 +1,6 @@
 import { createFakeBackend, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it, vi } from 'vitest';
 
 import { catalogFixture, sample } from '../../test/designer';
@@ -26,7 +25,7 @@ const issues = (): WorkflowDefinition => ({ ...sample(), triggers: [{ repository
 
 function show(entries: readonly PickerEntry[], title = 'Add a step') {
   const onPick = vi.fn();
-  renderInHost(<Palette open onOpenChange={() => {}} title={title} entries={entries} onPick={onPick} />, { addon: { addonId: ADDON_ID }, backend: createFakeBackend({}), user: { username: 'admin' } });
+  renderInHost(<Palette open onOpenChange={() => {}} title={title} entries={entries} onPick={onPick} />, { backend: createFakeBackend({}), user: { username: 'admin' } });
   return { onPick, user: userEvent.setup() };
 }
 

@@ -73,7 +73,7 @@ function WebhookSecret({ workflow, trigger, admin }: { workflow: Workflow; trigg
       {admin ? (
         <>
           <div className="oas:flex oas:flex-wrap oas:gap-2">
-            <Button size="sm" variant="outline" loading={setSecret.pending && own === undefined} onClick={() => ask('generate')}>
+            <Button size="sm" variant="outline" pending={setSecret.pending && own === undefined} onClick={() => ask('generate')}>
               {trigger.has_secret ? 'Generate a new secret' : 'Generate secret'}
             </Button>
             <Button size="sm" variant="outline" onClick={() => ask('own')}>
@@ -98,7 +98,7 @@ function WebhookSecret({ workflow, trigger, admin }: { workflow: Workflow; trigg
                 <Button size="sm" type="button" variant="outline" onClick={() => setOwn(undefined)}>
                   Cancel
                 </Button>
-                <Button size="sm" type="submit" loading={setSecret.pending}>
+                <Button size="sm" type="submit" pending={setSecret.pending}>
                   Set secret
                 </Button>
               </div>

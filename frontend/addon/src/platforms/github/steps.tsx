@@ -239,7 +239,7 @@ export function GitHubAppSetup({
                 type="button"
                 variant={connection ? 'outline' : 'default'}
                 onClick={() => void createOnGitHub()}
-                loading={manifest.isPending || leaving}
+                pending={manifest.isPending || leaving}
                 disabled={incomplete}
               >
                 <ExternalLinkIcon aria-hidden />
@@ -265,7 +265,7 @@ export function GitHubAppSetup({
                     in, press "Create GitHub App", copy the App ID from the page that follows and make a key under Credentials &gt; Key pairs &gt; New key.
                   </p>
                   <Inline gap="sm">
-                    <Button type="button" variant="outline" onClick={() => void openByHand()} loading={urlRequest.isPending} disabled={incomplete}>
+                    <Button type="button" variant="outline" onClick={() => void openByHand()} pending={urlRequest.isPending} disabled={incomplete}>
                       <ExternalLinkIcon aria-hidden />
                       Open GitHub's form in a new tab
                     </Button>

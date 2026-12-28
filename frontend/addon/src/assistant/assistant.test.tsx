@@ -1,10 +1,7 @@
 import { createFakeBackend, deferred, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink, Route, Routes } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
+import { Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
@@ -15,10 +12,6 @@ import { NewWorkflowPage } from '../pages/WorkflowNewPage';
 import { WorkflowPage } from '../pages/WorkflowPage';
 
 stubFlowDom();
-
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
 
 const base = (): WorkflowDefinition => ({ name: 'Review', triggers: [{ repository: { repositories: [], events: [{ command: 'review', on: 'pull' }] } }], steps: [{ id: 'look', uses: 'agent.run', with: { prompt: 'Look' } }] });
 const proposed = (): WorkflowDefinition => ({ name: 'Bug report', triggers: [{ id: 'hook', event: 'webhook.received' }], steps: [{ id: 'tell', uses: 'notify.send', with: { text: 'Hi' } }] });
@@ -48,15 +41,11 @@ function backendFor(routes: FakeRoutes, admin: boolean) {
 function open(assist: Assist, { admin = true, route = `workflows/w2?tab=workflow` }: { admin?: boolean; route?: string } = {}) {
   const backend = backendFor({ 'POST /v1/workflows/assist': ({ body }) => assist(body as Parameters<Assist>[0]) }, admin);
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>
-        <Routes>
-          <Route path={`/addons/${ADDON_ID}/workflows/new`} element={<NewWorkflowPage />} />
-          <Route path={`/addons/${ADDON_ID}/workflows/:workflowId`} element={<WorkflowPage />} />
-        </Routes>
-      </PageChromeProvider>
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, path: '*', route: `/addons/${ADDON_ID}/${route}` },
+    <Routes>
+      <Route path="/addons/test-addon/workflows/new" element={<NewWorkflowPage />} />
+      <Route path="/addons/test-addon/workflows/:workflowId" element={<WorkflowPage />} />
+    </Routes>,
+    { backend, path: '*', route: `/addons/test-addon/${route}` },
   );
   const asks = () => backend.calls.filter((c) => c.method === 'POST' && c.path === '/v1/workflows/assist').map((c) => c.body as Parameters<Assist>[0]);
   return { ...host, backend, asks, user: userEvent.setup() };

@@ -1,9 +1,7 @@
 import { createFakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { useLocation } from 'react-router';
 import { screen, waitFor, within } from '@testing-library/react';
-import { TooltipProvider } from '@oakestra/ui';
 import userEvent from '@testing-library/user-event';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it, vi } from 'vitest';
 
 import { adminMe, connection, githubPlatform, memberMe, repository, setupFixture, tokenPlatform } from '../../test/fixtures';
@@ -13,10 +11,8 @@ import { IntegrationsPage } from './IntegrationsPage';
 const render = (routes: FakeRoutes) => {
   const backend = createFakeBackend(routes);
   renderInHost(
-    <TooltipProvider>
-      <IntegrationsPage />
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend },
+    <IntegrationsPage />,
+    { backend },
   );
   return backend.calls;
 };
@@ -80,7 +76,7 @@ describe('IntegrationsPage', () => {
       'GET /v1/integrations': () => [],
     });
     const accounts = within(await screen.findByRole('region', { name: 'Accounts' }));
-    expect(await accounts.findByRole('link', { name: 'GitHub App' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/accounts/c1`);
+    expect(await accounts.findByRole('link', { name: 'GitHub App' })).toHaveAttribute('href', '/addons/test-addon/integrations/accounts/c1');
     expect(accounts.getByText('2 repositories in use')).toBeTruthy();
     expect(accounts.getByText('0 repositories in use')).toBeTruthy();
     expect(accounts.getByText('No problem reported')).toBeTruthy();
@@ -373,11 +369,11 @@ describe('adding a GitHub account from Integrations', () => {
     }
     const backend = createFakeBackend(guided(over));
     renderInHost(
-      <TooltipProvider>
+      <>
         <IntegrationsPage />
         <Search />
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/integrations`, route: `/addons/${ADDON_ID}/integrations?code=c0de&state=${state}` },
+      </>,
+      { backend, path: '/addons/test-addon/integrations', route: `/addons/test-addon/integrations?code=c0de&state=${state}` },
     );
     return backend.calls;
   };

@@ -1,11 +1,8 @@
 import { createFakeBackend, json, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
+import { Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
@@ -14,10 +11,6 @@ import { adminMe, connection, endpoint, githubPlatform, run, runDetail, runStep,
 import type { RunDetail, Workflow, WorkflowDefinition } from '../api';
 import { RunPage } from './RunPage';
 import { WorkflowPage } from './WorkflowPage';
-
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
 
 const SECRET_URL = 'https://oas.example.com/hooks/abc';
 
@@ -64,12 +57,12 @@ function renderPage(routes: FakeRoutes = {}) {
     ...routes,
   });
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>
-        <WorkflowPage />
-      </PageChromeProvider>
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, queryClient, path: `/addons/${ADDON_ID}/workflows/:workflowId`, route: `/addons/${ADDON_ID}/workflows/w9` },
+    // Catch-all, because starting a run or deleting the workflow navigates away and the test router throws on unknown routes.
+    <Routes>
+      <Route path="workflows/:workflowId" element={<WorkflowPage />} />
+      <Route path="*" element={null} />
+    </Routes>,
+    { backend, queryClient, path: '/addons/test-addon/*', route: '/addons/test-addon/workflows/w9' },
   );
   const calls = (method: string, path: string) => backend.calls.filter((c) => c.method === method && c.path.split('?')[0] === path);
   return { ...host, backend, queryClient, calls, user: userEvent.setup() };
@@ -268,12 +261,8 @@ describe('RunPage without an item', () => {
       'GET /v1/workflows/w9/versions/3': () => ({ version: 3, definition: definition(), created_by: 'a', created_at: 1 }),
     });
     renderInHost(
-      <TooltipProvider>
-        <PageChromeProvider Link={RouterLink}>
-          <RunPage />
-        </PageChromeProvider>
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/runs/:runId`, route: `/addons/${ADDON_ID}/runs/run9` },
+      <RunPage />,
+      { backend, path: '/addons/test-addon/runs/:runId', route: '/addons/test-addon/runs/run9' },
     );
     expect(await screen.findByText('Pull request review, started by a schedule (nightly)')).toBeInTheDocument();
     expect(screen.getByText('schedule.due, no issue or pull request')).toBeInTheDocument();
@@ -311,12 +300,8 @@ describe('Run again', () => {
       ...routes,
     });
     renderInHost(
-      <TooltipProvider>
-        <PageChromeProvider Link={RouterLink}>
-          <RunPage />
-        </PageChromeProvider>
-      </TooltipProvider>,
-      { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/runs/:runId`, route: `/addons/${ADDON_ID}/runs/run9` },
+      <RunPage />,
+      { backend, path: '/addons/test-addon/runs/:runId', route: '/addons/test-addon/runs/run9' },
     );
     const posted = () => backend.calls.filter((c) => c.method === 'POST' && c.path === '/v1/workflows/w9/runs');
     return { user: userEvent.setup(), posted };

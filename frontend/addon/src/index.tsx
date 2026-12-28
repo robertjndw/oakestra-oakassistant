@@ -2,7 +2,6 @@ import './addon.css';
 
 import { defineAddon } from '@oakestra/dashboard-sdk';
 import { BotIcon } from 'lucide-react';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 
 import { AccountCrumb, AccountPage } from './pages/AccountPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
@@ -20,7 +19,6 @@ import { WorkflowsPage } from './pages/WorkflowsPage';
 import { ConnectionsRedirect, JobRedirect, JobsRedirect, ModelsRedirect, RepositoriesRedirect, RepositoryRedirect } from './redirects';
 
 export default defineAddon({
-  id: ADDON_ID,
   label: 'OakAssistant',
   routes: [
     // Setup until it is complete, Workflows afterwards.

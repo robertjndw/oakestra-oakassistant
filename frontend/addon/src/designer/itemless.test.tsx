@@ -1,7 +1,6 @@
 import { createFakeBackend, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it, vi } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
@@ -219,7 +218,7 @@ describe('integration inputs', () => {
   function mount(list: Integration[], format: string, value = '', onChange: (v: string | undefined) => void = () => undefined) {
     const input = { name: 'integration', type: 'string', description: '', required: true, format };
     const backend = createFakeBackend({ 'GET /v1/integrations': () => list });
-    return renderInHost(<IntegrationSelect id="i" input={input} value={value} readOnly={false} onChange={onChange} />, { addon: { addonId: ADDON_ID }, backend, path: '/', route: '/' });
+    return renderInHost(<IntegrationSelect id="i" input={input} value={value} readOnly={false} onChange={onChange} />, { backend, path: '/', route: '/' });
   }
 
   it('offers chat integrations to notify.send and only those', async () => {

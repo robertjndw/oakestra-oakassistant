@@ -124,7 +124,7 @@ function LabelMenu({ source, selected, onToggle, max, onClear }: MenuProps) {
         <div role="alert" className="oas:space-y-2 oas:border-b oas:px-3 oas:py-2.5 oas:text-sm">
           <p className="oas:font-medium">The labels could not be loaded</p>
           <p className="oas:text-xs oas:text-pretty oas:text-muted-foreground">{errorText(source.error)}</p>
-          <Button type="button" variant="outline" size="xs" loading={source.refreshing} onClick={source.refetch}>
+          <Button type="button" variant="outline" size="xs" pending={source.refreshing} onClick={source.refetch}>
             Try again
           </Button>
         </div>

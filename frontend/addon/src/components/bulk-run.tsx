@@ -80,7 +80,7 @@ export function BulkRun({
           <Button variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <Button onClick={() => void plan.refetch()} loading={plan.isFetching}>
+          <Button onClick={() => void plan.refetch()} pending={plan.isFetching}>
             Try again
           </Button>
         </DialogFooter>
@@ -238,7 +238,7 @@ function BulkPicker({
           <FilterChips
             label="Which issues to show"
             value={filter}
-            onValueChange={(v) => setFilter(v as Filter | null)}
+            onValueChange={(v) => setFilter(v)}
             allLabel="All open"
             options={[
               { value: 'todo', label: 'Not handled', count: counts.todo },
@@ -284,7 +284,7 @@ function BulkPicker({
               <Button variant="outline" onClick={onCancel} disabled={pending}>
                 Cancel
               </Button>
-              <Button onClick={() => onSubmit(orderOf(plan.items, selected), dryRun || locked)} disabled={selected.size === 0} loading={pending}>
+              <Button onClick={() => onSubmit(orderOf(plan.items, selected), dryRun || locked)} disabled={selected.size === 0} pending={pending}>
                 {selected.size === 0 ? `${verb} issues` : `${verb} ${plural(selected.size, 'issue')}`}
               </Button>
             </div>

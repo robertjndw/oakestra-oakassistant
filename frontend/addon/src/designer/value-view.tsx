@@ -38,7 +38,7 @@ export function ValueView({ value, label, depth = 0 }: { value: unknown; label: 
   if (Array.isArray(value)) {
     const list: unknown[] = value;
     if (list.length === 0) return muted('empty list');
-    const line = list.every((v) => isScalar(v) && v !== null) ? list.map((v) => String(v as Scalar)).join(', ') : undefined;
+    const line = list.every((v) => isScalar(v) && v !== null) ? list.map((v) => String(v)).join(', ') : undefined;
     if (line !== undefined && !isLong(line)) return <span className="oas:font-mono oas:text-xs oas:break-all">{line}</span>;
     return (
       <ol className="oas:flex oas:flex-col oas:gap-1 oas:border-l oas:pl-2">

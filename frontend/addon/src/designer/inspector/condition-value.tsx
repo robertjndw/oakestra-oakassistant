@@ -50,11 +50,11 @@ export function ConditionValue(props: ValueProps) {
   return (
     <>
       <OptionSelect
-        aria-label="Compared as"
+        label="Compared as"
         disabled={readOnly}
         value={typeOf(first)}
         options={VALUE_TYPES}
-        onValueChange={(t) => onChange(Array.isArray(value) ? value.map((v) => toType(v, t as ValueType)) : toType(value, t as ValueType))}
+        onValueChange={(t) => onChange(Array.isArray(value) ? value.map((v) => toType(v, t)) : toType(value, t))}
       />
       <ValueControl {...props} />
     </>
@@ -84,11 +84,11 @@ function ValueControl({ check, family, node, readOnly, onChange }: ValueProps) {
     const list = Array.isArray(value) ? value : [];
     if (kind === 'enum' && list.every((v) => typeof v === 'string')) {
       const options = [...enumValues, ...list.filter((v) => !enumValues.includes(v))].map((v) => ({ value: v, label: v }));
-      return <CheckboxGroup legend="Values" options={options} value={list} disabled={readOnly} onChange={(next) => onChange(next)} />;
+      return <CheckboxGroup legend="Values" options={options} value={list} disabled={readOnly} onValueChange={(next) => onChange(next)} />;
     }
     if (kind === 'boolean') {
       const chosen = list.map((v) => (v === true ? 'true' : 'false'));
-      return <CheckboxGroup legend="Values" options={BOOLEAN} value={chosen} disabled={readOnly} onChange={(next) => onChange(next.map((v) => v === 'true'))} />;
+      return <CheckboxGroup legend="Values" options={BOOLEAN} value={chosen} disabled={readOnly} onValueChange={(next) => onChange(next.map((v) => v === 'true'))} />;
     }
     const numeric = kind === 'number';
     return (
@@ -101,11 +101,11 @@ function ValueControl({ check, family, node, readOnly, onChange }: ValueProps) {
     );
   }
   if (!templated && kind === 'boolean') {
-    return <OptionSelect aria-label="Value" disabled={readOnly} value={typeof value === 'boolean' ? String(value) : ''} options={BOOLEAN} placeholder="Choose" onValueChange={(v) => onChange(v === 'true')} />;
+    return <OptionSelect label="Value" disabled={readOnly} value={typeof value === 'boolean' ? String(value) : ''} options={BOOLEAN} placeholder="Choose" onValueChange={(v) => onChange(v === 'true')} />;
   }
   if (!templated && kind === 'enum') {
     const options = [...enumValues, ...(typeof value === 'string' && value !== '' && !enumValues.includes(value) ? [value] : [])].map((v) => ({ value: v, label: v }));
-    return <OptionSelect aria-label="Value" disabled={readOnly} value={typeof value === 'string' ? value : ''} options={options} placeholder="Choose" onValueChange={(v) => onChange(v)} />;
+    return <OptionSelect label="Value" disabled={readOnly} value={typeof value === 'string' ? value : ''} options={options} placeholder="Choose" onValueChange={(v) => onChange(v)} />;
   }
   if (!templated && (kind === 'number' || op === 'gt' || op === 'gte' || op === 'lt' || op === 'lte')) {
     return (

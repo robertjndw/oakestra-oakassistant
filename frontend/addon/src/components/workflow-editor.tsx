@@ -424,7 +424,7 @@ export function EditorFrame({
   const saveSwitchedOff = () => void editor.runSave({ off: true });
   const wayOut =
     saveOff && saveError !== undefined && problems.some(saveOff.helps) ? (
-      <Button type="button" variant="outline" size="sm" loading={editor.saving} onClick={saveSwitchedOff}>
+      <Button type="button" variant="outline" size="sm" pending={editor.saving} onClick={saveSwitchedOff}>
         {saveOff.label}
       </Button>
     ) : undefined;
@@ -556,14 +556,14 @@ export function EditorFrame({
         {admin ? (
           <div className="oas:ml-auto oas:flex oas:items-center oas:gap-2">
             <DisabledReason reason={proposal ? PROPOSAL_PENDING : undefined}>
-              <Button type="button" variant="outline" size="sm" disabled={proposal !== undefined} loading={editor.validate.isPending && !switching} onClick={editor.runValidate}>
+              <Button type="button" variant="outline" size="sm" disabled={proposal !== undefined} pending={editor.validate.isPending && !switching} onClick={editor.runValidate}>
                 Validate
               </Button>
             </DisabledReason>
             <DisabledReason reason={saveReason}>
               <span className="oas:inline-flex">
                 {/* Inline, because a class of ours has the same specificity as the kit's rounding. */}
-                <Button type="button" size="sm" disabled={saveReason !== undefined} loading={editor.saving} onClick={() => void editor.runSave()} style={saveOff ? { borderTopRightRadius: 0, borderBottomRightRadius: 0 } : undefined}>
+                <Button type="button" size="sm" disabled={saveReason !== undefined} pending={editor.saving} onClick={() => void editor.runSave()} style={saveOff ? { borderTopRightRadius: 0, borderBottomRightRadius: 0 } : undefined}>
                   <SaveIcon aria-hidden /> {saveLabel}
                 </Button>
                 {saveOff ? (
@@ -624,7 +624,7 @@ export function EditorFrame({
                 <Button
                   variant="outline"
                   size="sm"
-                  loading={loading}
+                  pending={loading}
                   onClick={() => {
                     setLoading(true);
                     void onLoadLatest().finally(() => setLoading(false));

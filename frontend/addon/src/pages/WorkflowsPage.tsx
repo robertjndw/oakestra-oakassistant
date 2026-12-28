@@ -16,8 +16,8 @@ import { SWITCH_ON_NEEDS_REPOSITORY } from '../workflows/templates';
 // Module scope: these feed the row model and must keep their identity.
 const searchValue = (workflow: Workflow) => `${workflow.name} ${workflow.description}`;
 const sortOptions = [
-  { id: 'name', label: 'Name', value: (workflow: Workflow) => workflow.name },
-  { id: 'changed', label: 'Changed most recently', value: (workflow: Workflow) => workflow.updated_at, desc: true },
+  { value: 'name', label: 'Name', sortValue: (workflow: Workflow) => workflow.name },
+  { value: 'changed', label: 'Changed most recently', sortValue: (workflow: Workflow) => workflow.updated_at, desc: true },
 ] as const;
 
 /** Where a workflow listens, in a few words: its repositories, or what starts it when it has none. */

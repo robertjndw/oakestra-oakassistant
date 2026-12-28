@@ -1,11 +1,7 @@
-import { createMemoryPreferenceStore, type PreferenceStore } from '@oakestra/dashboard-sdk';
-import { createFakeBackend, type FakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
+import { createFakeBackend, createMemoryPreferenceStore, type FakeBackend, type FakeRoutes, json, type PreferenceStore, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink, useLocation } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
+import { useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
@@ -16,10 +12,6 @@ import { RunPage } from './RunPage';
 import { RunsPage } from './RunsPage';
 
 stubFlowDom();
-
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
 
 function Search() {
   return <output aria-label="Search">{useLocation().search}</output>;
@@ -37,13 +29,11 @@ const base = (admin: boolean): FakeRoutes => ({
 const renderRuns = (routes: FakeRoutes = {}, { admin = true, search = '', preferences }: { admin?: boolean; search?: string; preferences?: PreferenceStore } = {}) => {
   const backend = createFakeBackend({ ...base(admin), ...routes });
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>
-        <RunsPage />
-        <Search />
-      </PageChromeProvider>
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, preferences, route: `/addons/${ADDON_ID}/runs${search}` },
+    <>
+      <RunsPage />
+      <Search />
+    </>,
+    { backend, preferences, route: `/addons/test-addon/runs${search}` },
   );
   return { ...host, backend, user: userEvent.setup() };
 };
@@ -51,12 +41,8 @@ const renderRuns = (routes: FakeRoutes = {}, { admin = true, search = '', prefer
 const renderRun = (routes: FakeRoutes = {}, { admin = true, id = 'run1' } = {}) => {
   const backend: FakeBackend = createFakeBackend({ ...base(admin), ...routes });
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>
-        <RunPage />
-      </PageChromeProvider>
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, path: `/addons/${ADDON_ID}/runs/:runId`, route: `/addons/${ADDON_ID}/runs/${id}` },
+    <RunPage />,
+    { backend, path: '/addons/test-addon/runs/:runId', route: `/addons/test-addon/runs/${id}` },
   );
   const calls = (method: string, path: string) => backend.calls.filter((c) => c.method === method && c.path.split('?')[0] === path);
   return { ...host, backend, calls, user: userEvent.setup() };
@@ -83,7 +69,7 @@ describe('RunsPage', () => {
         run({ id: 'run4', state: 'waiting', dry_run: true, item: { kind: 'issue', number: 9, title: 'Waiting one', url: '' } }),
       ],
     });
-    expect(await screen.findByRole('link', { name: '#42 Fix the scheduler' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run1`);
+    expect(await screen.findByRole('link', { name: '#42 Fix the scheduler' })).toHaveAttribute('href', '/addons/test-addon/runs/run1');
     expect(screen.getByText('The model did not answer.')).toBeInTheDocument();
     expect(screen.getByText('The issue is not a bug.')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
@@ -124,7 +110,7 @@ describe('RunsPage', () => {
     // The title is cut off after one line, so where and when are below it.
     expect(await screen.findByText('Automatic runs were skipped')).toBeInTheDocument();
     expect(screen.getByText(/^oakestra\/oakestra, .*\d/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'automation settings' })).toHaveAttribute('href', `/addons/${ADDON_ID}/settings/automation`);
+    expect(screen.getByRole('link', { name: 'automation settings' })).toHaveAttribute('href', '/addons/test-addon/settings/automation');
     await user.click(screen.getByRole('button', { name: /^Dismiss/ }));
     expect(screen.queryByText(/^Automatic runs were skipped/)).toBeNull();
     unmount();
@@ -229,13 +215,13 @@ describe('RunPage', () => {
     const steps = await screen.findByRole('list', { name: 'Steps' });
     expect(within(steps).getByText('review')).toBeInTheDocument();
     expect(within(steps).getByText('post')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', `/addons/${ADDON_ID}/workflows/w1`);
+    expect(screen.getByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', '/addons/test-addon/workflows/w1');
   });
 
   it('says so when the run does not exist', async () => {
     renderRun({ 'GET /v1/runs/gone': () => json({ error: { code: 'not_found', message: 'No such run.' } }, { status: 404 }) }, { id: 'gone' });
     expect(await screen.findByText('Run not found')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to runs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs`);
+    expect(screen.getByRole('link', { name: 'Back to runs' })).toHaveAttribute('href', '/addons/test-addon/runs');
   });
 
   it('nests the steps of a repeat by round and puts the finally steps after the run', async () => {
@@ -343,7 +329,7 @@ describe('RunPage', () => {
       'GET /v1/runs/run1': () => runDetail({ parent_run_id: 'run0', started_by: { kind: 'workflow', name: 'workflow.call' } }),
       'GET /v1/runs/run0': () => runDetail({ id: 'run0', workflow_name: 'Release train' }),
     });
-    expect(await screen.findByRole('link', { name: 'A run of Release train' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run0`);
+    expect(await screen.findByRole('link', { name: 'A run of Release train' })).toHaveAttribute('href', '/addons/test-addon/runs/run0');
     expect(screen.getByText('Pull request review, started by another workflow')).toBeInTheDocument();
   });
 
@@ -519,7 +505,7 @@ describe('RunPage', () => {
         }),
       'GET /v1/jobs/j1': () => jobDetail(),
     });
-    expect(await screen.findByRole('link', { name: /Details and log/ })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run1/jobs/j1`);
+    expect(await screen.findByRole('link', { name: /Details and log/ })).toHaveAttribute('href', '/addons/test-addon/runs/run1/jobs/j1');
     expect(screen.getByText('Posted <b>nothing</b>')).toBeInTheDocument();
     expect(screen.getByText(/<script>alert\(1\)<\/script> hello/)).toBeInTheDocument();
     expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
@@ -597,7 +583,7 @@ describe('RunPage', () => {
 
   it('links the repository of the run to its settings under Integrations', async () => {
     renderRun({ 'GET /v1/runs/run1': () => runDetail() });
-    expect(await screen.findByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r1`);
+    expect(await screen.findByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', '/addons/test-addon/integrations/repositories/r1');
   });
 
   it('retries a failed run and cancels a live one, only in the states the backend allows', async () => {
@@ -720,7 +706,7 @@ describe('a run without a repository or item', () => {
 
   it('is listed by its workflow', async () => {
     renderRuns({ 'GET /v1/runs': () => [run(bare({ automatic: true }))] });
-    expect(await screen.findByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run1`);
+    expect(await screen.findByRole('link', { name: 'Pull request review' })).toHaveAttribute('href', '/addons/test-addon/runs/run1');
   });
 
   it('opens with the workflow and what started it', async () => {

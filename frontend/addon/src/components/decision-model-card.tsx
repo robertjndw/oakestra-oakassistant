@@ -112,7 +112,7 @@ export function DecisionModelCard({ endpoints, admin }: { endpoints: LLMEndpoint
       actions={
         admin ? (
           <>
-            <Button size="sm" variant="outline" onClick={() => verify.mutate(current.id)} loading={verify.isPending}>
+            <Button size="sm" variant="outline" onClick={() => verify.mutate(current.id)} pending={verify.isPending}>
               Check
             </Button>
             <Button size="sm" variant="outline" onClick={() => setDialog('set')}>

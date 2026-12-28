@@ -25,7 +25,7 @@ export function IntegrationSelect({ id, input, value, readOnly, onChange }: { id
     <div className="oas:space-y-1.5">
       <OptionSelect
         id={id}
-        aria-label={input.name}
+        label={input.name}
         disabled={readOnly || (options.length === 0)}
         value={value}
         options={options}

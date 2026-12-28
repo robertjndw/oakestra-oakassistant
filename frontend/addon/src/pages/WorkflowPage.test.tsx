@@ -1,10 +1,7 @@
 import { createFakeBackend, json, type FakeRoutes, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
+import { Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
@@ -26,11 +23,6 @@ import {
 } from '../../test/fixtures';
 import type { WorkflowDefinition } from '../api';
 import { WorkflowPage } from './WorkflowPage';
-
-// The test host lends no router link to page components (the shell does), so page links get one here.
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
 
 stubFlowDom();
 
@@ -59,16 +51,15 @@ function renderWorkflow(routes: FakeRoutes = {}, { tab, admin = true, id = 'w2' 
     ...routes,
   });
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink}>
-        <WorkflowPage />
-      </PageChromeProvider>
-    </TooltipProvider>,
+    // Catch-all, because starting a run or deleting the workflow navigates away and the test router throws on unknown routes.
+    <Routes>
+      <Route path="workflows/:workflowId" element={<WorkflowPage />} />
+      <Route path="*" element={null} />
+    </Routes>,
     {
-      addon: { addonId: ADDON_ID },
       backend,
-      path: `/addons/${ADDON_ID}/workflows/:workflowId`,
-      route: `/addons/${ADDON_ID}/workflows/${id}${tab ? `?tab=${tab}` : ''}`,
+      path: '/addons/test-addon/*',
+      route: `/addons/test-addon/workflows/${id}${tab ? `?tab=${tab}` : ''}`,
     },
   );
   const calls = (method: string, path: string) => backend.calls.filter((c) => c.method === method && c.path.split('?')[0] === path);
@@ -120,7 +111,7 @@ describe('WorkflowPage header', () => {
   it('says so when there is no workflow with this id', async () => {
     renderWorkflow({ 'GET /v1/workflows/gone': () => json({ error: { code: 'not_found', message: 'No such workflow.' } }, { status: 404 }) }, { id: 'gone' });
     expect(await screen.findByText('Workflow not found')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to workflows' })).toHaveAttribute('href', `/addons/${ADDON_ID}/workflows`);
+    expect(screen.getByRole('link', { name: 'Back to workflows' })).toHaveAttribute('href', '/addons/test-addon/workflows');
   });
 
   it('switches the workflow off from the header and explains what that does', async () => {
@@ -164,8 +155,8 @@ describe('WorkflowPage header', () => {
     });
     await pick('Repository trigger, active');
     const chosen = await screen.findByRole('list', { name: 'Chosen repositories' });
-    expect(within(chosen).getByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r1`);
-    expect(within(chosen).getByRole('link', { name: 'oakestra/docs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/integrations/repositories/r2`);
+    expect(within(chosen).getByRole('link', { name: 'oakestra/oakestra' })).toHaveAttribute('href', '/addons/test-addon/integrations/repositories/r1');
+    expect(within(chosen).getByRole('link', { name: 'oakestra/docs' })).toHaveAttribute('href', '/addons/test-addon/integrations/repositories/r2');
     expect(within(chosen).getAllByText('Paused')).toHaveLength(1);
   });
 
@@ -360,9 +351,9 @@ describe('WorkflowPage runs', () => {
       { tab: 'runs' },
     );
     const list = await screen.findByRole('list', { name: 'Runs of this workflow' });
-    expect(within(list).getByRole('link', { name: '#7 Crash on start' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs/run1`);
+    expect(within(list).getByRole('link', { name: '#7 Crash on start' })).toHaveAttribute('href', '/addons/test-addon/runs/run1');
     expect(within(list).getByText('The model did not answer.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'View all runs' })).toHaveAttribute('href', `/addons/${ADDON_ID}/runs?workflow=w2`);
+    expect(screen.getByRole('link', { name: 'View all runs' })).toHaveAttribute('href', '/addons/test-addon/runs?workflow=w2');
   });
 
   it('starts a dry run on an issue number and lands on the run', async () => {
@@ -386,7 +377,7 @@ describe('WorkflowPage runs', () => {
   });
 
   it('stays on the page with unsaved changes when a run is started, and says which version runs', async () => {
-    const { user, calls } = renderWorkflow(
+    const { user, calls, notify } = renderWorkflow(
       { 'POST /v1/workflows/w2/runs': () => new Response(JSON.stringify(run({ id: 'run8', workflow_id: 'w2', dry_run: true, state: 'running' })), { status: 201 }) },
       { tab: 'workflow' },
     );
@@ -402,6 +393,7 @@ describe('WorkflowPage runs', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(screen.getByRole('tab', { name: /^Workflow \(unsaved changes\)/ })).toBeInTheDocument();
+    expect(notify.calls).toMatchObject([{ level: 'success', message: 'Dry run started', options: { action: { label: 'Open run' } } }]);
   });
 
   it('names the workflows that start this one before it is deleted', async () => {

@@ -79,7 +79,7 @@ export function DelayField({ value, readOnly, problem, onChange }: { value: stri
             onChange(n === undefined || !Number.isFinite(n) || n < 0 ? '' : `${n}${unit}`);
           }}
         />
-        <OptionSelect aria-label="Unit" disabled={readOnly} value={unit} options={UNITS} onValueChange={(u) => onChange(`${amount ?? 1}${u}`)} />
+        <OptionSelect label="Unit" disabled={readOnly} value={unit} options={UNITS} onValueChange={(u) => onChange(`${amount ?? 1}${u}`)} />
       </div>
     </FieldRow>
   );

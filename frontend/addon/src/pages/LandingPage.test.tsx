@@ -1,14 +1,13 @@
 import { createFakeBackend, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, waitFor } from '@testing-library/react';
 import { Route, Routes, useLocation } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it } from 'vitest';
 
 import { adminMe, setupFixture } from '../../test/fixtures';
 import { SetupBanner } from '../components/setup-banner';
 import { LandingPage } from './LandingPage';
 
-const base = `/addons/${ADDON_ID}`;
+const base = '/addons/test-addon';
 
 function Where() {
   const { pathname } = useLocation();
@@ -28,7 +27,7 @@ function open(setup: () => unknown) {
       <Route path={base} element={<LandingPage />} />
       <Route path="*" element={<Where />} />
     </Routes>,
-    { addon: { addonId: ADDON_ID }, backend, route: base },
+    { backend, route: base },
   );
   return backend;
 }

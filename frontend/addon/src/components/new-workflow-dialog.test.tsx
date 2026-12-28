@@ -1,7 +1,6 @@
 import { createFakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ADDON_ID } from 'virtual:oakestra-addon';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { WorkflowTemplate } from '../api';
@@ -17,7 +16,7 @@ const categorized = () => withCategories(['Code', 'Issues', 'Issues', 'Code', 'C
 function open(templates: WorkflowTemplate[], routes: FakeRoutes = {}) {
   const onChoose = vi.fn();
   const backend = createFakeBackend({ 'GET /v1/workflow-templates': () => templates, 'GET /v1/workflow-catalog': () => catalogFixture(), ...routes });
-  renderInHost(<NewWorkflowDialog open onOpenChange={() => {}} onChoose={onChoose} />, { addon: { addonId: ADDON_ID }, backend, user: { username: 'admin' } });
+  renderInHost(<NewWorkflowDialog open onOpenChange={() => {}} onChoose={onChoose} />, { backend, user: { username: 'admin' } });
   return { onChoose, user: userEvent.setup() };
 }
 

@@ -288,7 +288,7 @@ export function LLMEndpointForm({
               className="oas:w-fit"
               onClick={() => void loadModels(true)}
               disabled={!validAddress}
-              loading={probe.isPending}
+              pending={probe.isPending}
             >
               <RefreshCwIcon aria-hidden />
               Load models

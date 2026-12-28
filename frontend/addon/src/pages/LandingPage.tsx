@@ -16,7 +16,7 @@ export function LandingPage() {
   const path = useAddonPath();
   if (setup.isPending) {
     return (
-      <Page title={undefined} fallbackTitle="OakAssistant" pending>
+      <Page title={undefined} fallbackTitle="OakAssistant" loading>
         <BodySkeleton preset="list" />
       </Page>
     );

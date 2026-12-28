@@ -75,7 +75,7 @@ export function CheckAgainButton({
   variant?: 'outline' | 'default';
 }) {
   return (
-    <Button type="button" variant={variant} onClick={onClick} loading={pending}>
+    <Button type="button" variant={variant} onClick={onClick} pending={pending}>
       <RefreshCwIcon aria-hidden />
       {pending ? 'Checking...' : label}
     </Button>

@@ -73,7 +73,7 @@ function WaitAnswer({ run, step }: { run: RunDetail; step: RunStep }) {
             </Field>
             <div className="oas:flex oas:flex-wrap oas:gap-2">
               {answers.map((name) => (
-                <Button key={name} type="button" variant="outline" disabled={answer.isPending || tooLong} loading={answer.isPending && chosen === name} onClick={() => send(name)}>
+                <Button key={name} type="button" variant="outline" disabled={answer.isPending || tooLong} pending={answer.isPending && chosen === name} onClick={() => send(name)}>
                   {name}
                 </Button>
               ))}

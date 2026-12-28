@@ -124,7 +124,7 @@ export function RepositoryPage() {
     <Page
       title={repository?.full_name}
       fallbackTitle="Repository"
-      pending={query.isPending}
+      loading={query.isPending}
       description="Its status, the workflows whose Repository trigger names it, and its own settings."
       meta={repository ? <RepositoryStatus repository={repository} /> : null}
       actions={

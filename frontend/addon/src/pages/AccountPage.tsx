@@ -157,7 +157,7 @@ export function AccountPage() {
     <Page
       title={connection?.name}
       fallbackTitle="Account"
-      pending={query.isPending}
+      loading={query.isPending}
       description="An account enables the Repository trigger for the repositories it can see."
       meta={connection ? <AccountStatus connection={connection} /> : null}
       actions={connection && admin ? <AccountActions connection={connection} onDeleted={() => void navigate(path('integrations'))} /> : null}

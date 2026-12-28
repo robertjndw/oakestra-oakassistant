@@ -1,10 +1,7 @@
 import { createFakeBackend, type FakeRoutes, json, renderInHost } from '@oakestra/dashboard-sdk/testing';
-import { PageChromeProvider, TooltipProvider } from '@oakestra/ui';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ComponentProps } from 'react';
-import { NavLink, Route, Routes, useLocation } from 'react-router';
-import { ADDON_ID } from 'virtual:oakestra-addon';
+import { Route, Routes, useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { catalogFixture } from '../../test/designer';
@@ -14,15 +11,6 @@ import type { WorkflowDefinition, WorkflowTemplate } from '../api';
 import { NewWorkflowPage } from './WorkflowNewPage';
 
 stubFlowDom();
-
-function RouterLink({ href, ...props }: ComponentProps<'a'> & { href: string; end?: boolean }) {
-  return <NavLink to={href} {...props} />;
-}
-
-/** Stands in for the shell's guard, which asks before an in-app navigation or a reload leaves unsaved edits. */
-function Guard({ when }: { when: boolean }) {
-  return <output aria-label="Unsaved guard">{String(when)}</output>;
-}
 
 function Location() {
   const location = useLocation();
@@ -69,16 +57,14 @@ function open(template: string, routes: FakeRoutes = {}, { admin = true } = {}) 
     ...routes,
   });
   const host = renderInHost(
-    <TooltipProvider>
-      <PageChromeProvider Link={RouterLink} UnsavedChangesGuard={Guard}>
-        <Routes>
-          <Route path={`/addons/${ADDON_ID}/workflows/new`} element={<NewWorkflowPage />} />
-          <Route path={`/addons/${ADDON_ID}/workflows/:id`} element={<p>Workflow page</p>} />
-        </Routes>
-        <Location />
-      </PageChromeProvider>
-    </TooltipProvider>,
-    { addon: { addonId: ADDON_ID }, backend, path: '*', route: `/addons/${ADDON_ID}/workflows/new?template=${template}` },
+    <>
+      <Routes>
+        <Route path="/addons/test-addon/workflows/new" element={<NewWorkflowPage />} />
+        <Route path="/addons/test-addon/workflows/:id" element={<p>Workflow page</p>} />
+      </Routes>
+      <Location />
+    </>,
+    { backend, path: '*', route: `/addons/test-addon/workflows/new?template=${template}` },
   );
   const posts = () => backend.calls.filter((c) => c.method === 'POST' && c.path === '/v1/workflows');
   return { ...host, backend, posts, user: userEvent.setup() };
@@ -96,7 +82,7 @@ describe('NewWorkflowPage', () => {
     await waitFor(() => expect(posts()).toHaveLength(1));
     // Exactly the contract's shape: the template as it is, renamed, and switched off.
     expect(posts()[0]?.body).toEqual({ definition: { ...triageTemplate().definition, name: 'Issue triage (2)' }, enabled: false });
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent(`/addons/${ADDON_ID}/workflows/w9?tab=workflow`));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent('/addons/test-addon/workflows/w9?tab=workflow'));
   }, 15_000);
 
   it('puts every notice before the boxes, so none is ever below the fold', async () => {
@@ -181,12 +167,12 @@ describe('NewWorkflowPage', () => {
   });
 
   it('asks before the page is left with edits, and not before', async () => {
-    const { user } = open('triage');
+    const { user, leaveGuard } = open('triage');
     await screen.findByRole('heading', { level: 1, name: 'Issue triage (2)' });
-    expect(screen.getByRole('status', { name: 'Unsaved guard' })).toHaveTextContent('false');
+    expect(leaveGuard.active).toBe(false);
     const name = await screen.findByRole('textbox', { name: 'Name' });
     await user.type(name, 'x');
-    expect(screen.getByRole('status', { name: 'Unsaved guard' })).toHaveTextContent('true');
+    expect(leaveGuard.active).toBe(true);
   });
 
   it('leaves the template choices and the switched-off notice out while typed YAML holds the edits', async () => {

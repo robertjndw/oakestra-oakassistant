@@ -151,7 +151,7 @@ export function TestRunStep({ step, admin, onDone }: StepProps) {
         runId ? (
           <Stack aria-live="polite">
             {run.isError ? (
-              <QueryErrorAlert title="Could not load the test run" error={run.error} onRetry={() => void run.refetch()} retrying={run.isFetching} />
+              <QueryErrorAlert title="Could not load the test run" error={run.error} onRetry={() => void run.refetch()} pending={run.isFetching} />
             ) : null}
             {!detail ? (
               <p className="oas:text-sm oas:text-muted-foreground">Starting the test run...</p>

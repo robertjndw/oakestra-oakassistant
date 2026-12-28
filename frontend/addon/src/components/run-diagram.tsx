@@ -107,7 +107,7 @@ export function RunDiagramView({ definition, catalog, steps, repositoryId, dryRu
                   <label key={`${c.path}|${c.outer}`} className="oas:flex oas:items-center oas:justify-between oas:gap-2 oas:text-sm">
                     <span>Round of {c.label}</span>
                     <OptionSelect
-                      aria-label={`Round of ${c.label}`}
+                      label={`Round of ${c.label}`}
                       value={String(shown)}
                       options={Array.from({ length: c.count }, (_x, i) => ({ value: String(i), label: `Round ${i + 1} of ${c.count}` }))}
                       onValueChange={(v) => setChosen((prev) => ({ ...prev, [rowKey(c.path, c.outer)]: Number(v) }))}
