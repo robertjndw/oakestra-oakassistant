@@ -34,7 +34,7 @@
 # from a real commit on oakassistant/issue-N, an inline comment and a review get a feedback
 # commit, a thumbs-up and a reply, and "/oak stop" ends the run; a second run by "/oak fix" and
 # "/oak approve" ends when its pull request is merged. A second enabled workflow on the
-# assignment trigger (fix-now, plan-fix) is refused. The docs follow-up of the README is checked
+# assignment trigger (fix-now, plan-fix) is refused. The docs follow-up example is checked
 # by the server (validated and saved disabled): the fake forge serves one repository, so it
 # cannot run here.
 #
@@ -632,15 +632,15 @@ jq -e '.problems | any(.message | contains("cannot look at a setting"))' <<<"$bo
   fail "a condition on a setting should be refused: $body"
 step "workflows: every template validates as a definition and as YAML, and so do the variants with added steps and events; a condition on a setting is refused"
 
-# The README's docs follow-up (two repositories in the README, one here: the fake forge serves
+# The docs follow-up of docs/writing-workflows.md (two repositories there, one here: the fake forge serves
 # one) is a definition the server accepts. The fake model cannot answer the agent step, so the
 # workflow is only saved, disabled.
 awk '/<!-- smoke:docs-follow-up -->/ { found = 1; next } found && /^```yaml/ { inside = 1; next } inside && /^```/ { exit } inside { print }' \
-  "$root/README.md" | sed -e "s#github:oakestra/oakestra#$fref#g" -e "s#github:oakestra/docs#$fref#g" >"$tmp/docs-follow-up.yaml"
-grep -q '^name: Docs follow-up$' "$tmp/docs-follow-up.yaml" || fail "the README has no docs follow-up example (marker smoke:docs-follow-up)"
+  "$root/docs/writing-workflows.md" | sed -e "s#github:oakestra/oakestra#$fref#g" -e "s#github:oakestra/docs#$fref#g" >"$tmp/docs-follow-up.yaml"
+grep -q '^name: Docs follow-up$' "$tmp/docs-follow-up.yaml" || fail "docs/writing-workflows.md has no docs follow-up example (marker smoke:docs-follow-up)"
 acall POST /workflows/validate "$(jq -nc --rawfile y "$tmp/docs-follow-up.yaml" '{yaml: $y}')"
 expect 200 "validating the docs follow-up"
-[ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "the README's docs follow-up has problems: $body"
+[ "$(jq -c .problems <<<"$body")" = "[]" ] || fail "the docs follow-up has problems: $body"
 acall POST /workflows "$(jq -nc --rawfile y "$tmp/docs-follow-up.yaml" '{yaml: $y, enabled: false}')"
 expect 201 "saving the docs follow-up"
 docs_wf=$(jq -r .id <<<"$body")
@@ -648,7 +648,7 @@ jq -e '.enabled == false and (.definition.if.all | any(.ask != null)) and .defin
   fail "unexpected docs follow-up: $body"
 acall DELETE "/workflows/$docs_wf"
 expect 204 "removing the docs follow-up"
-step "workflows: the README's docs follow-up (an ask condition, an agent step) is accepted"
+step "workflows: the docs follow-up of docs/writing-workflows.md (an ask condition, an agent step) is accepted"
 
 # wait_run ID: waits until the run ended and the last body is its detail.
 run_ended() {

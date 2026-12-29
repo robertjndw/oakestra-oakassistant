@@ -215,7 +215,11 @@ Dockerfile            targets server, runner, fakeoak, fakeoak-exec (runner imag
                       fakeforge (Alpine with git for http-backend)
 ```
 
-Keep `oakestra-addon.json`, `deploy/env.example` and the README's configuration tables in step
+README.md is the landing page and `docs/` the user documentation; details go into `docs/`, not the README.
+Keep `docs/step-types.md` in step with the catalog. `deploy/smoke.sh` reads the example behind the
+`smoke:docs-follow-up` marker in `docs/writing-workflows.md`.
+
+Keep `oakestra-addon.json`, `deploy/env.example` and the tables in `docs/configuration.md` in step
 with `internal/config/config.go` and the settings in `internal/api/settings.go`. The Settings
 pages (`frontend/addon/src/pages/settings/specs.ts`) repeat each setting's default and bounds in
 `SPECS`, and their counters must stay within the backend's limits. Host port 8098 is chosen to avoid the sibling addons (8090, 8095, 8097).
