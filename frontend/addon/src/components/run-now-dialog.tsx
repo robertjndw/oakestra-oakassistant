@@ -11,20 +11,21 @@ import {
   FieldLabel,
   OptionSelect,
   Skeleton,
+  ToggleGroup,
+  ToggleGroupItem,
 } from '@oakestra/ui';
 import { useState } from 'react';
 
 import { type RunDetail, useRepositories, useWorkflowCatalog, useWorkflows } from '../api';
 import { BulkRun } from './bulk-run';
-import { RunWorkflowForm, runTargets, SavedVersionNote, usableRepositoriesOf } from './run-workflow-form';
+import { defaultKind, ITEM_NOUN, type ItemKind, RunWorkflowForm, runTargets, SavedVersionNote, usableRepositoriesOf } from './run-workflow-form';
 
 type Scope = 'one' | 'many';
 
 /**
- * "Run now": the open issues of a repository to pick from, one or many, which is also how a backlog from
- * before the repository was added gets handled, since the poller never reports those issues. A run by
- * number stays one link away for what that list cannot offer: a pull request, a closed issue, or an
- * issue the workflow handled already.
+ * "Run now": the open issues or pull requests of a repository to pick from, one or many, which is also how
+ * a backlog from before the repository was added gets handled, since the poller never reports those. A run
+ * by number stays one link away for what that list cannot offer: something closed, or handled already.
  */
 export function RunNowDialog({
   open,
@@ -47,11 +48,12 @@ export function RunNowDialog({
   onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
   const [chosen, setChosen] = useState<Scope>();
-  // The handled issue to run on again; prefills the form.
+  const [pickedKind, setKind] = useState<ItemKind>();
+  // The handled item to run on again; prefills the form.
   const [again, setAgain] = useState<{ repositoryId: string; number: number }>();
-  const setScope = (scope: Scope | undefined, issue?: { repositoryId: string; number: number }) => {
+  const setScope = (scope: Scope | undefined, item?: { repositoryId: string; number: number }) => {
     setChosen(scope);
-    setAgain(issue);
+    setAgain(item);
   };
   const workflows = useWorkflows();
   const catalog = useWorkflowCatalog();
@@ -59,13 +61,14 @@ export function RunNowDialog({
   const kinds = current ? runTargets(current.definition, catalog.data).kinds : undefined;
   // Which view opens depends on the workflow, so nothing is shown before it is known: a form that turns into a list would jump.
   const loading = workflows.isPending || catalog.isPending;
-  // The list holds open issues, so a workflow that can only be about pull requests has nothing to offer it.
-  const canList = !!kinds?.includes('issue');
+  const canList = !!kinds;
+  const kind: ItemKind = pickedKind ?? (current ? defaultKind(current.definition, catalog.data) : 'issue');
   const scope: Scope = canList ? (chosen ?? 'many') : 'one';
-  const byNumber = kinds?.length === 1 ? 'Run on an issue by its number instead' : 'Run on an issue or pull request by its number instead';
+  const byNumber = kinds?.length === 1 ? `Run on ${kind === 'pull' ? 'a pull request' : 'an issue'} by its number instead` : 'Run on an issue or pull request by its number instead';
   // Every open starts with the list again.
   const close = () => {
     setScope(undefined);
+    setKind(undefined);
     onOpenChange(false);
   };
   return (
@@ -81,7 +84,7 @@ export function RunNowDialog({
               ? kinds?.length === 1
                 ? `Start one run by hand on ${kinds[0] === 'pull' ? 'a pull request' : 'an issue'}.`
                 : 'Start one run by hand on an issue or pull request.'
-              : 'Pick the open issues to run on, one or many.'}
+              : `Pick the open ${ITEM_NOUN[kind]}s to run on, one or many.`}
           </DialogDescription>
         </DialogHeader>
         {unsaved && current ? <SavedVersionNote version={current.version} /> : null}
@@ -94,7 +97,7 @@ export function RunNowDialog({
             <RunWorkflowForm
               idPrefix="run-now"
               autoFocusNumber={!again}
-              initial={again}
+              initial={{ kind, ...again }}
               workflowId={workflowId}
               enabled={enabled}
               onStarted={(run) => {
@@ -105,14 +108,16 @@ export function RunNowDialog({
             />
             {canList ? (
               <Button type="button" variant="link" size="sm" className="oas:-mt-2 oas:self-start oas:px-0" onClick={() => setScope('many')}>
-                Back to the open issues
+                Back to the open {ITEM_NOUN[kind]}s
               </Button>
             ) : null}
           </>
         ) : (
           <>
-            <ManyIssues
+            <ManyItems
               workflowId={workflowId}
+              kind={kind}
+              onKindChange={kinds && kinds.length > 1 ? setKind : undefined}
               enabled={enabled}
               onCancel={close}
               onRunOne={(repositoryId, number) => setScope('one', number === undefined ? undefined : { repositoryId, number })}
@@ -131,7 +136,24 @@ export function RunNowDialog({
   );
 }
 
-function ManyIssues({ workflowId, enabled, onCancel, onRunOne, onViewRuns }: { workflowId: string; enabled: boolean; onCancel: () => void; onRunOne: (repositoryId: string, number?: number) => void; onViewRuns: (workflowId: string, repositoryId: string) => void }) {
+function ManyItems({
+  workflowId,
+  kind,
+  onKindChange,
+  enabled,
+  onCancel,
+  onRunOne,
+  onViewRuns,
+}: {
+  workflowId: string;
+  kind: ItemKind;
+  /** Absent when the workflow is only about one kind, so there is nothing to choose. */
+  onKindChange?: (kind: ItemKind) => void;
+  enabled: boolean;
+  onCancel: () => void;
+  onRunOne: (repositoryId: string, number?: number) => void;
+  onViewRuns: (workflowId: string, repositoryId: string) => void;
+}) {
   const repositories = useRepositories();
   const workflows = useWorkflows();
   const current = workflows.data?.find((w) => w.id === workflowId);
@@ -147,13 +169,34 @@ function ManyIssues({ workflowId, enabled, onCancel, onRunOne, onViewRuns }: { w
           <FieldLabel htmlFor="run-many-repository">Repository</FieldLabel>
           <OptionSelect id="run-many-repository" className="oas:w-full" value={repository} options={usable.map((r) => ({ value: r.id, label: r.full_name }))} placeholder="Choose a repository" onValueChange={setRepository} />
         </Field>
+        {onKindChange ? (
+          <Field className="oas:w-fit">
+            <FieldLabel id="run-many-kind-label">Run on</FieldLabel>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              aria-labelledby="run-many-kind-label"
+              value={kind}
+              // Radix reports '' when the active item is clicked again; a kind always stays set.
+              onValueChange={(next) => next && onKindChange(next as ItemKind)}
+              className="oas:w-fit"
+            >
+              <ToggleGroupItem value="issue" className="oas:px-4">
+                Issues
+              </ToggleGroupItem>
+              <ToggleGroupItem value="pull" className="oas:px-4">
+                Pull requests
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </Field>
+        ) : null}
       </div>
       {repository ? (
-        <BulkRun key={repository} workflowId={workflowId} repositoryId={repository} enabled={enabled} onCancel={onCancel} onRunOne={(number) => onRunOne(repository, number)} onViewRuns={onViewRuns} />
+        <BulkRun key={`${repository}:${kind}`} kind={kind} workflowId={workflowId} repositoryId={repository} enabled={enabled} onCancel={onCancel} onRunOne={(number) => onRunOne(repository, number)} onViewRuns={onViewRuns} />
       ) : (
         <>
           <DialogBody>
-            <p className="oas:text-sm oas:text-muted-foreground">{usable.length === 0 ? 'Every repository of this workflow is paused. Resume one on its page under Integrations to run here.' : 'Choose a repository to list its open issues.'}</p>
+            <p className="oas:text-sm oas:text-muted-foreground">{usable.length === 0 ? 'Every repository of this workflow is paused. Resume one on its page under Integrations to run here.' : `Choose a repository to list its open ${ITEM_NOUN[kind]}s.`}</p>
           </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={onCancel}>

@@ -700,6 +700,10 @@ automatic trigger's key, so an issue is handled by a trigger or by a backfill, n
 A batch can be a dry run. A disabled workflow can only be backfilled as a dry run. To run a
 handled issue again, use "Run again" on its row.
 
+Workflows on pull requests, such as the review, list the open pull requests instead. In the API that is
+`kind=pull` in the query and `"kind": "pull"` in the body; the default is `issue`. With `once_per: head`, a
+pull request can be picked again after a new commit. These runs have `event.name` `manual`, like a run by number.
+
 **Accuracy (outcomes).** A week after a triage workflow wrote to an issue (its comment, labels, assignee or type; not a dry run), the
 server checks once what people did with it: labels kept or removed, suggested labels someone
 added, labels people added that triage missed, whether the assignee and issue type stayed,
@@ -2011,7 +2015,7 @@ Whatever the model is told to edit, the change goes only to the docs repository 
 | agent `output` | 20 fields; text 8000 characters, list 50 entries of 500 |
 | step outputs, previews, stored inputs | 256 KiB per step |
 | `max_auto_runs_per_repo`, `max_auto_runs_per_author_hour` | 20 and 10 by default; see [Settings](#settings) |
-| backfill | 100 issues per batch |
+| backfill | 100 issues or pull requests per batch |
 
 A step, a decision or an outcome check that calls out of the server has 2 minutes. After that it
 is retried, except a decision, which fails the run. Up to four runs advance at the same time.

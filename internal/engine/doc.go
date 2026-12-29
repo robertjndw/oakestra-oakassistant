@@ -431,7 +431,9 @@
 // Backfill starts a workflow on open issues nobody handled (not the
 // assistant's own, no live or finished real run, nothing a step type refuses),
 // at most MaxBackfill at a time, as manual runs under the automatic trigger's
-// key.
+// key. With Pulls it covers open pull requests: with once_per head only runs
+// on the current head count as handled, and the run's event is named "manual",
+// like a run by number.
 //
 // A step's steps.Result.Note (what it did, in one sentence: "Started the
 // workflow ...", "Dry run: ...") is stored on its run_steps row, cut to 500

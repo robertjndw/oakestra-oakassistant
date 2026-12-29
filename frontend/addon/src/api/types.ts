@@ -990,7 +990,7 @@ export interface FieldProblem {
   message: string;
 }
 
-/** Where an existing issue stands for a backfill: only `new` and `failed` can be started. */
+/** Where an existing issue or pull request stands for a backfill: only `new` and `failed` can be started. */
 export type BackfillStatus = 'new' | 'failed' | 'active' | 'done';
 
 export interface BackfillItem {
@@ -1000,6 +1000,8 @@ export interface BackfillItem {
   author: string;
   labels: string[];
   created_at: number;
+  /** Only ever set on a pull request. */
+  draft?: boolean;
   status: BackfillStatus;
   /** The run behind the status, absent for `new`. */
   run_id?: string;
@@ -1008,7 +1010,8 @@ export interface BackfillItem {
 export interface BackfillPlan {
   workflow_id: string;
   repository_id: string;
-  /** The forge's listing stopped at its cap, so older issues are missing. */
+  kind: 'issue' | 'pull';
+  /** The forge's listing stopped at its cap, so older items are missing. */
   truncated: boolean;
   /** The most numbers one request may start. */
   max_batch: number;
@@ -1019,6 +1022,7 @@ export interface BackfillPlan {
 export interface BackfillInput {
   workflowId: string;
   repository_id: string;
+  kind: 'issue' | 'pull';
   numbers: number[];
   dry_run: boolean;
 }

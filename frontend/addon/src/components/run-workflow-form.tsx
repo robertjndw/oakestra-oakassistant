@@ -26,13 +26,16 @@ import { eventOf } from '../designer/catalog';
 import { repositoryEvents } from '../designer/model';
 import { BackendErrorAlert } from './backend-error';
 
-type ItemKind = 'issue' | 'pull';
+export type ItemKind = 'issue' | 'pull';
+
+/** What a run is about, in words. */
+export const ITEM_NOUN: Record<ItemKind, string> = { issue: 'issue', pull: 'pull request' };
 
 /** The item a matcher is about: its `on`, else what the catalog says its event brings. */
 const itemOf = (match: Match, catalog: Catalog | undefined): string | undefined => match.on ?? (catalog ? eventOf(catalog, match.event)?.item : undefined);
 
 /** Whether a workflow is about pull requests or issues, from what starts it. Issues when it cannot tell. */
-function defaultKind(definition: WorkflowDefinition, catalog: Catalog | undefined): ItemKind {
+export function defaultKind(definition: WorkflowDefinition, catalog: Catalog | undefined): ItemKind {
   const first = repositoryEvents(definition).map((e) => e.match).find((m) => m.event || m.on);
   return first && itemOf(first, catalog) === 'pull' ? 'pull' : 'issue';
 }
@@ -108,8 +111,8 @@ export function RunWorkflowForm({
   submitLabel?: string;
   /** Puts the cursor in the number field; for a form that is the point of its dialog. */
   autoFocusNumber?: boolean;
-  /** An issue picked elsewhere, to start from. */
-  initial?: { repositoryId: string; number: number };
+  /** What was picked elsewhere, to start from. */
+  initial?: { kind: ItemKind; repositoryId?: string; number?: number };
   onStarted: (run: RunDetail) => void;
   onCancel?: () => void;
 }) {
@@ -120,8 +123,8 @@ export function RunWorkflowForm({
   const start = useStartRun();
   const [workflow, setWorkflow] = useState(workflowId ?? '');
   const [repository, setRepository] = useState(initial?.repositoryId ?? '');
-  const [kind, setKind] = useState<ItemKind | undefined>(initial ? 'issue' : undefined);
-  const [number, setNumber] = useState(initial ? String(initial.number) : '');
+  const [kind, setKind] = useState<ItemKind | undefined>(initial?.kind);
+  const [number, setNumber] = useState(initial?.number === undefined ? '' : String(initial.number));
   const [dryRun, setDryRun] = useState(true);
   const [localError, setLocalError] = useState<{ field: string; message: string }>();
   const id = (field: string) => `${idPrefix}-${field}`;

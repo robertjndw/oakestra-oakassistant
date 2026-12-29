@@ -151,11 +151,12 @@
 //	                                        for a webhook) and refuses repository_id and
 //	                                        number; 422 details {problems: [{field,
 //	                                        message}]} with fields inputs.<name>, body, trigger
-//	GET    /workflows/{id}/backfill         admin; ?repository_id= -> {workflow_id,
-//	                                        repository_id, truncated, max_batch, items:
+//	GET    /workflows/{id}/backfill         admin; ?repository_id=&kind= (issue, the
+//	                                        default, or pull) -> {workflow_id,
+//	                                        repository_id, kind, truncated, max_batch, items:
 //	                                        [{number, title, url, author, labels, created_at,
-//	                                        status (new|failed|active|done), run_id?}]}
-//	POST   /workflows/{id}/backfill         admin; {repository_id, numbers, dry_run} ->
+//	                                        draft?, status (new|failed|active|done), run_id?}]}
+//	POST   /workflows/{id}/backfill         admin; {repository_id, kind?, numbers, dry_run} ->
 //	                                        {started: [runs], skipped: [{number, reason}]},
 //	                                        201 when one started
 //	GET    /workflows/{id}/outcomes         ?repository_id=&days=30 (1 to 365) -> {workflow_id,

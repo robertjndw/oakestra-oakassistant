@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -670,5 +671,75 @@ func TestRetryClearsTheNote(t *testing.T) {
 	}
 	if n := h.wantStep(r.ID, "comment", StateRunning, "").Note; n != "" {
 		t.Errorf("note after the retry %q", n)
+	}
+}
+
+// The review template runs once per head, so a push makes a handled pull request
+// new again. Drafts can be picked; issue numbers and the assistant's own pull
+// requests are skipped.
+func TestBackfillPulls(t *testing.T) {
+	h := newHarness(t)
+	w := h.save(template(t, "review"))
+	pull := func(author string, draft bool) forge.PullRequest {
+		return h.forge.AddPull(repoA, forge.PullRequest{Title: "Change", Author: forge.User{Login: author}, HeadRef: "change", Draft: draft})
+	}
+	ready, draft, own := pull("alice", false), pull("bob", true), pull("oak-bot[bot]", false)
+	is := h.issue("alice", "Crash", "")
+	statuses := func() map[int]string {
+		t.Helper()
+		p, err := h.e.PlanBackfill(t.Context(), w.ID, h.repo.ID, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[int]string{}
+		for _, c := range p.Candidates {
+			if c.Draft != (c.Number == draft.Number) {
+				t.Errorf("#%d draft = %v", c.Number, c.Draft)
+			}
+			out[c.Number] = c.Status
+		}
+		return out
+	}
+	start := func(nums ...int) BackfillResult {
+		t.Helper()
+		res, err := h.e.Backfill(t.Context(), BackfillRequest{WorkflowID: w.ID, RepositoryID: h.repo.ID, Pulls: true, Numbers: nums, By: "maint"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if got, want := statuses(), map[int]string{ready.Number: BackfillNew, draft.Number: BackfillNew}; !maps.Equal(got, want) {
+		t.Fatalf("plan = %v, want %v", got, want)
+	}
+
+	res := start(ready.Number, draft.Number, own.Number, is.Number)
+	if len(res.Started) != 2 || len(res.Skipped) != 2 {
+		t.Fatalf("Backfill = %+v", res)
+	}
+	for _, r := range res.Started {
+		if !r.Subject.Pull || r.Automatic || StartedByOf(r).Kind != StartedByManual {
+			t.Errorf("run = %+v", r)
+		}
+	}
+	if got := statuses(); got[ready.Number] != BackfillActive {
+		t.Errorf("while it runs = %v", got)
+	}
+	// A push does not free a pull request whose run is still going.
+	h.forge.PushPull(repoA, draft.Number, "feedface")
+	if got := statuses(); got[draft.Number] != BackfillActive {
+		t.Errorf("pushed while it runs = %v", got)
+	}
+	h.settle()
+	for _, r := range res.Started {
+		h.wantRun(r.ID, StateDone, StateDone)
+	}
+
+	if got := statuses(); got[ready.Number] != BackfillDone || got[draft.Number] != BackfillNew {
+		t.Errorf("after the runs = %v", got)
+	}
+	res = start(ready.Number, draft.Number)
+	if len(res.Started) != 1 || res.Started[0].Subject.Number != draft.Number ||
+		len(res.Skipped) != 1 || res.Skipped[0].Reason != "It was handled already." {
+		t.Fatalf("second Backfill = %+v", res)
 	}
 }
