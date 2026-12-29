@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { adminMe, connection, memberMe } from '../../test/fixtures';
+import { adminMe, connection, memberMe, repository } from '../../test/fixtures';
 import { Harness, pick, render, stubFlowDom } from '../../test/designer-harness';
 import type { Match, Problem, WorkflowDefinition } from '../api/types';
 import { optionsSummary } from './inspector/repository-trigger-form';
@@ -24,12 +24,15 @@ const sync = () => ({
   ],
 });
 
-function open(def: WorkflowDefinition, { admin = true, connections = [connection()], problems = [] as Problem[], readOnly = false } = {}) {
+const noRoutes: Parameters<typeof render>[1] = {};
+
+function open(def: WorkflowDefinition, { admin = true, connections = [connection()], problems = [] as Problem[], readOnly = false, routes = noRoutes } = {}) {
   const seen: WorkflowDefinition[] = [];
   const host = render(<Harness initial={def} readOnly={readOnly} problems={problems} onChange={(d) => seen.push(d)} />, {
     'GET /v1/me': admin ? adminMe : memberMe,
     'GET /v1/connections': () => connections,
     'POST /v1/connections/c1/sync': sync,
+    ...routes,
   });
   return { ...host, seen, last: () => seen[seen.length - 1]!, user: userEvent.setup() };
 }
@@ -117,6 +120,48 @@ describe('the Repository trigger', () => {
     expect(await screen.findByRole('option', { name: /oakestra\/secret/ })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('option', { name: /oakestra\/secret/ })).toBeNull();
+  });
+
+  it('shows no row before every account has answered, then highlights the first one', async () => {
+    let answer!: () => void;
+    const slow = new Promise<void>((resolve) => (answer = resolve));
+    const { user, last } = open(withRepository(), {
+      connections: [connection(), connection({ id: 'c2', name: 'Second' })],
+      routes: {
+        'GET /v1/repositories': () => [repository({ full_name: 'oakestra/zebra', name: 'zebra' })],
+        'POST /v1/connections/c1/sync': async () => {
+          await slow;
+          return sync();
+        },
+        'POST /v1/connections/c2/sync': () => ({ accounts: ['second'], repositories: [{ full_name: 'second/one', private: false, added: false }] }),
+      },
+    });
+    await pick('Repository trigger');
+    await user.click(await screen.findByPlaceholderText('Search, or type owner/name'));
+    expect(await screen.findByRole('status', { name: 'Loading the repositories' })).toBeInTheDocument();
+    // Gives the fast account time to answer, so only the slow one is missing.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(screen.queryAllByRole('option')).toEqual([]);
+    expect(screen.queryByText(/No repository matches/)).toBeNull();
+    answer();
+    const first = await screen.findByRole('option', { name: /oakestra\/oakestra/ });
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['oakestra/oakestra', 'oakestra/secretprivate', 'oakestra/zebra', 'second/one']);
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{Enter}');
+    expect(last().triggers[0]?.repository?.repositories).toEqual(['GitHub App:oakestra/oakestra']);
+  });
+
+  it('still offers the added repositories when the listing fails', async () => {
+    const { user } = open(withRepository(), {
+      routes: {
+        'GET /v1/repositories': () => [repository({ full_name: 'oakestra/zebra', name: 'zebra' })],
+        'POST /v1/connections/c1/sync': () => Promise.reject(new Error('down')),
+      },
+    });
+    await pick('Repository trigger');
+    await user.click(await screen.findByPlaceholderText('Search, or type owner/name'));
+    expect(await screen.findByRole('option', { name: /oakestra\/zebra/ })).toBeInTheDocument();
+    expect(screen.getByText(/Could not list the repositories of GitHub App/)).toBeInTheDocument();
   });
 
   it('adds comment commands next to the events', async () => {

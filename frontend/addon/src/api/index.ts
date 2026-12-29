@@ -5,7 +5,7 @@ import {
   useAddonMutation,
   useAddonQueryKey,
 } from '@oakestra/dashboard-sdk';
-import { keepPreviousData, type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, type QueryKey, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import type {
@@ -252,10 +252,10 @@ export const useConnections = () => {
  * The repositories a connection can see. It is a POST on the backend (it calls the forge
  * with the connection's credentials), so it is only asked for admins and not refetched on focus.
  */
-export const useDiscovery = (connectionId: string | undefined, enabled: boolean) => {
+const useDiscoveryQuery = () => {
   const client = useClient();
   const key = useAddonQueryKey();
-  return useQuery({
+  return (connectionId: string | undefined, enabled: boolean) => ({
     queryKey: key('discovery', connectionId ?? ''),
     queryFn: () => client.syncConnection(connectionId as string),
     enabled: enabled && !!connectionId,
@@ -263,6 +263,14 @@ export const useDiscovery = (connectionId: string | undefined, enabled: boolean)
     refetchOnWindowFocus: false,
     retry: false,
   });
+};
+
+export const useDiscovery = (connectionId: string | undefined, enabled: boolean) => useQuery(useDiscoveryQuery()(connectionId, enabled));
+
+/** The listings of several connections side by side, in the order of the ids. */
+export const useDiscoveries = (connectionIds: readonly string[]) => {
+  const query = useDiscoveryQuery();
+  return useQueries({ queries: connectionIds.map((id) => query(id, true)) });
 };
 
 export const useRepositories = () => {
