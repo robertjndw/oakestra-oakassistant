@@ -15,12 +15,15 @@ import (
 // a full model run, so a large backlog has to go in several batches.
 const MaxBackfill = 100
 
-// BackfillRequest asks for runs of a workflow on some open issues.
+// BackfillRequest asks for runs of a workflow on some open issues, or on
+// some open pull requests.
 type BackfillRequest struct {
 	WorkflowID   string
 	RepositoryID string
-	Numbers      []int
-	DryRun       bool
+	// Pulls says that Numbers are pull requests rather than issues.
+	Pulls   bool
+	Numbers []int
+	DryRun  bool
 	// By is the admin's login: event.author of the runs.
 	By string
 }
@@ -40,7 +43,9 @@ type BackfillResult struct {
 // Backfill starts the workflow on open issues that nobody handled yet: an
 // issue the assistant did not open itself, without a real run that is live
 // or finished, and that the workflow's step types do not refuse (a triage
-// that has a triage comment already). The runs are manual, so no flood cap
+// that has a triage comment already). With Pulls it does the same for open
+// pull requests. If the workflow runs once per head, only runs on the current
+// head count. The runs are manual, so no flood cap
 // applies, but they sit under the key of the automatic trigger: an issue
 // is run automatically or by a backfill, never both. A number that no
 // longer qualifies is skipped with a reason, since the forge and the
@@ -58,7 +63,7 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 		return BackfillResult{}, &StateError{Msg: "The workflow is switched off; only a dry run can run it."}
 	}
 	if workflow.IsItemLess(w.run, e.catalog) {
-		return BackfillResult{}, &StateError{Msg: "The workflow's triggers have no issue or pull request, so there are no open issues to start it on."}
+		return BackfillResult{}, &StateError{Msg: "The workflow's triggers have no issue or pull request, so there is nothing open to start it on."}
 	}
 	var n int
 	if err := e.o.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_repositories WHERE workflow_id = ? AND repository_id = ?`,
@@ -76,23 +81,13 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 	if err != nil {
 		return BackfillResult{}, err
 	}
-	issues, _, err := fg.ListOpenIssues(ctx, repo.Repo)
+	items, _, err := e.openItems(ctx, fg, repo, w.run, req.Pulls)
 	if err != nil {
 		return BackfillResult{}, err
 	}
-	me, err := selfOf(ctx, fg)
-	if err != nil {
-		return BackfillResult{}, err
-	}
-	ref, err := e.repoRef(ctx, repo)
-	if err != nil {
-		return BackfillResult{}, err
-	}
-	open := make(map[int]forge.Issue, len(issues))
-	for _, is := range issues {
-		if !me.is(is.Author.Login) {
-			open[is.Number] = is
-		}
+	open := make(map[int]openItem, len(items))
+	for _, it := range items {
+		open[it.subject.Number] = it
 	}
 
 	out := BackfillResult{Started: []Run{}, Skipped: []BackfillSkip{}}
@@ -103,13 +98,12 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 		}
 		seen[num] = true
 		skip := func(why string) { out.Skipped = append(out.Skipped, BackfillSkip{Number: num, Reason: why}) }
-		is, ok := open[num]
+		it, ok := open[num]
 		if !ok {
 			skip("It is not open any more, or it is not something this workflow runs on.")
 			continue
 		}
-		s := forge.IssueSubject(num)
-		status, err := e.backfillStatus(ctx, w.ID, repo.ID, s)
+		status, err := e.backfillStatus(ctx, w.ID, repo.ID, it)
 		if err != nil {
 			return e.backfillFailed(out, req, i, err)
 		}
@@ -121,12 +115,11 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 			skip("It was handled already.")
 			continue
 		}
-		item := issueData(is, ref, me)
-		if ok, decided := e.freeCheck(ctx, w.Name, w.run.If, map[string]any{"item": item, "event": map[string]any{"name": "backfill", "item": item}}); decided && !ok {
+		if !e.mayBackfill(ctx, w, it) {
 			skip("It is not open any more, or it is not something this workflow runs on.")
 			continue
 		}
-		refused, err := e.startCheck(ctx, fg, repo, w.run, &incoming{subject: s})
+		refused, err := e.startCheck(ctx, fg, repo, w.run, &incoming{subject: it.subject})
 		if err != nil {
 			return e.backfillFailed(out, req, i, err)
 		}
@@ -134,7 +127,7 @@ func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillRes
 			skip("It was handled already.")
 			continue
 		}
-		run, started, err := e.startBackfill(ctx, w, repo, s, item, req)
+		run, started, err := e.startBackfill(ctx, w, repo, it, req)
 		if err != nil {
 			return e.backfillFailed(out, req, i, err)
 		}
@@ -176,9 +169,12 @@ func (e *Engine) backfillFailed(out BackfillResult, req BackfillRequest, at int,
 
 // backfillStatus folds the real (not dry run) runs of a workflow on an
 // item into one state: live beats done, which beats the rest, "" for none.
-func (e *Engine) backfillStatus(ctx context.Context, workflowID, repoID string, s forge.Subject) (string, error) {
+// If the item has a head, runs that ended on another head are ignored.
+func (e *Engine) backfillStatus(ctx context.Context, workflowID, repoID string, it openItem) (string, error) {
 	rows, err := e.o.DB.QueryContext(ctx, `SELECT state FROM runs WHERE workflow_id = ? AND repository_id = ? AND item_kind = ?
-		AND item_number = ? AND dry_run = 0`, workflowID, repoID, kindOf(s), s.Number)
+		AND item_number = ? AND dry_run = 0
+		AND (? = '' OR state NOT IN ('done', 'failed', 'cancelled', 'skipped') OR json_extract(data, '$.item.head_sha') = ?)`,
+		workflowID, repoID, kindOf(it.subject), it.subject.Number, it.head, it.head)
 	if err != nil {
 		return "", err
 	}
@@ -206,10 +202,14 @@ func (e *Engine) backfillStatus(ctx context.Context, workflowID, repoID string, 
 // startBackfill inserts the run under the automatic trigger's key; a
 // failed, cancelled or skipped run under it steps aside, like a command
 // lets it.
-func (e *Engine) startBackfill(ctx context.Context, w Workflow, repo forge.Repository, s forge.Subject, item map[string]any,
+func (e *Engine) startBackfill(ctx context.Context, w Workflow, repo forge.Repository, it openItem,
 	req BackfillRequest) (Run, bool, error) {
-	nr := newRun{workflow: w, repo: repo, subject: s, key: dedupeKey(w.ID, repo.ID, s, "item"), item: item,
-		event: eventData("backfill", req.By, item, nil, nil), author: req.By, dryRun: req.DryRun}
+	s, scope := it.subject, "item"
+	if it.head != "" {
+		scope = "head:" + it.head
+	}
+	nr := newRun{workflow: w, repo: repo, subject: s, key: dedupeKey(w.ID, repo.ID, s, scope), item: it.data,
+		event: eventData(backfillEvent(s), req.By, it.data, nil, nil), author: req.By, dryRun: req.DryRun}
 	if req.DryRun {
 		nr.key = dedupeKey(w.ID, repo.ID, s, "backfill:"+store.NewID(""))
 	}

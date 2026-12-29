@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/engine"
+	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
 )
 
 func TestWorkflowBackfill(t *testing.T) {
@@ -54,6 +55,18 @@ func TestWorkflowBackfill(t *testing.T) {
 		}
 	}
 
+	pr := e.fake.AddPull(e.repo.Repo, forge.PullRequest{Title: "Change", Author: forge.User{Login: "carol"}, HeadRef: "change", Draft: true})
+	plan = backfillPlanJSON{}
+	e.call(http.MethodGet, path+"?kind=pull&repository_id="+e.repo.ID, "", http.StatusOK, &plan)
+	if plan.Kind != "pull" || len(plan.Items) != 1 || plan.Items[0].Number != pr.Number || !plan.Items[0].Draft {
+		t.Errorf("plan of pull requests = %+v", plan)
+	}
+	res = backfillResultJSON{}
+	e.call(http.MethodPost, path, mustJSON(map[string]any{"repository_id": e.repo.ID, "kind": "pull", "numbers": []int{pr.Number}}), http.StatusCreated, &res)
+	if len(res.Started) != 1 || res.Started[0].Item == nil || res.Started[0].Item.Kind != "pull" {
+		t.Errorf("backfill of a pull request = %+v", res)
+	}
+
 	other := e.createRepo(e.conn.ID, "oak/other")
 	tests := []struct {
 		name, method, path, body, field string
@@ -62,6 +75,8 @@ func TestWorkflowBackfill(t *testing.T) {
 		{"plan without repository", http.MethodGet, path, "", "repository_id", 422},
 		{"plan on a repository the workflow does not run on", http.MethodGet, path + "?repository_id=" + other.ID, "", "", 409},
 		{"plan of an unknown workflow", http.MethodGet, Prefix + "/workflows/w_missing/backfill?repository_id=" + e.repo.ID, "", "", 404},
+		{"plan of an unknown kind", http.MethodGet, path + "?kind=commit&repository_id=" + e.repo.ID, "", "kind", 422},
+		{"unknown kind", http.MethodPost, path, `{"repository_id":"` + e.repo.ID + `","kind":"commit","numbers":[1]}`, "kind", 422},
 		{"no numbers", http.MethodPost, path, `{"repository_id":"` + e.repo.ID + `","numbers":[]}`, "numbers", 422},
 		{"bad number", http.MethodPost, path, `{"repository_id":"` + e.repo.ID + `","numbers":[0]}`, "numbers", 422},
 		{"too many", http.MethodPost, path, mustJSON(map[string]any{"repository_id": e.repo.ID, "numbers": make([]int, engine.MaxBackfill+1)}), "numbers", 422},

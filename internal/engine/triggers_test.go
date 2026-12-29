@@ -115,7 +115,7 @@ func TestItemLessRefusals(t *testing.T) {
 		t.Errorf("start on an item = %v", err)
 	}
 	_, err = h.e.Backfill(t.Context(), BackfillRequest{WorkflowID: wf.ID, RepositoryID: h.repo.ID, Numbers: []int{1}})
-	if se, ok := errors.AsType[*StateError](err); !ok || !strings.Contains(se.Msg, "no open issues") {
+	if se, ok := errors.AsType[*StateError](err); !ok || !strings.Contains(se.Msg, "nothing open to start it on") {
 		t.Errorf("backfill = %v", err)
 	}
 	// A trigger key the workflow does not have, or a disabled workflow,

@@ -669,7 +669,9 @@ Recorded in `internal/oakestra/doc.go`; read it before touching the client. In s
   uses no try, a gone item stores `{"gone":true}`, nothing older than 60 days. They only read the forge;
   `engine.OutcomeWindows` reads only the database. `engine.Backfill` starts the
   workflow on open issues without a live or finished real run, at most 100, as manual runs under the
-  automatic trigger's key, so an issue is handled by a trigger or a backfill, never both.
+  automatic trigger's key, so an issue is handled by a trigger or a backfill, never both. It also takes
+  pull requests (`Pulls`, `kind: pull` in the API). With `once_per: head` only runs on the current head count as
+  handled. Their `event.name` is `manual`, so the review template's condition accepts a picked draft.
 - An agent step's job is pinned to the commit its runner is given (`Prepared.Refs.HeadSHA`, stored in the
   row's claim at Prepare, before the spec leaves the server); a change set based on another commit fails
   the step (`steps.AgentResult.Checkout`). The fix step types commit only on that base, through

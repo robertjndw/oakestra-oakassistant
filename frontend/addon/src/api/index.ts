@@ -174,8 +174,8 @@ export function createClient(json: AddonClient) {
     setTriggerSecret: (workflowId: string, key: string, secret: string) =>
       put<void>(`/v1/workflows/${enc(workflowId)}/triggers/${enc(key)}/secret`, { secret }),
     startRun: ({ workflowId, ...body }: StartRunInput | StartItemLessRunInput) => post<RunDetail>(`/v1/workflows/${enc(workflowId)}/runs`, body),
-    backfillPlan: (workflowId: string, repositoryId: string, signal?: AbortSignal) =>
-      get<BackfillPlan>(`/v1/workflows/${enc(workflowId)}/backfill`, signal, { repository_id: repositoryId }),
+    backfillPlan: (workflowId: string, repositoryId: string, kind: BackfillPlan['kind'], signal?: AbortSignal) =>
+      get<BackfillPlan>(`/v1/workflows/${enc(workflowId)}/backfill`, signal, { repository_id: repositoryId, kind }),
     backfill: ({ workflowId, ...body }: BackfillInput) =>
       post<BackfillResult>(`/v1/workflows/${enc(workflowId)}/backfill`, body),
     workflowOutcomes: (workflowId: string, repositoryId: string, days: number, signal?: AbortSignal) =>
@@ -411,12 +411,12 @@ export const useWorkflowExport = (id: string | undefined, version?: number) => {
  * Reads the code host on every fetch, so it only runs while the dialog is open, never polls and is
  * dropped soon after: the dialog should always start from what the forge says now.
  */
-export const useBackfillPlan = (workflowId: string, repositoryId: string, enabled: boolean) => {
+export const useBackfillPlan = (workflowId: string, repositoryId: string, kind: BackfillPlan['kind'], enabled: boolean) => {
   const client = useClient();
   const key = useAddonQueryKey();
   return useQuery({
-    queryKey: key('backfill', workflowId, repositoryId),
-    queryFn: ({ signal }) => client.backfillPlan(workflowId, repositoryId, signal),
+    queryKey: key('backfill', workflowId, repositoryId, kind),
+    queryFn: ({ signal }) => client.backfillPlan(workflowId, repositoryId, kind, signal),
     enabled,
     staleTime: 0,
     gcTime: 30_000,

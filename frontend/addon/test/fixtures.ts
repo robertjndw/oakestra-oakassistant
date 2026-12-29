@@ -325,6 +325,7 @@ export const repositoryLabels = (): { labels: RepositoryLabel[] } => ({
 export const backfillPlan = (over: Partial<BackfillPlan> = {}): BackfillPlan => ({
   workflow_id: 'w1',
   repository_id: 'r1',
+  kind: 'issue',
   truncated: false,
   max_batch: 100,
   items: [

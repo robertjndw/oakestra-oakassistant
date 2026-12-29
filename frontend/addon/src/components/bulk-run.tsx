@@ -28,22 +28,23 @@ import { useRepositoryWording } from '../platforms';
 import { upperFirst } from '../values';
 import { BackendErrorAlert } from './backend-error';
 import { LabelNames, LabelsRepository } from './label-picker';
-import { DryRunSwitch } from './run-workflow-form';
+import { DryRunSwitch, ITEM_NOUN, type ItemKind } from './run-workflow-form';
 
-type Filter = 'todo' | 'unlabeled';
+type Filter = 'todo' | 'unlabeled' | 'ready';
 
 const queueable = (item: BackfillItem) => item.status === 'new' || item.status === 'failed';
 
-/** Newest first, since recent issues are the ones people still look at. */
+/** Newest first, since people still look at the recent ones. */
 const QUICK_PICKS = [10, 25, 50] as const;
 
 /**
- * Runs a workflow on many open issues of one repository at once, mostly to catch up on the ones
+ * Runs a workflow on many open issues or pull requests of one repository at once, mostly to catch up on the ones
  * that existed before the repository was added: the poller never reports those. Lists what the forge
  * has open, greys out what was handled already, and starts the picked ones in one batch. Renders
  * the body and footer of the dialog it sits in.
  */
 export function BulkRun({
+  kind,
   workflowId,
   repositoryId,
   enabled,
@@ -51,30 +52,31 @@ export function BulkRun({
   onRunOne,
   onViewRuns,
 }: {
+  kind: ItemKind;
   workflowId: string;
   repositoryId: string;
   /** Whether the workflow is switched on; the server only accepts a dry run for one that is off. */
   enabled: boolean;
   onCancel: () => void;
-  /** Opens the form for one issue, filled in when a number is given. */
+  /** Opens the form for one item, filled in when a number is given. */
   onRunOne: (number?: number) => void;
   onViewRuns: (workflowId: string, repositoryId: string) => void;
 }) {
   const { name: forge } = useRepositoryWording(repositoryId);
-  const plan = useBackfillPlan(workflowId, repositoryId, true);
+  const plan = useBackfillPlan(workflowId, repositoryId, kind, true);
   const backfill = useBackfill();
   const [result, setResult] = useState<BackfillResult>();
   const [dryRunResult, setDryRunResult] = useState(false);
 
   if (result) {
-    return <BulkDone result={result} dryRun={dryRunResult} onClose={onCancel} onViewRuns={() => onViewRuns(workflowId, repositoryId)} />;
+    return <BulkDone noun={ITEM_NOUN[kind]} result={result} dryRun={dryRunResult} onClose={onCancel} onViewRuns={() => onViewRuns(workflowId, repositoryId)} />;
   }
-  if (plan.isPending) return <PlanSkeleton forge={forge} />;
+  if (plan.isPending) return <PlanSkeleton forge={forge} noun={ITEM_NOUN[kind]} />;
   if (plan.isError) {
     return (
       <>
         <DialogBody>
-          <BackendErrorAlert title={`Could not read the open issues from ${forge}`} error={plan.error} />
+          <BackendErrorAlert title={`Could not read the open ${ITEM_NOUN[kind]}s from ${forge}`} error={plan.error} />
         </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
@@ -90,6 +92,7 @@ export function BulkRun({
   return (
     <LabelsRepository value={repositoryId}>
       <BulkPicker
+        kind={kind}
         forge={forge}
         // A fresh plan (after a retry) starts a fresh selection, so nothing stale is queued.
         key={plan.dataUpdatedAt}
@@ -101,7 +104,7 @@ export function BulkRun({
         onRunOne={onRunOne}
         onSubmit={(numbers, dryRun) =>
           backfill.mutate(
-            { workflowId, repository_id: repositoryId, numbers, dry_run: dryRun },
+            { workflowId, repository_id: repositoryId, kind, numbers, dry_run: dryRun },
             {
               onSuccess: (res) => {
                 setDryRunResult(dryRun);
@@ -115,10 +118,10 @@ export function BulkRun({
   );
 }
 
-function PlanSkeleton({ forge }: { forge: string }) {
+function PlanSkeleton({ forge, noun }: { forge: string; noun: string }) {
   return (
     <DialogBody className="oas:space-y-3" aria-busy="true">
-      <p className="oas:text-sm oas:text-muted-foreground">Reading the open issues from {forge}...</p>
+      <p className="oas:text-sm oas:text-muted-foreground">Reading the open {noun}s from {forge}...</p>
       <Skeleton className="oas:h-8 oas:w-72" />
       {Array.from({ length: 6 }, (_, i) => (
         <Skeleton key={i} className="oas:h-12 oas:w-full" />
@@ -128,6 +131,7 @@ function PlanSkeleton({ forge }: { forge: string }) {
 }
 
 function BulkPicker({
+  kind,
   forge,
   plan,
   locked,
@@ -137,6 +141,7 @@ function BulkPicker({
   onRunOne,
   onSubmit,
 }: {
+  kind: ItemKind;
   forge: string;
   plan: BackfillPlan;
   locked: boolean;
@@ -146,6 +151,7 @@ function BulkPicker({
   onRunOne: (number?: number) => void;
   onSubmit: (numbers: number[], dryRun: boolean) => void;
 }) {
+  const noun = ITEM_NOUN[kind];
   const settings = useSettings();
   const [filter, setFilter] = useState<Filter | null>(() => (plan.items.some(queueable) ? 'todo' : null));
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
@@ -156,6 +162,7 @@ function BulkPicker({
     return {
       todo: todo.length,
       unlabeled: todo.filter((i) => i.labels.length === 0).length,
+      ready: todo.filter((i) => !i.draft).length,
       done: plan.items.filter((i) => i.status === 'done').length,
       active: plan.items.filter((i) => i.status === 'active').length,
     };
@@ -167,6 +174,8 @@ function BulkPicker({
         return plan.items.filter(queueable);
       case 'unlabeled':
         return plan.items.filter((i) => queueable(i) && i.labels.length === 0);
+      case 'ready':
+        return plan.items.filter((i) => queueable(i) && !i.draft);
       default:
         return plan.items;
     }
@@ -196,7 +205,7 @@ function BulkPicker({
     return (
       <>
         <DialogBody>
-          <EmptyState icon={<InboxIcon />} title="No open issues" description="There is nothing to catch up on in this repository." framed />
+          <EmptyState icon={<InboxIcon />} title={`No open ${noun}s`} description="There is nothing to catch up on in this repository." framed />
         </DialogBody>
         <DialogFooter>
           <Button onClick={onCancel}>Done</Button>
@@ -209,40 +218,40 @@ function BulkPicker({
     <>
       <DialogBody className="oas:flex oas:min-h-0 oas:flex-1 oas:flex-col oas:gap-4">
         <p className="oas:text-sm oas:text-muted-foreground" aria-live="polite">
-          {plural(plan.items.length, 'open issue')}: <strong className="oas:font-medium oas:text-foreground">{counts.todo} not handled</strong>
+          {plural(plan.items.length, `open ${noun}`)}: <strong className="oas:font-medium oas:text-foreground">{counts.todo} not handled</strong>
           {counts.done > 0 ? `, ${counts.done} handled` : ''}
           {counts.active > 0 ? `, ${counts.active} in progress` : ''}.
         </p>
         {plan.truncated ? (
           <Alert variant="warning">
             <TriangleAlertIcon aria-hidden />
-            <AlertTitle>Only the newest issues are listed</AlertTitle>
-            <AlertDescription>{upperFirst(forge)} returned as many open items as it allows in one listing. Older open issues are not shown here.</AlertDescription>
+            <AlertTitle>Only the newest {noun}s are listed</AlertTitle>
+            <AlertDescription>{upperFirst(forge)} returned as many open items as it allows in one listing. Older open {noun}s are not shown here.</AlertDescription>
           </Alert>
         ) : null}
         {counts.todo === 0 ? (
           <EmptyState
             icon={<CircleCheckIcon />}
-            title="Every open issue was handled"
-            description={counts.active > 0 ? `${plural(counts.active, 'issue')} still in progress.` : 'Nothing left to catch up on.'}
+            title={`Every open ${noun} was handled`}
+            description={counts.active > 0 ? `${plural(counts.active, noun)} still in progress.` : 'Nothing left to catch up on.'}
             size="sm"
             framed
             actions={
               <Button variant="outline" size="sm" onClick={() => onRunOne()}>
-                Run on one issue again
+                Run on one {noun} again
               </Button>
             }
           />
         ) : null}
         <div className="oas:flex oas:flex-wrap oas:items-center oas:justify-between oas:gap-2">
           <FilterChips
-            label="Which issues to show"
+            label={`Which ${noun}s to show`}
             value={filter}
             onValueChange={(v) => setFilter(v)}
             allLabel="All open"
             options={[
               { value: 'todo', label: 'Not handled', count: counts.todo },
-              { value: 'unlabeled', label: 'Without labels', count: counts.unlabeled },
+              kind === 'pull' ? { value: 'ready', label: 'Without drafts', count: counts.ready } : { value: 'unlabeled', label: 'Without labels', count: counts.unlabeled },
             ]}
           />
           {counts.todo === 0 ? null : (
@@ -259,12 +268,12 @@ function BulkPicker({
             </div>
           )}
         </div>
-        <ul aria-label="Open issues" className="oas:min-h-0 oas:flex-1 oas:divide-y oas:overflow-y-auto oas:rounded-md oas:border">
+        <ul aria-label={`Open ${noun}s`} className="oas:min-h-0 oas:flex-1 oas:divide-y oas:overflow-y-auto oas:rounded-md oas:border">
           {visible.length === 0 ? (
-            <li className="oas:p-6 oas:text-center oas:text-sm oas:text-muted-foreground">No issue matches this filter.</li>
+            <li className="oas:p-6 oas:text-center oas:text-sm oas:text-muted-foreground">No {noun} matches this filter.</li>
           ) : (
             visible.map((item) => (
-              <IssueRow key={item.number} forge={forge} item={item} checked={selected.has(item.number)} disabled={!selected.has(item.number) && full} onCheckedChange={(on) => toggle(item.number, on)} onRunAgain={() => onRunOne(item.number)} />
+              <ItemRow key={item.number} forge={forge} item={item} checked={selected.has(item.number)} disabled={!selected.has(item.number) && full} onCheckedChange={(on) => toggle(item.number, on)} onRunAgain={() => onRunOne(item.number)} />
             ))
           )}
         </ul>
@@ -285,7 +294,7 @@ function BulkPicker({
                 Cancel
               </Button>
               <Button onClick={() => onSubmit(orderOf(plan.items, selected), dryRun || locked)} disabled={selected.size === 0} pending={pending}>
-                {selected.size === 0 ? `${verb} issues` : `${verb} ${plural(selected.size, 'issue')}`}
+                {selected.size === 0 ? `${verb} ${noun}s` : `${verb} ${plural(selected.size, noun)}`}
               </Button>
             </div>
             <p className="oas:text-xs oas:text-muted-foreground oas:sm:text-right">
@@ -294,8 +303,8 @@ function BulkPicker({
                 : full
                   ? `That is the most for one batch (${plan.max_batch}).`
                   : concurrency
-                    ? `One run per issue, and its jobs go ${concurrency} at a time.`
-                    : 'One run per issue.'}
+                    ? `One run per ${noun}, and its jobs go ${concurrency} at a time.`
+                    : `One run per ${noun}.`}
             </p>
           </div>
         </DialogFooter>
@@ -309,7 +318,7 @@ const orderOf = (items: BackfillItem[], selected: ReadonlySet<number>) => items.
 
 const MAX_LABELS = 3;
 
-function IssueRow({
+function ItemRow({
   forge,
   item,
   checked,
@@ -322,13 +331,13 @@ function IssueRow({
   checked: boolean;
   disabled: boolean;
   onCheckedChange: (on: boolean) => void;
-  /** Handled issues cannot be in a batch, so this opens the form for a single issue. */
+  /** Handled items cannot be in a batch, so this opens the form for a single one. */
   onRunAgain: () => void;
 }) {
   const path = useAddonPath();
   const href = safeHref(item.url);
   const pickable = queueable(item);
-  const id = `backfill-issue-${item.number}`;
+  const id = `backfill-item-${item.number}`;
   return (
     <li className={cn('oas:flex oas:items-start oas:gap-3 oas:px-3 oas:py-2.5', checked && 'oas:bg-muted/50')}>
       <Checkbox
@@ -348,6 +357,7 @@ function IssueRow({
             {item.author ? `${item.author}, ` : ''}
             <RelativeTime value={item.created_at} />
           </span>
+          {item.draft ? <span>Draft</span> : null}
           {item.labels.length > 0 ? <LabelNames names={item.labels.slice(0, MAX_LABELS)} className="oas:h-5 oas:px-2 oas:font-normal" /> : null}
           {item.labels.length > MAX_LABELS ? <span>+{item.labels.length - MAX_LABELS}</span> : null}
         </div>
@@ -392,7 +402,7 @@ function StatusFor({ item, runHref }: { item: BackfillItem; runHref?: string }) 
   );
 }
 
-function BulkDone({ result, dryRun, onClose, onViewRuns }: { result: BackfillResult; dryRun: boolean; onClose: () => void; onViewRuns: () => void }) {
+function BulkDone({ noun, result, dryRun, onClose, onViewRuns }: { noun: string; result: BackfillResult; dryRun: boolean; onClose: () => void; onViewRuns: () => void }) {
   const queued = result.started.length;
   const skipped = result.skipped.length;
   return (
@@ -409,12 +419,12 @@ function BulkDone({ result, dryRun, onClose, onViewRuns }: { result: BackfillRes
             }
           />
         ) : (
-          <EmptyState icon={<InfoIcon />} title="Nothing was started" description="Every issue you picked was taken care of in the meantime." />
+          <EmptyState icon={<InfoIcon />} title="Nothing was started" description={`Every ${noun} you picked was taken care of in the meantime.`} />
         )}
         {skipped > 0 ? (
           <Collapsible className="oas:rounded-md oas:border">
             <CollapsibleTrigger className="oas:group oas:flex oas:w-full oas:items-center oas:justify-between oas:px-3 oas:py-2 oas:text-sm">
-              <span>{plural(skipped, 'issue')} skipped</span>
+              <span>{plural(skipped, noun)} skipped</span>
               <ChevronDownIcon className="oas:size-4 oas:transition-transform oas:group-data-[state=open]:rotate-180" aria-hidden />
             </CollapsibleTrigger>
             <CollapsibleContent>

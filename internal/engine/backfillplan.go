@@ -1,14 +1,18 @@
 package engine
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/robertjndw/oakestra-oakassistant/internal/forge"
+	"github.com/robertjndw/oakestra-oakassistant/internal/workflow"
 )
 
 // Statuses of a backfill candidate, folded from the workflow's real runs
-// on the issue. Dry runs never count: a dry run is not the real thing.
+// on the item (for a workflow that runs once per head, on its current head).
+// Dry runs never count: a dry run is not the real thing.
 const (
 	// BackfillNew has no run of the workflow yet.
 	BackfillNew = "new"
@@ -21,8 +25,8 @@ const (
 	BackfillDone = "done"
 )
 
-// BackfillCandidate is one open issue a backfill could start the workflow
-// on, with what the picker shows.
+// BackfillCandidate is one open issue or pull request a backfill could
+// start the workflow on, with what the picker shows.
 type BackfillCandidate struct {
 	Number    int
 	Title     string
@@ -30,6 +34,8 @@ type BackfillCandidate struct {
 	Author    string
 	Labels    []string
 	CreatedAt time.Time
+	// Draft is only ever true for a pull request.
+	Draft bool
 	// Status is one of the Backfill* statuses; RunID the newest real run
 	// behind it, "" for new.
 	Status string
@@ -40,18 +46,19 @@ type BackfillCandidate struct {
 // cover.
 type BackfillPlan struct {
 	Candidates []BackfillCandidate
-	// Truncated reports a forge listing cut at its page cap: older issues
+	// Truncated reports a forge listing cut at its page cap: older items
 	// are not shown.
 	Truncated bool
 }
 
-// PlanBackfill lists the open issues of the repository that a backfill of
-// the workflow could start on, newest first: not opened by the assistant
-// and passing the workflow's field checks, each with the status of the
-// workflow's real runs on it. It reads the forge once for the listing and
-// never asks a model; whether a step type refuses an issue (a triage that
-// has its comment already) is only checked when the backfill starts.
-func (e *Engine) PlanBackfill(ctx context.Context, workflowID, repoID string) (BackfillPlan, error) {
+// PlanBackfill lists the open issues of the repository, or its open pull
+// requests, that a backfill of the workflow could start on, newest first:
+// the ones that pass the workflow's field checks, each with the status of the
+// workflow's real runs on it. It reads the forge once for the
+// listing and never asks a model; whether a step type refuses an item (a
+// triage that has its comment already) is only checked when the backfill
+// starts.
+func (e *Engine) PlanBackfill(ctx context.Context, workflowID, repoID string, pulls bool) (BackfillPlan, error) {
 	w, err := e.Workflow(ctx, workflowID)
 	if err != nil {
 		return BackfillPlan{}, err
@@ -72,35 +79,21 @@ func (e *Engine) PlanBackfill(ctx context.Context, workflowID, repoID string) (B
 	if err != nil {
 		return BackfillPlan{}, err
 	}
-	issues, truncated, err := fg.ListOpenIssues(ctx, repo.Repo)
+	items, truncated, err := e.openItems(ctx, fg, repo, w.run, pulls)
 	if err != nil {
 		return BackfillPlan{}, err
 	}
-	me, err := selfOf(ctx, fg)
-	if err != nil {
-		return BackfillPlan{}, err
-	}
-	ref, err := e.repoRef(ctx, repo)
-	if err != nil {
-		return BackfillPlan{}, err
-	}
-	known, err := e.backfillRuns(ctx, w.ID, repo.ID)
+	known, err := e.backfillRuns(ctx, w.ID, repo.ID, items)
 	if err != nil {
 		return BackfillPlan{}, err
 	}
 	out := BackfillPlan{Candidates: []BackfillCandidate{}, Truncated: truncated}
-	for _, is := range issues {
-		if me.is(is.Author.Login) {
+	for _, it := range items {
+		if !e.mayBackfill(ctx, w, it) {
 			continue
 		}
-		item := issueData(is, ref, me)
-		if ok, decided := e.freeCheck(ctx, w.Name, w.run.If, map[string]any{"item": item,
-			"event": map[string]any{"name": "backfill", "item": item}}); decided && !ok {
-			continue
-		}
-		c := BackfillCandidate{Number: is.Number, Title: is.Title, URL: is.URL, Author: is.Author.Login,
-			Labels: append([]string{}, is.Labels...), CreatedAt: is.CreatedAt, Status: BackfillNew}
-		if k, ok := known[is.Number]; ok {
+		c := it.show
+		if k, ok := known[c.Number]; ok {
 			c.Status, c.RunID = k.status, k.runID
 		}
 		out.Candidates = append(out.Candidates, c)
@@ -108,26 +101,108 @@ func (e *Engine) PlanBackfill(ctx context.Context, workflowID, repoID string) (B
 	return out, nil
 }
 
+// openItem is an open issue or pull request as a backfill sees it.
+type openItem struct {
+	subject forge.Subject
+	// head is the pull request's head commit if the workflow runs once per
+	// head, else "".
+	head string
+	data map[string]any
+	show BackfillCandidate
+}
+
+// openItems reads the open issues or pull requests of a repository, newest
+// first. Issues the assistant opened are left out. Its pull requests stay in:
+// the workflow's condition decides about them, as for an automatic trigger.
+func (e *Engine) openItems(ctx context.Context, fg forge.Forge, repo forge.Repository, def *workflow.Definition, pulls bool) ([]openItem, bool, error) {
+	me, err := selfOf(ctx, fg)
+	if err != nil {
+		return nil, false, err
+	}
+	ref, err := e.repoRef(ctx, repo)
+	if err != nil {
+		return nil, false, err
+	}
+	out := []openItem{}
+	if !pulls {
+		issues, truncated, err := fg.ListOpenIssues(ctx, repo.Repo)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, is := range issues {
+			if me.is(is.Author.Login) {
+				continue
+			}
+			out = append(out, openItem{subject: forge.IssueSubject(is.Number), data: issueData(is, ref, me),
+				show: BackfillCandidate{Number: is.Number, Title: is.Title, URL: is.URL, Author: is.Author.Login,
+					Labels: append([]string{}, is.Labels...), CreatedAt: is.CreatedAt, Status: BackfillNew}})
+		}
+		return out, truncated, nil
+	}
+	list, truncated, err := fg.ListOpenPulls(ctx, repo.Repo)
+	if err != nil {
+		return nil, false, err
+	}
+	perHead := slices.ContainsFunc(def.Listeners(), func(l workflow.Listener) bool {
+		return cmp.Or(l.Match.OncePer, def.OncePer) == workflow.OncePerHead
+	})
+	for _, p := range list {
+		it := openItem{subject: forge.PullSubject(p.Number), data: pullData(p, ref, me),
+			show: BackfillCandidate{Number: p.Number, Title: p.Title, URL: p.URL, Author: p.Author.Login,
+				Labels: append([]string{}, p.Labels...), CreatedAt: p.CreatedAt, Draft: p.Draft, Status: BackfillNew}}
+		if perHead {
+			it.head = p.HeadSHA
+		}
+		out = append(out, it)
+	}
+	return out, truncated, nil
+}
+
+// backfillEvent is event.name of a backfilled run. Pull requests use "manual"
+// because the review template's condition only accepts drafts under that name;
+// with "backfill" the picker would hide them.
+func backfillEvent(s forge.Subject) string {
+	if s.Pull {
+		return "manual"
+	}
+	return "backfill"
+}
+
+// mayBackfill is false when the field checks of the workflow's condition
+// already refuse the item. Questions to a model are left to the run.
+func (e *Engine) mayBackfill(ctx context.Context, w Workflow, it openItem) bool {
+	ok, decided := e.freeCheck(ctx, w.Name, w.run.If, map[string]any{"item": it.data,
+		"event": map[string]any{"name": backfillEvent(it.subject), "item": it.data}})
+	return ok || !decided
+}
+
 type backfillRun struct {
 	status, runID string
 }
 
-// backfillRuns folds the real runs of a workflow on a repository's issues
-// into one status per issue, as backfillStatus does for one: live beats
+// backfillRuns folds the real runs of a workflow on the items (all of one
+// kind) into one status per item, as backfillStatus does for one: live beats
 // done, which beats the rest; within a status the newest run wins.
-func (e *Engine) backfillRuns(ctx context.Context, workflowID, repoID string) (map[int]backfillRun, error) {
-	rows, err := e.o.DB.QueryContext(ctx, `SELECT id, item_number, state FROM runs WHERE workflow_id = ? AND repository_id = ?
-		AND item_kind = ? AND dry_run = 0 ORDER BY created_at DESC, id DESC`, workflowID, repoID, kindOf(forge.IssueSubject(0)))
+func (e *Engine) backfillRuns(ctx context.Context, workflowID, repoID string, items []openItem) (map[int]backfillRun, error) {
+	out := map[int]backfillRun{}
+	if len(items) == 0 {
+		return out, nil
+	}
+	heads := make(map[int]string, len(items))
+	for _, it := range items {
+		heads[it.subject.Number] = it.head
+	}
+	rows, err := e.o.DB.QueryContext(ctx, `SELECT id, item_number, state, COALESCE(json_extract(data, '$.item.head_sha'), '') FROM runs WHERE workflow_id = ? AND repository_id = ?
+		AND item_kind = ? AND dry_run = 0 ORDER BY created_at DESC, id DESC`, workflowID, repoID, kindOf(items[0].subject))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	rank := map[string]int{BackfillFailed: 1, BackfillDone: 2, BackfillActive: 3}
-	out := map[int]backfillRun{}
 	for rows.Next() {
-		var id, state string
+		var id, state, head string
 		var num int
-		if err := rows.Scan(&id, &num, &state); err != nil {
+		if err := rows.Scan(&id, &num, &state, &head); err != nil {
 			return nil, err
 		}
 		var st string
@@ -140,6 +215,9 @@ func (e *Engine) backfillRuns(ctx context.Context, workflowID, repoID string) (m
 			// Running, waiting, or a state this version does not know: a
 			// backfill never runs over it.
 			st = BackfillActive
+		}
+		if want := heads[num]; want != "" && head != want && st != BackfillActive {
+			continue
 		}
 		if cur, ok := out[num]; !ok || rank[st] > rank[cur.status] {
 			out[num] = backfillRun{status: st, runID: id}

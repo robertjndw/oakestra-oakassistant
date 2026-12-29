@@ -37,7 +37,7 @@ type Engine interface {
 	Catalog() *workflow.Catalog
 
 	Start(ctx context.Context, req engine.StartRequest) (engine.Run, error)
-	PlanBackfill(ctx context.Context, workflowID, repoID string) (engine.BackfillPlan, error)
+	PlanBackfill(ctx context.Context, workflowID, repoID string, pulls bool) (engine.BackfillPlan, error)
 	Backfill(ctx context.Context, req engine.BackfillRequest) (engine.BackfillResult, error)
 	OutcomeWindows(ctx context.Context, workflowID, repoID string, since time.Time) ([]engine.OutcomeWindow, error)
 	SummarizeOutcomes(uses string, outcomes []json.RawMessage) (json.RawMessage, bool, error)

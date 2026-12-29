@@ -414,13 +414,15 @@ describe('WorkflowPage runs', () => {
     expect(calls('POST', '/v1/workflows/w2/runs')).toHaveLength(0);
   });
 
-  it('asks for a number right away when the workflow is only about pull requests, since the list holds issues', async () => {
+  it('opens on the open pull requests when the workflow is only about them', async () => {
     const review = () => workflow({ id: 'w2', name: 'Review', version: 4, definition: templateDefinition('review') });
-    const { user } = renderWorkflow({ 'GET /v1/workflows': () => [review()], 'GET /v1/workflows/w2': review });
+    const { user } = renderWorkflow({ 'GET /v1/workflows': () => [review()], 'GET /v1/workflows/w2': review, [PLAN]: () => backfillPlan({ workflow_id: 'w2', kind: 'pull' }) });
     await user.click(await screen.findByRole('button', { name: /Run now/ }));
     const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByRole('list', { name: 'Open pull requests' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Run on a pull request by its number instead' }));
     expect(await within(dialog).findByLabelText('Pull request number')).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: 'Back to the open issues' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Back to the open pull requests' })).toBeInTheDocument();
   });
 
   it('opens on the open issues, runs on the picked ones and then points to the runs', async () => {
@@ -442,7 +444,7 @@ describe('WorkflowPage runs', () => {
     await user.click(within(dialog).getByRole('switch', { name: 'Dry run' }));
     await user.click(within(dialog).getByRole('button', { name: 'Run on 2 issues' }));
     expect(await within(dialog).findByText('2 runs started')).toBeInTheDocument();
-    expect(calls('POST', '/v1/workflows/w2/backfill')[0]?.body).toEqual({ repository_id: 'r1', numbers: [31, 12], dry_run: false });
+    expect(calls('POST', '/v1/workflows/w2/backfill')[0]?.body).toEqual({ repository_id: 'r1', kind: 'issue', numbers: [31, 12], dry_run: false });
     await user.click(within(dialog).getByRole('button', { name: '1 issue skipped' }));
     expect(within(dialog).getByText('A run is going on already.')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: /View the runs/ })).toBeInTheDocument();

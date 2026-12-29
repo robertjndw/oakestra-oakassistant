@@ -17,6 +17,7 @@ type backfillItemJSON struct {
 	Author    string   `json:"author"`
 	Labels    []string `json:"labels"`
 	CreatedAt int64    `json:"created_at"`
+	Draft     bool     `json:"draft,omitempty"`
 	// Status is new, failed, active or done (engine.Backfill*); run_id the
 	// newest real run behind it.
 	Status string `json:"status"`
@@ -26,6 +27,7 @@ type backfillItemJSON struct {
 type backfillPlanJSON struct {
 	WorkflowID   string             `json:"workflow_id"`
 	RepositoryID string             `json:"repository_id"`
+	Kind         string             `json:"kind"`
 	Truncated    bool               `json:"truncated"`
 	MaxBatch     int                `json:"max_batch"`
 	Items        []backfillItemJSON `json:"items"`
@@ -33,8 +35,10 @@ type backfillPlanJSON struct {
 
 type backfillBody struct {
 	RepositoryID string `json:"repository_id"`
-	Numbers      []int  `json:"numbers"`
-	DryRun       bool   `json:"dry_run"`
+	// Kind is issue (also when left out) or pull.
+	Kind    string `json:"kind"`
+	Numbers []int  `json:"numbers"`
+	DryRun  bool   `json:"dry_run"`
 }
 
 type backfillSkipJSON struct {
@@ -47,6 +51,18 @@ type backfillResultJSON struct {
 	Skipped []backfillSkipJSON `json:"skipped"`
 }
 
+// backfillKind parses kind; empty means issue, as before pull requests were
+// supported.
+func backfillKind(kind string) (name string, pulls bool, err error) {
+	switch kind {
+	case "", "issue":
+		return "issue", false, nil
+	case "pull":
+		return "pull", true, nil
+	}
+	return "", false, fieldError("kind", "must be issue or pull")
+}
+
 func (a *API) backfillPlan(w http.ResponseWriter, r *http.Request) {
 	en, ok := a.engine(w, r)
 	if !ok {
@@ -57,14 +73,19 @@ func (a *API) backfillPlan(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, fieldError("repository_id", "is required"))
 		return
 	}
+	kind, pulls, err := backfillKind(r.URL.Query().Get("kind"))
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
 	defer cancel()
-	p, err := en.PlanBackfill(ctx, r.PathValue("id"), repoID)
+	p, err := en.PlanBackfill(ctx, r.PathValue("id"), repoID, pulls)
 	if err != nil {
 		httpx.WriteError(w, r, workflowError(err))
 		return
 	}
-	out := backfillPlanJSON{WorkflowID: r.PathValue("id"), RepositoryID: repoID, Truncated: p.Truncated,
+	out := backfillPlanJSON{WorkflowID: r.PathValue("id"), RepositoryID: repoID, Kind: kind, Truncated: p.Truncated,
 		MaxBatch: engine.MaxBackfill, Items: make([]backfillItemJSON, 0, len(p.Candidates))}
 	for _, c := range p.Candidates {
 		labels := c.Labels
@@ -72,7 +93,7 @@ func (a *API) backfillPlan(w http.ResponseWriter, r *http.Request) {
 			labels = []string{}
 		}
 		out.Items = append(out.Items, backfillItemJSON{Number: c.Number, Title: c.Title, URL: c.URL, Author: c.Author,
-			Labels: labels, CreatedAt: store.Millis(c.CreatedAt), Status: c.Status, RunID: c.RunID})
+			Labels: labels, CreatedAt: store.Millis(c.CreatedAt), Draft: c.Draft, Status: c.Status, RunID: c.RunID})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
@@ -87,12 +108,16 @@ func (a *API) backfill(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	_, pulls, err := backfillKind(b.Kind)
 	switch {
+	case err != nil:
+		httpx.WriteError(w, r, err)
+		return
 	case b.RepositoryID == "":
 		httpx.WriteError(w, r, fieldError("repository_id", "is required"))
 		return
 	case len(b.Numbers) == 0:
-		httpx.WriteError(w, r, fieldError("numbers", "choose at least one issue"))
+		httpx.WriteError(w, r, fieldError("numbers", "choose at least one"))
 		return
 	case len(b.Numbers) > engine.MaxBackfill:
 		httpx.WriteError(w, r, fieldError("numbers", "at most %d at a time; start the rest in another batch", engine.MaxBackfill))
@@ -100,14 +125,14 @@ func (a *API) backfill(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range b.Numbers {
 		if n <= 0 {
-			httpx.WriteError(w, r, fieldError("numbers", "must all be issue numbers"))
+			httpx.WriteError(w, r, fieldError("numbers", "must all be numbers of issues or pull requests"))
 			return
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), forgeTimeout)
 	defer cancel()
 	res, err := en.Backfill(ctx, engine.BackfillRequest{WorkflowID: r.PathValue("id"), RepositoryID: b.RepositoryID,
-		Numbers: b.Numbers, DryRun: b.DryRun, By: userName(r)})
+		Pulls: pulls, Numbers: b.Numbers, DryRun: b.DryRun, By: userName(r)})
 	if err != nil {
 		httpx.WriteError(w, r, workflowError(err))
 		return
