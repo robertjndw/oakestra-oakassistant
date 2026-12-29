@@ -5,7 +5,7 @@ import { CheckIcon, LockIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { type Connection, errorText, type Repository, useConnections, useDiscovery, useIsAdmin, useRepositories } from '../../api';
+import { type Connection, errorText, type Repository, useConnections, useDiscoveries, useIsAdmin, useRepositories } from '../../api';
 import { repositoryName } from '../model';
 
 const FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -18,13 +18,13 @@ interface Choice {
   private: boolean;
 }
 
+type Discovery = ReturnType<typeof useDiscoveries>[number];
+
 /**
- * One account's repositories: what it can see (admins only, since listing them calls the forge),
- * plus the ones already added, so a failed listing still leaves those to pick. Each account is its
- * own component because each asks the forge on its own.
+ * One account's repositories: what it can see, plus the ones already added, so a failed listing
+ * still leaves those to pick.
  */
-function AccountGroup({ connection, added, value, typed, showName, onToggle }: { connection: Connection; added: readonly Repository[]; value: readonly string[]; typed: string; showName: boolean; onToggle: (ref: string) => void }) {
-  const discovery = useDiscovery(connection.id, true);
+function AccountGroup({ connection, discovery, added, value, typed, showName, onToggle }: { connection: Connection; discovery: Discovery; added: readonly Repository[]; value: readonly string[]; typed: string; showName: boolean; onToggle: (ref: string) => void }) {
   const seen = new Map<string, Choice>();
   for (const r of discovery.data?.repositories ?? []) seen.set(r.full_name.toLowerCase(), { ref: refOf(connection, r.full_name), fullName: r.full_name, private: r.private });
   for (const r of added) if (!seen.has(r.full_name.toLowerCase())) seen.set(r.full_name.toLowerCase(), { ref: refOf(connection, r.full_name), fullName: r.full_name, private: false });
@@ -33,12 +33,6 @@ function AccountGroup({ connection, added, value, typed, showName, onToggle }: {
   const custom = FULL_NAME.test(typed) && !seen.has(typed.toLowerCase()) && !value.includes(refOf(connection, typed));
   return (
     <CommandGroup heading={showName ? connection.name : undefined}>
-      {discovery.isPending ? (
-        <div role="status" aria-label={`Loading the repositories of ${connection.name}`} className="oas:space-y-2 oas:p-2">
-          <Skeleton className="oas:h-4 oas:w-40" />
-          <Skeleton className="oas:h-4 oas:w-32" />
-        </div>
-      ) : null}
       {discovery.isError ? (
         <p role="alert" className="oas:px-2 oas:py-1.5 oas:text-xs oas:text-destructive">
           Could not list the repositories of {connection.name}: {errorText(discovery.error)}
@@ -70,6 +64,42 @@ function AccountGroup({ connection, added, value, typed, showName, onToggle }: {
         </CommandItem>
       ) : null}
     </CommandGroup>
+  );
+}
+
+/**
+ * The open list. Mounted only while it is open, because listing calls the forge.
+ *
+ * Waits for every account before showing a row. Late rows would sort in above the ones already
+ * there, and the highlight would stay on a row that got pushed out of view, so Enter would pick that.
+ */
+function Suggestions({ accounts, value, typed, onToggle }: { accounts: readonly Connection[]; value: readonly string[]; typed: string; onToggle: (ref: string) => void }) {
+  const repositories = useRepositories();
+  const discoveries = useDiscoveries(accounts.map((c) => c.id));
+  if (repositories.isPending || discoveries.some((d) => d.isPending)) {
+    return (
+      <div role="status" aria-label="Loading the repositories" className="oas:space-y-2 oas:p-3">
+        <Skeleton className="oas:h-4 oas:w-40" />
+        <Skeleton className="oas:h-4 oas:w-32" />
+      </div>
+    );
+  }
+  return (
+    <>
+      <CommandEmpty>{FULL_NAME.test(typed) ? 'Not listed.' : 'No repository matches. Type owner/name to use one that is not listed.'}</CommandEmpty>
+      {accounts.map((c, i) => (
+        <AccountGroup
+          key={c.id}
+          connection={c}
+          discovery={discoveries[i]!}
+          added={(repositories.data ?? []).filter((r) => r.connection_id === c.id)}
+          value={value}
+          typed={typed}
+          showName={accounts.length > 1}
+          onToggle={onToggle}
+        />
+      ))}
+    </>
   );
 }
 
@@ -178,18 +208,7 @@ export function RepositoryPicker({ value, onChange, readOnly, labelledBy }: { va
           {open ? (
             // Keeps the focus in the input while an item is clicked, so the blur does not close the list first.
             <CommandList className="oas:max-h-56 oas:border-t" onMouseDown={(e) => e.preventDefault()}>
-              <CommandEmpty>{FULL_NAME.test(typed) ? 'Not listed.' : 'No repository matches. Type owner/name to use one that is not listed.'}</CommandEmpty>
-              {accounts.map((c) => (
-                <AccountGroup
-                  key={c.id}
-                  connection={c}
-                  added={(repositories.data ?? []).filter((r) => r.connection_id === c.id)}
-                  value={value}
-                  typed={typed}
-                  showName={accounts.length > 1}
-                  onToggle={choose}
-                />
-              ))}
+              <Suggestions accounts={accounts} value={value} typed={typed} onToggle={choose} />
             </CommandList>
           ) : null}
         </Command>
